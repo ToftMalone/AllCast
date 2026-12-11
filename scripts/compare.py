@@ -28,7 +28,7 @@ def main():
     out.paste(blend, (2 * shot.width + 32, 0))
     out.save(out_path)
     diff = ImageChops.difference(mock, shot).convert("L")
-    mean = sum(diff.getdata()) / (diff.width * diff.height)
+    mean = sum(diff.tobytes()) / (diff.width * diff.height)
     print(f"mean abs difference: {mean:.1f} / 255")
 
 if __name__ == "__main__":
