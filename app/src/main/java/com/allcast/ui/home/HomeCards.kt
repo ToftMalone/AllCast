@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.allcast.R
 import com.allcast.model.Device
+import com.allcast.model.MirrorChoice
 import com.allcast.model.Protocol
 import com.allcast.ui.LocalCardBounds
 import com.allcast.ui.components.Badge
@@ -45,6 +49,7 @@ import com.allcast.ui.components.ProtocolShape
 import com.allcast.ui.components.Symbol
 import com.allcast.ui.components.floatingShadow
 import com.allcast.ui.components.selectionRing
+import com.allcast.ui.theme.AccentRoles
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.ProvideAccent
@@ -88,8 +93,10 @@ private fun cardMotion(state: CardState): Pair<Modifier, Float> {
 
 /**
  * A discovered device on the home screen: the recommended [hero] card (r28, min-h 156, « Recommandé » badge, RF 18/24
- * title) or a grid tile (min-h 164, RF 17/22 title), in its protocol's container colours. Selected, it lifts with a 3 dp
- * accent ring, a floating shadow and the express button; dimmed, it fades and does nothing. Its bounds go to
+ * title) or a grid tile (min-h 164, RF 17/22 title), in its accent's container colours ([protocol]: the design's
+ * colour of the device, never named on the card). [subtitle]: its state, when it says. Selected, it lifts with a 3 dp
+ * accent ring and a floating shadow, and opens on the device's protocols ([choices], the recommended one marked and
+ * preselected, [chosen] the one picked) and the express button; dimmed, it fades and does nothing. Its bounds go to
  * [LocalCardBounds] so the device's page grows out of it.
  */
 @Composable
@@ -97,8 +104,11 @@ fun DeviceCard(
     device: Device,
     protocol: Protocol,
     hero: Boolean,
-    subtitle: String,
+    subtitle: String?,
     state: CardState,
+    choices: List<MirrorChoice>,
+    chosen: MirrorChoice?,
+    onChoose: (MirrorChoice) -> Unit,
     onSelect: () -> Unit,
     onOpen: () -> Unit,
     onExpress: () -> Unit,
@@ -148,20 +158,83 @@ fun DeviceCard(
             Spacer(Modifier.height(12.dp))
             Spacer(Modifier.weight(1f))
             Text(device.name, style = if (hero) Txt.cardTitleLarge else Txt.cardTitle, color = roles.onContainer)
-            Text(subtitle, Modifier.padding(top = 4.dp), style = Txt.supporting, color = roles.onContainer.copy(alpha = 0.85f))
+            if (subtitle != null) {
+                Text(subtitle, Modifier.padding(top = 4.dp), style = Txt.supporting, color = roles.onContainer.copy(alpha = 0.85f))
+            }
             AnimatedVisibility(
                 selected,
                 enter = fadeIn(tween(220, 60, Motion.Emphasized)) + expandVertically(spring(0.8f, 420f), Alignment.Top),
                 exit = fadeOut(tween(120)) + shrinkVertically(spring(0.9f, 500f), Alignment.Top),
             ) {
-                ProvideAccent(protocol) {
-                    ExpressButton(
-                        S(if (hero) R.string.home_action_mirror else R.string.home_action_mirror_short),
-                        onExpress,
-                        Modifier.padding(top = 14.dp),
-                    )
+                Column {
+                    if (choices.isNotEmpty() && chosen != null) {
+                        ProtocolChoices(choices, chosen, onChoose, roles, Modifier.padding(top = 14.dp))
+                    }
+                    ProvideAccent(protocol) {
+                        ExpressButton(
+                            S(if (hero) R.string.home_action_mirror else R.string.home_action_mirror_short),
+                            onExpress,
+                            Modifier.padding(top = 14.dp),
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * The selected device's protocols, a single choice in the card's accent colours (in the ranking's order, best first):
+ * « Diffuser avec », one h40 r20 row per protocol (the picked one filled with the accent, a star on the recommended
+ * one), then how the picked one mirrors (« Recommandé · en direct », « avec 15 à 20 s de retard »).
+ */
+@Composable
+private fun ProtocolChoices(
+    choices: List<MirrorChoice>,
+    chosen: MirrorChoice,
+    onChoose: (MirrorChoice) -> Unit,
+    roles: AccentRoles,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = AllcastTheme.haptics
+    val recommended = S(R.string.home_badge_recommended)
+    Column(modifier) {
+        Text(S(R.string.home_protocol_title), style = Txt.chipLabel, color = roles.onContainer.copy(alpha = 0.85f))
+        Column(Modifier.padding(top = 6.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            choices.forEach { c ->
+                val active = c.protocol == chosen.protocol
+                val bg by animateColorAsState(
+                    if (active) roles.accent else roles.onContainer.copy(alpha = 0.08f),
+                    tween(250, easing = Motion.Emphasized), label = "choiceBg",
+                )
+                val fg by animateColorAsState(
+                    if (active) roles.onAccent else roles.onContainer,
+                    tween(250, easing = Motion.Emphasized), label = "choiceFg",
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(bg)
+                        .selectable(active, role = Role.RadioButton) { if (!active) { haptics.segment(); onChoose(c) } }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(c.protocol.label, Modifier.weight(1f), style = Txt.sectionHeader, color = fg, maxLines = 1)
+                    if (c.recommended) Symbol(Sym.Star, size = 16.dp, filled = true, tint = fg, description = recommended)
+                }
+            }
+        }
+        val how = S(
+            when {
+                chosen.throughSystem -> R.string.home_protocol_system
+                chosen.live -> R.string.home_protocol_live
+                else -> R.string.home_protocol_delayed
+            },
+        )
+        val line = if (chosen.recommended) recommended + S(R.string.home_separator) + how else how.replaceFirstChar { it.titlecase() }
+        Text(line, Modifier.padding(top = 6.dp), style = Txt.supporting, color = roles.onContainer.copy(alpha = 0.85f))
     }
 }

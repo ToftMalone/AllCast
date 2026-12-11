@@ -264,7 +264,13 @@ class CastController(
     // Mirroring.
 
     /** [impl]: the protocol tried now, then the one that mirrors (it changes when a protocol fails to connect). */
-    private inner class MirrorRun(val device: Device, var impl: CastProtocol, val source: ScreenSource) {
+    private inner class MirrorRun(
+        val device: Device,
+        var impl: CastProtocol,
+        val source: ScreenSource,
+        /** Why [impl] goes first when it is not the recommended protocol (for the journal), else null. */
+        val preferred: String? = null,
+    ) {
         val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
         var capture: CaptureHandle? = null
         val links = MutableStateFlow<Link?>(null)
@@ -286,12 +292,20 @@ class CastController(
 
     /**
      * « Dupliquer l’écran » on [device]: asks for the consent (and the microphone-free audio capture permission when
-     * the sound goes to the TV), then connects ([onConsent]). False when no implemented protocol can mirror to it:
+     * the sound goes to the TV), then connects ([onConsent]). [preferred]: the protocol the user picked on the home
+     * screen, tried first; when it fails, the rest of the ranking follows (CastRegistry.mirrorOptions). Null, or a
+     * protocol that cannot mirror [device]: the recommended one. False when no implemented protocol can mirror to it:
      * the caller says it is not available yet.
      */
-    fun startMirroring(device: Device, source: ScreenSource): Boolean {
-        val impl = registry.best(device, Capability.Mirror) ?: return false
-        begin(MirrorRun(device, impl, source))
+    fun startMirroring(device: Device, source: ScreenSource, preferred: Protocol? = null): Boolean =
+        start(device, source, preferred, "preferred by the user")
+
+    private fun start(device: Device, source: ScreenSource, preferred: Protocol?, why: String): Boolean {
+        val options = registry.mirrorOptions(device)
+        val recommended = options.firstOrNull() ?: return false
+        val first = options.firstOrNull { it.protocol == preferred } ?: recommended
+        val note = if (first !== recommended) "$why (recommended: ${recommended.protocol.name})" else null
+        begin(MirrorRun(device, first.impl, source, note))
         return true
     }
 
@@ -343,6 +357,7 @@ class CastController(
         val sound = settings.soundOnTv && audioGranted
         if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
         log(run.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(run.device))
+        run.preferred?.let { log(run.device, run.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
         _connect.value = ConnectState(id, run.impl.protocol, 0)
         emit(Event.ShowConnecting(id))
         val capture = when (val r = host.startCapture(grant, run.source, sound, settings.quality)) {
@@ -353,8 +368,8 @@ class CastController(
             }
         }
         run.capture = capture
-        // The device's protocols in the fixed ranking, each once, until one mirrors: « Connexion en cours » stays up
-        // and names the protocol being tried. Only the last failure is shown.
+        // The protocol picked (or recommended) first, then the rest of the fixed ranking, each once, until one mirrors:
+        // « Connexion en cours » stays up and names the protocol being tried. Only the last failure is shown.
         val tried = HashSet<Protocol>()
         while (true) {
             val error = attemptMirror(run, capture) ?: break
@@ -606,8 +621,8 @@ class CastController(
         if (run == null || capture == null || capture.ended.value != null) {
             val s = _session.value ?: return
             val device = run?.device ?: return
-            // begin() ends the old session before asking for a new consent.
-            startMirroring(device, s.source)
+            // begin() ends the old session before asking for a new consent. The protocol that mirrored goes first again.
+            start(device, s.source, s.protocol, "the protocol of the lost session")
             return
         }
         run.linkJob?.cancel()

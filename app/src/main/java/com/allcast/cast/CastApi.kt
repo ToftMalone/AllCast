@@ -86,6 +86,13 @@ interface CastProtocol {
         need in endpoint.capabilities || (need == Capability.Mirror && Capability.MirrorDelayed in endpoint.capabilities)
 
     /**
+     * Whether mirroring [device] through [endpoint] would be live now (else delayed, as AirPlay's HLS); by default what
+     * discovery read. A protocol that learnt this run that the device refuses its live way says delayed (in memory
+     * only: Allcast is amnesic).
+     */
+    fun live(device: Device, endpoint: Endpoint): Boolean = Capability.Mirror in endpoint.capabilities
+
+    /**
      * Opens a connection to [device] through [endpoint] (its endpoint for [protocol]), to mirror the screen. Calls
      * [CastContext.progress] as it goes, [CastContext.requestPin] when the device shows a code. Cancellable: the user
      * may leave « Connexion en cours » at any time, and then the coroutine is cancelled.

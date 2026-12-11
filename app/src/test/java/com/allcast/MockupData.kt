@@ -38,7 +38,14 @@ object MockupData {
             "tv-salon", "TV du salon – Philips", DeviceKind.Tv,
             listOf(
                 Endpoint(Protocol.GoogleCast, "192.168.1.31", 8009, all),
-                Endpoint(Protocol.AirPlay, "192.168.1.31", 7000, delayed),
+                // A Philips TV's AirPlay receiver: its live screen without FairPlay (the features it publishes).
+                Endpoint(
+                    Protocol.AirPlay, "192.168.1.31", 7000, all + delayed,
+                    attributes = mapOf(
+                        "features" to "0x" + java.lang.Long.toHexString(com.allcast.discovery.AirPlayTxt.parseFeatures("0x7F8AD0,0x18BCF46")!!),
+                        "deviceId" to "AA:BB:CC:00:00:31",
+                    ),
+                ),
             ),
             state = DeviceState.Idle,
         ),

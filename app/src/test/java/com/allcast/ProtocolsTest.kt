@@ -41,6 +41,23 @@ class ProtocolsTest {
         assertEquals(Protocol.AirPlay, registry.best(d, Capability.Mirror)?.protocol)
     }
 
+    /** What the selected card offers: the recommended protocol first, live before delayed, refusals of this run included. */
+    @Test fun mirrorOptionsRankLiveFirstAndRememberRefusalsThisRun() {
+        val salon = devices.getValue("tv-salon")
+        fun options() = registry.mirrorOptions(salon).map { it.protocol to it.live }
+        com.allcast.protocol.airplay.LiveScreenMemory.clear()
+        try {
+            assertEquals(listOf(Protocol.GoogleCast to true, Protocol.AirPlay to true), options())
+            // The TV refused AirPlay's live screen earlier in this run: AirPlay is offered as delayed now.
+            com.allcast.protocol.airplay.LiveScreenMemory.refuse("AA:BB:CC:00:00:31", "test")
+            assertEquals(listOf(Protocol.GoogleCast to true, Protocol.AirPlay to false), options())
+            // Without Google Cast, the delayed AirPlay is still the best left.
+            assertEquals(Protocol.AirPlay, registry.best(salon, Capability.Mirror, setOf(Protocol.GoogleCast))?.protocol)
+        } finally {
+            com.allcast.protocol.airplay.LiveScreenMemory.clear()
+        }
+    }
+
     @Test fun onlyGoogleCastAndAirPlayAreRegistered() {
         assertEquals(setOf(Protocol.GoogleCast, Protocol.AirPlay), registry.protocols.map { it.protocol }.toSet())
     }

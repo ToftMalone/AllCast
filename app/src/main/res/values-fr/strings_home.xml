@@ -13,6 +13,10 @@
     <string name="home_a11y_select">Sélectionner</string>
     <string name="home_a11y_open">Ouvrir</string>
 
+    <string name="home_protocol_title">Diffuser avec</string>
+    <string name="home_protocol_live">en direct</string>
+    <string name="home_protocol_delayed">avec 15 à 20 s de retard</string>
+    <string name="home_protocol_system">par le panneau de diffusion du téléphone</string>
     <string name="home_state_ready_f">prête</string>
     <string name="home_state_ready_m">prêt</string>
     <string name="home_state_busy_f">occupée</string>

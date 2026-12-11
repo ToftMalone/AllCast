@@ -513,6 +513,54 @@ class CastControllerTest {
         w.done()
     }
 
+    /** Starts mirroring [device] with the protocol the user picked on the home screen, and answers the consent. */
+    private fun World.mirrorWith(device: Device, preferred: Protocol) {
+        assertTrue(cast.startMirroring(device, ScreenSource.WholeScreen, preferred))
+        test.runCurrent()
+        cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        test.runCurrent()
+    }
+
+    @Test fun theUsersPickGoesFirst() = runTest {
+        val cast = working(Protocol.GoogleCast)
+        val airplay = working(Protocol.AirPlay)
+        val w = World(this, cast, listOf(airplay))
+        w.mirrorWith(philips, Protocol.AirPlay)
+        advanceUntilIdle()
+        // AirPlay, picked although Google Cast is recommended, mirrors; Google Cast is never tried.
+        assertEquals(Protocol.AirPlay, w.cast.session.value?.protocol)
+        assertEquals(1, airplay.connects)
+        assertEquals(0, cast.connects)
+        val note = w.journal.entries.value.single { it.step == CastJournal.Step.Begin && it.protocol == Protocol.AirPlay }
+        assertEquals("preferred by the user (recommended: GoogleCast)", note.detail)
+        w.done()
+    }
+
+    @Test fun theUsersPickFallsBackToTheRestOfTheRanking() = runTest {
+        val cast = working(Protocol.GoogleCast)
+        val airplay = refusing(Protocol.AirPlay, CastError.NotSupported("no live screen"))
+        val w = World(this, cast, listOf(airplay))
+        w.mirrorWith(philips, Protocol.AirPlay)
+        advanceUntilIdle()
+        assertEquals(1, airplay.connects)
+        assertEquals(1, cast.connects)
+        assertEquals(Protocol.GoogleCast, w.cast.session.value?.protocol)
+        assertTrue(w.journal.entries.value.any { it.step == CastJournal.Step.Fallback && it.protocol == Protocol.GoogleCast })
+        assertTrue(w.notices().isEmpty())
+        w.done()
+    }
+
+    @Test fun theRecommendedPickIsNotJournalledAsPreferred() = runTest {
+        val cast = working(Protocol.GoogleCast)
+        val w = World(this, cast, listOf(working(Protocol.AirPlay)))
+        // The recommended protocol, or one the device cannot mirror with: the ranking as usual.
+        w.mirrorWith(philips, Protocol.GoogleCast)
+        advanceUntilIdle()
+        assertEquals(Protocol.GoogleCast, w.cast.session.value?.protocol)
+        assertTrue(w.journal.entries.value.none { it.detail?.startsWith("preferred") == true })
+        w.done()
+    }
+
     @Test fun everyProtocolFailsOneMessage() = runTest {
         val cast = refusing(Protocol.GoogleCast)
         val airplay = refusing(Protocol.AirPlay, CastError.NotSupported("no mirroring"))

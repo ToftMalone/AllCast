@@ -29,8 +29,6 @@ fun deviceShape(device: Device, protocol: Protocol): ShapeKind =
 private val Device.feminine: Boolean
     get() = kind == DeviceKind.Tv || kind == DeviceKind.SetTopBox || kind == DeviceKind.Speaker
 
-private val separator: String get() = S(R.string.home_separator)
-
 /**
  * A device's state as a short line, in lower case: « prête », « occupé par YouTube », « en veille »; null when the
  * device says nothing of it (DeviceState.Unknown). In French it agrees with the device ([feminine]).
@@ -48,14 +46,10 @@ fun deviceStateText(device: Device): String? {
 }
 
 /**
- * The line under a device's name on its home card: its protocol, then its state (« Google Cast · prête »). The
- * « Recommandé » card ([full]) always says the state it knows; a tile only says when the device is busy or in standby,
- * the states worth a warning (a ready device is what a tile shows by default).
+ * The line under a device's name on its home card: its state (« prête », « en veille »), null when the device says
+ * nothing of it. Never its protocol: the user picks a device; its protocols show once it is selected (HomeCards.kt).
  */
-fun deviceSubtitle(device: Device, protocol: Protocol, full: Boolean): String {
-    val state = deviceStateText(device)?.takeIf { full || device.state == DeviceState.Busy || device.state == DeviceState.Standby }
-    return listOfNotNull(protocol.label, state).joinToString(separator)
-}
+fun deviceSubtitle(device: Device): String? = deviceStateText(device)
 
 /** The state alone, capitalised (« Prête », « En veille »; « État inconnu » when the device does not say). */
 fun deviceStateLine(device: Device): String =

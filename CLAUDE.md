@@ -29,8 +29,10 @@ conventions of All Radio Tools (same studio).
   Rounded font ligatures; add a glyph to `scripts/fetch_fonts.py`'s list and run it with `--icons`).
 - Colours: `cs` (MaterialTheme.colorScheme) for app roles, `AllcastTheme.protocols[protocol]` /
   `AllcastTheme.accent` for protocol accents. Never hard-code a theme colour in a screen.
-- The user picks a device, never a protocol: protocols show as information only. Allcast ranks devices and picks the
-  protocol itself, by fixed logic (state, capability); there is no user-set priority.
+- The user picks a device first. Allcast ranks devices and recommends and preselects a protocol by fixed logic (state,
+  capability, live before delayed, what failed this run); the user may pick another protocol of the selected device,
+  and if it fails the core falls back to the rest of the ranking. Nothing of it is remembered across launches or
+  even across selections (amnesic); there is no user-set priority.
 - Allcast is amnesic: it keeps no device (no saved, favourite, renamed, recently used or typed-IP device). Only the
   app's own preferences (theme, colours…) are stored.
 - Nothing leaves the local network except what a protocol itself requires. No analytics, no Google Play services.

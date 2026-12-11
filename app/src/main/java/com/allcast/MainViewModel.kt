@@ -11,6 +11,8 @@ import com.allcast.discovery.DeviceRanker
 import com.allcast.discovery.DiscoverySnapshot
 import com.allcast.discovery.WifiDirectAccess
 import com.allcast.model.Device
+import com.allcast.model.MirrorChoice
+import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.cast.CastController
@@ -111,6 +113,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val i = trail.indexOf(new.page)
             if (i >= 0) while (trail.size > i) trail.removeLast() else trail.addLast(old.page)
         }
+        // The protocol picked is the selected device's only: another device, or none, forgets it.
+        if (new.selected != old.selected) _pick.value = null
         _nav.value = new
     }
 
@@ -128,7 +132,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun pop(): Boolean {
         val s = _nav.value
         if (s.page == Page.Home) {
-            if (s.selected != null) { _nav.value = s.copy(selected = null); return true }
+            if (s.selected != null) { navigate { it.copy(selected = null) }; return true }
             return false
         }
         val prev = trail.removeLastOrNull() ?: Page.Home
@@ -187,6 +191,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun recommended(devices: List<Device>): Device? =
         DeviceRanker.recommended(devices, getApplication<Application>().resources.configuration.locales[0])
+
+    // The protocol of the selected device: Allcast recommends one and preselects it; the user may pick another of the
+    // device's. Kept in memory for the selected device only (amnesic): another selection, or none, forgets it.
+
+    private val _pick = MutableStateFlow<Pair<String, Protocol>?>(null)
+
+    /** The protocol picked by the user for the selected device (its id first), null while it is the recommended one. */
+    val pick: StateFlow<Pair<String, Protocol>?> = _pick.asStateFlow()
+
+    /**
+     * The ways to mirror [d], best first: the protocols Allcast mirrors with (CastRegistry.mirrorOptions: the fixed
+     * ranking, live before delayed, what was refused earlier in this run included), then Miracast through the phone's
+     * own cast panel. The first is the recommended one. Empty when the device can be mirrored by none.
+     */
+    fun mirrorChoices(d: Device): List<MirrorChoice> {
+        val core = cast.registry.mirrorOptions(d).map { MirrorChoice(it.protocol, it.live, recommended = false) }
+        val system = if (Protocol.Miracast in d.protocols) {
+            listOf(MirrorChoice(Protocol.Miracast, live = true, recommended = false, throughSystem = true))
+        } else emptyList()
+        return (core + system).mapIndexed { i, c -> c.copy(recommended = i == 0) }
+    }
+
+    /** The way [d] is mirrored now: the one the user picked for it, else the recommended one; null when none. */
+    fun chosen(d: Device): MirrorChoice? {
+        val choices = mirrorChoices(d)
+        val picked = _pick.value?.takeIf { it.first == d.id }?.second
+        return choices.firstOrNull { it.protocol == picked } ?: choices.firstOrNull()
+    }
+
+    /** The user picks [protocol] for the device [id] (selected on the home screen). */
+    fun choose(id: String, protocol: Protocol) {
+        _pick.value = id to protocol
+    }
 
     /** « Relancer la recherche », or a permission was just answered: discovery checks again and searches anew. */
     fun refreshDiscovery() {
@@ -248,12 +285,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * « Dupliquer l’écran »: the system's capture consent, then « Connexion en cours » (and the code screen if the TV
      * asks for one). False when Allcast cannot mirror to [id] yet (no implemented protocol of the device mirrors): the
-     * caller says so. Not for a device that never mirrors ([Device.mirrorProtocol] null): its page offers the
-     * system's panel or no button.
+     * caller says so. The protocol picked on the home screen goes first ([chosen]); when it fails, the core falls back
+     * to the rest of the ranking. Not for a device mirrored through the system's panel ([MirrorChoice.throughSystem]):
+     * its page offers that panel.
      */
     fun startMirroring(id: String): Boolean {
         val d = device(id) ?: return false
-        return cast.startMirroring(d, _source.value)
+        val choice = chosen(d)?.takeIf { !it.throughSystem }
+        return cast.startMirroring(d, _source.value, choice?.protocol)
     }
 
     /**

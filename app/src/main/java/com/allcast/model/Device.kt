@@ -38,8 +38,10 @@ data class Endpoint(
  * address typed by hand). One device seen through several protocols is one device: its [endpoints] list each
  * protocol it answers to.
  *
- * The user picks a device, never a protocol, and has no order to set: Allcast takes the protocol that does the job
- * best, by a fixed ranking ([Ranking]): the live protocols first (Google Cast's Cast Streaming, then AirPlay's own
+ * The user picks a device, and has no order to set: Allcast recommends and preselects the protocol that does the job
+ * best, by a fixed ranking ([Ranking]; CastRegistry.mirrorOptions adds what failed in this run), and the user may pick
+ * another of the device's protocols for this selection only (MainViewModel.chosen) before the core falls back to the
+ * rest of the ranking: the live protocols first (Google Cast's Cast Streaming, then AirPlay's own
  * screen mirroring on receivers that take it without FairPlay), then the delayed stream: AirPlay's HLS (15 to 20 s
  * late). A device that only answers to Miracast is handed to the phone's own cast panel (Smart View, [miracastOnly]);
  * Allcast does not mirror over Miracast itself. Allcast casts only the screen: a photo goes to the TV by mirroring.

@@ -39,6 +39,13 @@ class AirPlayProtocol(
         }
     }
 
+    /** Live when the receiver takes the live screen and has not refused it earlier in this run; else its HLS, delayed. */
+    override fun live(device: Device, endpoint: Endpoint): Boolean {
+        if (!supports(endpoint, Capability.Mirror)) return false
+        val t = AirPlayTarget.from(device.id, endpoint, device.model)
+        return t.liveScreen && LiveScreenMemory.refused(t.memoryKey) == null
+    }
+
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
         val target = AirPlayTarget.from(device.id, endpoint, device.model)
         val local = context.localAddress?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }

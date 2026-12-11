@@ -131,20 +131,29 @@ private fun DevicesHome(
         else -> CardState.Dimmed
     }
 
+    // The protocol picked for the selected device (recomposes the card when it changes).
+    vm.pick.collectAsStateWithLifecycle().value
+
     @Composable
     fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
-        val protocol = d.primary
+        val state = stateOf(d)
+        // Shown once the card is selected; computed always, so that they leave with the card's closing animation.
+        val choices = vm.mirrorChoices(d)
+        val chosen = vm.chosen(d)
         DeviceCard(
             device = d,
-            protocol = protocol,
+            protocol = d.primary,
             hero = isHero,
-            subtitle = deviceSubtitle(d, protocol, full = isHero),
-            state = stateOf(d),
+            subtitle = deviceSubtitle(d),
+            state = state,
+            choices = choices,
+            chosen = chosen,
+            onChoose = { vm.choose(d.id, it.protocol) },
             onSelect = { vm.select(d.id) },
             onOpen = { vm.openDevice(d.id) },
             onExpress = {
-                // A Miracast-only TV is reached through the phone's own cast panel: its page explains how.
-                if (d.miracastOnly || d.mirrorProtocol == null) vm.openDevice(d.id)
+                // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
+                if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
                 else if (!vm.startMirroring(d.id)) toaster.show(unavailableMirroring)
             },
             modifier = modifier,

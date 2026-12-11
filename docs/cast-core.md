@@ -19,10 +19,16 @@ app/src/main/java/com/allcast/
 
 ## 1. Rules every protocol follows
 
-- The user picks a device, never a protocol. The controller picks the protocol with `Device.best(need)` (the fixed
-  ranking in `model/Device.kt`), among the registered protocols that support it. A protocol never shows a choice.
-  When that protocol fails to connect, the controller tries the device's next one in the same ranking (§3,
-  « Fallback »). So return the error that says what happened (`Refused` for a refusal, not `Failed`) and put the
+- The user picks a device first. `CastRegistry.mirrorOptions(device)` lists the registered protocols that can mirror
+  it, best first: the fixed ranking of `model/Device.kt` (`Device.Ranking.Mirror`), every live one before any
+  delayed one, where « live » is `CastProtocol.live(device, endpoint)` (by default discovery's `Capability.Mirror`;
+  AirPlay says delayed for a receiver that refused its live screen earlier in this run, `LiveScreenMemory`). The first
+  is recommended and preselected on the selected home card, which also offers the others (and Miracast, through the
+  phone's own cast panel); the user may pick another one. The pick lives in `MainViewModel` for the selected device
+  only, forgotten on any other selection (amnesic). `CastController.startMirroring(device, source, preferred)` tries
+  the picked protocol first and journals it (`Begin · Started`, « preferred by the user (recommended: …) »); a
+  protocol never shows a choice itself. When the protocol tried fails to connect, the controller tries the device's
+  next one in the same ranking (§3, « Fallback »). So return the error that says what happened (`Refused` for a refusal, not `Failed`) and put the
   device's own words in `detail`: the technical log shows it (§7).
 - Nothing leaves the local network except what the protocol itself requires. The HTTP server only answers LAN
   clients. Allcast has no analytics and no Google Play services.
@@ -163,9 +169,11 @@ interface MirrorSource {
      consent: a TV may serve one sender at a time. A stop names its capture, so a late teardown never closes the
      capture of the session that replaced it.
 - **Fallback to the next protocol.** A device often speaks several protocols (a Philips TV: Google Cast and
-  AirPlay). When the protocol picked fails at connection time, the controller tries the device's next protocol that
-  can mirror, in the same fixed ranking: `CastRegistry.best(device, need, except = tried)` (which checks
-  `supports()`). Each protocol is tried once per cast, so it never loops.
+  AirPlay). When the protocol tried (the user's pick, else the recommended one) fails at connection time, the
+  controller tries the device's next protocol that can mirror, in the same fixed ranking:
+  `CastRegistry.best(device, need, except = tried)` (the first of `mirrorOptions` not tried yet). Each protocol is
+  tried once per cast, so it never loops. A « Réessayer » that needs a new capture starts with the protocol of the
+  lost session.
   - It falls back after `Refused`, `NotSupported`, `StreamNotSupported`, `Failed`, `Unreachable` and `Timeout`
     (`CastError.fallsBack`): this protocol will not work with this device now, or did not answer on its port while
     another service may. Not after `PairingCancelled` (the user left the code screen), `PairingFailed`, `NoWifi`,
@@ -361,7 +369,12 @@ interface MirrorSource {
   retry by hand, end by the TV or the system, pause, protected content, stats and sound permission. Fake
   Google Cast and AirPlay on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
   through AirPlay), every protocol fails with one message, no loop after `Unreachable`, `startMirroring` refused,
-  no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol. The capture survives a
+  no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol; the user's
+  pick goes first (journalled as preferred), falls back to the rest of the ranking when it fails, and the
+  recommended pick is not journalled as preferred. `ProtocolsTest` checks `mirrorOptions` (live first, a live screen
+  refused this run counted as delayed). `HomeSelectionTest`: a tapped card brings the dock with no tab selected, its
+  close button and back deselect, the recommended protocol is preselected, a pick is kept for the selected device
+  only and the screen page starts with it. The capture survives a
   fallback, a capture that died is reported rather than fallen back from, an old session's slow (or hanging) teardown
   never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each

@@ -159,12 +159,13 @@ enum class DockLeading { Deselect, AllDevices }
 /**
  * Per-device floating dock: h64, padding 8, gap 6, r32 on the protocol container, floating shadow. Leading 48 dp
  * circle (`close` « Désélectionner » or `grid_view` « Tous les appareils »), then the Écran tab: the selected one is
- * an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20 600 label), another a 48 dp icon.
+ * an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20 600 label), another a 48 dp icon. On the home screen
+ * with a device picked, no tab is selected ([selected] null, as in All Radio Tools): the user then picks what to do.
  */
 @Composable
 fun FloatingDock(
     protocol: Protocol,
-    selected: DockTab,
+    selected: DockTab?,
     onSelect: (DockTab) -> Unit,
     leading: DockLeading,
     onLeading: () -> Unit,

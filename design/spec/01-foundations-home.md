@@ -346,6 +346,13 @@ Tiles in a row stretch to equal height (166 here). A 1-line title is pushed to t
 
 **Purpose**: the result of tapping the recommended TV on Main. The TV card is lifted and outlined and gains the express action **« Dupliquer l’écran »**. All other cards are dimmed and become non-interactive. The floating dock appears. This is the 2-tap express path from annotation s-0.
 
+> **Owner's decision (December 2026), overriding the mockup:** the dock comes up with **no tab selected** (as in All
+> Radio Tools: the user then picks what to do, « Écran »); the cards no longer name the protocol (their subtitle is
+> the state only); the selected card lists the device's protocols as a single choice between its subtitle and the
+> express button (« Diffuser avec », one h40 r20 row each, the picked one in the accent, a star on the recommended
+> one, then « Recommandé · en direct » or how the picked one mirrors). The recommended protocol is preselected; a
+> pick lasts while the card stays selected. The Médias tab is gone (Allcast casts the screen only).
+
 ### 3.1 Interaction map
 
 | Element | Target (light / dark) | Label |

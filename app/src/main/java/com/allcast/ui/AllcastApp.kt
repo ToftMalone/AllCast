@@ -65,7 +65,6 @@ import com.allcast.Page
 import com.allcast.R
 import com.allcast.ui.components.BottomFadeScrim
 import com.allcast.ui.components.DockLeading
-import com.allcast.ui.components.DockTab
 import com.allcast.ui.components.FloatingDock
 import com.allcast.ui.device.ConnectingScreen
 import com.allcast.ui.device.DeviceScreenTab
@@ -275,12 +274,12 @@ private fun PageHost(vm: MainViewModel, page: Page) {
             is Page.Device -> {
                 // Recomposes with discovery's list; a device a cast holds stays drawn while the list is rebuilt.
                 vm.devices.collectAsStateWithLifecycle().value
+                vm.pick.collectAsStateWithLifecycle().value
                 val d = vm.device(p.id)
                 when {
                     d == null -> Box(Modifier.fillMaxSize())
-                    d.miracastOnly -> MiracastScreen(vm, d)
-                    // Its other protocols cannot mirror: the screen goes through the phone's own cast panel.
-                    d.mirrorsThroughSystem -> MiracastScreen(vm, d)
+                    // Miracast picked on the home screen, or no other protocol mirrors: the phone's own cast panel.
+                    d.mirrorsThroughSystem || vm.chosen(d)?.throughSystem == true -> MiracastScreen(vm, d)
                     else -> DeviceScreenTab(vm, d)
                 }
             }
@@ -330,7 +329,8 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
             ) {
                 FloatingDock(
                     protocol = protocol,
-                    selected = (page as? Page.Device)?.tab ?: DockTab.Screen,
+                    // On the home screen nothing is selected yet: the user picks what to do (« Écran »).
+                    selected = (page as? Page.Device)?.tab,
                     onSelect = { tab -> vm.openDevice(device.id, tab) },
                     leading = if (onDevicePage) DockLeading.AllDevices else DockLeading.Deselect,
                     onLeading = { haptics.tick(); if (onDevicePage) vm.home() else vm.select(null) },

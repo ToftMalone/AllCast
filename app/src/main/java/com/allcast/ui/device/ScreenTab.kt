@@ -98,7 +98,10 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
     val unavailable = S(R.string.unavailable_mirroring)
     val chosen by vm.source.collectAsStateWithLifecycle()
     val source = if (chosen == ScreenSource.SingleApp && !singleAppSupported) ScreenSource.WholeScreen else chosen
-    val protocol = d.mirrorProtocol ?: d.primary
+    // The protocol picked on the home screen (else the recommended one): the one this page starts with.
+    vm.pick.collectAsStateWithLifecycle().value
+    val choice = vm.chosen(d)
+    val protocol = choice?.protocol ?: d.primary
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     var tipDismissed by rememberSaveable(d.id) { mutableStateOf(false) }
@@ -135,10 +138,15 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                         }
                         StatusChip(state.replaceFirstChar { it.titlecase() }, dot)
                     }
+                    // The protocol it starts with, and how it mirrors (if it fails, the core falls back to the next).
                     InfoChip(protocol.glyph, protocol.label)
-                    // Every other protocol the device answers to, as information only: Allcast picks the protocol
-                    // itself (a Google TV that also does AirPlay shows both).
-                    for (p in d.protocols) if (p != protocol) InfoChip(p.glyph, p.label)
+                    if (choice != null && !choice.throughSystem) {
+                        InfoChip(
+                            if (choice.live) Sym.Speed else Sym.Timer,
+                            S(if (choice.live) R.string.home_protocol_live else R.string.home_protocol_delayed)
+                                .replaceFirstChar { it.titlecase() },
+                        )
+                    }
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(
