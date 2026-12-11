@@ -35,6 +35,24 @@ class HttpRequest(
 }
 
 /**
+ * What the server did with one request of a lease, for the technical journal (HttpLease.requestListener): [name] is
+ * the path inside the lease (its token left out), [bytes] the body bytes written, [open] true for the head of a body
+ * still being written (a live stream: its record with [open] false comes when it ends).
+ */
+class HttpLog(
+    val client: InetAddress,
+    val method: String,
+    val name: String,
+    val range: String?,
+    val status: Int,
+    val bytes: Long,
+    val durationMs: Long,
+    val userAgent: String?,
+    val version: String,
+    val open: Boolean,
+)
+
+/**
  * Something the server serves at a path of a lease ([HttpLease.publish]). [serve] answers the request through the
  * exchange: exactly one of its `send…` calls, or [HttpExchange.upgrade]. It runs on the connection's own thread and
  * may block (a live stream writes until its reader leaves).
@@ -58,6 +76,27 @@ class HttpExchange internal constructor(
     internal var upgraded = false
         private set
     private var bodyLeft: Long = request.header("content-length")?.toLongOrNull()?.coerceAtLeast(0) ?: 0
+
+    /** The lease the request was for, and the path inside it (set by the server before the resource answers). */
+    internal var lease: HttpLease? = null
+    internal var leaseName: String = ""
+
+    /** The status sent, 0 before the head. */
+    internal var status = 0
+        private set
+
+    /** Body bytes written so far (headers and chunk framing left out). */
+    @Volatile internal var bodyBytes = 0L
+        private set
+
+    /** Called once the head of a body of unknown length (a live stream, a WebSocket) is written. */
+    internal var onOpenBody: (() -> Unit)? = null
+
+    private fun counted(out: OutputStream): OutputStream = object : OutputStream() {
+        override fun write(b: Int) { out.write(b); bodyBytes++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); bodyBytes += len }
+        override fun flush() = out.flush()
+    }
 
     /** Reads the request body (POST), at most [limit] bytes; null when it is longer. */
     fun readBody(limit: Int = 1 shl 20): ByteArray? {
@@ -90,7 +129,7 @@ class HttpExchange internal constructor(
     /** A response of [length] bytes written by [write] (not called for HEAD). */
     fun sendFixed(status: Int, headers: Map<String, String>, length: Long, write: (OutputStream) -> Unit) {
         writeHead(status, headers + ("Content-Length" to length.toString()), close = !keepAlive)
-        if (!request.isHead && length > 0) write(output)
+        if (!request.isHead && length > 0) write(counted(output))
         output.flush()
     }
 
@@ -106,12 +145,13 @@ class HttpExchange internal constructor(
         writeHead(status, h, close = !keepAlive)
         output.flush()
         if (request.isHead) return
+        onOpenBody?.invoke()
         if (useChunked) {
             val c = ChunkedOutput(output)
-            write(c)
+            write(counted(c))
             c.finish()
         } else {
-            write(output)
+            write(counted(output))
         }
         output.flush()
     }
@@ -125,12 +165,14 @@ class HttpExchange internal constructor(
         keepAlive = false
         writeHead(status, headers, close = false, upgrade = true)
         output.flush()
-        return input to output
+        onOpenBody?.invoke()
+        return input to counted(output)
     }
 
     private fun writeHead(status: Int, headers: Map<String, String>, close: Boolean, upgrade: Boolean = false) {
         check(!responded) { "already answered" }
         responded = true
+        this.status = status
         val sb = StringBuilder()
         sb.append(if (request.isHttp10) "HTTP/1.0 " else "HTTP/1.1 ").append(status).append(' ').append(reason(status)).append("\r\n")
         val all = LinkedHashMap<String, String>()

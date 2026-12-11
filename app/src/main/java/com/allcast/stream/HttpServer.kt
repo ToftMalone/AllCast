@@ -152,6 +152,7 @@ class HttpServer(
                 return
             }
             val exchange = HttpExchange(request, input, output, client)
+            val started = System.nanoTime()
             try {
                 // A live body can last as long as the reader stays: no read timeout once a request is being answered.
                 client.soTimeout = 0
@@ -167,6 +168,8 @@ class HttpServer(
             } catch (e: RuntimeException) {
                 if (!exchange.responded) runCatching { exchange.send(500) }
                 return
+            } finally {
+                report(exchange, started, open = false)
             }
             if (!exchange.keepAlive) return
             client.soTimeout = idleTimeoutMs
@@ -206,12 +209,36 @@ class HttpServer(
             return
         }
         val name = if ('/' in rest) rest.substringAfter('/') else ""
+        x.lease = lease
+        x.leaseName = name
+        val started = System.nanoTime()
+        x.onOpenBody = { report(x, started, open = true) }
         val resource = lease.resource(name)
         if (resource == null) {
             x.send(404)
             return
         }
         resource.serve(x)
+    }
+
+    /** Tells the request's lease what was answered (its journal); never lets the listener break the connection. */
+    private fun report(x: HttpExchange, startedNs: Long, open: Boolean) {
+        val lease = x.lease ?: return
+        val listener = lease.requestListener ?: return
+        val r = x.request
+        val log = HttpLog(
+            client = r.remote,
+            method = r.method,
+            name = x.leaseName,
+            range = r.header("range"),
+            status = x.status,
+            bytes = if (open) 0 else x.bodyBytes,
+            durationMs = (System.nanoTime() - startedNs) / 1_000_000,
+            userAgent = r.header("user-agent"),
+            version = r.version,
+            open = open,
+        )
+        runCatching { listener(log) }
     }
 
     private class HeaderTooLarge : IOException()
@@ -276,6 +303,12 @@ class HttpServer(
 class HttpLease internal constructor(private val server: HttpServer, val token: String) : Closeable {
     private val resources = ConcurrentHashMap<String, HttpResource>()
     private val closeListeners = mutableListOf<() -> Unit>()
+
+    /** Told of every request this lease answers (the technical journal); called on the connection's thread. */
+    @Volatile var requestListener: ((HttpLog) -> Unit)? = null
+
+    /** Told of every [publish]: the name and the URL handed out. */
+    @Volatile var publishListener: ((name: String, url: String) -> Unit)? = null
     @Volatile var closed = false
         private set
 
@@ -291,7 +324,9 @@ class HttpLease internal constructor(private val server: HttpServer, val token: 
     fun publish(name: String, resource: HttpResource): String {
         check(!closed) { "lease closed" }
         resources[name] = resource
-        return url(name)
+        val u = url(name)
+        publishListener?.let { l -> runCatching { l(name, u) } }
+        return u
     }
 
     fun unpublish(name: String) {

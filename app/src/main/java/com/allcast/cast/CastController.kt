@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The casting core (docs/cast-core.md §3), one per process (AllcastApplication.cast): it picks the protocol for a
@@ -146,10 +148,13 @@ class CastController(
         override val job: CastJob,
         override val settings: AppSettings,
         override val scope: CoroutineScope,
-        private val deviceId: String,
+        private val device: Device,
         private val protocol: Protocol,
         private val showProgress: Boolean,
+        /** The address the device is reached at: the HTTP server binds to the phone's address on its subnet. */
+        private val peer: String,
     ) : CastContext {
+        private val deviceId = device.id
         val leases = ArrayList<HttpLease>()
         override val android get() = host.android
         override val localAddress: String? get() = host.localAddress
@@ -176,8 +181,14 @@ class CastController(
         }
 
         override suspend fun http(): CastResult<HttpLease> {
-            val r = host.lease()
-            if (r is CastResult.Ok) synchronized(leases) { leases += r.value }
+            val r = host.lease(peer)
+            when (r) {
+                is CastResult.Ok -> {
+                    synchronized(leases) { leases += r.value }
+                    journalLease(r.value, device, { protocol }, job, peer)
+                }
+                is CastResult.Err -> log(device, protocol, job, CastJournal.Step.Serve, CastJournal.Outcome.Failed, r.error)
+            }
             return r
         }
     }
@@ -195,6 +206,21 @@ class CastController(
         detail: String? = null,
     ) = journal.record(device.name, protocol, job, step, outcome, error, detail)
 
+    /**
+     * Writes what is served on [lease] to the journal, as [device]'s cast through [protocol] (it changes on a media
+     * fallback): the server's address, every URL handed out (its token left out), and what the device fetches.
+     */
+    private fun journalLease(lease: HttpLease, device: Device, protocol: () -> Protocol?, job: CastJob, peer: String?) {
+        val origin = "http://${lease.address.hostAddress}:${lease.port}"
+        log(device, protocol(), job, CastJournal.Step.Serve, CastJournal.Outcome.Ok, detail = "server $origin${peer?.let { " for $it" }.orEmpty()}")
+        val serve = ServeJournal({ o, d -> log(device, protocol(), job, CastJournal.Step.Serve, o, detail = d) }, host::now)
+        lease.publishListener = { _, url ->
+            log(device, protocol(), job, CastJournal.Step.Serve, CastJournal.Outcome.Started, detail = "url ${ServeJournal.redact(url, lease)}")
+        }
+        lease.requestListener = serve::offer
+        lease.onClose { serve.flush() }
+    }
+
     /** Opens a connection to [device] through [impl]; its scope is a child of [parent]. */
     private suspend fun open(device: Device, impl: CastProtocol, job: CastJob, parent: CoroutineScope, showProgress: Boolean): CastResult<Link> {
         val p = impl.protocol
@@ -202,7 +228,7 @@ class CastController(
             .also { log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Failed, it.error) }
         log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}")
         val connScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-        val ctx = Ctx(job, host.settings(), connScope, device.id, p, showProgress)
+        val ctx = Ctx(job, host.settings(), connScope, device, p, showProgress, endpoint.host)
         val r = try {
             impl.connect(device, endpoint, ctx)
         } catch (c: CancellationException) {
@@ -250,10 +276,16 @@ class CastController(
             set(v) { links.value = v }
         var linkJob: Job? = null
         var paused = false
+        /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
+        var releasing = false
+        val released = CompletableDeferred<Unit>()
     }
 
     private var pending: MirrorRun? = null
     private var mirror: MirrorRun? = null
+
+    /** Runs whose teardown is still going on (a TV that does not answer its TEARDOWN holds it for seconds). */
+    private val releasing = LinkedHashSet<MirrorRun>()
 
     /**
      * « Dupliquer l’écran » on [device]: asks for the consent (and the microphone-free audio capture permission when
@@ -283,11 +315,23 @@ class CastController(
         pending?.scope?.cancel()
         pending = run
         scope.launch {
-            // One session at a time: a new one replaces the running one.
-            if (old != null) end(old, null)
+            // One session at a time: a new one replaces the running one. Its capture stops at once; the new session
+            // waits for its network teardown (a TV may serve one sender at a time), a few seconds at most.
+            if (old != null) scope.launch(start = CoroutineStart.UNDISPATCHED) { end(old, null) }
+            awaitReleases()
             if (pending !== run) return@launch
             host.prepareCapture()
             _requests.value = Request.Consent(run.source, host.settings().soundOnTv)
+        }
+    }
+
+    /** Waits until the sessions being torn down are, [RELEASE_WAIT_MS] at most (then they finish on their own). */
+    private suspend fun awaitReleases() {
+        val runs = releasing.toList()
+        if (runs.isEmpty()) return
+        val done = withTimeoutOrNull(RELEASE_WAIT_MS) { runs.forEach { it.released.await() } }
+        if (done == null) runs.filter { !it.released.isCompleted }.forEach { r ->
+            log(r.device, r.impl.protocol, CastJob.Mirror, CastJournal.Step.Link, CastJournal.Outcome.Ended, CastError.Timeout("teardown still going after ${RELEASE_WAIT_MS} ms"))
         }
     }
 
@@ -300,7 +344,7 @@ class CastController(
         val run = pending ?: return
         pending = null
         if (grant == null) {
-            host.stopCapture()
+            host.stopCapture(null)
             run.scope.cancel()
             if (run.browser) browserDevice = null
             return
@@ -333,6 +377,12 @@ class CastController(
         while (true) {
             val error = attemptMirror(run, capture) ?: break
             tried += run.impl.protocol
+            // The capture itself died (the system stopped the projection, the encoder failed): no protocol can get
+            // past it, say so rather than starting the next one on a dead capture.
+            capture.ended.value?.let { dead ->
+                log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Capture, CastJournal.Outcome.Ended, dead)
+                return failMirror(run, dead)
+            }
             val next = if (run.browser) null else fallback(run.device, Capability.Mirror, error, tried, CastJob.Mirror)
             if (next == null || mirror !== run) return failMirror(run, error)
             run.impl = next
@@ -390,13 +440,32 @@ class CastController(
         }
     }
 
+    /**
+     * Ends [run]: its own capture first (local and instant: the next session never finds it running, and no later
+     * step of this teardown can touch the next session's capture), then the connection (the TV told, which can take
+     * seconds), then its coroutines.
+     */
     private suspend fun release(run: MirrorRun) {
+        if (run.releasing) return
+        run.releasing = true
+        releasing += run
         withContext(NonCancellable) {
-            run.link?.let { l -> runCatching { l.connection.stopMirroring() }; l.close() }
-            run.link = null
-            host.stopCapture()
-            run.scope.cancel()
-            if (run.browser) browserDevice = null
+            try {
+                host.stopCapture(run.capture)
+                run.linkJob?.cancel()
+                run.link?.let { l ->
+                    val t0 = host.now()
+                    runCatching { l.connection.stopMirroring() }
+                    l.close()
+                    log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "closed by Allcast in ${host.now() - t0} ms")
+                }
+                run.link = null
+                run.scope.cancel()
+                if (run.browser && browserDevice === run.device) browserDevice = null
+            } finally {
+                releasing -= run
+                run.released.complete(Unit)
+            }
         }
     }
 
@@ -417,6 +486,8 @@ class CastController(
         }
         run.scope.launch {
             val e = capture.ended.first { it != null }
+            // Closed by this run's own teardown: not news.
+            if (mirror !== run) return@launch
             log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Capture, CastJournal.Outcome.Ended, e)
             end(run, R.string.cast_capture_stopped)
         }
@@ -490,13 +561,15 @@ class CastController(
     private suspend fun end(run: MirrorRun, @StringRes notice: Int?) {
         if (mirror !== run) return
         mirror = null
-        release(run)
+        // The pages first: the teardown can take seconds, and a new session may start meanwhile (its state is not
+        // this one's to clear).
         _session.value = null
         _preview.value = null
         _connect.value = null
         _browserAddress.value = null
         emit(Event.SessionEnded)
         notice?.let { emit(Event.Notice(it)) }
+        release(run)
     }
 
     /** « Annuler » on « Connexion en cours », or the code screen closed. */
@@ -633,8 +706,12 @@ class CastController(
         }
         run.item = item
         log(device, null, CastJob.Media, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "${item.type.name} · ${CastJournal.endpoints(device)}")
-        val lease = run.lease ?: when (val r = host.lease()) {
-            is CastResult.Ok -> r.value.also { run.lease = it }
+        val peer = device.endpoint(run.impl.protocol)?.host ?: device.endpoints.firstOrNull()?.host
+        val lease = run.lease ?: when (val r = host.lease(peer)) {
+            is CastResult.Ok -> r.value.also { l ->
+                run.lease = l
+                journalLease(l, device, { run.impl.protocol }, CastJob.Media, peer)
+            }
             is CastResult.Err -> {
                 log(device, null, CastJob.Media, CastJournal.Step.Serve, CastJournal.Outcome.Failed, r.error)
                 return failMedia(run, r.error)
@@ -849,6 +926,9 @@ class CastController(
     companion object {
         const val BROWSER_DEVICE_ID = "browser"
         const val DEFAULT_VOLUME = 0.5f
+
+        /** How long a new mirroring session waits for the previous one's teardown. */
+        const val RELEASE_WAIT_MS = 5_000L
     }
 }
 

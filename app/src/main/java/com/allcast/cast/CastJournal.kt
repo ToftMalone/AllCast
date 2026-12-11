@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.update
  * leaves the phone only when the user copies it.
  */
 class CastJournal(
-    private val capacity: Int = 50,
+    private val capacity: Int = 150,
     /** Wall clock, in ms since the epoch (the time shown on each line). */
     private val clock: () -> Long = System::currentTimeMillis,
 ) {

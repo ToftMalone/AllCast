@@ -40,8 +40,8 @@ class AndroidCastHost(
 
     override val localAddress: String? get() = server.address
 
-    override suspend fun lease(): CastResult<HttpLease> = withContext(Dispatchers.IO) {
-        server.lease()?.let { CastResult.Ok(it) } ?: CastResult.Err(CastError.NoWifi)
+    override suspend fun lease(peer: String?): CastResult<HttpLease> = withContext(Dispatchers.IO) {
+        server.lease(peer)?.let { CastResult.Ok(it) } ?: CastResult.Err(CastError.NoWifi)
     }
 
     override fun hasAudioPermission(): Boolean =
@@ -54,7 +54,7 @@ class AndroidCastHost(
         return MirrorService.start(android, grant, source, soundOnTv, quality, s.maxResolution.lines, s.keepScreenOn)
     }
 
-    override fun stopCapture() = MirrorService.stop(android)
+    override fun stopCapture(capture: CaptureHandle?) = MirrorService.stop(android, capture)
 
     override suspend fun serveMedia(lease: HttpLease, item: MediaItem): CastResult<RemoteMedia> = withContext(Dispatchers.IO) {
         val uriString = item.uri ?: return@withContext CastResult.Err(CastError.MediaNotSupported("no uri"))

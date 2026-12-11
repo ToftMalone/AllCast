@@ -18,9 +18,11 @@ import com.allcast.cast.ProjectionGrant
 import com.allcast.data.Quality
 import com.allcast.model.ScreenSource
 import com.allcast.session.CastNotifications
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -36,7 +38,10 @@ import kotlinx.coroutines.launch
  *   [ScreenCapture] are created (in this order, as Android 14 requires);
  * - keeps the screen on (the « Garder l’écran allumé » setting) and the Wi-Fi awake (low latency, high performance);
  * - shows the ongoing notification, whose Pause and Arrêter drive the session through the controller;
- * - [stop]: everything ends, the volume is given back.
+ * - [stop]: a capture ends; the service, with the volume given back, once it runs no other capture.
+ *
+ * One capture at a time (Android runs one projection per app): a new one closes the one before. A stop names the
+ * capture it is for, so that an old session's late teardown never closes the capture of the session that replaced it.
  */
 class MirrorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -44,12 +49,14 @@ class MirrorService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private val wifiLocks = ArrayList<WifiManager.WifiLock>()
     private var notifJob: Job? = null
+    private var lastStartId = 0
 
     private val app get() = application as AllcastApplication
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_PREPARE -> foreground(projection = false)
             ACTION_START -> begin()
@@ -59,10 +66,26 @@ class MirrorService : Service() {
                 app.cast.stopSession()
                 if (capture == null) shutdown()
             }
-            ACTION_STOP -> shutdown()
+            ACTION_STOP -> stopRequested()
             null -> shutdown() // Restarted by the system after the process died: there is no session to go on with.
         }
         return START_NOT_STICKY
+    }
+
+    /** The stops asked since the last one ([stop]): each closes its own capture; the service goes once it runs none. */
+    private fun stopRequested() {
+        val asked = synchronized(stops) { stops.toList().also { stops.clear() } }
+        var down = false
+        for (h in asked) {
+            when {
+                // A run without a capture: the service was only prepared for it.
+                h == null -> if (capture == null && pending == null) down = true
+                h === capture -> down = true
+                // An older capture this service no longer runs (already replaced): close it, keep the service.
+                else -> (h as? ScreenCapture)?.close()
+            }
+        }
+        if (down) shutdown()
     }
 
     private fun foreground(projection: Boolean): Boolean = runCatching {
@@ -76,6 +99,16 @@ class MirrorService : Service() {
     private fun begin() {
         val req = pending ?: return
         pending = null
+        if (req.result.isCompleted) {
+            // The run gave up waiting (cancelled, replaced): no projection for nobody.
+            if (capture == null) shutdown()
+            return
+        }
+        // One projection at a time: the new one replaces the one before, which is closed here rather than by the
+        // system, and whose late stop then leaves the new one alone.
+        capture?.close()
+        capture = null
+        releaseLocks()
         if (!foreground(projection = true)) {
             req.result.complete(CastResult.Err(CastError.CaptureFailed("foreground service refused")))
             shutdown()
@@ -101,7 +134,11 @@ class MirrorService : Service() {
         capture = c
         locks(req.keepScreenOn)
         follow()
-        req.result.complete(CastResult.Ok(c))
+        if (!req.result.complete(CastResult.Ok(c))) {
+            // Given up while the projection started.
+            c.close()
+            shutdown()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -137,16 +174,21 @@ class MirrorService : Service() {
         }
     }
 
-    private fun shutdown() {
-        notifJob?.cancel()
-        capture?.close()
-        capture = null
+    private fun releaseLocks() {
         wake?.let { if (it.isHeld) it.release() }
         wake = null
         wifiLocks.forEach { runCatching { if (it.isHeld) it.release() } }
         wifiLocks.clear()
+    }
+
+    private fun shutdown() {
+        notifJob?.cancel()
+        capture?.close()
+        capture = null
+        releaseLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Not past a start asked meanwhile (a new session's): that one runs.
+        stopSelf(lastStartId)
     }
 
     override fun onDestroy() {
@@ -180,6 +222,9 @@ class MirrorService : Service() {
         /** The start request handed to the service (same process). */
         @Volatile private var pending: Pending? = null
 
+        /** The captures [stop] was asked for (null: a run without one), until the service reads them. */
+        private val stops = ArrayList<CaptureHandle?>()
+
         /** Starts the service as a connected-device service, before the consent dialog (Allcast is on screen). */
         fun prepare(context: Context) {
             runCatching { context.startForegroundService(Intent(context, MirrorService::class.java).setAction(ACTION_PREPARE)) }
@@ -187,6 +232,7 @@ class MirrorService : Service() {
         }
 
         /** Starts the capture with [grant]; the handle once the projection runs. */
+        @OptIn(ExperimentalCoroutinesApi::class)
         suspend fun start(
             context: Context,
             grant: ProjectionGrant,
@@ -204,13 +250,26 @@ class MirrorService : Service() {
                 pending = null
                 return CastResult.Err(CastError.CaptureFailed("service: ${started.exceptionOrNull()}"))
             }
-            return result.await()
+            return try {
+                result.await()
+            } catch (c: CancellationException) {
+                // The run is gone: the service must not start a projection for it, or must close the one it started.
+                if (!result.complete(CastResult.Err(CastError.CaptureFailed("cancelled")))) {
+                    (result.getCompleted() as? CastResult.Ok)?.value?.let { stop(context, it) }
+                }
+                throw c
+            }
         }
 
-        fun stop(context: Context) {
-            pending?.result?.complete(CastResult.Err(CastError.CaptureFailed("stopped")))
-            pending = null
+        /** Stops [capture] (null: the run had none) and the service once it runs no other one ([stopRequested]). */
+        fun stop(context: Context, capture: CaptureHandle?) {
+            synchronized(stops) { stops += capture }
             runCatching { context.startService(Intent(context, MirrorService::class.java).setAction(ACTION_STOP)) }
+                .onFailure {
+                    Log.w(TAG, "stop", it)
+                    // The service cannot be reached: close the capture from here at least.
+                    (capture as? ScreenCapture)?.close()
+                }
         }
     }
 }

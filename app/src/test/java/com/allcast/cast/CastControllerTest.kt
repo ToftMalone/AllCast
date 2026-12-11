@@ -56,8 +56,15 @@ class CastControllerTest {
         var pausedNow = false
         var sound: Boolean? = null
         var opened = 0
+        var closed = false
+        /** What ScreenCapture.close() does: the capture is over, a later open() fails. */
+        fun close() {
+            closed = true
+            if (ended.value == null) ended.value = CastError.CaptureFailed("closed")
+        }
         override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
             opened++
+            ended.value?.let { return CastResult.Err(it) }
             return CastResult.Ok(StreamFormat(MuxFixtures.video, MuxFixtures.audio))
         }
         override fun requestKeyFrame() = Unit
@@ -73,16 +80,18 @@ class CastControllerTest {
         var settings = AppSettings(soundOnTv = false)
         override suspend fun settings() = settings
         override val localAddress = "192.168.1.10"
-        override suspend fun lease(): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
+        override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
         var audio = true
         override fun hasAudioPermission() = audio
         var prepared = 0
         var stopped = 0
+        val stoppedCaptures = ArrayList<CaptureHandle?>()
+        val captures = ArrayList<FakeCapture>()
         var capture: FakeCapture? = null
         override fun prepareCapture() { prepared++ }
         override suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
-            CastResult.Ok(FakeCapture().also { capture = it; it.sound = soundOnTv })
-        override fun stopCapture() { stopped++ }
+            CastResult.Ok(FakeCapture().also { capture = it; captures += it; it.sound = soundOnTv })
+        override fun stopCapture(capture: CaptureHandle?) { stopped++; stoppedCaptures += capture; (capture as? FakeCapture)?.close() }
         var served = 0
         override suspend fun serveMedia(lease: HttpLease, item: MediaItem): CastResult<RemoteMedia> {
             served++
@@ -98,6 +107,10 @@ class CastControllerTest {
         /** What load() and startMirroring() answer. */
         var loadResult: CastResult<Unit> = CastResult.Done,
         val mirrorResult: CastResult<Unit> = CastResult.Done,
+        /** close() waits for it (a TV slow to answer the teardown). */
+        val closeGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+        /** Runs once the source is open, before startMirroring answers. */
+        val onMirror: (MirrorSource) -> Unit = {},
     ) : CastConnection {
         override val capabilities = caps
         override val link = MutableStateFlow<LinkState>(LinkState.Connected)
@@ -111,14 +124,20 @@ class CastControllerTest {
         override suspend fun seek(positionMs: Long): CastResult<Unit> { calls += "seek $positionMs"; return CastResult.Done }
         override suspend fun stop(): CastResult<Unit> { calls += "stop"; return CastResult.Done }
         override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
-            source.open(StreamRequest())
+            val opened = source.open(StreamRequest())
             calls += "mirror"
+            if (opened is CastResult.Err) return opened
+            onMirror(source)
             if (mirrorResult is CastResult.Ok) mirroring = source
             return mirrorResult
         }
         override suspend fun setMirrorPaused(paused: Boolean): CastResult<Unit> { calls += "paused $paused"; return CastResult.Done }
         override suspend fun stopMirroring() { calls += "stopMirroring" }
-        override suspend fun close() { calls += "close" }
+        override suspend fun close() {
+            calls += "close"
+            closeGate?.await()
+            calls += "closed"
+        }
     }
 
     /** A protocol whose connect() runs [behaviour] (default: progress, then a new FakeConnection). */
@@ -448,7 +467,7 @@ class CastControllerTest {
         // Media needs a lease: give one through a host that has Wi-Fi.
         val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
         val host = object : CastHost by w.host {
-            override suspend fun lease(): CastResult<HttpLease> = CastResult.Ok(server.lease())
+            override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Ok(server.lease())
         }
         val cast = CastController(host, CastRegistry(listOf(w.proto!!)), w.scope)
         assertTrue(cast.play(song, tv))
@@ -493,7 +512,7 @@ class CastControllerTest {
         val w = World(this)
         val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
         val host = object : CastHost by w.host {
-            override suspend fun lease(): CastResult<HttpLease> = CastResult.Ok(server.lease())
+            override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Ok(server.lease())
         }
         val cast = CastController(host, CastRegistry(listOf(w.proto!!)), w.scope)
         val events = ArrayList<CastController.Event>()
@@ -715,7 +734,7 @@ class CastControllerTest {
     /** A controller like [World]'s whose host has Wi-Fi (a lease on a loopback server), for media. */
     private fun World.withWifi(server: com.allcast.stream.HttpServer): CastController {
         val wifi = object : CastHost by host {
-            override suspend fun lease(): CastResult<HttpLease> = CastResult.Ok(server.lease())
+            override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Ok(server.lease())
         }
         val c = CastController(wifi, cast.registry, scope, journal = journal)
         scope.launch { c.events.collect { events += it } }
@@ -803,6 +822,161 @@ class CastControllerTest {
         advanceUntilIdle()
         assertNull(c.player.value)
         assertEquals(listOf(R.string.cast_error_refused), w.notices())
+        server.close()
+        w.done()
+    }
+
+    // The capture across a fallback and from one session to the next (field report: Philips 55OLED760, DLNA got a
+    // closed capture after AirPlay timed out, while the session before was still being torn down).
+
+    /** A TV whose three protocols all mirror. */
+    private val tv3 = Device(
+        "tv3", "TV 3", DeviceKind.Tv,
+        listOf(
+            Endpoint(Protocol.GoogleCast, "192.168.1.40", 8009, setOf(Capability.Mirror)),
+            Endpoint(Protocol.AirPlay, "192.168.1.40", 7000, setOf(Capability.MirrorDelayed)),
+            Endpoint(Protocol.Dlna, "192.168.1.40", 49153, setOf(Capability.MirrorDelayed)),
+        ),
+    )
+
+    @Test fun theCaptureSurvivesAFallback() = runTest {
+        // Google Cast connects, opens the capture, then refuses to mirror; AirPlay times out; DLNA mirrors.
+        val cast = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = {
+            CastResult.Ok(FakeConnection(protocol = Protocol.GoogleCast, mirrorResult = CastResult.Err(CastError.NotSupported("APP_UNAVAILABLE"))))
+        })
+        val airplay = refusing(Protocol.AirPlay, CastError.Timeout("pair-verify: Read timed out"))
+        val dlna = working(Protocol.Dlna)
+        val w = World(this, cast, listOf(airplay, dlna))
+        w.mirror(tv3)
+        advanceUntilIdle()
+        assertEquals(Protocol.Dlna, w.cast.session.value?.protocol)
+        val capture = w.host.captures.single()
+        assertFalse(capture.closed)
+        assertNull(capture.ended.value)
+        assertEquals(0, w.host.stopped)
+        assertTrue(dlna.connections.single().mirroring === capture)
+        // The failed protocol was torn down without the capture.
+        assertTrue("stopMirroring" in cast.connections.single().calls && "closed" in cast.connections.single().calls)
+        assertTrue(w.notices().isEmpty())
+        w.cast.stopSession()
+        advanceUntilIdle()
+        assertEquals(listOf<CaptureHandle?>(capture), w.host.stoppedCaptures)
+        w.done()
+    }
+
+    @Test fun aDeadCaptureIsSaidRatherThanFallenBackFrom() = runTest {
+        // The projection stops while Google Cast starts: AirPlay is not tried on a dead capture.
+        val cast = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = {
+            CastResult.Ok(
+                FakeConnection(
+                    protocol = Protocol.GoogleCast,
+                    mirrorResult = CastResult.Err(CastError.Refused("stream")),
+                    onMirror = { (it as FakeCapture).ended.value = CastError.CaptureFailed("projection stopped") },
+                ),
+            )
+        })
+        val airplay = working(Protocol.AirPlay)
+        val w = World(this, cast, listOf(airplay))
+        w.mirror(tv3)
+        advanceUntilIdle()
+        assertNull(w.cast.session.value)
+        assertEquals(0, airplay.connects)
+        assertEquals(listOf(R.string.cast_error_capture), w.notices())
+        val line = w.journal.entries.value.first { it.step == CastJournal.Step.Capture }
+        assertEquals("CaptureFailed", line.error)
+        assertEquals("projection stopped", line.detail)
+        w.done()
+    }
+
+    @Test fun anOldTeardownNeverStopsTheNewSession() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var n = 0
+        val proto = FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(closeGate = if (n++ == 0) gate else null)) })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        val first = w.host.captures.single()
+        // « Arrêter »: the capture stops at once, the TV takes its time to answer the teardown.
+        w.cast.stopSession()
+        runCurrent()
+        assertTrue(first.closed)
+        assertEquals(listOf<CaptureHandle?>(first), w.host.stoppedCaptures)
+        assertEquals(listOf("mirror", "stopMirroring", "close"), proto.connections[0].calls)
+        // The user casts again at once: the consent waits for the teardown.
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        assertNull(w.cast.requests.value)
+        advanceTimeBy(1_000)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(w.cast.requests.value is CastController.Request.Consent)
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        val second = w.host.captures.last()
+        assertTrue(second !== first)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(second.closed)
+        assertEquals(listOf<CaptureHandle?>(first), w.host.stoppedCaptures)
+        assertTrue(proto.connections[1].mirroring === second)
+        w.done()
+    }
+
+    @Test fun aTeardownThatHangsOnlyDelaysTheNextSession() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var n = 0
+        val proto = FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(closeGate = if (n++ == 0) gate else null)) })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        val first = w.host.captures.single()
+        // A new session replaces the running one, whose TV never answers the teardown.
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        assertTrue(first.closed)
+        assertNull(w.cast.requests.value)
+        advanceTimeBy(CastController.RELEASE_WAIT_MS + 1)
+        assertTrue(w.cast.requests.value is CastController.Request.Consent)
+        assertTrue(w.journal.entries.value.any { it.step == CastJournal.Step.Link && it.error == "Timeout" })
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        runCurrent()
+        val second = w.host.captures.last()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // The old teardown ends late: it touches nothing of the new session.
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(second.closed)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(listOf<CaptureHandle?>(first), w.host.stoppedCaptures)
+        assertTrue(w.notices().isEmpty())
+        w.done()
+    }
+
+    @Test fun whatTheTvFetchesGoesToTheJournal() = runTest {
+        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
+        val leaseProto = FakeProtocol(behaviour = { ctx ->
+            val lease = (ctx.http() as CastResult.Ok).value
+            lease.publish("airplay/index.m3u8", com.allcast.stream.BytesResource("#EXTM3U\n".toByteArray(), "application/vnd.apple.mpegurl"))
+            CastResult.Ok(FakeConnection())
+        })
+        val w = World(this, leaseProto)
+        var seen: String? = null
+        val wifi = object : CastHost by w.host {
+            override suspend fun lease(peer: String?): CastResult<HttpLease> {
+                seen = peer
+                return CastResult.Ok(server.lease())
+            }
+        }
+        val c = CastController(wifi, w.cast.registry, w.scope, journal = w.journal)
+        assertTrue(c.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        c.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertEquals("192.168.1.20", seen)
+        val lines = w.journal.entries.value.filter { it.step == CastJournal.Step.Serve }.map { it.detail.orEmpty() }
+        assertTrue(lines.toString(), lines.any { it.startsWith("server http://127.0.0.1:${server.port} for 192.168.1.20") })
+        assertTrue(lines.toString(), lines.any { it == "url http://127.0.0.1:${server.port}/…/airplay/index.m3u8" })
+        c.stopSession()
+        advanceUntilIdle()
         server.close()
         w.done()
     }

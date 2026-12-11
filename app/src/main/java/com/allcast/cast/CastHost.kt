@@ -45,8 +45,11 @@ interface CastHost {
     /** The Wi-Fi IPv4 address, null off Wi-Fi. */
     val localAddress: String?
 
-    /** A lease on the shared local HTTP server (started on demand, stopped once no lease is left). */
-    suspend fun lease(): CastResult<HttpLease>
+    /**
+     * A lease on the shared local HTTP server (started on demand, stopped once no lease is left). [peer]: the address of
+     * the device that will fetch from it (the server binds to the phone's address on its subnet), null when unknown.
+     */
+    suspend fun lease(peer: String?): CastResult<HttpLease>
 
     /** Whether RECORD_AUDIO is granted (needed to capture the phone's sound). */
     fun hasAudioPermission(): Boolean
@@ -57,8 +60,12 @@ interface CastHost {
     /** Starts capturing with [grant]; the handle once the projection runs. */
     suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle>
 
-    /** Stops the capture and the mirroring service (idempotent). */
-    fun stopCapture()
+    /**
+     * Stops [capture], and the mirroring service when it runs no other capture (idempotent). Null: the run that has no
+     * capture yet (consent declined, cancelled before the projection) lets the service go when nothing else uses it.
+     * Never stops another run's capture: a late teardown of an old session leaves the new one alone.
+     */
+    fun stopCapture(capture: CaptureHandle?)
 
     /** Publishes [item] (and its artwork) on [lease]: what a protocol's load() takes. */
     suspend fun serveMedia(lease: HttpLease, item: MediaItem): CastResult<RemoteMedia>

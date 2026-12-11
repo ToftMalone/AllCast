@@ -187,7 +187,12 @@ interface MirrorSource {
      session (« La TV a arrêté la diffusion »). « Réessayer » on the lost page restarts the retries.
   6. Pause: the capture stops drawing new frames (the encoder repeats the last one), and audio turns to silence. The
      controller then calls `setMirrorPaused(true)`.
-  7. Stop: `stopMirroring()`, then `close()`. The capture and the service stop and the volume is given back.
+  7. Stop: the run's own capture first (`CastHost.stopCapture(capture)`, local and instant), then `stopMirroring()`
+     and `close()` (which can take seconds on a TV slow to answer its TEARDOWN), then the run's coroutines; the
+     pages leave before the network teardown. The service stops and the volume is given back once it runs no other
+     capture. A new session waits for the previous one's teardown (5 s at most, `RELEASE_WAIT_MS`) before its
+     consent: a TV may serve one sender at a time. A stop names its capture, so a late teardown never closes the
+     capture of the session that replaced it.
 - **Media** (`CastController.play(item, device)`): the player opens at once with `buffering = true`. Then:
   1. A connection with `ctx.job == Media` is opened, or the open one is reused when it is the same device and protocol
      and its link is `Connected`.
@@ -209,7 +214,9 @@ interface MirrorSource {
   - Mirroring: a failure of `connect()` or of `startMirroring()` (the connection is then stopped and closed) moves to
     the next protocol with the **same** capture. « Connexion en cours » stays up; `ConnectState.protocol` names the
     protocol tried now, its step back at 0. A code screen of the next protocol (AirPlay) shows as usual. « Annuler »
-    cancels whichever protocol is being tried. A loss later reconnects through the protocol that worked.
+    cancels whichever protocol is being tried. A loss later reconnects through the protocol that worked. A failed
+    protocol's teardown never stops the capture; if the capture itself died meanwhile (`ended` set), the cast fails
+    with that `CaptureFailed` (a `Capture · Ended` line) instead of starting the next protocol on a dead capture.
   - Media: a failure of `connect()` or of `load()` moves to the next protocol, with the file already served;
     `PlayerState.protocol` follows. A protocol that could not connect is skipped for the next items on the same device
     while the media run lasts (in memory only); one that could not play a file is not (the next file may suit it).
@@ -235,7 +242,9 @@ interface MirrorSource {
 
 - `LocalServer(context, preferredPort = 8080)` is shared by everything (`AndroidCastHost.lease()`, i.e.
   `CastContext.http()`). It binds to the **Wi-Fi IPv4 address only**, on 8080 when free, else on a port the system
-  picks. It stops when the last lease closes, and starts a new server when the Wi-Fi address changes.
+  picks. It stops when the last lease closes, and starts a new server when the Wi-Fi address changes. With several
+  Wi-Fi or Ethernet networks (no VPN), it takes the address on the TV's subnet (`lease(peer)`, the endpoint's IPv4
+  literal, never a name lookup), else the default network's, else the first.
 - `HttpServer(bindAddress, preferredPort = 0, clientFilter = LanAddress::isLocal, maxConnections = 32, idleTimeoutMs = 20000)`
   is HTTP/1.1 on a plain `ServerSocket`, one thread per connection. It does keep-alive, GET, HEAD and OPTIONS
   (a 204 CORS preflight), and sends `Access-Control-Allow-Origin: *`. Errors:
@@ -330,7 +339,11 @@ interface MirrorSource {
   - `start(grant, …)` promotes it to `mediaProjection|connectedDevice`, then calls `getMediaProjection`, then creates
     the `ScreenCapture`;
   - it holds a dim wake lock when « Garder l’écran allumé » is on, and Wi-Fi low-latency and high-performance locks;
-  - the notification's Pause and Arrêter call the controller.
+  - the notification's Pause and Arrêter call the controller;
+  - one capture at a time: a new `start` closes the capture before it; `stop(capture)` closes that capture, and stops
+    the service only when it is the one running (null: a run with no capture, which lets the service go when it runs
+    none and no start is pending); `stopSelf(startId)` never cuts a start asked meanwhile; a run cancelled while its
+    start is pending gets no projection (or has the one just started closed).
 - `ScreenCapture : CaptureHandle (MirrorSource + preview, protectedContent, ended, setPaused, setSoundOnTv, setQuality)`:
   - The projection callback is registered before the single VirtualDisplay (`AUTO_MIRROR`), as Android 14 requires.
     Rotations resize the display. `onStop` sets `ended`, and the controller then ends the session (« La duplication
@@ -378,13 +391,21 @@ interface MirrorSource {
   - active with the TV's short name during a cast, and a tap stops the cast;
   - inactive otherwise, and a tap opens Allcast on its home screen (there is no « last TV » to resume, since nothing is
     remembered).
-- Technical log (`cast/CastJournal.kt`, `CastController.journal`): the last 50 steps of the core, newest first. Each
+- Technical log (`cast/CastJournal.kt`, `CastController.journal`): the last 150 steps of the core, newest first. Each
   entry has the wall-clock time, the device's name, the protocol, the job, the step (`Begin` with the device's
   endpoints, `Connect`, `StartMirroring`, `Load`, `Capture`, `Serve`, `Link`, `Status`, `Fallback`), the outcome
   (`Started`, `Ok`, `Failed`, `Cancelled`, `Ended`), the `CastError`'s name (`CastError.code`, written out so R8 does
   not rename it) and its `detail`, cut at 400 characters.
   - In memory only: Allcast is amnesic, the log is never written to disk and is gone when the process dies. It
     leaves the phone only when the user copies it.
+  - `Serve` lines (`cast/ServeJournal.kt`): the server's address for a cast's lease (`server http://<ip>:<port> for
+    <TV>`), every URL handed out with its token left out (`url http://<ip>:<port>/…/airplay/index.m3u8`), and what the
+    TV fetches: client IP, method, path, Range, status, bytes, duration, HTTP version, User-Agent. The first request
+    of each kind (method, path with its numbers folded, status) is written in full; the later ones are counted into
+    one summary line every 10 s and when the lease closes. A live body is written when it opens and when it ends
+    (`HttpLease.requestListener`, `publishListener`).
+  - A mirroring teardown writes `Link · Ended · closed by Allcast in N ms`; a new session that waited 5 s for the
+    previous one's teardown writes a `Timeout` line.
   - Réglages › Application › « Journal technique » opens `Page.Journal` (`ui/settings/JournalScreen.kt`, not in the
     mockups: Réglages' top bar and segmented rows). The lines are technical and untranslated (for the developer);
     the page's own texts are resources (`strings_settings.xml`). « Copier » puts `MainViewModel.journalText()` on the
@@ -405,6 +426,9 @@ interface MirrorSource {
   Google Cast, AirPlay and DLNA on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
   through AirPlay), every protocol fails with one message, no loop after `Unreachable`, `startMirroring` refused,
   no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol, media
-  falling back to DLNA (Cast skipped for the next item) and a file no protocol can play. `CastJournalTest`: bounded,
-  newest first, error names and details, the copied text.
+  falling back to DLNA (Cast skipped for the next item) and a file no protocol can play. The capture survives a
+  fallback, a capture that died is reported rather than fallen back from, an old session's slow (or hanging) teardown
+  never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
+  newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each
+  kind in full, then summaries; a live body when it opens and ends. `stream/LocalServerTest`: the address picked.
 - Screenshots: `SettingsScreenshotTest` adds the « Journal technique » page (seeded, light and dark, and empty).
