@@ -650,8 +650,8 @@ class CastController(
         run.lastRemote = remote
         // The device's protocols in the fixed ranking, each once, until one plays the file. Only the last failure is
         // shown. A protocol that could not connect is skipped for the next items; one that could not play this file
-        // is not (the next file may suit it).
-        val tried = HashSet<Protocol>()
+        // is not (the next file may suit it). The ones already skipped are not tried again for this item either.
+        val tried = HashSet<Protocol>(run.skipped)
         while (true) {
             val (error, connected) = attemptMedia(run, remote) ?: break
             tried += run.impl.protocol

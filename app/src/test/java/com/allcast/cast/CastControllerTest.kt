@@ -619,11 +619,11 @@ class CastControllerTest {
     }
 
     @Test fun noFallbackWhenTheUserLeavesTheCodeScreen() = runTest {
-        val airplayFirst = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = { ctx ->
+        val castFirst = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = { ctx ->
             if (ctx.requestPin(1) == null) CastResult.Err(CastError.PairingCancelled) else CastResult.Ok(FakeConnection())
         })
         val other = working(Protocol.AirPlay)
-        val w = World(this, airplayFirst, listOf(other))
+        val w = World(this, castFirst, listOf(other))
         w.mirror(philips)
         runCurrent()
         w.cast.cancelConnect()
@@ -632,6 +632,42 @@ class CastControllerTest {
         assertNull(w.cast.session.value)
         assertTrue(w.notices().isEmpty())
         w.done()
+    }
+
+    @Test fun aFailedPairingDoesNotFallBack() = runTest {
+        // A wrong code (or a pairing the protocol itself calls off), without cancelConnect(): no other protocol.
+        for (error in listOf(CastError.PairingFailed("wrong code"), CastError.PairingCancelled)) {
+            val castFirst = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = { ctx ->
+                ctx.requestPin(1)
+                CastResult.Err(error)
+            })
+            val other = working(Protocol.AirPlay)
+            val w = World(this, castFirst, listOf(other))
+            w.mirror(philips)
+            runCurrent()
+            assertTrue(w.cast.submitPin("1234"))
+            advanceUntilIdle()
+            assertEquals(1, castFirst.connects)
+            assertEquals(0, other.connects)
+            assertNull(w.cast.session.value)
+            // A failed pairing says so; a cancelled one is the user's own doing and says nothing.
+            val expected = if (error is CastError.PairingFailed) listOf(R.string.cast_error_pairing) else emptyList()
+            assertEquals(expected, w.notices())
+            w.done()
+        }
+    }
+
+    @Test fun whichErrorsFallBack() {
+        val yes = listOf(
+            CastError.Refused(), CastError.NotSupported(), CastError.MediaNotSupported(), CastError.Failed(),
+            CastError.Unreachable(), CastError.Timeout(),
+        )
+        val no = listOf(
+            CastError.PairingCancelled, CastError.PairingFailed(), CastError.NoWifi, CastError.LocalNetworkDenied,
+            CastError.CaptureFailed(), CastError.LinkLost(),
+        )
+        for (e in yes) assertTrue(e.toString(), e.fallsBack)
+        for (e in no) assertFalse(e.toString(), e.fallsBack)
     }
 
     @Test fun cancelWhileTheNextProtocolConnects() = runTest {
@@ -708,6 +744,30 @@ class CastControllerTest {
         assertEquals(1, cast.connects)
         assertEquals(1, dlna.connects)
         assertTrue(dlna.connections.single().calls.last().contains("/8.mp3"))
+        c.stopPlayback()
+        advanceUntilIdle()
+        server.close()
+        w.done()
+    }
+
+    @Test fun mediaDoesNotRetryAProtocolThatCouldNotConnect() = runTest {
+        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
+        val cast = refusing(Protocol.GoogleCast, CastError.Timeout("no answer"))
+        val dlna = working(Protocol.Dlna)
+        val airplay = working(Protocol.AirPlay)
+        val w = World(this, cast, listOf(dlna, airplay))
+        val c = w.withWifi(server)
+        c.play(song, philips)
+        advanceUntilIdle()
+        assertEquals(Protocol.Dlna, c.player.value?.protocol)
+        // DLNA cannot play the next file: AirPlay, not Google Cast again (it could not connect in this run).
+        dlna.connections.single().loadResult = CastResult.Err(CastError.MediaNotSupported("714"))
+        c.play(song.copy(id = 8), philips)
+        advanceUntilIdle()
+        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
+        assertEquals(1, cast.connects)
+        assertEquals(1, airplay.connects)
+        assertTrue(w.notices().isEmpty())
         c.stopPlayback()
         advanceUntilIdle()
         server.close()
