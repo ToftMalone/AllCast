@@ -16,7 +16,7 @@ object Protocols {
             // AirPlay (com.allcast.protocol.airplay)
             null,
             // Browser mode (com.allcast.protocol.browser)
-            null,
+            com.allcast.protocol.browser.BrowserProtocol(),
         ),
     )
 }
