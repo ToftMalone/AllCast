@@ -18,13 +18,11 @@ import com.allcast.cast.CastResult
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
-import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.io.Closeable
 
 /**
@@ -50,7 +48,6 @@ class ScreenCapture(
     override val bus = FrameBus()
     private val thread = HandlerThread("allcast-capture").apply { start() }
     private val control = Handler(thread.looper)
-    private val controlDispatcher = control.asCoroutineDispatcher()
     private val displays = context.getSystemService(DisplayManager::class.java)
 
     private val _preview = MutableStateFlow<Bitmap?>(null)
@@ -100,12 +97,18 @@ class ScreenCapture(
     }
 
     init {
-        projection.registerCallback(projectionCallback, control)
-        val (w, h) = screenSize()
-        screenW = w; screenH = h
-        dpi = context.resources.displayMetrics.densityDpi
-        bus.keyFrameRequester = { encoder?.requestKeyFrame() }
-        if (soundOnTv) silencer.mute()
+        try {
+            projection.registerCallback(projectionCallback, control)
+            val (w, h) = screenSize()
+            screenW = w; screenH = h
+            dpi = context.resources.displayMetrics.densityDpi
+            bus.keyFrameRequester = { encoder?.requestKeyFrame() }
+            if (soundOnTv) silencer.mute()
+        } catch (t: Throwable) {
+            // A failed start (a projection already stopped…) leaves no thread behind.
+            thread.quitSafely()
+            throw t
+        }
     }
 
     private fun screenSize(): Pair<Int, Int> {
@@ -114,23 +117,37 @@ class ScreenCapture(
         return b.width() to b.height()
     }
 
-    override suspend fun open(request: StreamRequest): CastResult<StreamFormat> = withContext(controlDispatcher) {
-        if (closed || _ended.value != null) return@withContext CastResult.Err(_ended.value ?: CastError.CaptureFailed("closed"))
-        val same = this@ScreenCapture.request == request && encoder != null
-        this@ScreenCapture.request = request
-        if (!same && !startEncoder()) return@withContext CastResult.Err(CastError.CaptureFailed("no encoder"))
-        if (request.audio != null && audio == null) {
-            audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels).also {
-                it.silenced = paused
-                it.start(sound && hasAudioPermission())
+    override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
+        // The control steps on the capture's thread; the waits on the caller's side, ended by the capture's end: the
+        // capture's thread quits on close, which would drop a timeout posted on it.
+        val gen = onControl(fallback = -1) {
+            if (closed || _ended.value != null) return@onControl -1
+            val same = this.request == request && encoder != null
+            this.request = request
+            if (!same && !startEncoder()) return@onControl -2
+            if (request.audio != null && audio == null) {
+                audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels).also {
+                    it.silenced = paused
+                    it.start(sound && hasAudioPermission())
+                }
             }
+            encoder?.requestKeyFrame()
+            generation
         }
-        encoder?.requestKeyFrame()
-        val video = withTimeoutOrNull(FORMAT_TIMEOUT_MS) { bus.video.first { it != null && it.generation == generation } }
-            ?: return@withContext CastResult.Err(CastError.CaptureFailed("no video format"))
-        val audioFormat = if (request.audio != null) withTimeoutOrNull(FORMAT_TIMEOUT_MS) { bus.audio.first { it != null } } else null
-        CastResult.Ok(StreamFormat(video, audioFormat))
+        if (gen == -1) return CastResult.Err(_ended.value ?: CastError.CaptureFailed("closed"))
+        if (gen == -2) return CastResult.Err(CastError.CaptureFailed("no encoder"))
+        return awaitStreamFormat(bus.video, bus.audio, ended, gen, request.audio != null, FORMAT_TIMEOUT_MS)
     }
+
+    /**
+     * Runs [block] on the capture's thread and returns its result, or [fallback] when the thread has already quit
+     * (a capture closed meanwhile). A block posted before the quit still runs: quitSafely delivers what is due.
+     */
+    private suspend fun <T> onControl(fallback: T, block: () -> T): T =
+        if (Looper.myLooper() == thread.looper) block()
+        else suspendCancellableCoroutine { cont ->
+            if (!control.post { cont.resumeWith(runCatching(block)) }) cont.resume(fallback)
+        }
 
     private fun hasAudioPermission() =
         context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
