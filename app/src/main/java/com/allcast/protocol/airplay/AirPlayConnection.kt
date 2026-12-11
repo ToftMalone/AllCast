@@ -93,15 +93,31 @@ class AirPlayConnection internal constructor(
     internal var playProofMs: Long = PlaybackProof.DEADLINE_MS
     /** How long a receiver with no sign of life is waited for ([PlaybackProof.STALL_MS]; tests shorten it). */
     internal var stallProofMs: Long = PlaybackProof.STALL_MS
-    /** How long the receiver has to fetch the playlist in the queue, then in `/play` ([PlaybackProof.FETCH_MS]; tests shorten it). */
+    /**
+     * How long the receiver has to fetch the playlist: in the play queue of a receiver that also has `/play`, then in
+     * `/play` after the queue ([PlaybackProof.FETCH_MS]; tests shorten it).
+     */
     internal var fetchProofMs: Long = PlaybackProof.FETCH_MS
     /**
-     * The receiver answered a play-queue item with `unhandledURLRequest` (see [UnhandledUrl]): from then on, this
-     * connection's items go by `/play` (sessions opened later for a second item included).
+     * The receiver answered a play-queue item with `unhandledURLRequest` (see [UnhandledUrl]), and only that: from
+     * then on, this connection's items go by `/play` (sessions opened later for a second item included).
      */
     @Volatile private var queueRefusesUrls = false
-    /** The file being played, for the `/play` retry when the queue refuses it. */
-    private var lastMedia: RemoteMedia? = null
+    /**
+     * The file being played, for the `/play` retry when the queue refuses it; null once something else is on the
+     * receiver (the delayed screen, a photo).
+     */
+    @Volatile private var lastMedia: RemoteMedia? = null
+    /**
+     * The `unhandledURLRequest`s already acted on in this session ([UnhandledUrl.key]): the receiver gets no
+     * `unhandledURLResponse` and may send one again, and a repeat of the queue's request must not judge `/play`.
+     */
+    private val unhandledSeen: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /**
+     * While the queue's item is replaced by `POST /play` ([playInstead], [mediaByPlay]): an `unhandledURLRequest`
+     * that comes before `/play` is answered still belongs to the queue.
+     */
+    @Volatile private var switching = false
     private var mirroring = false
     @Volatile private var closing = false
 
@@ -140,27 +156,40 @@ class AirPlayConnection internal constructor(
      */
     private fun unhandledUrl(s: AirPlaySession, command: Map<String, Any?>) {
         val what = UnhandledUrl.describe(command, item)
+        fun ignore(why: String) = log.line(CastJournal.Step.Status, CastJournal.Outcome.Ok, "unhandledURL for $what ignored: $why")
+        // Sent before /play was answered, or sent again: it answers the queue's item, not /play.
+        if (switching) return ignore("/play not answered yet")
+        if (!unhandledSeen.add(UnhandledUrl.key(command))) return ignore("a repeat")
         proof?.let { it.unhandled(what); return }
-        if (mirroring) return
+        // A file waiting for the receiver, and that file (a request with no URL can only be about it).
+        val media = lastMedia
+        val url = UnhandledUrl.url(command)
+        if (mirroring || media == null || item != media.url || (url != null && !UnhandledUrl.sameResource(url, media.url))) {
+            return ignore("nothing of Allcast's waits for it")
+        }
         if (s.mode == AirPlayMode.Queue) {
-            scope.launch { lock.withLock { if (session === s && !closing) mediaByPlay(s, what) } }
+            scope.launch { lock.withLock { if (session === s && !closing) mediaByPlay(s, media, what) } }
         } else {
             log.line(CastJournal.Step.Load, CastJournal.Outcome.Failed, "/play unhandledURLRequest for $what")
             report(PlaybackReport(PlaybackState.Idle, error = CastError.NotSupported("AirPlay receiver asked Allcast to fetch $what (unhandledURLRequest)")))
         }
     }
 
-    /** The file the play queue refused ([unhandledUrl]), again by `/play` in session [s] (under [lock]). */
-    private suspend fun mediaByPlay(s: AirPlaySession, what: String) {
-        val media = lastMedia ?: return
-        if (s.mode != AirPlayMode.Queue) return
+    /** The file [media] the play queue refused ([unhandledUrl]), again by `/play` in session [s] (under [lock]). */
+    private suspend fun mediaByPlay(s: AirPlaySession, media: RemoteMedia, what: String) {
+        if (s.mode != AirPlayMode.Queue || mirroring || lastMedia !== media || item != media.url) return
         poll?.cancel()
         val result = guard("load") {
-            val stop = dropQueueItem(s)
-            s.usePlay()
-            queueRefusesUrls = true
-            log.line(CastJournal.Step.Load, CastJournal.Outcome.Started, "queue unhandledURL -> /play (asked for $what; queue stop: $stop)")
-            playUrl(s, media.url, media.startMs, media.durationMs, live = false, autoplay = media.autoplay)
+            switching = true
+            try {
+                val stop = dropQueueItem(s)
+                s.usePlay()
+                queueRefusesUrls = true
+                log.line(CastJournal.Step.Load, CastJournal.Outcome.Started, "queue unhandledURL -> /play (asked for $what; queue stop: $stop)")
+                playUrl(s, media.url, media.startMs, media.durationMs, live = false, autoplay = media.autoplay)
+            } finally {
+                switching = false
+            }
         }
         when (result) {
             is CastResult.Ok -> {
@@ -221,6 +250,7 @@ class AirPlayConnection internal constructor(
         val old = session
         val s = reopen()
         session = s
+        unhandledSeen.clear()
         attach(s)
         old.close()
         started = false
@@ -324,6 +354,7 @@ class AirPlayConnection internal constructor(
         used = true
         if (!r.ok) return CastResult.Err(AirPlayErrors.forStatus(r.status, "/photo"))
         item = media.url
+        lastMedia = null
         _status.value = RemoteStatus(PlaybackState.Playing, at = clock(), url = media.url, volume = _status.value.volume)
         return CastResult.Done
     }
@@ -405,9 +436,11 @@ class AirPlayConnection internal constructor(
      * [stallProofMs] when it gives no sign of life at all; otherwise the item is stopped on the receiver and the answer
      * is NotSupported (MediaNotSupported when the receiver reported an error), so the core goes on with the next
      * protocol on the same capture. Worst case before that: the live start (12 to 30 s) plus [playProofMs].
-     * In the play queue, a receiver that answers the item with `unhandledURLRequest` ([UnhandledUrl]) or has not
-     * fetched the playlist within [fetchProofMs] gets the same stream by `/play` in the same session ([playInstead]);
-     * there, the same answer, a refused `/play` or no fetch within [fetchProofMs] ends it at once (NotSupported).
+     * In the play queue, a receiver that answers the item with `unhandledURLRequest` ([UnhandledUrl]), or one that also
+     * has `/play` (feature bit 0) and has not fetched the playlist within [fetchProofMs], gets the same stream by
+     * `/play` in the same session ([playInstead]); there, a new `unhandledURLRequest`, a refused `/play` or no fetch
+     * within [fetchProofMs] ends it at once (NotSupported). A queue-only receiver (tvOS 18 and later) that has not
+     * fetched yet keeps the usual waits.
      */
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
         val segS = segmentSeconds(target)
@@ -431,13 +464,15 @@ class AirPlayConnection internal constructor(
         // Accepted is not playing: a receiver may answer /play with 200 and spin forever. « Connexion en cours »
         // stays (the core is still in this call, at « Envoi de l’image ») until the receiver shows it plays, with
         // neither the lock nor a thread held, so stopMirroring()/close() and cancellation end the wait at once.
-        var wait = awaitProof(stream, watch, gated = session.mode == AirPlayMode.Queue)
+        val queue = session.mode == AirPlayMode.Queue
+        // Only a receiver that also has /play is hurried to it: a queue-only one (tvOS 18+) may be slow to fetch.
+        var wait = awaitProof(stream, watch, gated = queue && target.playV1)
         // The play queue refused the item (unhandledURL) or the receiver never fetched the playlist it was given:
         // the same stream by /play in this session (pyatv's play_url), judged the same way, with no second queue wait.
-        if (session.mode == AirPlayMode.Queue && (wait.verdict is PlaybackProof.Verdict.Unhandled || wait.noFetch)) {
-            val why = (wait.verdict as? PlaybackProof.Verdict.Unhandled)?.let { "unhandledURL (asked for ${it.what})" }
-                ?: "playlist not fetched in ${seconds(wait.waitedMs)} s"
-            watch = when (val r = lock.withLock { playInstead(stream, watch, why) }) {
+        val unhandled = wait.verdict as? PlaybackProof.Verdict.Unhandled
+        if (queue && (unhandled != null || wait.noFetch)) {
+            val why = unhandled?.let { "unhandledURL (asked for ${it.what})" } ?: "playlist not fetched in ${seconds(wait.waitedMs)} s"
+            watch = when (val r = lock.withLock { playInstead(stream, watch, why, refusesUrls = unhandled != null) }) {
                 is CastResult.Ok -> r.value
                 is CastResult.Err -> return r
             }
@@ -481,21 +516,27 @@ class AirPlayConnection internal constructor(
     /**
      * The delayed screen by `/play` after the play queue did not take it ([why]), in the same session (under
      * [lock]): the queue's item is removed, the session goes on in `/play` mode, the same playlist is sent, and a
-     * new proof watches it. A `/play` the receiver refuses ends it at once (NotSupported).
+     * new proof watches it. A `/play` the receiver refuses ends it at once (NotSupported). [refusesUrls]: the queue
+     * answered `unhandledURLRequest`, so the connection's later items go by `/play` too ([queueRefusesUrls]).
      */
-    private suspend fun playInstead(stream: HlsLiveStream, old: PlaybackProof, why: String): CastResult<PlaybackProof> = guard("mirror") {
+    private suspend fun playInstead(stream: HlsLiveStream, old: PlaybackProof, why: String, refusesUrls: Boolean): CastResult<PlaybackProof> = guard("mirror") {
         if (proof === old) proof = null
         if (closing || hls !== stream) return@guard CastResult.Err(CastError.Failed("stopped before playback"))
         poll?.cancel()
         val s = session
-        val stop = dropQueueItem(s)
-        s.usePlay()
-        queueRefusesUrls = true
-        log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Started, "queue $why -> /play; queue stop: $stop; then ${old.describe(stream.stats())}")
         val st = stream.stats()
         val watch = PlaybackProof(stream.targetDurationS, st.mediaSequence + st.segments - 1)
-        proof = watch
-        val r = playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
+        switching = true
+        val r = try {
+            val stop = dropQueueItem(s)
+            s.usePlay()
+            if (refusesUrls) queueRefusesUrls = true
+            log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Started, "queue $why -> /play; queue stop: $stop; then ${old.describe(stream.stats())}")
+            proof = watch
+            playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
+        } finally {
+            switching = false
+        }
         if (r is CastResult.Ok) {
             startPolling(s)
             CastResult.Ok(watch)
@@ -527,6 +568,7 @@ class AirPlayConnection internal constructor(
         )
         mirroring = true
         item = stream.playlistUrl
+        lastMedia = null
         // Watching from before /play: the receiver may fetch while /play is still answered.
         val watch = PlaybackProof(stream.targetDurationS, st.mediaSequence + st.segments - 1)
         proof = watch

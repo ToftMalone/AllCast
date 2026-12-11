@@ -200,23 +200,57 @@ object AirPlayErrors {
  * the receiver side (`lib/fcup_request.h`: `{type: unhandledURLRequest, request: {FCUP_Response_URL,
  * FCUP_Response_RequestID, FCUP_Response_Headers…}}`, answered with an `unhandledURLResponse` carrying
  * `FCUP_Response_Data`). A receiver that sends it for Allcast's plain `http://` playlist will not fetch that playlist
- * itself (the Philips 55OLED760 answered the play queue's item so, and fetched nothing): Allcast does not relay the
- * stream through the control connection, it goes on with `POST /play` instead.
+ * itself: Allcast does not relay the stream through the control connection, it goes on with `POST /play` instead.
+ * The Philips 55OLED760 answered the play queue's item with a message whose type the journal shows as
+ * `unhandledURL` (the whole type, not a cut name) and fetched nothing; its layout is not known yet, so any type
+ * starting with `unhandledURL` counts, and one without `FCUP_Response_URL` is journalled with its key names.
  */
 object UnhandledUrl {
     fun isRequest(m: Map<String, Any?>): Boolean = m["type"]?.toString()?.startsWith("unhandledURL") == true &&
         m["type"]?.toString() != "unhandledURLResponse"
 
+    private fun request(m: Map<String, Any?>): Map<*, *>? =
+        m["request"] as? Map<*, *> ?: (m["params"] as? Map<*, *>)?.get("request") as? Map<*, *>
+
+    /** The URL the receiver asks for (`FCUP_Response_URL`), or null when the message carries none. */
+    fun url(m: Map<String, Any?>): String? = request(m)?.get("FCUP_Response_URL")?.toString()
+
+    /**
+     * What tells one request from another, so that a request sent again is not taken for a new one: its
+     * `FCUP_Response_RequestID`, or else the whole message.
+     */
+    fun key(m: Map<String, Any?>): String =
+        request(m)?.get("FCUP_Response_RequestID")?.let { "id $it" } ?: "message ${canonical(m)}"
+
+    private fun canonical(v: Any?): String = when (v) {
+        is Map<*, *> -> v.entries.sortedBy { it.key.toString() }.joinToString(",", "{", "}") { "${it.key}=${canonical(it.value)}" }
+        is List<*> -> v.joinToString(",", "[", "]") { canonical(it) }
+        is ByteArray -> v.contentToString()
+        else -> v.toString()
+    }
+
+    /** Whether [a] and [b] name the same resource: host, port and path. */
+    fun sameResource(a: String, b: String): Boolean {
+        val x = runCatching { java.net.URI(a) }.getOrNull() ?: return false
+        val y = runCatching { java.net.URI(b) }.getOrNull() ?: return false
+        return x.host == y.host && x.port == y.port && x.path == y.path
+    }
+
     /**
      * What the receiver asked for, for the journal: the last path segment of `FCUP_Response_URL` and whether it is
-     * Allcast's own [ours] URL (host and port), never the full URL (its path holds the lease's token).
+     * Allcast's own [ours] URL (host and port), never the full URL (its path holds the lease's token). With no URL,
+     * the message's key names (never their values), so that the journal shows how the receiver lays it out.
      */
     fun describe(m: Map<String, Any?>, ours: String?): String {
-        val request = m["request"] as? Map<*, *> ?: (m["params"] as? Map<*, *>)?.get("request") as? Map<*, *>
-        val url = request?.get("FCUP_Response_URL")?.toString() ?: return "no URL"
+        val url = url(m) ?: return "no URL (keys: ${keyNames(m)})"
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return "an unreadable URL"
         val name = uri.path?.substringAfterLast('/')?.takeIf { it.isNotEmpty() } ?: "/"
         val own = ours?.let { o -> runCatching { java.net.URI(o) }.getOrNull()?.let { it.host == uri.host && it.port == uri.port } } == true
         return "${uri.scheme}:…/$name" + if (own) " (Allcast's)" else ""
+    }
+
+    /** The key names of [m], a nested dictionary's in braces: `params{request{…}}, type`. */
+    private fun keyNames(m: Map<*, *>, depth: Int = 0): String = m.entries.sortedBy { it.key.toString() }.joinToString(", ") { (k, v) ->
+        if (v is Map<*, *> && depth < 2) "$k{${keyNames(v, depth + 1)}}" else k.toString()
     }
 }

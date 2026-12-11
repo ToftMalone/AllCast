@@ -168,10 +168,11 @@ internal class PlaybackProof(
         const val POSITION_STEP_S = 1.0
 
         /**
-         * How long a receiver has to fetch the playlist it was handed, in the play queue and in `/play` after the
-         * queue refused it: a player that works asks for it within a second (the Philips 55OLED760's DLNA renderer
-         * did in 2 s). One that has not in 5 s is not going to: the queue then goes on with `/play`, and `/play` after
-         * the queue gives up, rather than waiting [STALL_MS] each.
+         * How long a receiver has to fetch the playlist it was handed, in the play queue of a receiver that also has
+         * `/play`, and in `/play` after the queue: a player that works asks for it within a second (the Philips
+         * 55OLED760's DLNA renderer did in 2 s). Such a queue then goes on with `/play`, and `/play` after the queue
+         * gives up, rather than waiting [STALL_MS] each. A queue-only receiver (tvOS 18 and later) has no `/play` to
+         * go to: it keeps [STALL_MS] and [DEADLINE_MS], however long its first fetch takes.
          */
         const val FETCH_MS = 5_000L
 

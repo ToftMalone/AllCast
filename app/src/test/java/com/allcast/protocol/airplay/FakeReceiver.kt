@@ -48,8 +48,16 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
      * receiver, journal of 2026-12).
      */
     @Volatile var unhandledOnInsert = false
-    /** Answers `/play` the same way. */
+    /** How many times the queue's `unhandledURLRequest` is sent (the receiver gets no answer and may resend it). */
+    @Volatile var unhandledSends = 1
+    /** Sends the queue's `unhandledURLRequest` once more right after `/play` is answered (a late repeat). */
+    @Volatile var unhandledLateOnPlay = false
+    /** The queue's request as `{type: unhandledURL}` alone, no `request` dictionary (the Philips' layout is unknown). */
+    @Volatile var unhandledBare = false
+    /** Answers `/play` the same way, with a request of its own, once `/play` is answered. */
     @Volatile var unhandledOnPlay = false
+    /** The position the play queue reports (`playbackInfo`, `setRate`); null: none (a queue that only loads). */
+    @Volatile var queuePosition: Double? = 7.0
     /** The status `/play` gets (a TV without `/play` says 404). */
     @Volatile var playStatus = 200
     /** The `/playback-info` plist. */
@@ -110,7 +118,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     req.uri == "/play" -> {
                         rate = 1.0
                         val url = (Plist.decodeOrNull(req.body) as? Map<*, *>)?.get("Content-Location")?.toString()
-                        if (unhandledOnPlay) url?.let { sendEvent(unhandledUrlRequest(it)) }
+                        if (unhandledLateOnPlay) queueUnhandled?.let { events.execute { Thread.sleep(100) }; sendEvent(it) }
+                        if (unhandledOnPlay) url?.let { events.execute { Thread.sleep(200) }; sendEvent(unhandledUrlRequest(it, id = 2)) }
                         else if (fetchOnPlay) fetchPlayUrl(req.body)
                         Triple(200, ByteArray(0), null)
                     }
@@ -173,7 +182,9 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                 if (unhandledOnInsert) {
                     val url = ((cmd["item"] as? Map<*, *>)?.get("Content-Location")).toString()
                     sendEvent(mapOf("type" to "notification", "name" to "currentItemChanged"))
-                    sendEvent(unhandledUrlRequest(url))
+                    val m = if (unhandledBare) mapOf("type" to "unhandledURL") else unhandledUrlRequest(url, id = 1)
+                    queueUnhandled = m
+                    repeat(unhandledSends) { sendEvent(m) }
                 }
                 sendEvent(mapOf("type" to "playbackState", "name" to "loading", "params" to mapOf("playbackState" to "loading")))
             }
@@ -183,32 +194,37 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                 sendEvent(
                     mapOf(
                         "type" to "playbackState", "name" to state,
-                        "params" to mapOf(
-                            "playbackState" to state,
-                            "position" to mapOf("value" to 1_000L, "timescale" to 1000L, "flags" to 1L, "epoch" to 0L),
-                            "duration" to 120.0,
-                        ),
+                        "params" to buildMap {
+                            put("playbackState", state)
+                            if (queuePosition != null) put("position", mapOf("value" to 1_000L, "timescale" to 1000L, "flags" to 1L, "epoch" to 0L))
+                            put("duration", 120.0)
+                        },
                     ),
                 )
             }
             "playbackInfo" -> sendEvent(
-                mapOf(
-                    "kind" to "response", "messageID" to cmd["messageID"], "rate" to rate,
-                    "playbackState" to if (rate > 0) "playing" else "paused", "position" to 7.0, "duration" to 120.0,
-                ),
+                buildMap {
+                    put("kind", "response"); put("messageID", cmd["messageID"]); put("rate", rate)
+                    put("playbackState", if (rate > 0) "playing" else "paused")
+                    queuePosition?.let { put("position", it) }
+                    put("duration", 120.0)
+                },
             )
         }
         return Triple(200, ByteArray(0), null)
     }
 
-    /** What UxPlay's receiver sends to have the sender fetch [url] for it (`lib/fcup_request.h`). */
-    private fun unhandledUrlRequest(url: String): Map<String, Any?> = mapOf(
+    /** The queue's last `unhandledURLRequest`, for [unhandledLateOnPlay]. */
+    @Volatile private var queueUnhandled: Map<String, Any?>? = null
+
+    /** What UxPlay's receiver sends to have the sender fetch [url] for it (`lib/fcup_request.h`), as request [id]. */
+    fun unhandledUrlRequest(url: String, id: Long): Map<String, Any?> = mapOf(
         "type" to "unhandledURLRequest",
         "sessionID" to 1L,
         "request" to mapOf(
             "FCUP_Response_ClientInfo" to 1L,
             "FCUP_Response_ClientRef" to 40030004L,
-            "FCUP_Response_RequestID" to 1L,
+            "FCUP_Response_RequestID" to id,
             "FCUP_Response_URL" to url,
             "sessionID" to 1L,
             "FCUP_Response_Headers" to mapOf("X-Playback-Session-Id" to "fake", "User-Agent" to "AppleCoreMedia/1.0.0 (fake)"),
