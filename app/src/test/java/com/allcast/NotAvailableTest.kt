@@ -87,9 +87,14 @@ class NotAvailableTest {
         tapSays(vm, "Un autre écran\u00a0?", "Le mode navigateur arrive dans une prochaine version", Page.Home)
     }
 
-    @Test fun addByIp() {
-        val vm = start(seed = { it.seedDevices(emptyList(), DiscoveryState(live = false)) })
-        tapSays(vm, "Ajouter par adresse IP", "L’ajout d’un appareil par son adresse IP arrive dans une prochaine version", Page.Home)
+    /** Nothing found: the page offers a new search (discovery searches again), and no way to add a device by hand. */
+    @Test fun noDeviceSearchesAgain() {
+        val app = ApplicationProvider.getApplicationContext<FakeApp>()
+        start(seed = { it.seedDevices(emptyList(), DiscoveryState(live = false)) })
+        compose.onNodeWithText("Relancer la recherche").performScrollTo().performClick()
+        advance(300)
+        assertEquals(1, app.discovery.refreshes)
+        compose.onNodeWithText("Ajouter par adresse IP").assertDoesNotExist()
     }
 
     @Test fun castingAPhoto() {

@@ -39,5 +39,4 @@
     <string name="unavailable_airplay_code">L’appairage AirPlay arrive dans une prochaine version</string>
     <string name="unavailable_media">La diffusion des photos, vidéos et musiques arrive dans une prochaine version</string>
     <string name="unavailable_browser">Le mode navigateur arrive dans une prochaine version</string>
-    <string name="unavailable_add_ip">L’ajout d’un appareil par son adresse IP arrive dans une prochaine version</string>
 </resources>

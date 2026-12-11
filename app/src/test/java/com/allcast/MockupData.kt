@@ -7,6 +7,7 @@ import com.allcast.data.MediaSource
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
+import com.allcast.model.DeviceState
 import com.allcast.model.Endpoint
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaType
@@ -32,32 +33,30 @@ object MockupData {
     /** Discovery as the mockups' home screen shows it: still searching « Maison ». */
     val discovery = DiscoveryState(ssid = SSID)
 
-    /** The five devices of the mockup's home screen, the first one used "yesterday evening". */
-    fun devices(now: Long = System.currentTimeMillis()): List<Device> {
-        val yesterdayEvening = java.util.Calendar.getInstance().apply {
-            timeInMillis = now
-            add(java.util.Calendar.DAY_OF_YEAR, -1)
-            set(java.util.Calendar.HOUR_OF_DAY, 21)
-            set(java.util.Calendar.MINUTE, 12)
-        }.timeInMillis
-        return listOf(
-            Device(
-                "tv-salon", "TV du salon – Philips", DeviceKind.Tv,
-                listOf(
-                    Endpoint(Protocol.GoogleCast, "192.168.1.31", 8009, all),
-                    Endpoint(Protocol.Dlna, "192.168.1.31", 49152, delayed),
-                ),
-                lastUsedAt = yesterdayEvening,
+    /**
+     * The five devices of the mockup's home screen, in states that give the mockup's order once ranked (the living-room
+     * TV idle and mirroring with Cast first, so it is « Recommandé »; then the idle Apple TV; then the devices that
+     * say nothing of their state). Allcast remembers no device: the mockup's « utilisée hier soir » becomes the
+     * state, « Google Cast · prête ».
+     */
+    fun devices(): List<Device> = listOf(
+        Device(
+            "tv-salon", "TV du salon – Philips", DeviceKind.Tv,
+            listOf(
+                Endpoint(Protocol.GoogleCast, "192.168.1.31", 8009, all),
+                Endpoint(Protocol.Dlna, "192.168.1.31", 49152, delayed),
             ),
-            Device(
-                "appletv-chambre", "Apple TV Chambre", DeviceKind.SetTopBox,
-                listOf(Endpoint(Protocol.AirPlay, "192.168.1.42", 7000, delayed, needsPin = true)),
-            ),
-            Device("chromecast-bureau", "Chromecast Bureau", DeviceKind.Dongle, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.27", 8009, all))),
-            Device("freebox", "Freebox Player", DeviceKind.SetTopBox, listOf(Endpoint(Protocol.Dlna, "192.168.1.254", 52424, delayed))),
-            Device("tv-cuisine", "TV Cuisine – Samsung", DeviceKind.Tv, listOf(Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror)))),
-        )
-    }
+            state = DeviceState.Idle,
+        ),
+        Device(
+            "appletv-chambre", "Apple TV Chambre", DeviceKind.SetTopBox,
+            listOf(Endpoint(Protocol.AirPlay, "192.168.1.42", 7000, delayed, needsPin = true)),
+            state = DeviceState.Idle,
+        ),
+        Device("chromecast-bureau", "Chromecast Bureau", DeviceKind.Dongle, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.27", 8009, all))),
+        Device("freebox", "Freebox Player", DeviceKind.SetTopBox, listOf(Endpoint(Protocol.Dlna, "192.168.1.254", 52424, delayed))),
+        Device("tv-cuisine", "TV Cuisine – Samsung", DeviceKind.Tv, listOf(Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror)))),
+    )
 
     /** The Médias tab's gallery: twelve pictures grouped by day, as in the mockup, plus a few videos and songs. */
     val gallery: List<Pair<MediaItem, MediaArt>> = buildList {

@@ -14,6 +14,16 @@ enum class Capability {
 /** What the device is, for its glyph. */
 enum class DeviceKind { Tv, Dongle, SetTopBox, Speaker, Computer, Unknown }
 
+/**
+ * Whether the device can take a cast now, merged from what each of its protocols reports (discovery/DeviceMerger.kt):
+ * - [Busy] when any protocol says something already plays on it (Cast `st=1` or `rs`, AirPlay session flag, a DLNA
+ *   transport playing, a Miracast sink with no session available);
+ * - else [Standby] when a power signal says so (Samsung `PowerState`, Cast `isStandBy`) and no power signal says on;
+ * - else [Idle] when a protocol says it is free (Cast `st=0`, DLNA stopped, Miracast session available) or on;
+ * - else [Unknown] (an AirPlay-only TV, which keeps advertising in standby).
+ */
+enum class DeviceState { Idle, Busy, Standby, Unknown }
+
 /** One protocol a device answers to, and where. */
 data class Endpoint(
     val protocol: Protocol,
@@ -27,7 +37,8 @@ data class Endpoint(
 )
 
 /**
- * A screen Allcast can reach. One device seen through several protocols is one device: its [endpoints] list each
+ * A screen Allcast can reach, as discovery sees it now: Allcast remembers no device (no last used, no favourite, no
+ * address typed by hand). One device seen through several protocols is one device: its [endpoints] list each
  * protocol it answers to.
  *
  * The user picks a device, never a protocol, and has no order to set: Allcast takes the protocol that does the job
@@ -44,10 +55,14 @@ data class Device(
     val name: String,
     val kind: DeviceKind,
     val endpoints: List<Endpoint>,
-    /** When Allcast last cast to it (epoch ms), its own record: the « Recommandé » card favours it. */
-    val lastUsedAt: Long? = null,
-    /** Added by hand (by IP address). */
-    val manual: Boolean = false,
+    val state: DeviceState = DeviceState.Unknown,
+    /** What plays on it when [state] is busy, as the device names it (« YouTube »), when it says. */
+    val activity: String? = null,
+    /** Model and maker as the device publishes them (`QN50QN90CAFXZC`, `Samsung`), when it does. */
+    val model: String? = null,
+    val manufacturer: String? = null,
+    /** MAC addresses its protocols publish (`AA:BB:CC:DD:EE:FF`): its identity across protocols. */
+    val macs: Set<String> = emptySet(),
 ) {
     val protocols: List<Protocol> get() = endpoints.map { it.protocol }.distinct()
 

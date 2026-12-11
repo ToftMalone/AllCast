@@ -1,0 +1,261 @@
+package com.allcast.discovery
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.ContextCompat
+import java.net.Inet4Address
+import java.net.Proxy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Discovery on the phone (the Application's [Discovery]). While the app is in the foreground ([start] … [stop]):
+ * - follows the Wi-Fi network with a NetworkCallback, and the Wi-Fi radio's state;
+ * - checks the permissions ([DiscoveryPermissions]) before any search, and again at each [refresh];
+ * - with local network access and a Wi-Fi network: holds a multicast lock and runs a [DiscoveryRunner] on sockets
+ *   bound to that network ([LanSockets]); a new network starts a new search from nothing;
+ * - with Wi-Fi Direct allowed and no cast running: a Wi-Fi Direct scan window ([WifiDirectScanner]) at each start
+ *   and refresh.
+ * Nothing is kept: every start begins from an empty list, and nothing is ever written to storage.
+ * Main thread for the public calls; the network work runs on Dispatchers.IO.
+ */
+class DeviceDiscovery(context: Context) : Discovery {
+    private val app = context.applicationContext
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private val wifi = app.getSystemService(WifiManager::class.java)
+    private val main = Handler(Looper.getMainLooper())
+
+    private val runner = DiscoveryRunner(
+        clock = { SystemClock.elapsedRealtime() },
+        locale = { app.resources.configuration.locales[0] },
+    )
+    /** The last Wi-Fi Direct peers and when they came: not tied to the LAN, so handed again to each new run. */
+    private var lastPeers: Pair<List<MiracastPeer>, Long>? = null
+    private val p2p = WifiDirectScanner(app, onPeers = { peers ->
+        val at = SystemClock.elapsedRealtime()
+        lastPeers = peers to at
+        runner.onMiracastPeers(peers, at)
+    })
+
+    // « Searching » until the first start says otherwise: no « no device found » flashes at launch.
+    private val _snapshot = MutableStateFlow(DiscoverySnapshot(live = true))
+    override val snapshot: StateFlow<DiscoverySnapshot> = _snapshot.asStateFlow()
+
+    /** The platform side of the snapshot (devices and live come from the runner). */
+    private val platform = MutableStateFlow(DiscoverySnapshot())
+
+    private var scope: CoroutineScope? = null
+    private var publishJob: Job? = null
+    private var started = false
+    private var casting = false
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    /** Every Wi-Fi network available, with what its callbacks said, in the order they came. */
+    private class WifiNetwork(var caps: NetworkCapabilities? = null, var link: LinkProperties? = null)
+    private val networks = LinkedHashMap<Network, WifiNetwork>()
+
+    /** The Wi-Fi network searched now (one of [networks]), its link and capabilities (null: none). */
+    private var network: Network? = null
+    private var link: LinkProperties? = null
+    private var caps: NetworkCapabilities? = null
+    /** What the runner searches now: the network, its interface and gateway (null: not started). */
+    private var searched: Any? = null
+
+    private fun searchKey(): Any = Triple(network?.takeIf { lanAllowed }, link?.interfaceName, gatewayOf(link))
+    private var lanAllowed = false
+
+    private var callback: ConnectivityManager.NetworkCallback? = null
+
+    private val wifiState = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            if (intent.action == WifiManager.WIFI_STATE_CHANGED_ACTION) {
+                platform.update { it.copy(wifiOn = wifi?.isWifiEnabled != false) }
+                if (wifi?.isWifiEnabled == true) scanWifiDirect()
+            }
+        }
+    }
+
+    override fun start() {
+        if (started) return
+        started = true
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = s
+        publishJob = s.launch {
+            combine(platform, runner.devices, runner.live) { p, devices, live -> p.copy(devices = devices, live = live) }
+                .collect { _snapshot.value = it }
+        }
+        ContextCompat.registerReceiver(app, wifiState, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        registerNetworkCallback()
+        checkPermissions()
+        // No network yet: the callback just registered delivers the current one, which restarts the search on it.
+        restartLan()
+        scanWifiDirect()
+    }
+
+    override fun stop() {
+        if (!started) return
+        started = false
+        callback?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
+        callback = null
+        runCatching { app.unregisterReceiver(wifiState) }
+        runner.stop()
+        p2p.close()
+        releaseLock()
+        searched = null
+        // Unregistered, the callback hears nothing more: forget the networks, the next start learns them anew.
+        networks.clear()
+        network = null; link = null; caps = null
+        lastPeers = null
+        platform.update { it.copy(connected = false, ssid = null) }
+        publishJob?.cancel()
+        scope?.cancel()
+        scope = null
+        _snapshot.update { it.copy(live = false) }
+    }
+
+    override fun refresh() {
+        if (!started) return
+        checkPermissions()
+        if (searchKey() != searched || !runner.running) restartLan() else runner.refresh()
+        scanWifiDirect()
+    }
+
+    override fun setCasting(casting: Boolean) {
+        if (this.casting == casting) return
+        this.casting = casting
+        if (casting) p2p.stop()
+    }
+
+    private fun checkPermissions() {
+        lanAllowed = DiscoveryPermissions.localNetwork(app)
+        platform.update {
+            it.copy(
+                wifiOn = wifi?.isWifiEnabled != false,
+                localNetwork = lanAllowed,
+                wifiDirect = DiscoveryPermissions.wifiDirect(app),
+            )
+        }
+    }
+
+    private fun scanWifiDirect() {
+        if (!started || casting || wifi?.isWifiEnabled == false) return
+        if (DiscoveryPermissions.wifiDirect(app) != WifiDirectAccess.Available) return
+        p2p.scan()
+    }
+
+    private fun registerNetworkCallback() {
+        val cm = connectivity ?: return
+        // With the location permission (granted in Android's settings, never asked), Android also gives the network's
+        // name; without it the SSID reads « <unknown ssid> » and the home screen uses its unnamed texts.
+        val flags = if (DiscoveryPermissions.location(app)) ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO else 0
+        // Registered with the main handler: every call below runs on the main thread.
+        val cb = object : ConnectivityManager.NetworkCallback(flags) {
+            override fun onAvailable(n: Network) {
+                networks.getOrPut(n) { WifiNetwork() }
+                onNetworkChanged()
+            }
+
+            override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
+                networks.getOrPut(n) { WifiNetwork() }.caps = c
+                onNetworkChanged()
+            }
+
+            override fun onLinkPropertiesChanged(n: Network, lp: LinkProperties) {
+                networks.getOrPut(n) { WifiNetwork() }.link = lp
+                onNetworkChanged()
+            }
+
+            override fun onLost(n: Network) {
+                if (networks.remove(n) != null) onNetworkChanged()
+            }
+        }
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        runCatching { cm.registerNetworkCallback(request, cb, main) }.onSuccess { callback = cb }
+            .onFailure { Log.w(TAG, "network callback: $it") }
+    }
+
+    /**
+     * The network to search among [networks]: the current one while it stays, unless another is validated and it is
+     * not (a Wi-Fi to Wi-Fi handover); otherwise the latest validated one, else the latest one.
+     */
+    private fun selectNetwork() {
+        fun validated(w: WifiNetwork?) = w?.caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val current = network?.let { n -> networks[n]?.let { n to it } }
+        val best = networks.entries.lastOrNull { validated(it.value) }?.toPair() ?: networks.entries.lastOrNull()?.toPair()
+        val chosen = if (current != null && (validated(current.second) || !validated(best?.second))) current else best
+        network = chosen?.first
+        caps = chosen?.second?.caps
+        link = chosen?.second?.link
+    }
+
+    private fun onNetworkChanged() {
+        if (!started) return
+        selectNetwork()
+        val ssid = (caps?.transportInfo as? WifiInfo)?.ssid?.let(::cleanSsid)
+        platform.update { it.copy(connected = network != null, ssid = ssid) }
+        if (searchKey() != searched) restartLan()
+    }
+
+    /** Starts the runner anew on the current network (or with no network: Wi-Fi Direct only). */
+    private fun restartLan() {
+        val s = scope ?: return
+        val n = network?.takeIf { lanAllowed }
+        val lp = link
+        searched = searchKey()
+        if (n != null) acquireLock() else releaseLock()
+        val gateway = gatewayOf(lp)
+        val open: ((LanSink) -> LanLink?)? = if (n == null) null else { sink ->
+            val http = LanHttp(open = { url -> n.openConnection(url, Proxy.NO_PROXY) })
+            LanSockets.open(lp?.interfaceName, bind = { socket -> n.bindSocket(socket) }, http = http, sink = sink)
+        }
+        runner.start(s, gateway, open)
+        lastPeers?.let { (peers, at) -> runner.onMiracastPeers(peers, at) }
+    }
+
+    private fun gatewayOf(lp: LinkProperties?): String? =
+        lp?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
+
+    private fun acquireLock() {
+        if (multicastLock?.isHeld == true) return
+        multicastLock = runCatching {
+            wifi?.createMulticastLock("allcast-discovery")?.apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+    }
+
+    private fun releaseLock() {
+        runCatching { multicastLock?.takeIf { it.isHeld }?.release() }
+        multicastLock = null
+    }
+
+    private companion object {
+        const val TAG = "AllcastDiscovery"
+
+        /** « "Maison" » → « Maison »; Android's placeholder for a hidden name → null. */
+        fun cleanSsid(raw: String): String? {
+            val s = raw.removeSurrounding("\"")
+            return s.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+        }
+    }
+}

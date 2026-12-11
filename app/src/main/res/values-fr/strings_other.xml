@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Autres façons de diffuser : mode navigateur, Miracast, ajout par adresse IP. -->
+<!-- Autres façons de diffuser : mode navigateur, Miracast. -->
 <resources>
     <!-- Mode navigateur -->
     <string name="other_browser_title">Un autre écran</string>
@@ -42,17 +42,6 @@
     <string name="other_miracast_help_2">Gardez le Wi-Fi du téléphone activé, même si la TV est sur un autre réseau.</string>
     <string name="other_miracast_help_3">Allcast ne pilote pas cette diffusion : arrêtez-la depuis l’outil d’Android.</string>
 
-    <!-- Ajout par adresse IP -->
-    <string name="other_addip_title">Ajouter un appareil</string>
-    <string name="other_addip_subtitle">Par adresse IP</string>
-    <string name="other_addip_intro">Votre TV n’apparaît pas ? Saisissez son adresse IP : elle se trouve dans ses réglages réseau.</string>
-    <string name="other_addip_ip_label">Adresse IP de l’appareil</string>
-    <string name="other_addip_clear">Effacer</string>
-    <string name="other_addip_ip_error">Quatre nombres de 0 à 255, comme 192.168.1.47</string>
-    <string name="other_addip_found">Appareil trouvé</string>
-    <string name="other_addip_found_also">%1$s · aussi %2$s</string>
-    <string name="other_addip_name_label">Nom</string>
-    <string name="other_addip_add">Ajouter l’appareil</string>
 
     <string name="other_help_ok">Compris</string>
 </resources>

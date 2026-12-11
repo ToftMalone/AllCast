@@ -62,9 +62,10 @@ import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
+import com.allcast.model.DeviceState
 import com.allcast.model.ScreenSource
 import com.allcast.ui.components.DeviceTopBar
-import com.allcast.ui.home.deviceReadyLine
+import com.allcast.ui.home.deviceStateText
 import com.allcast.ui.components.HeroCard
 import com.allcast.ui.components.InfoChip
 import com.allcast.ui.components.PillButton
@@ -125,7 +126,15 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
             HeroCard {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Only what discovery knows: the receiver's resolution comes once a protocol reports it.
-                    StatusChip(deviceReadyLine(d), AllcastTheme.protocols.success)
+                    // The state discovery reports (none when the device says nothing of it).
+                    deviceStateText(d)?.let { state ->
+                        val dot = when (d.state) {
+                            DeviceState.Idle -> AllcastTheme.protocols.success
+                            DeviceState.Busy -> AllcastTheme.protocols.warning
+                            else -> cs.outline
+                        }
+                        StatusChip(state.replaceFirstChar { it.titlecase() }, dot)
+                    }
                     InfoChip(protocol.glyph, protocol.label)
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)

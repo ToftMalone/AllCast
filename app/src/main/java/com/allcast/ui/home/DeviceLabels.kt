@@ -3,18 +3,13 @@ package com.allcast.ui.home
 import com.allcast.R
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
+import com.allcast.model.DeviceState
 import com.allcast.model.Protocol
 import com.allcast.ui.components.ShapeKind
 import com.allcast.ui.components.glyph
 import com.allcast.ui.components.shape
 import com.allcast.ui.theme.Sym
 import com.allcast.util.S
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
-import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 /**
  * Glyph of a device on its card: it depends on what the device is, not only on its protocol (spec 01 §2.2): a Cast
@@ -36,58 +31,32 @@ private val Device.feminine: Boolean
 
 private val separator: String get() = S(R.string.home_separator)
 
-/** « Google Cast », then « · utilisée hier soir » when [withLastUse] and the device was used. */
-fun deviceSubtitle(device: Device, protocol: Protocol, withLastUse: Boolean, now: Long, locale: Locale): String {
-    val parts = listOfNotNull(
-        protocol.label,
-        device.lastUsedAt?.takeIf { withLastUse }?.let { lastUse(device, it, now, locale) },
-    )
-    return parts.joinToString(separator)
+/**
+ * A device's state as a short line, in lower case: « prête », « occupé par YouTube », « en veille »; null when the
+ * device says nothing of it (DeviceState.Unknown). In French it agrees with the device ([feminine]).
+ */
+fun deviceStateText(device: Device): String? {
+    val f = device.feminine
+    return when (device.state) {
+        DeviceState.Idle -> S(if (f) R.string.home_state_ready_f else R.string.home_state_ready_m)
+        DeviceState.Busy -> device.activity?.takeIf { it.isNotBlank() }
+            ?.let { S(if (f) R.string.home_state_busy_with_f else R.string.home_state_busy_with_m, it) }
+            ?: S(if (f) R.string.home_state_busy_f else R.string.home_state_busy_m)
+        DeviceState.Standby -> S(R.string.home_state_standby)
+        DeviceState.Unknown -> null
+    }
 }
-
-/** « Prête »: the state of a device in the search results. */
-fun deviceReadyLine(device: Device): String =
-    S(if (device.feminine) R.string.home_ready_f else R.string.home_ready_m).replaceFirstChar { it.titlecase() }
-
-/** « utilisée hier soir ». */
-private fun lastUse(device: Device, at: Long, now: Long, locale: Locale): String =
-    S(if (device.feminine) R.string.home_used_f else R.string.home_used_m, usedWhen(at, now, locale))
 
 /**
- * When something happened, relative to [now]: « à l’instant », « ce matin », « hier soir », « lundi », « le 5 déc. ».
- * Mornings run from 5 to 12 h, afternoons to 18 h, evenings to midnight; earlier is the night.
+ * The line under a device's name on its home card: its protocol, then its state (« Google Cast · prête »). The
+ * « Recommandé » card ([full]) always says the state it knows; a tile only says when the device is busy or in standby,
+ * the states worth a warning (a ready device is what a tile shows by default).
  */
-fun usedWhen(at: Long, now: Long, locale: Locale, zone: ZoneId = ZoneId.systemDefault()): String {
-    if (now - at < 15 * 60_000L) return S(R.string.home_when_just_now)
-    val t = Instant.ofEpochMilli(at).atZone(zone)
-    val days = ChronoUnit.DAYS.between(t.toLocalDate(), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
-    val part = when (t.hour) {
-        in 5..11 -> 0
-        in 12..17 -> 1
-        in 18..23 -> 2
-        else -> 3
-    }
-    return when {
-        days <= 0L -> S(
-            when (part) {
-                0 -> R.string.home_when_this_morning
-                1 -> R.string.home_when_this_afternoon
-                2 -> R.string.home_when_this_evening
-                else -> R.string.home_when_tonight
-            },
-        )
-        days == 1L -> S(
-            when (part) {
-                0 -> R.string.home_when_yesterday_morning
-                1 -> R.string.home_when_yesterday_afternoon
-                2 -> R.string.home_when_yesterday_evening
-                else -> R.string.home_when_yesterday
-            },
-        )
-        days < 7L -> S(R.string.home_when_weekday, t.dayOfWeek.getDisplayName(TextStyle.FULL, locale))
-        else -> {
-            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMM")
-            S(R.string.home_when_date, DateTimeFormatter.ofPattern(pattern, locale).format(t))
-        }
-    }
+fun deviceSubtitle(device: Device, protocol: Protocol, full: Boolean): String {
+    val state = deviceStateText(device)?.takeIf { full || device.state == DeviceState.Busy || device.state == DeviceState.Standby }
+    return listOfNotNull(protocol.label, state).joinToString(separator)
 }
+
+/** The state alone, capitalised (« Prête », « En veille »; « État inconnu » when the device does not say). */
+fun deviceStateLine(device: Device): String =
+    (deviceStateText(device) ?: S(R.string.home_state_unknown)).replaceFirstChar { it.titlecase() }

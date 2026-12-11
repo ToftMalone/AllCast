@@ -11,6 +11,9 @@ import com.allcast.data.Quality
 import com.allcast.data.MediaAccess
 import com.allcast.data.MediaSource
 import com.allcast.data.Thumbnails
+import com.allcast.discovery.DeviceRanker
+import com.allcast.discovery.DiscoverySnapshot
+import com.allcast.discovery.WifiDirectAccess
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.MediaItem
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,8 +52,6 @@ sealed interface Page {
     data object Player : Page
     /** Mode navigateur. */
     data object Browser : Page
-    /** Ajout par adresse IP. */
-    data object AddIp : Page
     data object Settings : Page
 }
 
@@ -59,16 +62,24 @@ data class NavState(
 )
 
 /**
- * Where device discovery is. Discovery (the next step of the plan) fills [MainViewModel.devices] from every way the
- * phone can see a screen: the local network (mDNS, SSDP), Wi-Fi Direct (Miracast sinks) and Bluetooth. Until it runs,
- * the home screen shows a search with no result.
+ * Where device discovery is (discovery/DeviceDiscovery.kt), as the screens show it. Discovery fills
+ * [MainViewModel.devices] from every way the phone can see a screen: the local network (mDNS, SSDP, Samsung's REST
+ * answer) and Wi-Fi Direct (Miracast screens).
  */
 data class DiscoveryState(
     val wifiOn: Boolean = true,
-    /** Name of the Wi-Fi network searched, when known. */
+    /** Name of the Wi-Fi network searched, when Android lets Allcast read it. */
     val ssid: String? = null,
     /** Still looking. */
     val live: Boolean = true,
+    /** Android 17's local network access is granted (always true before 17): without it, nothing on the LAN is found. */
+    val localNetwork: Boolean = true,
+    /** Whether Miracast screens are looked for over Wi-Fi Direct, and if not, why. */
+    val wifiDirect: WifiDirectAccess = WifiDirectAccess.Available,
+)
+
+private fun DiscoverySnapshot.toState() = DiscoveryState(
+    wifiOn = wifiOn, ssid = ssid, live = live, localNetwork = localNetwork, wifiDirect = wifiDirect,
 )
 
 /** Progress of a connection (Connexion en cours), as the protocol reports it. */
@@ -140,7 +151,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun home() = navigate { NavState(selected = null, page = Page.Home) }
 
-    // Devices: filled by discovery (next step). None until then.
+    // Devices: what discovery finds now (the Application's Discovery), ranked for mirroring. Nothing is remembered:
+    // the list is the network's, from the moment the app came to the foreground.
 
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
     val devices: StateFlow<List<Device>> = _devices.asStateFlow()
@@ -148,18 +160,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _discovery = MutableStateFlow(DiscoveryState())
     val discovery: StateFlow<DiscoveryState> = _discovery.asStateFlow()
 
+    /** Set by the test seam: the seeded devices and state stay, whatever discovery reports. */
+    private var seeded = false
+
+    init {
+        viewModelScope.launch {
+            g.discovery.snapshot.collect { if (!seeded) apply(it) }
+        }
+    }
+
+    private fun apply(s: DiscoverySnapshot) {
+        _devices.value = rank(s.devices)
+        _discovery.value = s.toState()
+    }
+
+    private fun rank(devices: List<Device>) =
+        DeviceRanker.rank(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
+
     fun device(id: String?): Device? = _devices.value.firstOrNull { it.id == id }
 
     /**
-     * The device of the home screen's « Recommandé » card, null for none: for now the one Allcast cast to last.
-     * Discovery adds what it learns (how near a device is, whether it is idle) here, in this one place.
+     * The device of the home screen's « Recommandé » card: the top-ranked one (idle first, then unknown, busy and in
+     * standby; then the one that mirrors best; then by name), even when none can mirror; null only for an empty list.
+     * Nothing is remembered: no last used device, no favourite.
      */
     fun recommended(devices: List<Device>): Device? =
-        devices.filter { it.lastUsedAt != null }.maxByOrNull { it.lastUsedAt!! }
+        DeviceRanker.recommended(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
 
-    /** « Relancer la recherche »: discovery searches again (it lands in the next step). */
+    /** « Relancer la recherche », or a permission was just answered: discovery checks again and searches anew. */
     fun refreshDiscovery() {
-        _discovery.update { it.copy(live = true) }
+        g.discovery.refresh()
+        if (seeded) _discovery.update { it.copy(live = true) }
     }
 
     // Casting. The protocols land in later steps of the plan; until one can do a job, the actions that would cast say
@@ -347,25 +378,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** « Infos techniques » open on the session page (kept from one session to the next). */
     val sessionInfoExpanded = MutableStateFlow(false)
 
-    // Other ways to cast (unit "other": Navigateur, Ajout-IP).
-
-    /** What answered at an address typed on Ajout-IP: its name, kind and protocols (any order). */
-    data class ProbeResult(val host: String, val name: String, val kind: com.allcast.model.DeviceKind, val protocols: List<Protocol>)
-
-    /** Values the Ajout-IP form starts with. */
-    data class AddIpDraft(val ip: String = "", val name: String = "")
-
-    /** Result of probing the address typed on Ajout-IP. Probing comes with discovery: null until then. */
-    private val _probe = MutableStateFlow<ProbeResult?>(null)
-    val probe: StateFlow<ProbeResult?> = _probe.asStateFlow()
-
-    /** Addresses added by hand, most recent first (the history chips of Ajout-IP). */
-    private val _addressHistory = MutableStateFlow<List<String>>(emptyList())
-    val addressHistory: StateFlow<List<String>> = _addressHistory.asStateFlow()
-
-    /** Initial values of the Ajout-IP form, null for an empty form. */
-    var addIpDraft: AddIpDraft? = null
-        private set
+    // Other ways to cast (unit "other": Navigateur).
 
     /**
      * Where the browser mode's page is served (« ip:port »): set by the page server once it runs (a later step), null
@@ -374,11 +387,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _browserAddress = MutableStateFlow<String?>(null)
     val browserAddress: StateFlow<String?> = _browserAddress.asStateFlow()
 
+    // No Wi-Fi Direct scan while something is cast: it would take the radio off the Wi-Fi channel. (After the flows it
+    // reads, which are declared above.)
+    init {
+        viewModelScope.launch {
+            combine(_connect, _session, _player) { c, s, p -> c != null || s != null || p != null }
+                .distinctUntilChanged()
+                .collect { g.discovery.setCasting(it) }
+        }
+    }
+
     // Test seam: the screenshot tests put the view model in the mockups' states with these. No screen calls them.
 
+    /** Replaces what discovery reports with [devices] (ranked as discovery's would be) and [discovery], for good. */
     @VisibleForTesting
     internal fun seedDevices(devices: List<Device>, discovery: DiscoveryState = _discovery.value) {
-        _devices.value = devices
+        seeded = true
+        _devices.value = rank(devices)
         _discovery.value = discovery
     }
 
@@ -403,13 +428,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @VisibleForTesting
     internal fun seedPlayer(state: PlayerState?) {
         _player.value = state
-    }
-
-    @VisibleForTesting
-    internal fun seedAddIp(draft: AddIpDraft?, probe: ProbeResult?, history: List<String>) {
-        addIpDraft = draft
-        _probe.value = probe
-        _addressHistory.value = history
     }
 
     @VisibleForTesting

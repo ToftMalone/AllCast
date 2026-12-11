@@ -149,7 +149,7 @@ private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, m
     val protocol = d.primary
     SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.openDevice(d.id) }) {
         ProtocolIconTile(protocol, deviceGlyph(d, protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
-        ResultTexts(d.name, deviceReadyLine(d))
+        ResultTexts(d.name, deviceStateLine(d))
         Tag(protocol.label, protocol)
     }
 }

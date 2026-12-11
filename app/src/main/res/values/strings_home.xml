@@ -15,23 +15,28 @@
     <string name="home_a11y_open">Open</string>
     <string name="home_separator" translatable="false">" · "</string>
 
-    <!-- Last use of the recommended device: « used yesterday evening ». _f for a feminine device name in French
-         (a TV, a box, a speaker), _m otherwise. -->
-    <string name="home_used_f">used %1$s</string>
-    <string name="home_used_m">used %1$s</string>
-    <string name="home_when_just_now">just now</string>
-    <string name="home_when_this_morning">this morning</string>
-    <string name="home_when_this_afternoon">this afternoon</string>
-    <string name="home_when_this_evening">this evening</string>
-    <string name="home_when_tonight">last night</string>
-    <string name="home_when_yesterday_morning">yesterday morning</string>
-    <string name="home_when_yesterday_afternoon">yesterday afternoon</string>
-    <string name="home_when_yesterday_evening">yesterday evening</string>
-    <string name="home_when_yesterday">yesterday</string>
-    <!-- %1$s: a day of the week (« Monday »). -->
-    <string name="home_when_weekday">on %1$s</string>
-    <!-- %1$s: a short date (« Dec 5 »). -->
-    <string name="home_when_date">on %1$s</string>
+    <!-- A device's state, after its protocol on its card (« Google Cast · ready ») and alone in the search results and on
+         its page: _f for a feminine device name in French (a TV, a box, a speaker), _m otherwise. -->
+    <string name="home_state_ready_f">ready</string>
+    <string name="home_state_ready_m">ready</string>
+    <string name="home_state_busy_f">busy</string>
+    <string name="home_state_busy_m">busy</string>
+    <!-- %1$s: what plays on it, as the device names it (« YouTube »). -->
+    <string name="home_state_busy_with_f">busy with %1$s</string>
+    <string name="home_state_busy_with_m">busy with %1$s</string>
+    <string name="home_state_standby">on standby</string>
+    <!-- In the search results, for a device that says nothing of its state. -->
+    <string name="home_state_unknown">state unknown</string>
+
+    <!-- Home screen without local network access (Android 17). -->
+    <string name="home_permission_title">Allcast needs local network access</string>
+    <string name="home_permission_body">It finds your TVs and boxes on the Wi-Fi and sends them the picture. Nothing leaves your local network.</string>
+    <string name="home_permission_action">Allow access</string>
+    <!-- When Wi-Fi Direct scans are not allowed: Miracast screens are not looked for. -->
+    <string name="home_miracast_off_title">Miracast screens not searched</string>
+    <string name="home_miracast_off_nearby">Allow nearby devices to also find the TVs that only speak Miracast.</string>
+    <string name="home_miracast_off_location">On this Android version, finding Miracast TVs needs the location permission, which Allcast doesn’t ask for. You can grant it in Android’s settings.</string>
+    <string name="home_miracast_off_allow">Also look for Miracast TVs</string>
 
     <string name="home_browser_title">Another screen?</string>
     <string name="home_browser_subtitle">Open Allcast in any web browser</string>
@@ -40,7 +45,6 @@
     <string name="home_empty_body">Check that the TV is on and connected to the same Wi-Fi as this phone: “%1$s”.</string>
     <string name="home_empty_body_unnamed">Check that the TV is on and connected to the same Wi-Fi as this phone.</string>
     <string name="home_action_rescan">Search again</string>
-    <string name="home_action_add_ip">Add by IP address</string>
     <string name="home_tip_title">Tip</string>
     <string name="home_tip_deep_sleep">A TV in deep standby doesn’t answer: turn it on with its remote, then search again.</string>
     <string name="home_tip_dismiss">Hide this tip</string>
@@ -57,9 +61,6 @@
     <string name="home_filter_media">Media</string>
     <string name="home_section_devices">Devices</string>
     <string name="home_section_media">Media</string>
-    <!-- State of a device in the results (« Ready »): _f / _m as for home_used_f. -->
-    <string name="home_ready_f">ready</string>
-    <string name="home_ready_m">ready</string>
     <string name="home_tag_photos">Photos</string>
     <string name="home_tag_video">Video</string>
     <string name="home_tag_music">Music</string>

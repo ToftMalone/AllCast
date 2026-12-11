@@ -40,7 +40,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,6 +51,7 @@ import com.allcast.Page
 import com.allcast.R
 import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
+import com.allcast.discovery.WifiDirectAccess
 import com.allcast.ui.components.DiscoveryStatusRow
 import com.allcast.ui.components.EmptyState
 import com.allcast.ui.components.HomeHeader
@@ -66,11 +66,12 @@ import com.allcast.util.P
 import com.allcast.util.S
 
 /** What the home screen shows. */
-private enum class HomeMode { Devices, NoDevice, WifiOff }
+private enum class HomeMode { Devices, NoDevice, NoAccess, WifiOff }
 
 /**
  * Accueil: the live discovery with the recommended device and the others as tiles (Main), one of them picked
- * (Accueil-selection: the shell draws the dock), nothing found (Aucun appareil trouvé) or Wi-Fi off.
+ * (Accueil-selection: the shell draws the dock), nothing found (Aucun appareil trouvé), no local network access
+ * (Android 17, instead of « Aucun appareil trouvé ») or Wi-Fi off.
  */
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -79,11 +80,12 @@ fun HomeScreen(vm: MainViewModel) {
     val discovery by vm.discovery.collectAsStateWithLifecycle()
     val mode = when {
         !discovery.wifiOn -> HomeMode.WifiOff
+        // Without the permission nothing on the network can answer: say so rather than « no device found ».
+        devices.isEmpty() && !discovery.localNetwork -> HomeMode.NoAccess
         devices.isEmpty() && !discovery.live -> HomeMode.NoDevice
         else -> HomeMode.Devices
     }
-    val toaster = LocalToaster.current
-    val unavailableAddIp = S(R.string.unavailable_add_ip)
+    val requestAccess = rememberNetworkAccessRequest(vm)
     val onSearch = { vm.open(Page.Search) }
     val onSettings = { vm.open(Page.Settings) }
     AnimatedContent(
@@ -94,11 +96,11 @@ fun HomeScreen(vm: MainViewModel) {
         when (m) {
             HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings)
             HomeMode.NoDevice -> NoDeviceHome(
-                discovery.ssid, onSearch, onSettings,
+                discovery.ssid, discovery.wifiDirect, onSearch, onSettings,
                 onRescan = { vm.refreshDiscovery() },
-                // Adding by address needs probing, which comes with the protocols.
-                onAddIp = { toaster.show(unavailableAddIp) },
+                onAllowNearby = requestAccess,
             )
+            HomeMode.NoAccess -> NoAccessHome(onSearch, onSettings, requestAccess)
             HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
         }
     }
@@ -114,14 +116,13 @@ private fun DevicesHome(
     onSettings: () -> Unit,
 ) {
     val selected = selectedId?.takeIf { id -> devices.any { it.id == id } }
-    // The recommended device (MainViewModel.recommended); the others are tiles, two per row.
+    // The recommended device (MainViewModel.recommended: the top-ranked one); the others are tiles, two per row, in
+    // the ranking's order.
     val hero = vm.recommended(devices)
     val toaster = LocalToaster.current
     val unavailableMirroring = S(R.string.unavailable_mirroring)
     val unavailableBrowser = S(R.string.unavailable_browser)
     val tiles = devices.filter { it !== hero }
-    val locale = LocalConfiguration.current.locales[0]
-    val now = remember(devices) { System.currentTimeMillis() }
     // Room for the dock (64 + 24 above the navigation bar) once a device is picked.
     val bottom by animateDpAsState(if (selected != null) 120.dp else 16.dp, tween(300, easing = Motion.Emphasized), label = "homeBottom")
 
@@ -138,7 +139,7 @@ private fun DevicesHome(
             device = d,
             protocol = protocol,
             hero = isHero,
-            subtitle = deviceSubtitle(d, protocol, withLastUse = isHero, now = now, locale = locale),
+            subtitle = deviceSubtitle(d, protocol, full = isHero),
             state = stateOf(d),
             onSelect = { vm.select(d.id) },
             onOpen = { vm.openDevice(d.id) },
@@ -214,10 +215,11 @@ private val MockNavBar: Dp = 20.dp
 @Composable
 private fun NoDeviceHome(
     ssid: String?,
+    wifiDirect: WifiDirectAccess,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onRescan: () -> Unit,
-    onAddIp: () -> Unit,
+    onAllowNearby: () -> Unit,
 ) {
     var tipHidden by rememberSaveable { mutableStateOf(false) }
     FullHeightColumn {
@@ -234,14 +236,24 @@ private fun NoDeviceHome(
                 title = S(R.string.home_empty_title),
                 body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
                 primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
-                secondary = { SmallTextButton(S(R.string.home_action_add_ip), onAddIp) },
+                // Miracast TVs are only found with the nearby devices permission (Android 13+).
+                secondary = if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
+                    { SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby) }
+                } else null,
             )
+        }
+        // Where Wi-Fi Direct cannot be searched, the banner says Miracast screens were not looked for (an empty list
+        // must not read as « no screen »); else the deep-sleep tip.
+        val miracastOff = when (wifiDirect) {
+            WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
+            WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
+            else -> null
         }
         AnimatedVisibility(!tipHidden, exit = fadeOut(tween(150)) + shrinkVertically(tween(300, easing = Motion.Emphasized))) {
             TintedBanner(
-                icon = Sym.Lightbulb,
-                title = S(R.string.home_tip_title),
-                body = S(R.string.home_tip_deep_sleep),
+                icon = if (miracastOff != null) Sym.Info else Sym.Lightbulb,
+                title = S(if (miracastOff != null) R.string.home_miracast_off_title else R.string.home_tip_title),
+                body = miracastOff ?: S(R.string.home_tip_deep_sleep),
                 tint = cs.primary,
                 modifier = Modifier.padding(horizontal = 16.dp),
                 onDismiss = { tipHidden = true },
@@ -249,6 +261,30 @@ private fun NoDeviceHome(
             )
         }
         Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).height(32.dp - MockNavBar))
+    }
+}
+
+/** No local network access (Android 17): what it is for, and a button that asks for it (or opens the settings). */
+@Composable
+private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: () -> Unit) {
+    FullHeightColumn {
+        StatusBarSpace()
+        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 72.dp - MockNavBar),
+            contentAlignment = Alignment.Center,
+        ) {
+            EmptyState(
+                icon = Sym.Lan,
+                title = S(R.string.home_permission_title),
+                body = S(R.string.home_permission_body),
+                primary = { PillButton(S(R.string.home_permission_action), onAllow, icon = Sym.Lan) },
+            )
+        }
     }
 }
 

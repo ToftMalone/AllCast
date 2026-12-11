@@ -63,7 +63,6 @@ import com.allcast.MainViewModel
 import com.allcast.NavState
 import com.allcast.Page
 import com.allcast.R
-import com.allcast.ui.addip.AddIpScreen
 import com.allcast.ui.browser.BrowserScreen
 import com.allcast.ui.components.BottomFadeScrim
 import com.allcast.ui.components.DockLeading
@@ -290,7 +289,6 @@ private fun PageHost(vm: MainViewModel, page: Page) {
             Page.Session -> SessionScreen(vm)
             Page.Player -> PlayerScreen(vm)
             Page.Browser -> BrowserScreen(vm)
-            Page.AddIp -> AddIpScreen(vm)
             Page.Settings -> SettingsScreen(vm)
         }
     }

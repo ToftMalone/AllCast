@@ -1,6 +1,8 @@
 package com.allcast.ui.onboarding
 
 import android.Manifest
+import com.allcast.discovery.DiscoveryPermissions
+import com.allcast.ui.home.rememberNetworkAccessRequest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -263,7 +265,7 @@ private fun PermissionsPage(vm: MainViewModel) {
         refresh++
         onPauseOrDispose { }
     }
-    val networkPermissions = remember { localNetworkPermissions() }
+    val networkPermissions = remember { DiscoveryPermissions.requested() }
     val network = remember(refresh) { if (networkPermissions.all { context.has(it) }) Access.Granted else Access.Request }
     val notifications = remember(refresh) { if (notificationsAllowed(context)) Access.Granted else Access.Request }
 
@@ -272,9 +274,10 @@ private fun PermissionsPage(vm: MainViewModel) {
     fun blocked(group: String, permissions: List<String>) = group in asked && activity != null &&
         permissions.any { !context.has(it) && !activity.shouldShowRequestPermissionRationale(it) }
 
-    val networkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+    // The same request as the home screen's « Autoriser l’accès »; discovery searches again once it is answered.
+    val requestNetwork = rememberNetworkAccessRequest(vm) { granted ->
         refresh++
-        if (result.isNotEmpty() && result.values.all { it }) haptics.confirm()
+        if (granted) haptics.confirm()
     }
     val notificationsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         refresh++
@@ -299,11 +302,7 @@ private fun PermissionsPage(vm: MainViewModel) {
             PermissionRow(0, Sym.Lan, Protocol.GoogleCast, networkTitle, S(R.string.onboarding_perm_network_body)) {
                 AccessPill(network, Protocol.GoogleCast, networkTitle) {
                     haptics.tick()
-                    if (blocked(ASKED_NETWORK, networkPermissions)) context.openAppSettings()
-                    else {
-                        vm.updateSettings { markAsked(ASKED_NETWORK) }
-                        networkLauncher.launch(networkPermissions.toTypedArray())
-                    }
+                    requestNetwork()
                 }
             }
             val notificationsTitle = S(R.string.onboarding_perm_notifications)
@@ -428,18 +427,11 @@ private fun RequestButton(tint: Protocol, title: String, onClick: () -> Unit) {
 }
 
 /**
- * What backs « Réseau local »: the local network access of Android 17 and, from Android 13, the nearby Wi-Fi devices
- * (Wi-Fi Direct screens, without location). Nothing to ask before Android 13.
+ * « Réseau local » is backed by DiscoveryPermissions.requested(): the local network access of Android 17 and, from
+ * Android 13, the nearby Wi-Fi devices (Wi-Fi Direct screens, without location). Nothing to ask before Android 13.
  */
-private fun localNetworkPermissions(): List<String> = buildList {
-    if (Build.VERSION.SDK_INT >= 37) add(ACCESS_LOCAL_NETWORK)
-    if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
-}
 
-private const val ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
-
-/** Permission groups recorded in AppSettings.askedPermissions once requested. */
-private const val ASKED_NETWORK = "local_network"
+/** Permission group recorded in AppSettings.askedPermissions once requested (the network's: DiscoveryPermissions). */
 private const val ASKED_NOTIFICATIONS = "notifications"
 
 private fun Context.has(permission: String) =

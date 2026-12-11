@@ -1,0 +1,48 @@
+package com.allcast.discovery
+
+import com.allcast.model.Device
+import kotlinx.coroutines.flow.StateFlow
+
+/** Whether Allcast can look for Miracast screens over Wi-Fi Direct, and if not, why. */
+enum class WifiDirectAccess {
+    Available,
+    /** Android 13+: the « Appareils à proximité » permission (NEARBY_WIFI_DEVICES) is not granted. */
+    NeedsNearbyPermission,
+    /** Android 12/12L: Wi-Fi Direct scans need the location permission, which Allcast does not ask for. */
+    NeedsLocation,
+    /** The phone has no Wi-Fi Direct. */
+    Unsupported,
+}
+
+/** Everything discovery tells the app, at one moment. Nothing in it outlives the process. */
+data class DiscoverySnapshot(
+    /** Ranked for mirroring ([DeviceRanker]): the first one is the « Recommandé » card. */
+    val devices: List<Device> = emptyList(),
+    /** The phone's Wi-Fi radio is on. */
+    val wifiOn: Boolean = true,
+    /** Connected to a Wi-Fi network (the local network can be searched). */
+    val connected: Boolean = false,
+    /** The Wi-Fi network's name, when Android lets Allcast read it (it needs the location permission): else null. */
+    val ssid: String? = null,
+    /** Still searching (the first seconds after a start or a refresh). */
+    val live: Boolean = false,
+    /** Android 17's local network access is granted (always true before Android 17). */
+    val localNetwork: Boolean = true,
+    val wifiDirect: WifiDirectAccess = WifiDirectAccess.Available,
+)
+
+/**
+ * Device discovery as the app sees it: owned by the Application, started while the app is in the foreground and
+ * stopped when it leaves (MainActivity). The Android implementation is DeviceDiscovery; the tests use fakes.
+ */
+interface Discovery {
+    val snapshot: StateFlow<DiscoverySnapshot>
+    /** The app came to the foreground: search (checks the permissions and the network first). */
+    fun start()
+    /** The app left the foreground: every socket closed, Wi-Fi Direct and the multicast lock released. */
+    fun stop()
+    /** « Relancer la recherche », or a permission was just answered: checks again and searches anew. */
+    fun refresh()
+    /** A cast or a playback runs: no Wi-Fi Direct scan meanwhile (it takes the radio off-channel). */
+    fun setCasting(casting: Boolean)
+}

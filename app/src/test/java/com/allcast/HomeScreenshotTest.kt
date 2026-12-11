@@ -36,6 +36,13 @@ class HomeScreenshotTest {
     @Test fun noDevice() = compose.shot("Etat-aucun-appareil") { it.seedDevices(emptyList(), nothingFound) }
     @Test fun noDeviceDark() = compose.shot("Etat-aucun-appareil-sombre", dark = true) { it.seedDevices(emptyList(), nothingFound) }
 
+    // No mockup: Android 17 without local network access, and a search that could not look for Miracast screens.
+    @Test fun noAccess() = compose.shot("Etat-acces-reseau") { it.seedDevices(emptyList(), nothingFound.copy(localNetwork = false)) }
+    @Test fun noAccessDark() = compose.shot("Etat-acces-reseau-sombre", dark = true) { it.seedDevices(emptyList(), nothingFound.copy(localNetwork = false)) }
+    @Test fun noDeviceNoMiracast() = compose.shot("Etat-aucun-appareil-sans-miracast") {
+        it.seedDevices(emptyList(), nothingFound.copy(wifiDirect = com.allcast.discovery.WifiDirectAccess.NeedsNearbyPermission))
+    }
+
     @Test fun wifiOff() = compose.shot("Etat-wifi") { it.seedDevices(emptyList(), nothingFound.copy(wifiOn = false)) }
     @Test fun wifiOffDark() = compose.shot("Etat-wifi-sombre", dark = true) { it.seedDevices(emptyList(), nothingFound.copy(wifiOn = false)) }
 }

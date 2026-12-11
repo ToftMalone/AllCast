@@ -18,4 +18,6 @@ open class AllcastApplication : Application() {
     /** The phone's photos, videos and music. */
     val media by lazy { com.allcast.data.MediaRepository(this) }
     open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
+    /** The screens around: searched while the app is in the foreground (MainActivity), forgotten when it leaves. */
+    open val discovery: com.allcast.discovery.Discovery by lazy { com.allcast.discovery.DeviceDiscovery(this) }
 }

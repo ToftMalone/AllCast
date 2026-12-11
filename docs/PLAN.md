@@ -22,11 +22,11 @@ com.allcast
 ├─ ui/home         accueil (grille, sélection, bouton express), dock, recherche
 ├─ ui/device       page appareil (onglets Écran / Médias), connexion, code AirPlay, session, Miracast
 ├─ ui/media        galerie, lecteur à distance, mini-lecteur
-├─ ui/browser · ui/addip · ui/states · ui/onboarding · ui/settings (+ journal des nouveautés) · ui/update
-├─ data            SettingsRepository (DataStore), DeviceStore (appareils connus, pièces, favoris, IP récentes),
-│                  MediaRepository (MediaStore), Permissions
-├─ discovery       NSD (_googlecast, _airplay, _raop), SSDP (MediaRenderer), Wi-Fi Direct (récepteurs Miracast),
-│                  sonde par IP, DeviceMerger (un appareil = une carte), ProtocolRanker (meilleur protocole par action)
+├─ ui/browser · ui/states · ui/onboarding · ui/settings (+ journal des nouveautés) · ui/update
+├─ data            SettingsRepository (DataStore), MediaRepository (MediaStore), Permissions
+├─ discovery       mDNS (requêteur maison : _googlecast, _airplay, _raop), SSDP (MediaRenderer), REST Samsung,
+│                  Wi-Fi Direct (récepteurs Miracast), DeviceMerger (un appareil = une carte),
+│                  DeviceRanker (classement fixe), ProtocolRanker (meilleur protocole par action)
 ├─ protocol        googlecast/ · airplay/ · dlna/ · browser/ · miracast/ derrière une interface commune
 ├─ capture         MirrorService (service au premier plan mediaProjection), encodeur H.264, son AAC,
 │                  détection d'image noire, FrameBus (un encodage, plusieurs sorties)
@@ -64,7 +64,7 @@ Principes :
 | # | Étape | Livrable | Vérifié ici |
 |---|---|---|---|
 | 1 | Squelette, thème, tous les écrans sur données fictives | navigation complète, clair/sombre, EN + FR, CLAUDE.md, README, workflows de release (sans déclencher de release), mise à jour intégrée | compilation, captures Robolectric côte à côte avec la maquette |
-| 2 | Découverte | NSD, SSDP, Wi-Fi Direct, ajout par IP, fusion, priorité, permissions, états Wi-Fi/aucun appareil | tests unitaires (fusion, choix du protocole, analyse mDNS/SSDP) |
+| 2 | Découverte | mDNS (requêteur maison), SSDP, REST Samsung, Wi-Fi Direct (Miracast), fusion, classement fixe (aucun appareil retenu), permissions, états Wi-Fi/aucun appareil | tests unitaires (fusion, choix du protocole, analyse mDNS/SSDP) |
 | 3 | Google Cast · médias | serveur HTTP local, galerie, CASTV2 + Default Media Receiver, lecteur, mini-lecteur, notification | tests unitaires (protocole, Range), test contre un serveur TLS simulé |
 | 4 | Capture + Google Cast · écran | MirrorService, H.264, son, image noire, Cast Streaming, session complète, notification, tuile, reconnexion | tests du paquetage RTP/chiffrement, captures |
 | 5 | Navigateur | muxeur fMP4, WebSocket, page web MSE, QR + adresse | lecture réelle dans Chromium headless |

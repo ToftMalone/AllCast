@@ -26,6 +26,19 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { AllcastApp(vm) }
     }
+
+    // Discovery runs while the app is on screen: sockets, the multicast lock and Wi-Fi Direct are released as soon as
+    // it leaves (another app, the screen off, Android's settings). A recreation (dark mode, font size, rotation on a
+    // large screen) keeps it running: start() does nothing when it already runs.
+    override fun onStart() {
+        super.onStart()
+        (application as? AllcastApplication)?.discovery?.start()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) (application as? AllcastApplication)?.discovery?.stop()
+        super.onStop()
+    }
 }
 
 /**

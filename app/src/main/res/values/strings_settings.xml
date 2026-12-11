@@ -40,7 +40,7 @@
     <string name="settings_footer">Allcast %1$s · Nothing leaves your local network.</string>
 
     <string name="settings_help_title">Help</string>
-    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first.\n\nA device that is not found on its own will be added by its IP address in a later version.\n\nNothing leaves your local network: the phone talks to your screens directly.</string>
+    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. It looks for the TVs and boxes on your Wi-Fi (Google Cast, AirPlay, DLNA, Samsung TVs) and for Miracast screens nearby, which Android’s cast panel connects. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first.\n\nThe device that suits best comes first: the ready ones, then those whose state is unknown, then those already casting something, then those on standby. Among equals, the one that mirrors the screen with the least delay, then alphabetical order.\n\nAllcast remembers no device: the list is made anew each time you open it. Nothing leaves your local network: the phone talks to your screens directly.</string>
     <string name="settings_help_replay">Replay the introduction</string>
     <string name="settings_ok">OK</string>
 
@@ -51,8 +51,8 @@
     <string name="settings_changelog_installed">Installed</string>
     <string name="settings_retry">Retry</string>
 
-    <string name="settings_about_body">Casts the phone’s screen, photos, videos and music to a TV or a web browser on the same Wi-Fi network.</string>
-    <string name="settings_about_privacy">Nothing leaves your local network: no account, no analytics, no Google Play services. Only the update check and the release notes come from GitHub.</string>
+    <string name="settings_about_body">Casts the phone’s screen, photos, videos and music to a TV or a web browser on the same Wi-Fi network. Miracast screens nearby go through Android’s cast panel.</string>
+    <string name="settings_about_privacy">Nothing leaves your local network: no account, no analytics, no Google Play services, and no device remembered. Only the update check and the release notes come from GitHub.</string>
     <string name="settings_about_license">Free software under the GNU GPL v3 license.</string>
     <string name="settings_about_check">Check for updates</string>
     <string name="settings_about_checking">Checking…</string>

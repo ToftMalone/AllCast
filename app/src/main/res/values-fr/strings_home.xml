@@ -13,19 +13,22 @@
     <string name="home_a11y_select">Sélectionner</string>
     <string name="home_a11y_open">Ouvrir</string>
 
-    <string name="home_used_f">utilisée %1$s</string>
-    <string name="home_used_m">utilisé %1$s</string>
-    <string name="home_when_just_now">à l’instant</string>
-    <string name="home_when_this_morning">ce matin</string>
-    <string name="home_when_this_afternoon">cet après-midi</string>
-    <string name="home_when_this_evening">ce soir</string>
-    <string name="home_when_tonight">cette nuit</string>
-    <string name="home_when_yesterday_morning">hier matin</string>
-    <string name="home_when_yesterday_afternoon">hier après-midi</string>
-    <string name="home_when_yesterday_evening">hier soir</string>
-    <string name="home_when_yesterday">hier</string>
-    <string name="home_when_weekday">%1$s</string>
-    <string name="home_when_date">le %1$s</string>
+    <string name="home_state_ready_f">prête</string>
+    <string name="home_state_ready_m">prêt</string>
+    <string name="home_state_busy_f">occupée</string>
+    <string name="home_state_busy_m">occupé</string>
+    <string name="home_state_busy_with_f">occupée par %1$s</string>
+    <string name="home_state_busy_with_m">occupé par %1$s</string>
+    <string name="home_state_standby">en veille</string>
+    <string name="home_state_unknown">état inconnu</string>
+
+    <string name="home_permission_title">Allcast a besoin de l’accès au réseau local</string>
+    <string name="home_permission_body">Il sert à trouver vos TV et box sur le Wi-Fi et à leur envoyer l’image. Rien ne quitte votre réseau local.</string>
+    <string name="home_permission_action">Autoriser l’accès</string>
+    <string name="home_miracast_off_title">Écrans Miracast non cherchés</string>
+    <string name="home_miracast_off_nearby">Autorisez les appareils à proximité pour trouver aussi les TV qui ne parlent que Miracast.</string>
+    <string name="home_miracast_off_location">Sur cette version d’Android, trouver les TV Miracast demande l’accès à la position, qu’Allcast ne demande pas. Vous pouvez l’accorder dans les réglages d’Android.</string>
+    <string name="home_miracast_off_allow">Chercher aussi les TV Miracast</string>
 
     <string name="home_browser_title">Un autre écran ?</string>
     <string name="home_browser_subtitle">Ouvrez Allcast dans n’importe quel navigateur</string>
@@ -34,7 +37,6 @@
     <string name="home_empty_body">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone : « %1$s ».</string>
     <string name="home_empty_body_unnamed">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone.</string>
     <string name="home_action_rescan">Relancer la recherche</string>
-    <string name="home_action_add_ip">Ajouter par adresse IP</string>
     <string name="home_tip_title">Astuce</string>
     <string name="home_tip_deep_sleep">Une TV en veille profonde ne répond pas : allumez-la avec sa télécommande, puis relancez.</string>
     <string name="home_tip_dismiss">Masquer ce conseil</string>
@@ -51,8 +53,6 @@
     <string name="home_filter_media">Médias</string>
     <string name="home_section_devices">Appareils</string>
     <string name="home_section_media">Médias</string>
-    <string name="home_ready_f">prête</string>
-    <string name="home_ready_m">prêt</string>
     <string name="home_tag_photos">Photos</string>
     <string name="home_tag_video">Vidéo</string>
     <string name="home_tag_music">Musique</string>

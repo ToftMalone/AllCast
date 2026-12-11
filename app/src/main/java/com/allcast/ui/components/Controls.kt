@@ -276,7 +276,7 @@ fun SearchBar(
 /**
  * Filled text field of the mockups: r16/16/4/4 on `surfaceContainerHigh`, padding 8/4/6/16, leading 24 icon, label RF
  * 12/16 500 (`primary` when focused), value RF 16/24, 2 dp `primary` indicator when focused, 44 dp clear button
- * ([clearLabel] for screen readers) unless [clearable] is false (a 12 dp spacer instead, as « Nom » on Ajout-IP).
+ * ([clearLabel] for screen readers) unless [clearable] is false (a 12 dp spacer instead).
  */
 @Composable
 fun AllcastTextField(

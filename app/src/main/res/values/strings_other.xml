@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Other ways to cast: Navigateur (browser mode), Miracast, Ajout par adresse IP. -->
+<!-- Other ways to cast: Navigateur (browser mode), Miracast. -->
 <resources>
     <!-- Mode navigateur -->
     <string name="other_browser_title">Another screen</string>
@@ -42,17 +42,6 @@
     <string name="other_miracast_help_2">Keep the phone’s Wi-Fi on, even if the TV is on another network.</string>
     <string name="other_miracast_help_3">Allcast does not drive this cast: stop it from Android’s tool.</string>
 
-    <!-- Ajout par adresse IP -->
-    <string name="other_addip_title">Add a device</string>
-    <string name="other_addip_subtitle">By IP address</string>
-    <string name="other_addip_intro">Your TV does not show up? Type its IP address: you will find it in its network settings.</string>
-    <string name="other_addip_ip_label">Device IP address</string>
-    <string name="other_addip_clear">Clear</string>
-    <string name="other_addip_ip_error">Four numbers from 0 to 255, like 192.168.1.47</string>
-    <string name="other_addip_found">Device found</string>
-    <string name="other_addip_found_also">%1$s · also %2$s</string>
-    <string name="other_addip_name_label">Name</string>
-    <string name="other_addip_add">Add the device</string>
 
     <string name="other_help_ok">Got it</string>
 </resources>

@@ -36,7 +36,7 @@
     <string name="settings_footer">Allcast %1$s · Rien ne quitte votre réseau local.</string>
 
     <string name="settings_help_title">Aide</string>
-    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Quand un appareil parle plusieurs protocoles, Allcast prend celui qui fait le mieux le travail : Google Cast d’abord.\n\nUn appareil qui n’est pas trouvé tout seul pourra être ajouté par son adresse IP dans une prochaine version.\n\nRien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
+    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Il cherche les TV et box de votre Wi-Fi (Google Cast, AirPlay, DLNA, TV Samsung) et les écrans Miracast à proximité, que le panneau de diffusion d’Android se charge de connecter. Quand un appareil parle plusieurs protocoles, Allcast prend celui qui fait le mieux le travail : Google Cast d’abord.\n\nEn tête de liste, l’appareil qui convient le mieux : d’abord ceux qui sont prêts, puis ceux dont l’état est inconnu, puis ceux qui diffusent déjà quelque chose, puis ceux en veille. À égalité, celui qui duplique l’écran avec le moins de retard, puis l’ordre alphabétique.\n\nAllcast ne retient aucun appareil : la liste est refaite à chaque ouverture. Rien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
     <string name="settings_help_replay">Revoir la présentation</string>
     <string name="settings_ok">OK</string>
 
@@ -47,8 +47,8 @@
     <string name="settings_changelog_installed">Installée</string>
     <string name="settings_retry">Réessayer</string>
 
-    <string name="settings_about_body">Diffuse l’écran, les photos, les vidéos et la musique du téléphone sur une TV ou un navigateur web du même réseau Wi-Fi.</string>
-    <string name="settings_about_privacy">Rien ne quitte votre réseau local : pas de compte, pas de statistiques, pas de services Google Play. Seules la recherche de mises à jour et les notes de version viennent de GitHub.</string>
+    <string name="settings_about_body">Diffuse l’écran, les photos, les vidéos et la musique du téléphone sur une TV ou un navigateur web du même réseau Wi-Fi. Les écrans Miracast à proximité passent par le panneau de diffusion d’Android.</string>
+    <string name="settings_about_privacy">Rien ne quitte votre réseau local : pas de compte, pas de statistiques, pas de services Google Play, et aucun appareil retenu. Seules la recherche de mises à jour et les notes de version viennent de GitHub.</string>
     <string name="settings_about_license">Logiciel libre sous licence GNU GPL v3.</string>
     <string name="settings_about_check">Rechercher une mise à jour</string>
     <string name="settings_about_checking">Recherche…</string>

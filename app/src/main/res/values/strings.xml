@@ -46,5 +46,4 @@
     <string name="unavailable_airplay_code">AirPlay pairing comes in a later version</string>
     <string name="unavailable_media">Casting photos, videos and music comes in a later version</string>
     <string name="unavailable_browser">Browser mode comes in a later version</string>
-    <string name="unavailable_add_ip">Adding a device by its IP address comes in a later version</string>
 </resources>

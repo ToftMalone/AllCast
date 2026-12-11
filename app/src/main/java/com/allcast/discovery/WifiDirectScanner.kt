@@ -1,0 +1,109 @@
+package com.allcast.discovery
+
+import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.core.content.ContextCompat
+
+/**
+ * Finds Miracast screens over Wi-Fi Direct (docs/research/android-platform.md §8.2, discovery.md §5): a short peer
+ * discovery ([windowMs], then `stopPeerDiscovery`, since a P2P scan takes the radio off the Wi-Fi channel), each peer
+ * list copied to [onPeers] as [MiracastPeer]s. Allcast only detects: the system's cast panel connects. The caller
+ * checks the permission first (DiscoveryPermissions.wifiDirect) and never scans during a cast. Main thread only.
+ */
+class WifiDirectScanner(
+    private val context: Context,
+    private val onPeers: (List<MiracastPeer>) -> Unit,
+    private val windowMs: Long = 15_000,
+) {
+    private val manager: WifiP2pManager? = context.getSystemService(WifiP2pManager::class.java)
+    private var channel: WifiP2pManager.Channel? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var receiver: BroadcastReceiver? = null
+    private val end = Runnable { stop() }
+
+    val scanning: Boolean get() = receiver != null
+
+    /** Starts a scan window (or extends the running one). */
+    @SuppressLint("MissingPermission")
+    fun scan() {
+        val m = manager ?: return
+        val ch = channel ?: runCatching { m.initialize(context, Looper.getMainLooper(), null) }.getOrNull()?.also { channel = it } ?: return
+        if (receiver == null) {
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, intent: Intent) {
+                    if (intent.action == WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION) requestPeers()
+                }
+            }
+            receiver = r
+            ContextCompat.registerReceiver(
+                context, r, IntentFilter(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+        try {
+            m.discoverPeers(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() = Unit
+                override fun onFailure(reason: Int) { Log.i(TAG, "discoverPeers failed: $reason") }
+            })
+        } catch (e: SecurityException) {
+            Log.w(TAG, "discoverPeers: $e")
+            stop()
+            return
+        }
+        handler.removeCallbacks(end)
+        handler.postDelayed(end, windowMs)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestPeers() {
+        val m = manager ?: return
+        val ch = channel ?: return
+        try {
+            m.requestPeers(ch) { list -> onPeers(list?.deviceList.orEmpty().map { it.toPeer() }) }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "requestPeers: $e")
+        }
+    }
+
+    /** Ends the scan window. The peers found stay listed (DiscoveryEngine keeps them a few minutes). */
+    fun stop() {
+        handler.removeCallbacks(end)
+        receiver?.let { r -> runCatching { context.unregisterReceiver(r) } }
+        val wasScanning = receiver != null
+        receiver = null
+        val m = manager ?: return
+        val ch = channel ?: return
+        if (wasScanning) runCatching { m.stopPeerDiscovery(ch, null) }
+    }
+
+    /** Releases the Wi-Fi Direct channel (discovery stops). */
+    fun close() {
+        stop()
+        channel?.let { runCatching { it.close() } }
+        channel = null
+    }
+
+    private companion object {
+        const val TAG = "AllcastP2p"
+    }
+}
+
+/** What discovery keeps of a Wi-Fi Direct peer. */
+internal fun WifiP2pDevice.toPeer(): MiracastPeer {
+    val wfd = wfdInfo?.takeIf { it.isEnabled }
+    return MiracastPeer(
+        deviceName = deviceName.orEmpty(),
+        deviceAddress = deviceAddress.orEmpty(),
+        primaryDeviceType = primaryDeviceType,
+        wfdRole = wfd?.let { WfdRole.of(it.deviceType) },
+        sessionAvailable = wfd?.isSessionAvailable,
+        controlPort = wfd?.controlPort?.takeIf { it > 0 },
+    )
+}

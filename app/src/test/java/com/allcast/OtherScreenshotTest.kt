@@ -1,8 +1,6 @@
 package com.allcast
 
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.allcast.model.DeviceKind
-import com.allcast.model.Protocol
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,7 +9,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowBuild
 
-/** Other ways to cast: Navigateur, Miracast and Ajout-IP, as the mockups draw them. */
+/** Other ways to cast: Navigateur and Miracast, as the mockups draw them. (Ajout-IP is gone: Allcast keeps no device.) */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = MOCKUP_FRAME, application = FakeApp::class)
@@ -30,16 +28,4 @@ class OtherScreenshotTest {
 
     @Test fun miracast() = compose.shot("Miracast", nav = miracast, setup = { ShadowBuild.setManufacturer("samsung") })
     @Test fun miracastDark() = compose.shot("Miracast-sombre", dark = true, nav = miracast, setup = { ShadowBuild.setManufacturer("samsung") })
-
-    /** The mockup's form: an address typed, the device found there and a name of the user's own (no room any more). */
-    private val addIp: (MainViewModel) -> Unit = {
-        it.seedAddIp(
-            MainViewModel.AddIpDraft(ip = "192.168.1.47", name = "TV de la chambre d’amis"),
-            MainViewModel.ProbeResult("192.168.1.47", "Sony Bravia KD-55X85J", DeviceKind.Tv, listOf(Protocol.GoogleCast, Protocol.Dlna)),
-            history = listOf("192.168.1.31", "192.168.1.12"),
-        )
-    }
-
-    @Test fun ajoutIp() = compose.shot("Ajout-IP", nav = NavState(page = Page.AddIp), setup = addIp)
-    @Test fun ajoutIpDark() = compose.shot("Ajout-IP-sombre", dark = true, nav = NavState(page = Page.AddIp), setup = addIp)
 }
