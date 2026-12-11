@@ -66,6 +66,10 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var audioSetupStatus = 200
     /** Status of the screen stream's SETUP (type 110). */
     @Volatile var screenSetupStatus = 200
+    /** How long the screen stream's SETUP takes to answer (a stop can come meanwhile). */
+    @Volatile var screenSetupDelayMs = 0L
+    /** Whether the timing port asks the sender's clock (false: a receiver that does not use our NTP timing). */
+    @Volatile var asksClock = true
     /** Closes the screen's data connection after this many pictures (0: never), as a receiver that dislikes them. */
     @Volatile var closeScreenAfter = 0
     /** The screen-mirroring session SETUP bodies (`isScreenMirroringSession`). */
@@ -199,6 +203,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     mapOf("streams" to listOf(mapOf("type" to 96L, "dataPort" to 7100L, "controlPort" to 7101L)))
                 }
                 110 -> {
+                    if (screenSetupDelayMs > 0) Thread.sleep(screenSetupDelayMs)
                     if (screenSetupStatus != 200) return Triple(screenSetupStatus, ByteArray(0), null)
                     val port = screen((desc["streamConnectionID"] as Number).toLong())
                     mapOf("streams" to listOf(mapOf("type" to 110L, "dataPort" to port.toLong())))
@@ -238,7 +243,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         val u = java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())
         u.soTimeout = 3000
         thread(isDaemon = true, name = "fake-airplay-timing") {
-            if (senderPort > 0) runCatching {
+            if (senderPort > 0 && asksClock) runCatching {
                 val r = ByteArray(32).also { it[0] = 0x80.toByte(); it[1] = 0xD2.toByte() }
                 u.send(java.net.DatagramPacket(r, r.size, InetAddress.getLoopbackAddress(), senderPort))
             }

@@ -31,6 +31,7 @@ import com.allcast.stream.MuxFixtures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -175,8 +176,13 @@ class LiveScreenTest {
         assertEquals(LiveScreen.LEAD_MS, (screen["latencyMs"] as Number).toLong())
         assertEquals(16, (screen["shk"] as ByteArray).size)
         assertTrue((screen["streamConnectionID"] as Number).toLong() > 0)
-        val setupAt = r.requests.indexOfLast { it.startsWith("SETUP ") }
-        assertTrue(r.requests.toString(), r.requests.indexOfFirst { it.startsWith("RECORD ") } > setupAt)
+        // Control-first: RECORD right after the session's SETUP, before the stream SETUPs (doubletake's order for
+        // receivers on Apple's kit), with the session's id.
+        val setups = r.requests.withIndex().filter { it.value.startsWith("SETUP ") }.map { it.index }
+        val recordAt = r.requests.indexOfFirst { it.startsWith("RECORD ") }
+        assertTrue(r.requests.toString(), recordAt > setups.first() && recordAt < setups[1])
+        assertEquals(1, r.requests.count { it.startsWith("RECORD ") })
+        assertEquals(session["sessionUUID"], r.headers.first { it.first.startsWith("RECORD") }.second["Session"])
 
         eventually("pictures") { r.screenPictures.size.takeIf { it >= 10 } }
         assertEquals(r.screenErrors.toString(), 0, r.screenErrors.size)
@@ -196,9 +202,9 @@ class LiveScreenTest {
         assertTrue(stamps.last() <= nowNtp + MirrorClock.ntp(LiveScreen.LEAD_MS * 1_000_000L))
         assertTrue(r.timingAnswers + r.timingProbes > 0)
         eventually("heartbeat", 3000) { r.screenHeartbeats.takeIf { it > 0 } }
-        val ok = c.journal.single { it.startsWith("Status Ok live screen: receiver kept the stream 1.5 s") }
-        assertTrue(ok, ok.contains("320×240") && ok.contains("feedback"))
-        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen: audio SETUP 200 · screen SETUP 200") && it.contains("RECORD 200") })
+        val ok = c.journal.single { it.startsWith("Status Ok live screen: sent, not confirmed shown: the receiver kept the stream 1.5 s") }
+        assertTrue(ok, ok.contains("320×240") && ok.contains("feedback") && ok.contains("capture to send") && ok.contains("TV asked ×1"))
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen: audio SETUP 200 · screen SETUP 200") && it.contains("RECORD 200 before the streams") })
 
         conn.stopMirroring()
         val teardown = r.bodies.first { it.first.startsWith("TEARDOWN") }
@@ -253,6 +259,43 @@ class LiveScreenTest {
         assertEquals(96L, (audio["type"] as Number).toLong())
         eventually("pictures") { r.screenPictures.size.takeIf { it >= 3 } }
         assertEquals(0, r.screenErrors.size)
+        // Media first: RECORD after the data connection, so after every SETUP.
+        val setupAt = r.requests.indexOfLast { it.startsWith("SETUP ") }
+        assertTrue(r.requests.toString(), r.requests.indexOfFirst { it.startsWith("RECORD ") } > setupAt)
+        conn.close()
+    }
+
+    /**
+     * Stop while the screen stream's SETUP is still unanswered: the start gives up at the next step (no data
+     * connection, no RECORD after it, no pictures) and the stream the receiver then accepts gets its TEARDOWN.
+     */
+    @Test fun stopDuringStartLeavesNothingRunning() = runBlocking {
+        val r = receiver()
+        r.screenSetupDelayMs = 800
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        val started = async(Dispatchers.IO) { conn.startMirroring(source()) }
+        eventually("screen SETUP") { r.streamSetups.firstOrNull { (it["type"] as Number).toInt() == 110 } }
+        conn.stopMirroring()
+        val result = started.await()
+        assertTrue(result.toString(), result is CastResult.Err)
+        eventually("stream TEARDOWN") { r.bodies.firstOrNull { it.first.startsWith("TEARDOWN") && it.second.isNotEmpty() } }
+        Thread.sleep(300)
+        assertEquals(0, r.screenPictures.size)
+        assertEquals(0, r.screenCodecs.size)
+        conn.close()
+    }
+
+    /** A receiver that takes the pictures but never asks our clock is not counted as showing them: DLNA next. */
+    @Test fun receiverThatNeverAsksOurClockIsNoProof() = runBlocking {
+        val r = receiver()
+        r.asksClock = false
+        val c = ctx()
+        val conn = (connect(device(r, withDlna = true), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        val result = conn.startMirroring(source())
+        val error = (result as CastResult.Err).error
+        assertTrue(error.toString(), error is CastError.NotSupported && error.detail!!.contains("never asked our clock"))
         conn.close()
     }
 

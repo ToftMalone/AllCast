@@ -194,7 +194,11 @@ class AirPlaySession private constructor(
         private set
     /** Mirroring session: the receiver said `skipRecord`. */
     internal var skipRecord = false
+    /** The mirroring session's RECORD was answered 2xx. */
     internal var recordSent = false
+        private set
+    /** The RECORD's status, and whether it went before the stream SETUPs (control-first order). */
+    private var recordNote: String? = null
     /** `/feedback` answers: how many, and the last status. */
     @Volatile internal var feedbacks = 0
         private set
@@ -305,6 +309,11 @@ class AirPlaySession private constructor(
      * 406, 415, 455 or 501, doubletake `setupOrderRejected` lines 524-535) gets the session's keys with the first
      * stream SETUP instead ([mediaFirst]). Its answer: the event port, the receiver's timing port (probed at once),
      * `skipRecord`, and its display.
+     *
+     * In the control-first order, RECORD follows at once, before the stream SETUPs: doubletake does so for receivers on
+     * Apple's receiver kit (`compatibility.go` line 84 `recordBeforeMediaSetup`, `mirror.go` lines 1150-1163), whose
+     * media session processes packets only after RECORD. A RECORD refused there (455 among others) is deferred until
+     * after the data connection, as in the media-first order ([recordOnce]).
      */
     private suspend fun setUpMirror() {
         val t = withContext(Dispatchers.IO) { TimingResponder(control.localAddress, MirrorClock::timingNow).start() }
@@ -318,6 +327,11 @@ class AirPlaySession private constructor(
                 val seen = streamAnswer(r.plistDict())
                 log.line(CastJournal.Step.Connect, CastJournal.Outcome.Ok, "live screen: control SETUP 200$seen")
                 startFeedback()
+                if (!skipRecord) {
+                    val status = record()
+                    recordNote = if (recordSent) "$status before the streams" else null
+                    if (!recordSent) log.line(CastJournal.Step.Connect, CastJournal.Outcome.Started, "live screen: RECORD $status before the streams, deferred")
+                }
             }
             r.status in SETUP_ORDER_REJECTED -> {
                 mediaFirst = true
@@ -363,13 +377,27 @@ class AirPlaySession private constructor(
         }
     }
 
-    /** RECORD on the session, once, unless the receiver said `skipRecord` (doubletake `recordSession`, lines 899-925). */
+    /**
+     * RECORD on the session once the data connection is open, unless the receiver said `skipRecord` or it already went
+     * after the control SETUP ([setUpMirror]): the media-first order, or a RECORD deferred there. What it gave, for
+     * the journal; [recordSent] says whether it was accepted.
+     */
     internal suspend fun recordOnce(): String {
         if (skipRecord) return "skipped"
-        if (recordSent) return "sent"
-        val r = control.request("RECORD", headers = listOf("Range" to "npt=0-", "RTP-Info" to "seq=0;rtptime=0"))
+        recordNote?.let { return it }
+        val status = record()
+        recordNote = status.toString()
+        return recordNote!!
+    }
+
+    /** RECORD with the session's id (doubletake `recordSession`, `mirror.go` lines 899-925): its status. */
+    private suspend fun record(): Int {
+        val r = control.request(
+            "RECORD",
+            headers = listOf("Range" to "npt=0-", "RTP-Info" to "seq=0;rtptime=0", "Session" to sessionUuid),
+        )
         if (r.ok) recordSent = true
-        return r.status.toString()
+        return r.status
     }
 
     private suspend fun connectEvents(port: Int, shared: ByteArray, local: InetAddress?, sockets: SocketFactory): EventChannel {

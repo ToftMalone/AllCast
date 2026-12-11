@@ -160,6 +160,9 @@ class MirrorStream(
     /** The picture size of the last codec packet. */
     @Volatile var size: Pair<Int, Int>? = null
         private set
+    /** Capture-to-send age of the first [AGE_PICTURES] pictures, in ms: the largest and the sum. */
+    @Volatile private var ageMax = 0L
+    @Volatile private var ageSum = 0L
     /** Bytes the receiver sent back on the data connection (none expected). */
     val received = AtomicLong()
 
@@ -172,14 +175,22 @@ class MirrorStream(
         return this
     }
 
+    /**
+     * Writes the capture's pictures until the stream closes. The capture ending, or a picture it cannot write (an
+     * I/O error, or a malformed SPS), ends the whole stream: the socket and the heartbeat with it, and [onClosed]
+     * says why, so a dead pump never looks like a live stream kept open by its heartbeats.
+     */
     private fun pump(s: FrameSubscription) {
         try {
             while (!closed) {
                 val f = s.poll(500) ?: if (s.isClosed) break else continue
                 if (f.track == Track.Video) send(f)
             }
+            if (!closed) fail(LocalEnd("capture ended"))
         } catch (e: IOException) {
             fail(e)
+        } catch (e: Exception) {
+            fail(LocalEnd("picture not sent: ${e.javaClass.simpleName} ${e.message ?: ""}".trim(), e))
         } finally {
             s.close()
         }
@@ -210,6 +221,11 @@ class MirrorStream(
         val header = MirrorFraming.pictureHeader(avcc.size + ChaCha20Poly1305.TAG_BYTES, f.key, ntp)
         val sealed = MirrorFraming.seal(key, counter++, header, avcc)
         write(header, sealed)
+        if (pictures.get() < AGE_PICTURES) {
+            val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
+            ageMax = maxOf(ageMax, ageMs)
+            ageSum += ageMs
+        }
         pictures.incrementAndGet()
         if (f.key) keyFrames.incrementAndGet()
         if (firstPictureAtNs == 0L) firstPictureAtNs = System.nanoTime()
@@ -281,8 +297,11 @@ class MirrorStream(
             else -> "pictures flowing"
         }
         val sz = size?.let { "${it.first}×${it.second}" } ?: "?"
+        val n = minOf(pictures.get(), AGE_PICTURES)
+        // Against the lead: a picture sent later than leadNs after its capture reaches the TV after its time.
+        val age = if (n > 0) ", capture to send ${ageSum / n} ms average, ${ageMax} ms max over the first $n (lead ${leadNs / 1_000_000} ms)" else ""
         return "${pictures.get()} pictures ($sz, ${keyFrames.get()} key, codec ×${codecPackets.get()}), " +
-            "${bytes.get() / 1024} kB, heartbeats ×${heartbeats.get()}, $firstText" +
+            "${bytes.get() / 1024} kB, heartbeats ×${heartbeats.get()}, $firstText$age" +
             if (received.get() > 0) ", ${received.get()} B back" else ""
     }
 
@@ -295,10 +314,15 @@ class MirrorStream(
         runCatching { socket.close() }
     }
 
+    /** The stream ended on the phone's side (the capture, a picture it could not write), not by the receiver. */
+    class LocalEnd(message: String, cause: Throwable? = null) : IOException(message, cause)
+
     companion object {
         const val HEARTBEAT_MS = 1000L
         /** More than this much video queued for the receiver: drop it and start again at a key frame. */
         const val MAX_LAG_MS = 500L
+        /** Pictures whose capture-to-send age the journal gives. */
+        const val AGE_PICTURES = 30L
         private val PARAMETER_NALS = setOf(H264.NAL_AUD, H264.NAL_SPS, H264.NAL_PPS)
     }
 }

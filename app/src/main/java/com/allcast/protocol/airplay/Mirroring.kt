@@ -15,9 +15,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -42,7 +44,8 @@ internal class LiveScreenFailure(val error: CastError, val byReceiver: Boolean)
 
 /**
  * The phone's screen by AirPlay's own screen mirroring (stream type 110), on a receiver that takes it without
- * FairPlay ([AirPlayTarget.liveScreen]): about a tenth of a second late instead of the HLS stream's 15 to 20 s.
+ * FairPlay ([AirPlayTarget.liveScreen]): the pictures' times carry a [LEAD_MS] lead, so it targets about a tenth of a
+ * second late instead of the HLS stream's 15 to 20 s (not measured on a TV; the journal gives the capture-to-send age).
  * Written from the protocol facts of docs/research/airplay.md §4.1; doubletake (omarroth/doubletake at 3c768321,
  * LGPL-3.0, not copied) is the sender these facts were read from, `internal/airplay/mirror.go`
  * `setupMirrorSessionAttempt` lines 670-1580.
@@ -54,21 +57,26 @@ internal class LiveScreenFailure(val error: CastError, val byReceiver: Boolean)
  *    packet follows: Allcast does not send the phone's sound this way yet. A receiver that refuses it gets video only;
  * 2. the screen stream (type 110: `streamConnectionID`, `latencyMs`, `shk`, `shiv`, `timestampInfo`), whose answer
  *    gives the `dataPort`;
- * 3. the data connection to that port, then RECORD (unless the receiver said `skipRecord`);
+ * 3. the data connection to that port, then RECORD (unless the receiver said `skipRecord`, or it already went right
+ *    after the control SETUP, as doubletake does in the control-first order: [AirPlaySession.recordOnce]);
  * 4. the pictures ([MirrorStream]), sealed with the key derived from the pair-verify secret ([MirrorFraming.key]).
  *
- * The receiver says nothing about what it shows. What Allcast takes as proof: the first picture written, then
- * [proofMs] with the data connection still open and `/feedback` answered 2xx. A receiver that refuses a SETUP, closes
- * the data connection or the session, or does not answer, is remembered in [LiveScreenMemory].
+ * The receiver says nothing about what it shows. What Allcast takes as sent (not as shown): the first picture written,
+ * then [proofMs] with the data connection still open, `/feedback` answered 2xx, and the receiver asking our NTP clock
+ * at least once (it uses our timing, so it can place the pictures' times). A receiver that refuses a SETUP, closes the
+ * data connection or the session, never asks our clock, or does not answer, is remembered in [LiveScreenMemory].
  */
 internal class LiveScreen(private val session: AirPlaySession, private val log: AirPlayLog) {
     private val random = SecureRandom()
     /** The screen stream's id: a random positive 63-bit number (the key's salt, the TEARDOWN's target). */
     val streamConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
     private val audioConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
-    private var rtcp: DatagramSocket? = null
-    private var stream: MirrorStream? = null
-    private var streamSetUp = false
+    @Volatile private var rtcp: DatagramSocket? = null
+    @Volatile private var data: Socket? = null
+    @Volatile private var stream: MirrorStream? = null
+    /** The receiver accepted the type-110 SETUP: the stream needs its TEARDOWN, whoever stops it. */
+    @Volatile private var streamSetUp = false
+    private val teardownSent = AtomicBoolean(false)
     @Volatile private var stopped = false
     private var events = 0
 
@@ -86,16 +94,16 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             when (val f = run(source, proofMs, t0, onLost)) {
                 null -> CastResult.Done
                 else -> {
-                    withContext(NonCancellable) { stop() }
+                    withContext(NonCancellable) { undo() }
                     if (f.byReceiver) f.error.detail?.let { LiveScreenMemory.refuse(session.target.memoryKey, it) }
                     CastResult.Err(f.error)
                 }
             }
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { stop() }
+            withContext(NonCancellable) { undo() }
             throw e
         } catch (e: IOException) {
-            withContext(NonCancellable) { stop() }
+            withContext(NonCancellable) { undo() }
             val error = AirPlayErrors.forIo(e, "live screen")
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: ${e.javaClass.simpleName} ${e.message ?: ""}")
             LiveScreenMemory.refuse(session.target.memoryKey, "I/O: ${e.javaClass.simpleName}")
@@ -113,10 +121,12 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             ),
         )
         if (opened is CastResult.Err) return LiveScreenFailure(opened.error, false)
+        if (stopped) return STOPPED
 
         // 1. Screen audio (no packets yet).
         val control = withContext(Dispatchers.IO) { DatagramSocket(InetSocketAddress(session.control.localAddress, 0)) }
         rtcp = control
+        if (stopped) return STOPPED
         var sessionKeys: Map<String, Any?>? = if (session.mediaFirst) session.mirrorKeys(session.timingResponder?.port ?: 0) else null
         val audio = session.control.plist("SETUP", null, (sessionKeys ?: emptyMap()) + ("streams" to listOf(audioStream(control.localPort))))
         val audioSeen = if (audio.ok) session.streamAnswer(audio.plistDict()) else ""
@@ -124,6 +134,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             if (sessionKeys != null) session.startFeedback()
             sessionKeys = null
         }
+        if (stopped) return STOPPED
 
         // 2. The screen stream.
         val video = session.control.plist("SETUP", null, (sessionKeys ?: emptyMap()) + ("streams" to listOf(screenStream())))
@@ -133,6 +144,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             return LiveScreenFailure(AirPlayErrors.forStatus(video.status, "AirPlay live screen SETUP").let { CastError.NotSupported(it.detail) }, true)
         }
         streamSetUp = true
+        if (stopped) return STOPPED
         if (sessionKeys != null) session.startFeedback()
         val d = video.plistDict()
         val videoSeen = session.streamAnswer(d)
@@ -148,10 +160,13 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: $setups$videoSeen · data port $dataPort: ${e.javaClass.simpleName}")
             return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: data port ${e.javaClass.simpleName}"), true)
         }
+        // Held here until the MirrorStream owns it, so that any way out (stop, failure, cancellation) closes it.
+        data = socket
+        if (stopped) return STOPPED
         val record = session.recordOnce()
+        if (stopped) return STOPPED
         val ready = "$setups$videoSeen · dataPort $dataPort · RECORD $record"
-        if (record != "skipped" && record != "sent" && record.toIntOrNull()?.let { it in 200..299 } != true) {
-            runCatching { socket.close() }
+        if (!session.skipRecord && !session.recordSent) {
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: $ready")
             return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: RECORD $record"), true)
         }
@@ -165,38 +180,46 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         }
         fun closed() = end.get() != null
         fun closedBy() = end.get() as? IOException
+        fun ourEnd() = end.get() as? MirrorStream.LocalEnd
+        fun ended() = ourEnd()?.let { "stream ended on the phone: ${it.message}" } ?: "receiver closed the data connection"
         stream = s
+        if (stopped) return STOPPED
         withContext(Dispatchers.IO) { s.start() }
         source.requestKeyFrame()
         val first = withTimeoutOrNull(FIRST_PICTURE_MS) {
             while (s.firstPictureAtNs == 0L && !closed() && !stopped) delay(20)
             s.firstPictureAtNs != 0L
         }
-        if (stopped) return LiveScreenFailure(CastError.Failed("stopped before the live screen started"), false)
+        if (stopped) return STOPPED
         if (first != true) {
-            val why = if (closed()) "receiver closed the data connection before the first picture" else "no picture from the capture in ${FIRST_PICTURE_MS / 1000} s"
+            val why = if (closed()) "${ended()} before the first picture" else "no picture from the capture in ${FIRST_PICTURE_MS / 1000} s"
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: $why: ${s.describe(t0)}${closedBy()?.let { " (${it.javaClass.simpleName})" } ?: ""}")
-            return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: $why"), closed())
+            return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: $why"), closed() && ourEnd() == null)
         }
         val until = System.nanoTime() + proofMs * 1_000_000L
         while (System.nanoTime() < until && !closed() && !session.control.closed && !stopped) delay(50)
-        if (stopped) return LiveScreenFailure(CastError.Failed("stopped before the live screen started"), false)
+        if (stopped) return STOPPED
         val feedback = session.lastFeedback
+        val asked = session.timingResponder?.requests?.get() ?: 0
         val timing = session.timingResponder?.let { "timing: TV asked ×${it.requests.get()}, answered our probes ×${it.answers.get()}" } ?: "no timing"
         val seen = "${s.describe(t0)} · $timing · feedback ${feedback ?: "none yet"} ×${session.feedbacks}"
         val why = when {
-            closed() -> "receiver closed the data connection${closedBy()?.let { " (${it.javaClass.simpleName})" } ?: ""}"
+            closed() -> "${ended()}${closedBy()?.takeIf { ourEnd() == null }?.let { " (${it.javaClass.simpleName})" } ?: ""}"
             session.control.closed -> "receiver closed the session"
             feedback != null && feedback !in 200..299 -> "/feedback answered $feedback"
+            // A receiver that never asked our clock cannot place the pictures' times: it took the NTP session but
+            // does not use it (one on PTP only, say), so whatever it shows is not timed by us. DLNA is safer.
+            asked == 0 -> "receiver never asked our clock (NTP timing unused)"
             else -> null
         }
         if (why != null) {
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: $why within ${seconds(proofMs)} s: $seen")
-            return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: $why"), true)
+            return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: $why"), ourEnd() == null)
         }
         log.line(
             CastJournal.Step.Status, CastJournal.Outcome.Ok,
-            "live screen: receiver kept the stream ${seconds(proofMs)} s (data connection open, no error; it does not report what it shows): $seen",
+            "live screen: sent, not confirmed shown: the receiver kept the stream ${seconds(proofMs)} s and asked our clock " +
+                "(data connection open, no error; it does not report what it shows): $seen",
         )
         return null
     }
@@ -209,15 +232,30 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
     }
 
     /**
-     * Stops the screen: the data connection, then (once the stream was set up) its TEARDOWN, within
-     * [AirPlaySession.TEARDOWN_STEP_MS]. Its status, « timeout », or null when nothing was set up.
+     * Stops the screen, also while [start] is still setting it up (its steps check [stopped] and give up): the
+     * sockets, then (once the receiver accepted the stream) its TEARDOWN, within [AirPlaySession.TEARDOWN_STEP_MS].
+     * Its status, « timeout », or null when nothing was set up yet ([start] then sends it if the SETUP is accepted).
      */
     suspend fun stop(): String? {
-        if (stopped) return null
         stopped = true
+        return undo()
+    }
+
+    /** Closes whatever is open (again if need be: [start] may have opened more since) and sends the TEARDOWN once. */
+    private suspend fun undo(): String? {
+        release()
+        return teardown()
+    }
+
+    private fun release() {
         stream?.close()
+        data?.let { runCatching { it.close() } }
         rtcp?.close()
-        if (!streamSetUp || session.control.closed) return null
+    }
+
+    /** The type-110 stream's TEARDOWN, once, when the receiver accepted its SETUP. */
+    private suspend fun teardown(): String? {
+        if (!streamSetUp || session.control.closed || !teardownSent.compareAndSet(false, true)) return null
         return withContext(NonCancellable) {
             try {
                 withTimeoutOrNull(AirPlaySession.TEARDOWN_STEP_MS) {
@@ -305,5 +343,6 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         /** How long the receiver must keep the stream before the screen counts as sent. */
         const val PROOF_MS = 3000L
         const val MAX_EVENT_LINES = 3
+        private val STOPPED get() = LiveScreenFailure(CastError.Failed("stopped before the live screen started"), false)
     }
 }
