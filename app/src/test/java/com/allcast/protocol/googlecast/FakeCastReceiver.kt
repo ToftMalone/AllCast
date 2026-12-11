@@ -21,7 +21,16 @@ class FakeCastReceiver(
     val inbox = LinkedBlockingQueue<CastMessage>()
     @Volatile var answerPings = true
     @Volatile var answerRequests = true
+    /** LAUNCH answered with LAUNCH_ERROR extendedError USER_NOT_ALLOWED (the TV's user said no). */
     @Volatile var refuseLaunch = false
+    /** Apps GET_APP_AVAILABILITY calls APP_UNAVAILABLE (every other: APP_AVAILABLE). */
+    @Volatile var unavailableApps: Set<String> = emptySet()
+    /** false: GET_APP_AVAILABILITY goes unanswered (older receivers). */
+    @Volatile var answerAvailability = true
+    /** The next LAUNCHes are answered with these (their `requestId` added), in order, before launching normally. */
+    val launchReplies = java.util.concurrent.ConcurrentLinkedQueue<JsonObject>()
+    /** LAUNCH_STATUS USER_PENDING_AUTHORIZATION first, then the app launches after this many ms (null: off). */
+    @Volatile var approveAfterMs: Long? = null
     @Volatile var silent = false
     @Volatile var volume = 0.4
     @Volatile var muted = false
@@ -126,19 +135,31 @@ class FakeCastReceiver(
                 if (!answerRequests) return
                 when (type) {
                     "GET_STATUS" -> send("receiver-0", m.sourceId, Ns.RECEIVER, receiverStatus(rid))
+                    "GET_APP_AVAILABILITY" -> if (answerAvailability) {
+                        val ids = (json["appId"] as? List<*>)?.map { it.toString() } ?: emptyList()
+                        val availability = ids.associateWith { if (it in unavailableApps) "APP_UNAVAILABLE" else "APP_AVAILABLE" }
+                        send("receiver-0", m.sourceId, Ns.RECEIVER, mapOf("responseType" to "GET_APP_AVAILABILITY", "requestId" to rid, "availability" to availability))
+                    }
                     "LAUNCH" -> {
                         val appId = json.str("appId")!!
                         if (refuseLaunch) {
-                            send("receiver-0", m.sourceId, Ns.RECEIVER, mapOf("type" to "LAUNCH_ERROR", "requestId" to rid, "reason" to "NOT_ALLOWED"))
+                            send("receiver-0", m.sourceId, Ns.RECEIVER, mapOf("type" to "LAUNCH_ERROR", "requestId" to rid, "extendedError" to "USER_NOT_ALLOWED"))
                             return
                         }
-                        otherApp = null
-                        apps.clear()
-                        apps += mapOf(
-                            "appId" to appId, "displayName" to "Default Media Receiver", "sessionId" to "session-1",
-                            "transportId" to "transport-1", "isIdleScreen" to false,
-                            "namespaces" to listOf(mapOf("name" to Ns.MEDIA), mapOf("name" to Ns.WEBRTC)),
-                        )
+                        launchReplies.poll()?.let { send("receiver-0", m.sourceId, Ns.RECEIVER, it + ("requestId" to rid)); return }
+                        val approve = approveAfterMs
+                        if (approve != null) {
+                            // As Chromium's fixture: LAUNCH_STATUS carries launchRequestId, not requestId.
+                            send("receiver-0", m.sourceId, Ns.RECEIVER, mapOf("type" to "LAUNCH_STATUS", "launchRequestId" to rid, "status" to "USER_PENDING_AUTHORIZATION"))
+                            Thread({
+                                Thread.sleep(approve)
+                                send("receiver-0", m.sourceId, Ns.RECEIVER, mapOf("type" to "LAUNCH_STATUS", "launchRequestId" to rid, "status" to "USER_ALLOWED"))
+                                startApp(appId)
+                                send("receiver-0", "*", Ns.RECEIVER, receiverStatus(0))
+                            }, "fake-approval").apply { isDaemon = true; start() }
+                            return
+                        }
+                        startApp(appId)
                         send("receiver-0", m.sourceId, Ns.RECEIVER, receiverStatus(rid))
                     }
                     "STOP" -> {
@@ -181,6 +202,16 @@ class FakeCastReceiver(
                 send("transport-1", m.sourceId, Ns.WEBRTC, answerResult(json))
             }
         }
+    }
+
+    private fun startApp(appId: String) {
+        otherApp = null
+        apps.clear()
+        apps += mapOf(
+            "appId" to appId, "displayName" to "Default Media Receiver", "sessionId" to "session-1",
+            "transportId" to "transport-1", "isIdleScreen" to false,
+            "namespaces" to listOf(mapOf("name" to Ns.MEDIA), mapOf("name" to Ns.WEBRTC)),
+        )
     }
 
     fun defaultAnswer(offerMessage: JsonObject): JsonObject {

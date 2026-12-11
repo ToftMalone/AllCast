@@ -1,5 +1,6 @@
 package com.allcast.protocol.googlecast
 
+import com.allcast.cast.CastJob
 import com.allcast.cast.RemoteMedia
 import com.allcast.discovery.CastReceiverStatus
 import com.allcast.model.MediaType
@@ -10,9 +11,31 @@ object CastApps {
     /** The Default Media Receiver: plays a URL, shows a photo; needs no registration. */
     const val DEFAULT_MEDIA_RECEIVER = "CC1AD845"
 
-    /** Google's audio and video mirroring receiver (Cast Streaming). */
+    /** Google's audio and video mirroring receiver (Cast Streaming), the one Chrome launches. */
     const val MIRRORING = "0F5096E8"
+
+    /**
+     * Android's « Cast screen » audio and video receiver (Open Screen `cast_streaming_app_ids.h`). Only asked about,
+     * never launched: nothing shows it takes an OFFER from a sender other than Google Play services. Its
+     * availability goes in the error detail when [MIRRORING] is missing, for the next hardware report.
+     */
+    const val ANDROID_MIRRORING = "674A0243"
+
+    /** The receiver apps Allcast launches for [job], in the order it tries them. */
+    fun candidates(job: CastJob): List<String> = when (job) {
+        CastJob.Mirror -> listOf(MIRRORING)
+        CastJob.Media -> listOf(DEFAULT_MEDIA_RECEIVER)
+    }
+
+    /** Apps only asked about (never launched) for [job] when none of [candidates] is available. */
+    fun probes(job: CastJob): List<String> = when (job) {
+        CastJob.Mirror -> listOf(ANDROID_MIRRORING)
+        CastJob.Media -> emptyList()
+    }
 }
+
+/** What a receiver says about an app (GET_APP_AVAILABILITY, Chromium `GetAppAvailabilityResult`). */
+enum class AppAvailability { Available, Unavailable, Unknown }
 
 /** One app a receiver runs, from `RECEIVER_STATUS.status.applications[]`. */
 data class ReceiverApp(

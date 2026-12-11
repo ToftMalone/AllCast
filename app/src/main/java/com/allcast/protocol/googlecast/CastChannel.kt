@@ -85,6 +85,8 @@ class CastChannel(
     /** Every inbound message, on the reader thread (keep it short). */
     fun addListener(l: (Inbound) -> Unit) { listeners += l }
 
+    fun removeListener(l: (Inbound) -> Unit) { listeners -= l }
+
     fun start() {
         lastInboundMs = nowMs()
         reader = Thread({ readLoop() }, "cast-read").apply { isDaemon = true; start() }

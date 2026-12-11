@@ -245,19 +245,31 @@ class GoogleCastConnection internal constructor(
         val settings = context.settings
         val (width, height) = if (settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
         val fps = if (settings.quality == Quality.Smooth) 60 else 30
-        val seq = offerSeq.getAndIncrement()
-        val offer = CastStreaming.offer(seq, width, height, fps, MAX_VIDEO_BITRATE, audio = true)
-        val reply = channel.exchange(transportId, Ns.WEBRTC, offer.toJson(), timing.answerTimeoutMs) { m ->
-            m.namespace == Ns.WEBRTC && m.type?.uppercase() == "ANSWER" && (m.json?.int("seqNum") ?: seq) == seq
-        }
-        val answer = when (reply) {
-            is CastChannel.Reply.Got -> when (val a = CastStreaming.parseAnswer(reply.inbound.json ?: emptyMap())) {
-                is CastStreaming.AnswerResult.Accepted -> a.answer
-                is CastStreaming.AnswerResult.Error -> return CastResult.Err(CastError.Refused("ANSWER error ${a.code}: ${a.description}"))
-                CastStreaming.AnswerResult.Invalid -> return CastResult.Err(CastError.Failed("invalid ANSWER"))
+        // An error ANSWER to the audio and video OFFER: once more with video only (a receiver that takes no AAC).
+        var withAudio = true
+        var offer: CastStreaming.Offer
+        var answer: CastStreaming.Answer
+        while (true) {
+            val seq = offerSeq.getAndIncrement()
+            offer = CastStreaming.offer(seq, width, height, fps, MAX_VIDEO_BITRATE, audio = withAudio)
+            val reply = channel.exchange(transportId, Ns.WEBRTC, offer.toJson(), timing.answerTimeoutMs) { m ->
+                m.namespace == Ns.WEBRTC && m.type?.uppercase() == "ANSWER" && (m.json?.int("seqNum") ?: seq) == seq
             }
-            CastChannel.Reply.TimedOut -> return CastResult.Err(CastError.Timeout("ANSWER"))
-            CastChannel.Reply.Down -> return CastResult.Err(CastError.LinkLost("ANSWER"))
+            answer = when (reply) {
+                is CastChannel.Reply.Got -> when (val a = CastStreaming.parseAnswer(reply.inbound.json ?: emptyMap())) {
+                    is CastStreaming.AnswerResult.Accepted -> a.answer
+                    is CastStreaming.AnswerResult.Error -> {
+                        val error = answerError(a, withAudio)
+                        CastLog.w("mirroring: $error")
+                        if (withAudio && error is CastError.NotSupported) { withAudio = false; continue }
+                        return CastResult.Err(error)
+                    }
+                    CastStreaming.AnswerResult.Invalid -> return CastResult.Err(CastError.Failed("invalid ANSWER"))
+                }
+                CastChannel.Reply.TimedOut -> return CastResult.Err(CastError.Timeout("ANSWER"))
+                CastChannel.Reply.Down -> return CastResult.Err(CastError.LinkLost("ANSWER"))
+            }
+            break
         }
         val videoOffer = offer.video!!
         val videoReceiverSsrc = answer.selected[videoOffer.index]
@@ -383,7 +395,19 @@ class GoogleCastConnection internal constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * An error ANSWER (Open Screen ReceiverSession: the OFFER did not parse, no stream could be selected,
+         * remoting is off, the UDP socket failed, or a newer OFFER interrupted this one), with its code and
+         * description in the detail. A receiver that cannot take the offer is NotSupported; an interrupted
+         * negotiation is Failed.
+         */
+        fun answerError(a: CastStreaming.AnswerResult.Error, withAudio: Boolean): CastError {
+            val detail = "ANSWER error ${a.code ?: "?"}: ${a.description.orEmpty()} (${if (withAudio) "audio and video" else "video only"} OFFER)"
+            val d = a.description.orEmpty().lowercase()
+            return if ("interrupt" in d || "new offer" in d) CastError.Failed(detail) else CastError.NotSupported(detail)
+        }
+
         /** Open Screen `kDefaultVideoMaxBitRate`. */
         const val MAX_VIDEO_BITRATE = 10_000_000
         const val MIN_VIDEO_BITRATE = 1_000_000

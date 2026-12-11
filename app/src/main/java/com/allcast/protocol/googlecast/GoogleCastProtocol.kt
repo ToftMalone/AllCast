@@ -12,13 +12,17 @@ import com.allcast.discovery.CastTxt
 import com.allcast.model.Device
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
  * 8009, the Default Media Receiver (`CC1AD845`) for photos, videos and music, and Cast Streaming to Google's
- * mirroring receiver (`0F5096E8`) for the screen.
+ * mirroring receiver (`0F5096E8`) for the screen. Both are asked for with GET_APP_AVAILABILITY before LAUNCH, as
+ * Chrome does: a receiver without them answers NotSupported, so the core can take another protocol.
  *
  * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
  * receiver app needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
@@ -37,8 +41,14 @@ class GoogleCastProtocol(
 ) : CastProtocol {
     data class Timing(
         val channel: CastChannel.Timing = CastChannel.Timing(),
-        /** A launch can wait for the user to allow the sender on the TV (USER_PENDING_AUTHORIZATION). */
+        /** GET_APP_AVAILABILITY: without an answer, Allcast launches anyway. */
+        val availabilityTimeoutMs: Long = 5_000,
         val launchTimeoutMs: Long = 30_000,
+        /**
+         * How long a launch waits once the TV asks its user to allow the sender (LAUNCH_STATUS
+         * USER_PENDING_AUTHORIZATION): Chromium kLaunchMaxTimeout.
+         */
+        val authorizationTimeoutMs: Long = 120_000,
         /** The receiver fetches the file before it answers a LOAD. */
         val loadTimeoutMs: Long = 30_000,
         val answerTimeoutMs: Long = 15_000,
@@ -64,7 +74,7 @@ class GoogleCastProtocol(
         val channel = CastChannel(streams, timing.channel)
         try {
             channel.start()
-            if (!channel.send(CastChannel.RECEIVER_0, Ns.CONNECTION, connectMessage())) {
+            if (!channel.send(CastChannel.RECEIVER_0, Ns.CONNECTION, connectMessage(CONN_STRONG))) {
                 return fail(channel, CastError.LinkLost("CONNECT"))
             }
             val status = when (val r = channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "GET_STATUS"))) {
@@ -75,12 +85,11 @@ class GoogleCastProtocol(
             endpoint.attributes["castId"]?.let { id -> runCatching { onReceiverStatus?.invoke(id, status.toDiscovery()) } }
             context.progress(ConnectStep.Found)
 
-            val appId = if (context.job == CastJob.Mirror) CastApps.MIRRORING else CastApps.DEFAULT_MEDIA_RECEIVER
-            val app = when (val l = launch(channel, appId)) {
+            val app = when (val l = launchFor(channel, context.job)) {
                 is CastResult.Ok -> l.value
                 is CastResult.Err -> return fail(channel, l.error)
             }
-            if (!channel.send(app.transportId!!, Ns.CONNECTION, connectMessage())) return fail(channel, CastError.LinkLost("CONNECT app"))
+            if (!channel.send(app.transportId!!, Ns.CONNECTION, connectMessage(CONN_STRONG))) return fail(channel, CastError.LinkLost("CONNECT app"))
             context.progress(ConnectStep.Secured)
             val connection = GoogleCastConnection(
                 channel = channel,
@@ -98,45 +107,124 @@ class GoogleCastProtocol(
             channel.close()
             throw e
         } catch (e: Throwable) {
-            channel.close()
-            return CastResult.Err(CastError.Failed(e.message ?: e.javaClass.simpleName))
+            return fail(channel, CastError.Failed(e.message ?: e.javaClass.simpleName))
         }
     }
 
     private fun fail(channel: CastChannel, e: CastError): CastResult.Err {
+        CastLog.w("connect failed: $e")
         channel.close()
         return CastResult.Err(e)
     }
 
-    /** LAUNCH [appId] and wait until the receiver lists it with a transport id (or says no). */
-    private suspend fun launch(channel: CastChannel, appId: String): CastResult<ReceiverApp> {
-        val id = channel.nextRequestId()
-        val reply = channel.exchange(
-            CastChannel.RECEIVER_0, Ns.RECEIVER,
-            mapOf("type" to "LAUNCH", "appId" to appId, "requestId" to id),
-            timing.launchTimeoutMs,
-        ) { m ->
-            m.namespace == Ns.RECEIVER && (
-                (m.requestId == id && m.type != "RECEIVER_STATUS") ||
-                    ReceiverStatus.of(m)?.app(appId)?.transportId != null
-                )
-        }
-        return when (reply) {
-            is CastChannel.Reply.Got -> {
-                val m = reply.inbound
-                val app = ReceiverStatus.of(m)?.app(appId)
-                if (app?.transportId != null && app.sessionId != null) CastResult.Ok(app)
-                else CastResult.Err(CastError.Refused("${m.type}: ${m.json?.str("reason")}"))
+    /**
+     * Launches the first receiver app of [job] the receiver offers ([CastApps.candidates]), asking it first with
+     * GET_APP_AVAILABILITY as Chrome does: an app the receiver does not have is NotSupported (another protocol may
+     * do), not Refused. The receiver's own words go in the error detail.
+     */
+    internal suspend fun launchFor(channel: CastChannel, job: CastJob): CastResult<ReceiverApp> {
+        val notes = ArrayList<String>()
+        for (appId in CastApps.candidates(job)) {
+            if (availability(channel, appId) == AppAvailability.Unavailable) {
+                notes += "$appId APP_UNAVAILABLE"
+                continue
             }
-            CastChannel.Reply.TimedOut -> CastResult.Err(CastError.Timeout("LAUNCH $appId"))
-            CastChannel.Reply.Down -> CastResult.Err(CastError.LinkLost("LAUNCH $appId"))
+            when (val r = launch(channel, appId)) {
+                is CastResult.Ok -> return r
+                is CastResult.Err -> if (r.error is CastError.NotSupported) notes += r.error.detail.orEmpty() else return r
+            }
+        }
+        // None offered: say what the receiver has of the other known receivers, without launching them.
+        for (probe in CastApps.probes(job)) notes += "$probe ${availability(channel, probe).wire}"
+        return CastResult.Err(CastError.NotSupported(notes.joinToString("; ")))
+    }
+
+    /** GET_APP_AVAILABILITY for one app (Chromium `CreateGetAppAvailabilityRequest`: `appId` is a list). */
+    private suspend fun availability(channel: CastChannel, appId: String): AppAvailability {
+        val r = channel.request(
+            CastChannel.RECEIVER_0, Ns.RECEIVER,
+            linkedMapOf("type" to "GET_APP_AVAILABILITY", "appId" to listOf(appId)),
+            timing.availabilityTimeoutMs,
+        )
+        return if (r is CastChannel.Reply.Got) availabilityOf(r.inbound.json, appId) else AppAvailability.Unknown
+    }
+
+    /**
+     * LAUNCH [appId] and wait until the receiver lists it with a transport id (or says no). Retries once when the
+     * receiver cancels the launch (pychromecast does), and once in the bare form (no language, no app types) when
+     * it calls the request invalid.
+     */
+    private suspend fun launch(channel: CastChannel, appId: String): CastResult<ReceiverApp> {
+        var bare = false
+        var cancelled = false
+        while (true) {
+            val r = launchOnce(channel, appId, bare)
+            if (r !is LaunchReply.Error) return when (r) {
+                is LaunchReply.Launched -> CastResult.Ok(r.app)
+                is LaunchReply.TimedOut -> CastResult.Err(
+                    CastError.Timeout(if (r.awaitingUser) "LAUNCH $appId USER_PENDING_AUTHORIZATION" else "LAUNCH $appId"),
+                )
+                else -> CastResult.Err(CastError.LinkLost("LAUNCH $appId"))
+            }
+            when {
+                r.reason == "CANCELLED" && !cancelled -> cancelled = true
+                !bare && (r.reason == "BAD_PARAMETER" || r.type == "INVALID_REQUEST") -> bare = true
+                else -> return CastResult.Err(launchError(r.type, r.reason, r.extendedError, r.error, appId))
+            }
+        }
+    }
+
+    private sealed interface LaunchReply {
+        data class Launched(val app: ReceiverApp) : LaunchReply
+        data class Error(val type: String?, val reason: String?, val extendedError: String?, val error: String?) : LaunchReply
+        data class TimedOut(val awaitingUser: Boolean) : LaunchReply
+        data object Down : LaunchReply
+    }
+
+    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean): LaunchReply {
+        val id = channel.nextRequestId()
+        val inbox = Channel<Inbound>(Channel.UNLIMITED)
+        val listener: (Inbound) -> Unit = { if (it.namespace == Ns.RECEIVER) inbox.trySend(it) }
+        channel.addListener(listener)
+        try {
+            if (!channel.send(CastChannel.RECEIVER_0, Ns.RECEIVER, launchMessage(id, appId, bare))) return LaunchReply.Down
+            val start = System.nanoTime() / 1_000_000
+            var deadline = start + timing.launchTimeoutMs
+            var awaitingUser = false
+            while (true) {
+                val left = deadline - System.nanoTime() / 1_000_000
+                if (left <= 0) return LaunchReply.TimedOut(awaitingUser)
+                if (channel.state.value != CastChannel.State.Open) return LaunchReply.Down
+                val m = withTimeoutOrNull(minOf(left, 200L)) { inbox.receive() } ?: continue
+                val app = ReceiverStatus.of(m)?.app(appId)
+                if (app?.transportId != null && app.sessionId != null) return LaunchReply.Launched(app)
+                // LAUNCH_STATUS carries `launchRequestId` (Chromium GetRequestIdFromResponse).
+                if ((m.requestId ?: m.json?.int("launchRequestId")) != id) continue
+                when (m.type) {
+                    "RECEIVER_STATUS" -> Unit // Not listed yet: its broadcast follows.
+                    "LAUNCH_STATUS" -> if (m.json?.str("status") == "USER_PENDING_AUTHORIZATION" && !awaitingUser) {
+                        // The TV asks its user to allow Allcast: wait as long as Chrome does.
+                        awaitingUser = true
+                        deadline = maxOf(deadline, start + timing.authorizationTimeoutMs)
+                        CastLog.w("LAUNCH $appId: waiting for approval on the TV")
+                    }
+                    else -> return LaunchReply.Error(m.type, m.json?.str("reason"), m.json?.str("extendedError"), m.json?.str("error"))
+                }
+            }
+        } finally {
+            channel.removeListener(listener)
+            inbox.close()
         }
     }
 
     companion object {
+        /** `connType` strong: LAUNCH is not accepted from invisible connections (Chromium GetConnectionType). */
+        const val CONN_STRONG = 0
+
         /** The virtual-connection CONNECT (what pychromecast and Chrome send, minus the browser details). */
-        fun connectMessage(): JsonObject = linkedMapOf(
+        fun connectMessage(connType: Int = CONN_STRONG): JsonObject = linkedMapOf(
             "type" to "CONNECT",
+            "connType" to connType,
             "origin" to emptyMap<String, Any?>(),
             "userAgent" to "Allcast",
             "senderInfo" to linkedMapOf(
@@ -146,6 +234,58 @@ class GoogleCastProtocol(
                 "connectionType" to 1,
             ),
         )
+
+        /**
+         * The LAUNCH request as Chrome and Open Screen's sender send it (Chromium CreateLaunchRequest): with the
+         * sender's `language` and `supportedAppTypes` (WEB, CastMediaSource's default). [bare]: the minimal form
+         * pychromecast sends, for a receiver that calls the full one invalid.
+         */
+        fun launchMessage(requestId: Int, appId: String, bare: Boolean = false): JsonObject {
+            val m = linkedMapOf<String, Any?>("type" to "LAUNCH", "requestId" to requestId, "appId" to appId)
+            if (!bare) {
+                m["language"] = Locale.getDefault().toLanguageTag()
+                m["supportedAppTypes"] = listOf("WEB")
+            }
+            return m
+        }
+
+        /** The `availability` of [appId] in a GET_APP_AVAILABILITY reply. */
+        fun availabilityOf(reply: JsonObject?, appId: String): AppAvailability =
+            when (reply?.obj("availability")?.str(appId)) {
+                "APP_AVAILABLE" -> AppAvailability.Available
+                "APP_UNAVAILABLE" -> AppAvailability.Unavailable
+                else -> AppAvailability.Unknown
+            }
+
+        private val AppAvailability.wire: String
+            get() = when (this) {
+                AppAvailability.Available -> "APP_AVAILABLE"
+                AppAvailability.Unavailable -> "APP_UNAVAILABLE"
+                AppAvailability.Unknown -> "availability unknown"
+            }
+
+        /**
+         * A launch the receiver turned down, as an error whose detail keeps its words (`LAUNCH_ERROR NOT_FOUND
+         * 0F5096E8`). Reasons from the Cast receiver protocol (BAD_PARAMETER, CANCELLED, NOT_ALLOWED, NOT_FOUND,
+         * CAST_INIT_TIMEOUT) and Chromium GetLaunchSessionResponse (extendedError USER_NOT_ALLOWED,
+         * USER_NOTIFICATIONS_DISABLED).
+         *
+         * - The TV's user said no, or the TV cannot ask them: Refused.
+         * - The app does not exist on this receiver or is not offered to this sender, or the receiver will not take
+         *   the request: NotSupported, so another protocol may do.
+         * - The app did not start in time: Timeout. Cancelled twice: Failed.
+         */
+        fun launchError(type: String?, reason: String?, extendedError: String?, error: String?, appId: String): CastError {
+            val detail = (listOfNotNull(type ?: "LAUNCH", reason, extendedError, error?.takeIf { it.isNotBlank() }) + appId).joinToString(" ")
+            return when {
+                extendedError == "USER_NOT_ALLOWED" || extendedError == "USER_NOTIFICATIONS_DISABLED" -> CastError.Refused(detail)
+                reason == "NOT_FOUND" || reason == "NOT_ALLOWED" || reason == "BAD_PARAMETER" -> CastError.NotSupported(detail)
+                type == "INVALID_REQUEST" -> CastError.NotSupported(detail)
+                reason == "CAST_INIT_TIMEOUT" -> CastError.Timeout(detail)
+                reason == "CANCELLED" -> CastError.Failed(detail)
+                else -> CastError.Refused(detail)
+            }
+        }
 
         /** Runs a blocking call on its own thread; cancelling the caller abandons it (the result is closed). */
         internal suspend fun <T> blocking(block: () -> T): T = suspendCancellableCoroutine { cont ->
