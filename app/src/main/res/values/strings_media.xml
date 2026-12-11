@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Médias tab, mini-player and Lecteur (design/spec/03-media-other.md §2, §3). -->
+<resources>
+    <string name="media_subtitle">Media</string>
+    <string name="media_tab_photos">Photos</string>
+    <string name="media_tab_videos">Videos</string>
+    <string name="media_tab_music">Music</string>
+    <plurals name="media_count_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="media_count_videos">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <plurals name="media_count_tracks">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <string name="media_empty">Nothing of this kind on the phone.</string>
+    <string name="media_photo_title">Photo</string>
+    <string name="media_cast_action">Cast to the TV</string>
+
+    <string name="media_mini_semantics">Playing on the TV</string>
+    <string name="media_mini_subtitle">On %1$s · %2$s / %3$s</string>
+    <string name="media_mini_subtitle_still">On %1$s</string>
+    <string name="media_open_player">Open the player</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_play">Play</string>
+    <string name="media_stop_playback">Stop playback</string>
+
+    <string name="media_player_title">Playing on the TV</string>
+    <string name="media_on_tv">On the TV</string>
+    <string name="media_remaining">-%1$s</string>
+    <string name="media_seek">Playback position</string>
+    <string name="media_replay_10">Back 10 seconds</string>
+    <string name="media_forward_10">Forward 10 seconds</string>
+    <string name="media_volume">TV volume</string>
+    <string name="media_stop_casting">Stop casting</string>
+    <string name="media_menu_device">Go to the device</string>
+</resources>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Onglet Médias, mini-lecteur et Lecteur (design/spec/03-media-other.md §2, §3). -->
+<resources>
+    <string name="media_subtitle">Médias</string>
+    <string name="media_tab_photos">Photos</string>
+    <string name="media_tab_videos">Vidéos</string>
+    <string name="media_tab_music">Musique</string>
+    <plurals name="media_count_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="media_count_videos">
+        <item quantity="one">%d vidéo</item>
+        <item quantity="other">%d vidéos</item>
+    </plurals>
+    <plurals name="media_count_tracks">
+        <item quantity="one">%d titre</item>
+        <item quantity="other">%d titres</item>
+    </plurals>
+    <string name="media_empty">Rien de ce type sur le téléphone.</string>
+    <string name="media_photo_title">Photo</string>
+    <string name="media_cast_action">Diffuser sur la TV</string>
+
+    <string name="media_mini_semantics">En cours sur la TV</string>
+    <string name="media_mini_subtitle">Sur %1$s · %2$s / %3$s</string>
+    <string name="media_mini_subtitle_still">Sur %1$s</string>
+    <string name="media_open_player">Ouvrir le lecteur</string>
+    <string name="media_pause">Mettre en pause</string>
+    <string name="media_play">Lire</string>
+    <string name="media_stop_playback">Arrêter la lecture</string>
+
+    <string name="media_player_title">Lecture sur la TV</string>
+    <string name="media_on_tv">Sur la TV</string>
+    <string name="media_remaining">-%1$s</string>
+    <string name="media_seek">Position de lecture</string>
+    <string name="media_replay_10">Reculer de 10 secondes</string>
+    <string name="media_forward_10">Avancer de 10 secondes</string>
+    <string name="media_volume">Volume de la TV</string>
+    <string name="media_stop_casting">Arrêter la diffusion</string>
+    <string name="media_menu_device">Aller à l’appareil</string>
+</resources>
