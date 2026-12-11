@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Receivers that refused the live screen in this app run, and why (memory only, like [PairingMemory]): the next
- * mirroring of the same receiver does not try it again, so the next protocol starts at once.
+ * mirroring of the same receiver does not try it again: its HLS stream starts at once (or, without one, the cast
+ * fails at once).
  */
 object LiveScreenMemory {
     private val refused = ConcurrentHashMap<String, String>()

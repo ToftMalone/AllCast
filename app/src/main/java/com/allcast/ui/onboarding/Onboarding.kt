@@ -241,8 +241,6 @@ private fun ProtocolShapes(modifier: Modifier = Modifier) {
             cell(Protocol.GoogleCast, ShapeKind.Cookie9, 24_000, false)
             cell(Protocol.AirPlay, ShapeKind.Clover4, 30_000, true)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        }
         cell(Protocol.Miracast, ShapeKind.Cookie12, 36_000, false)
     }
 }

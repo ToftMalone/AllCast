@@ -9,9 +9,9 @@ import java.net.URLConnection
 import java.nio.charset.Charset
 
 /**
- * The small HTTP client of discovery: Samsung's REST answer. Blocking (call it on an IO thread), short timeouts, bodies capped at [maxBytes], no proxy, no cookies, no cache. It only talks to
- * literal local addresses ([LanAddress.isLocalUrl]); a redirect is followed only to another local address, at most
- * [maxRedirects] times. Every failure (refused, timeout, not 2xx, too big, not local) is a null.
+ * The small HTTP client of discovery: Samsung's REST answer. GET only, blocking (call it on an IO thread), short
+ * timeouts, bodies capped at [maxBytes], no proxy, no cookies, no cache. It only talks to literal local addresses
+ * ([LanAddress.isLocalUrl]); a redirect is followed only to another local address, at most [maxRedirects] times. Every failure (refused, timeout, not 2xx, too big, not local) is a null.
  *
  * [open] opens a connection to a URL: on Android, through the Wi-Fi network (`Network.openConnection(url, NO_PROXY)`),
  * so the request leaves by the Wi-Fi interface whatever the default network is.
@@ -24,9 +24,9 @@ class LanHttp(
     private val maxRedirects: Int = 2,
     private val userAgent: String = "Allcast/1.0",
 ) {
-    fun get(url: String): String? = request(url, null, emptyMap(), 0)
+    fun get(url: String): String? = request(url, 0)
 
-    private fun request(url: String, body: ByteArray?, headers: Map<String, String>, hops: Int): String? {
+    private fun request(url: String, hops: Int): String? {
         if (!LanAddress.isLocalUrl(url)) return null
         val target = runCatching { URL(url) }.getOrNull() ?: return null
         val c = runCatching { open(target) as? HttpURLConnection }.getOrNull() ?: return null
@@ -37,19 +37,12 @@ class LanHttp(
             c.readTimeout = readTimeoutMs
             c.setRequestProperty("User-Agent", userAgent)
             c.setRequestProperty("Connection", "close")
-            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-            if (body != null) {
-                c.requestMethod = "POST"
-                c.doOutput = true
-                c.setFixedLengthStreamingMode(body.size)
-                c.outputStream.use { it.write(body) }
-            }
             val code = c.responseCode
             if (code in 300..399) {
                 val next = c.getHeaderField("Location") ?: return null
                 if (hops >= maxRedirects) return null
                 val resolved = runCatching { URL(target, next).toString() }.getOrNull() ?: return null
-                return request(resolved, body, headers, hops + 1)
+                return request(resolved, hops + 1)
             }
             if (code !in 200..299) return null
             if (c.contentLengthLong > maxBytes) return null

@@ -216,31 +216,30 @@ class LiveScreenTest {
     }
 
     /**
-     * A receiver that refuses the screen stream, on a device that Google Cast also mirrors: NotSupported (the core
-     * goes on with Google Cast), the receiver remembered for this app run, and the next mirroring does not even connect.
+     * A receiver that refuses the screen stream, on a device that Google Cast also mirrors (the owner's Philips): Google
+     * Cast was tried before AirPlay, so AirPlay goes on with its own HLS stream in a new session (here the fake context
+     * has no Wi-Fi to serve it: NoWifi). The receiver is remembered for this app run: the next mirroring opens the HLS
+     * session at once, with no live screen try.
      */
-    @Test fun refusedScreenStreamFallsBackAndIsRemembered() = runBlocking {
+    @Test fun refusedScreenStreamFallsBackToHlsAndIsRemembered() = runBlocking {
         val r = receiver()
         r.screenSetupStatus = 403
         val d = device(r, withCast = true)
         val c = ctx()
         val conn = (connect(d, c) as CastResult.Ok).value as AirPlayConnection
         val result = conn.startMirroring(source())
-        val error = (result as CastResult.Err).error
-        assertTrue(error.toString(), error is CastError.NotSupported)
+        assertTrue(result.toString(), (result as CastResult.Err).error is CastError.NoWifi)
         assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen: audio SETUP 200") && it.contains("screen SETUP 403") })
-        // Nothing was set up for the screen stream: no stream TEARDOWN, the audio stream's RTCP socket closed.
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen failed") && it.endsWith("the HLS stream instead") })
         conn.close()
-        assertEquals(1, r.requests.count { it.startsWith("TEARDOWN") })
         val target = AirPlayTarget.from(d.first.id, d.second)
         assertTrue(LiveScreenMemory.refused(target.memoryKey) != null)
 
-        val before = r.requests.size
         val c2 = ctx()
-        val again = connect(d, c2)
-        assertTrue(again.toString(), (again as CastResult.Err).error is CastError.NotSupported)
-        assertEquals(before, r.requests.size)
-        assertTrue(c2.journal.toString(), c2.journal.single().startsWith("Connect Failed live screen refused earlier in this run"))
+        val again = (connect(d, c2) as CastResult.Ok).value as AirPlayConnection
+        assertFalse(c2.journal.toString(), c2.journal.any { it.contains("session LiveScreen") })
+        assertTrue(c2.journal.toString(), c2.journal.any { it.startsWith("Connect Ok session ") })
+        again.close()
     }
 
     /** A receiver that refuses the session SETUP alone (455) gets the session's keys with the audio stream SETUP. */
@@ -286,7 +285,10 @@ class LiveScreenTest {
         conn.close()
     }
 
-    /** A receiver that takes the pictures but never asks our clock is not counted as showing them: Google Cast next. */
+    /**
+     * A receiver that takes the pictures but never asks our clock is not counted as showing them: AirPlay's HLS stream
+     * next, even on a device Google Cast also mirrors (Google Cast was tried first).
+     */
     @Test fun receiverThatNeverAsksOurClockIsNoProof() = runBlocking {
         val r = receiver()
         r.asksClock = false
@@ -294,8 +296,8 @@ class LiveScreenTest {
         val conn = (connect(device(r, withCast = true), c) as CastResult.Ok).value as AirPlayConnection
         conn.liveProofMs = 500
         val result = conn.startMirroring(source())
-        val error = (result as CastResult.Err).error
-        assertTrue(error.toString(), error is CastError.NotSupported && error.detail!!.contains("never asked our clock"))
+        assertTrue(result.toString(), (result as CastResult.Err).error is CastError.NoWifi)
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen failed") && it.contains("never asked our clock") && it.endsWith("the HLS stream instead") })
         conn.close()
     }
 
@@ -307,9 +309,9 @@ class LiveScreenTest {
         val conn = (connect(device(r, withCast = true), c) as CastResult.Ok).value as AirPlayConnection
         conn.liveProofMs = 3000
         val result = conn.startMirroring(source())
-        val error = (result as CastResult.Err).error
-        assertTrue(error.toString(), error is CastError.NotSupported && error.detail!!.contains("closed the data connection"))
+        assertTrue(result.toString(), (result as CastResult.Err).error is CastError.NoWifi)
         assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen: receiver closed the data connection") })
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen failed") && it.contains("closed the data connection") && it.endsWith("the HLS stream instead") })
         // The stream was set up: its TEARDOWN goes out.
         assertTrue(r.bodies.any { it.first.startsWith("TEARDOWN") && it.second.isNotEmpty() })
         assertEquals(LinkState.Connected, conn.link.value)
