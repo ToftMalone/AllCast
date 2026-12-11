@@ -302,4 +302,30 @@ class DlnaCodecTest {
         val named = SoapClient(UpnpHttp()).callBlocking("http://tv.local/ctl", av, "Play", emptyList())
         assertTrue(named is SoapOutcome.Failed)
     }
+
+    /** A GStreamer renderer's long Sink, through the journal: no line is cut, every entry and the DLNA fields are there. */
+    @Test fun aLongSinkGoesWholeThroughTheJournal() {
+        val mimes = listOf(
+            "video/mpeg", "video/mp4", "video/x-matroska", "video/webm", "video/quicktime", "video/x-msvideo", "video/x-ms-wmv",
+            "video/x-flv", "video/3gpp", "video/vnd.dlna.mpeg-tts", "audio/mpeg", "audio/mp4", "audio/x-ms-wma", "audio/wav",
+            "audio/L16", "audio/flac", "audio/ogg", "image/jpeg", "image/png", "image/gif",
+        )
+        val csv = (mimes.map { "http-get:*:$it:DLNA.ORG_PN=X_${it.substringAfter('/').uppercase()};DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000" } +
+            mimes.map { "rtsp-rtp-udp:*:$it:*" }).joinToString(",")
+        val sink = SinkProtocols.parse(csv)
+        assertEquals(40, sink.entries.size)
+        val journal = com.allcast.cast.CastJournal()
+        DlnaProtocol.sinkJournal(com.allcast.cast.CastResult.Ok(sink)).forEach {
+            journal.record("TV", com.allcast.model.Protocol.Dlna, null, com.allcast.cast.CastJournal.Step.Connect, com.allcast.cast.CastJournal.Outcome.Ok, detail = it)
+        }
+        val details = journal.entries.value.reversed().map { it.detail!! }
+        assertTrue(details.toString(), details.all { it.length <= com.allcast.cast.CastJournal.MAX_DETAIL })
+        val n = details.size - 3
+        assertTrue(n > 1)
+        assertEquals("renderer's Sink (GetProtocolInfo), 40 entries (http-get ×20, rtsp-rtp-udp ×20), in $n lines", details[0])
+        assertTrue(details[1], details[1].startsWith("Allcast sends, live screen: ${DlnaFeatures.LIVE} with "))
+        assertTrue(details[2], details[2].startsWith("Allcast sends, files: ") && details[2].endsWith("photos: ${DlnaFeatures.forFile("image/jpeg", MediaType.Photo)}"))
+        val pieces = details.drop(3).mapIndexed { i, d -> assertTrue(d, d.startsWith("Sink ${i + 1}/$n: ")); d.substringAfter(": ") }
+        assertEquals(csv, pieces.joinToString(","))
+    }
 }

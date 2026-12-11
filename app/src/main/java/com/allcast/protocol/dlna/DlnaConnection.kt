@@ -688,6 +688,7 @@ class DlnaConnection(
             delay(cfg.pollMs)
             if (out.resource.lastReader !== reader) {
                 if (drainAt != null) drainLine(CastJournal.Outcome.Failed, "drain stopped: the TV opened another GET, at ${drained()} drained")
+                else drainLine(CastJournal.Outcome.Ended, "no catch-up: the TV opened another GET before the drain")
                 return
             }
             val ti = when (val r = renderer.transportInfo()) {
@@ -695,6 +696,7 @@ class DlnaConnection(
                 is CastResult.Err -> {
                     if (++failed >= timing.failuresBeforeLost) {
                         if (drainAt != null) drainLine(CastJournal.Outcome.Failed, "drain stopped: the TV stopped answering, at ${drained()} drained")
+                        else drainLine(CastJournal.Outcome.Ended, "no catch-up: the TV stopped answering before the drain")
                         return
                     }
                     continue
@@ -705,6 +707,8 @@ class DlnaConnection(
                     out.stopDrain()
                     catchUpBanned = true
                     drainLine(CastJournal.Outcome.Failed, "drain stopped: state ${ti.state?.let(::upnpName) ?: "?"} (rebuffer?) at ${drained()} drained")
+                } else {
+                    drainLine(CastJournal.Outcome.Ended, "no catch-up: state ${ti.state?.let(::upnpName) ?: "?"} before the drain")
                 }
                 return
             }

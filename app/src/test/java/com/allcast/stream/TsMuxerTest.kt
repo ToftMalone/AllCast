@@ -281,4 +281,33 @@ class TsMuxerTest {
         val before = frames.count { it.track == Track.Audio && it.ptsUs < 2_000_000 }
         assertEquals(before + after, audio.size)
     }
+
+    @Test fun aDrainCalledAgainMidSegmentBuildsOnWhatWasGainedNeverBackwards() {
+        for (stopFirst in listOf(false, true)) {
+            val m = TsMuxer(MuxFixtures.video, MuxFixtures.audio)
+            val frames = MuxFixtures.frames(10.0, startUs = 0)
+            val out = ByteArrayOutputStream()
+            var first = false
+            var second = false
+            for (f in frames) {
+                if (f.track == Track.Video && f.ptsUs >= 2_000_000 && !first) { m.drain(0.5, 6_000_000); first = true }
+                // 1 s into a 12 s segment: 0.5 s gained, far from its 6 s cap. A new segment starts on top of that.
+                if (f.track == Track.Video && f.ptsUs >= 3_000_000 && !second) {
+                    if (stopFirst) m.stopDrain()
+                    m.drain(0.5, 1_000_000); second = true
+                }
+                out.write(m.write(f))
+            }
+            // 0.5 s from the first segment, then the second's 1 s cap (reached at 3 + 2 = 5 s of capture).
+            assertEquals(1_500_000.0, m.drainedUs.toDouble(), 20_000.0)
+            assertTrue(!m.draining)
+            val ts = timestamps(out.toByteArray())
+            val video = ts.filter { it.first == TsMuxer.VIDEO_PID }
+            video.forEach { (_, pts, pcr) -> assertEquals(200L * 90, pts - pcr!!) }
+            video.zipWithNext().forEach { (a, b) -> assertTrue(b.second > a.second); assertTrue(b.third!! > a.third!!) }
+            assertTrue(video.zipWithNext { a, b -> b.second - a.second }.all { it in 1400L..3100L })
+            val audio = ts.filter { it.first == TsMuxer.AUDIO_PID }.map { it.second }
+            audio.zipWithNext().forEach { (a, b) -> assertTrue(b > a) }
+        }
+    }
 }

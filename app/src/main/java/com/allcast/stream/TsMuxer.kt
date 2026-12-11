@@ -122,7 +122,7 @@ class TsMuxer(
         }
         val p = pendingDrain ?: return
         pendingDrain = null
-        if (drainFromUs != Long.MIN_VALUE) drainedBeforeUs = drainedAt(maxOf(t, drainStopUs()))
+        if (drainFromUs != Long.MIN_VALUE) drainedBeforeUs = drainedAt(t)
         drainFromUs = t
         drainEndUs = Long.MAX_VALUE
         drainRate = p.first

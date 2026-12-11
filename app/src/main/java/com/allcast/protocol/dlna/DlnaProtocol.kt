@@ -76,7 +76,7 @@ class DlnaProtocol(
             Triple(sink.await(), avInfo.await(), rcInfo.await())
         }
         val sink = sinkResult.valueOrNull()
-        context.journal(CastJournal.Step.Connect, CastJournal.Outcome.Ok, sinkJournal(sinkResult))
+        sinkJournal(sinkResult).forEach { context.journal(CastJournal.Step.Connect, CastJournal.Outcome.Ok, it) }
         context.progress(ConnectStep.Secured)
         if (context.job == CastJob.Mirror && sink != null && sink.firstAccepted(DlnaConnection.LIVE_MIMES) == null) {
             return CastResult.Err(CastError.MediaNotSupported("no MPEG-TS in the renderer's Sink"))
@@ -117,26 +117,47 @@ class DlnaProtocol(
 
         /**
          * For the technical journal, once per connection: the renderer's whole Sink list (which transports, `http-get`,
-         * `rtsp-rtp-udp`…, and which containers it says it takes), and the DLNA fields Allcast sends it.
+         * `rtsp-rtp-udp`…, and which containers it says it takes), and the DLNA fields Allcast sends it. Several lines,
+         * each within [CastJournal.MAX_DETAIL]: the counts, what Allcast sends (live, then files and photos), then the Sink entries in numbered pieces
+         * (a GStreamer renderer lists dozens; one line would be cut inside the list).
          */
-        fun sinkJournal(sink: CastResult<SinkProtocols>): String = buildString {
-            when (sink) {
-                is CastResult.Ok -> {
-                    val e = sink.value.entries
-                    append("renderer's Sink (GetProtocolInfo), ").append(e.size).append(" entries")
-                    if (e.isNotEmpty()) {
-                        append(" (")
-                        append(e.groupingBy { it.protocol.lowercase(java.util.Locale.ROOT) }.eachCount().entries.joinToString(", ") { "${it.key} ×${it.value}" })
-                        append("): ")
-                        append(e.joinToString(",") { "${it.protocol}:${it.network}:${it.contentFormat}:${it.additionalInfo}" })
-                    }
-                }
-                is CastResult.Err -> append("no Sink: GetProtocolInfo failed (").append(sink.error.detail ?: sink.error::class.simpleName).append(')')
+        fun sinkJournal(sink: CastResult<SinkProtocols>): List<String> {
+            val sends = listOf(
+                "Allcast sends, live screen: ${DlnaFeatures.LIVE} with " +
+                    DlnaConnection.LIVE_HEADERS.entries.joinToString(", ") { "${it.key}: ${it.value}" },
+                "Allcast sends, files: ${DlnaFeatures.forFile("video/mp4", com.allcast.model.MediaType.Video)}; " +
+                    "photos: ${DlnaFeatures.forFile("image/jpeg", com.allcast.model.MediaType.Photo)}",
+            )
+            val e = when (sink) {
+                is CastResult.Ok -> sink.value.entries
+                is CastResult.Err -> return listOf(
+                    "no Sink: GetProtocolInfo failed (${sink.error.detail ?: sink.error::class.simpleName})",
+                ) + sends
             }
-            append("; Allcast sends: live screen ").append(DlnaFeatures.LIVE)
-            append(" with ").append(DlnaConnection.LIVE_HEADERS.entries.joinToString(", ") { "${it.key}: ${it.value}" })
-            append("; files ").append(DlnaFeatures.forFile("video/mp4", com.allcast.model.MediaType.Video))
-            append("; photos ").append(DlnaFeatures.forFile("image/jpeg", com.allcast.model.MediaType.Photo))
+            val pieces = chunks(e.map { "${it.protocol}:${it.network}:${it.contentFormat}:${it.additionalInfo}" }, CastJournal.MAX_DETAIL - 16)
+            val head = buildString {
+                append("renderer's Sink (GetProtocolInfo), ").append(e.size).append(" entries")
+                if (e.isNotEmpty()) {
+                    append(" (")
+                    append(e.groupingBy { it.protocol.lowercase(java.util.Locale.ROOT) }.eachCount().entries.joinToString(", ") { "${it.key} ×${it.value}" })
+                    append("), in ").append(pieces.size).append(if (pieces.size == 1) " line" else " lines")
+                }
+            }
+            return listOf(head) + sends + pieces.mapIndexed { i, p -> "Sink ${i + 1}/${pieces.size}: $p" }
+        }
+
+        /** [items] joined by commas, in pieces of at most [max] characters, cut between items (one too long is cut). */
+        private fun chunks(items: List<String>, max: Int): List<String> {
+            val out = mutableListOf<String>()
+            val cur = StringBuilder()
+            for (raw in items) {
+                val item = raw.take(max)
+                if (cur.isNotEmpty() && cur.length + 1 + item.length > max) { out += cur.toString(); cur.clear() }
+                if (cur.isNotEmpty()) cur.append(',')
+                cur.append(item)
+            }
+            if (cur.isNotEmpty()) out += cur.toString()
+            return out
         }
 
         /** The renderer discovery saw: same UDN, else same AVTransport control URL, else the first renderer. */

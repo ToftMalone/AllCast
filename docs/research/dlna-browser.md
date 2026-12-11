@@ -509,8 +509,11 @@ the exact timing match (7.3 s) and its User-Agent only: nothing public documents
   - Without a usable RelTime: an open loop of GET → PLAYING − 2.5 s, at most 5 s, stopped if the TV leaves PLAYING.
   - Journal: `drain started: latency ≈ X s (RelTime r, start frame's media time m), target T, at most D, rate k`,
     `latency ≈ X s, drained D s` once a second, then `drain done: D s drained, latency ≈ X s`, or `drain stopped: …`.
+    When no drain runs, a `no catch-up: …` line says why (preroll too short, latency already low, a rebuffer earlier,
+    or, before the drain, the TV left PLAYING, stopped answering or opened another GET).
 - **Once per connection**, the journal gives the renderer's whole `GetProtocolInfo` Sink list (its transports and
-  containers: `http-get`, `rtsp-rtp-udp`…) and the DLNA fields Allcast sends (live, files, photos).
+  containers: `http-get`, `rtsp-rtp-udp`…) and the DLNA fields Allcast sends (live, files, photos), over several lines
+  as a journal line holds 400 characters: the counts, the live fields, the file and photo fields, then `Sink i/n: …`.
 
 **Expected on the Philips:** from ~7.3 s to ~1.3–2 s, about 12 s after PLAYING, the video shown at 2× while it
 catches up, without sound meanwhile. To check: the `drain` lines; a `drain stopped` line means a rebuffer (then try

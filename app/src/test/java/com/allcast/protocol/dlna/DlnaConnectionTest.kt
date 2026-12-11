@@ -462,15 +462,20 @@ class DlnaConnectionTest {
             assertTrue(ok, Regex("stream [0-9.]+ [kM]?B/s over [0-9.]+ s").containsMatchIn(ok))
             // Once per connection: the renderer's whole Sink list and the DLNA fields Allcast sends.
             assertEquals(
-                "Connect · Ok · renderer's Sink (GetProtocolInfo), 5 entries (http-get ×5): http-get:*:image/jpeg:*,http-get:*:video/mp4:*," +
-                    "http-get:*:audio/x-m4a:*,http-get:*:audio/mpeg:*,http-get:*:video/mpeg:*; Allcast sends: live screen " +
-                    "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000 with transferMode.dlna.org: Streaming, " +
-                    "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000, " +
-                    "realTimeInfo.dlna.org: DLNA.ORG_TLAG=*; files DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000; " +
-                    "photos DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00f00000000000000000000000000000",
-                ctx.journal.first(),
+                listOf(
+                    "Connect · Ok · renderer's Sink (GetProtocolInfo), 5 entries (http-get ×5), in 1 line",
+                    "Connect · Ok · Allcast sends, live screen: " +
+                        "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000 with transferMode.dlna.org: Streaming, " +
+                        "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000, " +
+                        "realTimeInfo.dlna.org: DLNA.ORG_TLAG=*",
+                    "Connect · Ok · Allcast sends, files: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000; " +
+                        "photos: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00f00000000000000000000000000000",
+                    "Connect · Ok · Sink 1/1: http-get:*:image/jpeg:*,http-get:*:video/mp4:*," +
+                        "http-get:*:audio/x-m4a:*,http-get:*:audio/mpeg:*,http-get:*:video/mpeg:*",
+                ),
+                ctx.journal.take(4),
             )
-            assertEquals(1, ctx.journal.count { it.startsWith("Connect · ") })
+            assertEquals(4, ctx.journal.count { it.startsWith("Connect · ") })
             // The variant that runs, in the journal: no padding, the catch-up.
             val sent = ctx.journal.first { it.startsWith("Status · ") }
             assertTrue(sent, sent.startsWith("Status · Started · Play sent (close-delimited body)"))
@@ -658,6 +663,26 @@ class DlnaConnectionTest {
             tv.liveFrozen = false
             assertEquals(CastResult.Done, c.startMirroring(source))
             await("no catch-up again") { ctx.journal.any { it == "Status · Ended · no catch-up: a drain was stopped by a rebuffer earlier on this connection" } }
+        } finally {
+            source.running = false
+            c.stopMirroring()
+            c.close()
+        }
+    }
+
+    /** The TV leaves PLAYING while Allcast still waits for a latency estimate: the journal says why nothing was drained. */
+    @Test fun aStateChangeBeforeTheDrainIsJournaled() = runBlocking {
+        tv.livePrerollMs = 1500 // RelTime stays at 0: no estimate before estimateWaitMs, so no drain yet
+        val ctx = Ctx(CastJob.Mirror)
+        journalOnFailure = ctx.journal
+        val t = catchUpTiming.copy(liveCatchUp = catchUpTiming.liveCatchUp!!.copy(estimateWaitMs = 60_000))
+        val c = (connect(CastJob.Mirror, ctx, t) as CastResult.Ok).value
+        val source = PacedSource()
+        try {
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            tv.state = "PAUSED_PLAYBACK"
+            await("no catch-up") { ctx.journal.any { it == "Status · Ended · no catch-up: state PAUSED_PLAYBACK before the drain" } }
+            assertTrue(ctx.journal.toString(), ctx.journal.none { it.contains("drain started") })
         } finally {
             source.running = false
             c.stopMirroring()
