@@ -38,6 +38,10 @@ class HttpRequest(
  * What the server did with one request of a lease, for the technical journal (HttpLease.requestListener): [name] is
  * the path inside the lease (its token left out), [bytes] the body bytes written, [open] true for the head of a body
  * still being written (a live stream: its record with [open] false comes when it ends).
+ *
+ * [stray]: a request no lease answered (unknown or missing token, `/`, a CORS preflight, an unreadable request). It
+ * goes to every open lease, with an empty [name] (the path may hold another lease's token) and, for an unreadable
+ * request, method `?` and no headers.
  */
 class HttpLog(
     val client: InetAddress,
@@ -50,6 +54,7 @@ class HttpLog(
     val userAgent: String?,
     val version: String,
     val open: Boolean,
+    val stray: Boolean = false,
 )
 
 /**

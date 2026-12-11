@@ -121,6 +121,58 @@ class ServeJournalTest {
         assertTrue(lines[1].second, lines[1].second.startsWith("127.0.0.1 GET live.ts · 200 · 150 B · "))
     }
 
+    @Test fun aLiveStreamPublishesManySegmentsButTheJournalNamesEachKindOnce() {
+        val urls = java.util.ArrayList<String>()
+        val j = ServeJournal({ _, d -> urls += d }, { now })
+        lease.publishListener = { name, url -> j.published(name, ServeJournal.redact(url, lease)) }
+        lease.publish("airplay/index.m3u8", BytesResource(ByteArray(1), "application/vnd.apple.mpegurl"))
+        lease.publish("airplay/init.mp4", BytesResource(ByteArray(1), "video/mp4"))
+        repeat(20) { i -> lease.publish("airplay/seg$i.ts", BytesResource(ByteArray(1), "video/mp2t")) }
+        lease.publish("airplay/index.m3u8", BytesResource(ByteArray(1), "application/vnd.apple.mpegurl"))
+        assertEquals(urls.toString(), 3, urls.size)
+        assertTrue(urls[0], urls[0].startsWith("url http://127.0.0.1:") && urls[0].endsWith("/…/airplay/index.m3u8"))
+        assertTrue(urls[2], urls[2].endsWith("/…/airplay/seg0.ts"))
+        assertTrue(urls.none { lease.token in it })
+    }
+
+    /** Sends [raw] as is and returns the status of the answer. */
+    private fun raw(raw: String): Int {
+        val before = served
+        val status = Socket(InetAddress.getLoopbackAddress(), server.port).use { s ->
+            s.soTimeout = 5_000
+            s.getOutputStream().write(raw.toByteArray())
+            val input = s.getInputStream()
+            val status = line(input).split(' ')[1].toInt()
+            input.readBytes()
+            status
+        }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (served == before && System.currentTimeMillis() < deadline) Thread.sleep(5)
+        return status
+    }
+
+    @Test fun requestsNoLeaseAnsweredAreWrittenWithoutTheirPath() {
+        val other = HttpServer.newToken()
+        assertEquals(403, raw("GET /$other/airplay/index.m3u8 HTTP/1.1\r\nUser-Agent: Philips\r\nConnection: close\r\n\r\n"))
+        assertEquals(1, lines.size)
+        assertEquals(CastJournal.Outcome.Failed, lines[0].first)
+        assertEquals("127.0.0.1 GET (no path of this cast) · 403 · 0 B · ", lines[0].second.substringBefore(" ms").dropLastWhile { it.isDigit() })
+        assertTrue(lines[0].second, lines[0].second.endsWith(" · Philips") && other !in lines[0].second)
+        // The same again is only counted.
+        raw("GET /$other/x HTTP/1.1\r\nConnection: close\r\n\r\n")
+        assertEquals(1, lines.size)
+        // `/` with no lease claiming it, a preflight on the lease, an unreadable request: each a kind of its own.
+        assertEquals(403, raw("GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))
+        assertEquals(204, raw("OPTIONS /${lease.token}/airplay/index.m3u8 HTTP/1.1\r\nConnection: close\r\n\r\n"))
+        assertEquals(400, raw("NONSENSE\r\n\r\n"))
+        assertEquals(3, lines.size)
+        assertTrue(lines[1].second, lines[1].second.startsWith("127.0.0.1 OPTIONS airplay/index.m3u8 · 204"))
+        assertTrue(lines[2].second, lines[2].second.startsWith("127.0.0.1 ? (no path of this cast) · 400 · 0 B · 0 ms · no User-Agent"))
+        now = 10_000
+        journal.flush()
+        assertTrue(lines[3].second, "127.0.0.1 GET (no path of this cast) 403 ×2" in lines[3].second)
+    }
+
     @Test fun folding() {
         assertEquals("airplay/seg#.ts", ServeJournal.fold("airplay/seg123.ts"))
         assertEquals("1.5 kB", ServeJournal.size(1_500))

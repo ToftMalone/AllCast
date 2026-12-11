@@ -10,7 +10,10 @@ import java.util.Locale
  *
  * A live stream asks for a playlist every few seconds and a segment as often: the first request of each kind (method,
  * path with its numbers folded, status) is written in full, the later ones are counted and summed up in one line every
- * [summaryEveryMs] (and when the lease closes). Local addresses only: nothing here leaves the phone unless the user
+ * [summaryEveryMs] (and when the lease closes). A request no lease answered (HttpLog.stray: wrong or missing token, `/`,
+ * an unreadable request) is a kind per client and status, its path left out. The URLs handed out ([published]) are
+ * folded the same way: a live stream publishes a segment every few seconds, only the first of each kind is written.
+ * Local addresses only: nothing here leaves the phone unless the user
  * copies the journal.
  */
 internal class ServeJournal(
@@ -22,6 +25,7 @@ internal class ServeJournal(
     private class Tally(var count: Int = 0, var bytes: Long = 0, var lastName: String = "", var maxMs: Long = 0)
 
     private val seen = HashSet<String>()
+    private val seenUrls = HashSet<String>()
     private val tallies = LinkedHashMap<String, Tally>()
     private var windowStart = -1L
 
@@ -30,12 +34,13 @@ internal class ServeJournal(
         synchronized(this) {
             val now = clock()
             if (windowStart < 0) windowStart = now
-            val key = "${r.method} ${fold(r.name)} ${r.status}${if (r.open) " open" else ""}"
+            val kind = kind(r)
+            val key = "$kind${if (r.open) " open" else ""}"
             val outcome = if (r.status >= 400 || r.status == 0) CastJournal.Outcome.Failed else CastJournal.Outcome.Ok
             if (seen.add(key)) {
                 lines += outcome to full(r)
             } else if (!r.open) {
-                val t = tallies.getOrPut("${r.method} ${fold(r.name)} ${r.status}") { Tally() }
+                val t = tallies.getOrPut(kind) { Tally() }
                 t.count++
                 t.bytes += r.bytes
                 t.lastName = r.name
@@ -45,6 +50,15 @@ internal class ServeJournal(
         }
         lines.forEach { (o, d) -> write(o, d) }
     }
+
+    /** A URL handed out ([name] in the lease): written for the first of its kind only (`airplay/seg#.ts`). */
+    fun published(name: String, url: String) {
+        if (synchronized(this) { seenUrls.add(fold(name)) }) write(CastJournal.Outcome.Started, "url $url")
+    }
+
+    private fun kind(r: HttpLog): String =
+        if (r.stray) "${r.client.hostAddress} ${r.method} (no path of this cast) ${r.status}"
+        else "${r.method} ${fold(r.name)} ${r.status}"
 
     /** Writes what was counted since the last summary (the lease closes). */
     fun flush() {
@@ -64,11 +78,12 @@ internal class ServeJournal(
     }
 
     private fun full(r: HttpLog): String = buildString {
-        append(r.client.hostAddress).append(' ').append(r.method).append(' ').append(r.name.ifEmpty { "/" })
+        append(r.client.hostAddress).append(' ').append(r.method).append(' ')
+        append(if (r.stray) "(no path of this cast)" else r.name.ifEmpty { "/" })
         r.range?.let { append(" Range ").append(it) }
         append(" · ").append(if (r.status == 0) "no answer" else r.status.toString())
         if (r.open) append(" · streaming") else append(" · ").append(size(r.bytes)).append(" · ").append(r.durationMs).append(" ms")
-        append(" · ").append(r.version)
+        if (r.version != "?") append(" · ").append(r.version)
         append(" · ").append(r.userAgent ?: "no User-Agent")
     }
 

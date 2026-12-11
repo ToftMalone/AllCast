@@ -142,9 +142,11 @@ class HttpServer(
                 readRequest(input, client.inetAddress) ?: return
             } catch (e: HeaderTooLarge) {
                 runCatching { simple(output, 431) }
+                reportUnreadable(client.inetAddress, 431)
                 return
             } catch (e: BadRequest) {
                 runCatching { simple(output, 400) }
+                reportUnreadable(client.inetAddress, 400)
                 return
             } catch (e: SocketTimeoutException) {
                 return
@@ -183,6 +185,13 @@ class HttpServer(
 
     private fun dispatch(x: HttpExchange) {
         val r = x.request
+        val path = r.path
+        val rest = path.removePrefix("/")
+        val lease = if (rest.isEmpty()) null else leases[rest.substringBefore('/')]
+        if (lease != null) {
+            x.lease = lease
+            x.leaseName = if ('/' in rest) rest.substringAfter('/') else ""
+        }
         if (r.method == "OPTIONS") {
             // CORS preflight (a browser page, a Cast receiver's XHR with a Range header).
             x.send(
@@ -195,25 +204,18 @@ class HttpServer(
             )
             return
         }
-        val path = r.path
-        if (path == "/" || path.isEmpty()) {
+        if (rest.isEmpty()) {
             val root = rootToken
             if (root != null) x.send(302, mapOf("Location" to "/$root/")) else x.send(403)
             return
         }
-        val rest = path.removePrefix("/")
-        val token = rest.substringBefore('/')
-        val lease = leases[token]
         if (lease == null) {
             x.send(403)
             return
         }
-        val name = if ('/' in rest) rest.substringAfter('/') else ""
-        x.lease = lease
-        x.leaseName = name
         val started = System.nanoTime()
         x.onOpenBody = { report(x, started, open = true) }
-        val resource = lease.resource(name)
+        val resource = lease.resource(x.leaseName)
         if (resource == null) {
             x.send(404)
             return
@@ -221,15 +223,17 @@ class HttpServer(
         resource.serve(x)
     }
 
-    /** Tells the request's lease what was answered (its journal); never lets the listener break the connection. */
+    /**
+     * Tells the request's lease what was answered (its journal), or every open lease when none answered it (HttpLog.
+     * stray: the path left out); never lets a listener break the connection.
+     */
     private fun report(x: HttpExchange, startedNs: Long, open: Boolean) {
-        val lease = x.lease ?: return
-        val listener = lease.requestListener ?: return
         val r = x.request
+        val lease = x.lease
         val log = HttpLog(
             client = r.remote,
             method = r.method,
-            name = x.leaseName,
+            name = if (lease != null) x.leaseName else "",
             range = r.header("range"),
             status = x.status,
             bytes = if (open) 0 else x.bodyBytes,
@@ -237,7 +241,18 @@ class HttpServer(
             userAgent = r.header("user-agent"),
             version = r.version,
             open = open,
+            stray = lease == null,
         )
+        if (lease != null) tell(lease, log) else leases.values.forEach { tell(it, log) }
+    }
+
+    private fun reportUnreadable(client: InetAddress, status: Int) {
+        val log = HttpLog(client, "?", "", null, status, 0, 0, null, "?", open = false, stray = true)
+        leases.values.forEach { tell(it, log) }
+    }
+
+    private fun tell(lease: HttpLease, log: HttpLog) {
+        val listener = lease.requestListener ?: return
         runCatching { listener(log) }
     }
 

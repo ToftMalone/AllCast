@@ -208,15 +208,13 @@ class CastController(
 
     /**
      * Writes what is served on [lease] to the journal, as [device]'s cast through [protocol] (it changes on a media
-     * fallback): the server's address, every URL handed out (its token left out), and what the device fetches.
+     * fallback): the server's address, the first URL handed out of each kind (its token left out), and what the device fetches.
      */
     private fun journalLease(lease: HttpLease, device: Device, protocol: () -> Protocol?, job: CastJob, peer: String?) {
         val origin = "http://${lease.address.hostAddress}:${lease.port}"
         log(device, protocol(), job, CastJournal.Step.Serve, CastJournal.Outcome.Ok, detail = "server $origin${peer?.let { " for $it" }.orEmpty()}")
         val serve = ServeJournal({ o, d -> log(device, protocol(), job, CastJournal.Step.Serve, o, detail = d) }, host::now)
-        lease.publishListener = { _, url ->
-            log(device, protocol(), job, CastJournal.Step.Serve, CastJournal.Outcome.Started, detail = "url ${ServeJournal.redact(url, lease)}")
-        }
+        lease.publishListener = { name, url -> serve.published(name, ServeJournal.redact(url, lease)) }
         lease.requestListener = serve::offer
         lease.onClose { serve.flush() }
     }
