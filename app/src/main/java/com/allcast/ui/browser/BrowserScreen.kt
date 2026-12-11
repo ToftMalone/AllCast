@@ -85,9 +85,6 @@ import com.allcast.util.S
 import io.nayuki.qrcodegen.QrCode
 import java.net.Inet4Address
 
-/** Port of the page Allcast serves to browsers (the server itself comes in a later step). */
-const val BROWSER_PORT = 8080
-
 /**
  * Mode navigateur: another screen opens Allcast's page in its browser, by the QR code or the address. Waiting state
  * (spec 03 §4). [address] is where the page is served (« ip:port », MainViewModel.browserAddress): the page server comes

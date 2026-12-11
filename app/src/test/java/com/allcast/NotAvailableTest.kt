@@ -24,18 +24,19 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * Nothing pretends to work: the app starts with no device and no media of its own, and until the protocols land the
- * actions that would cast say they are not available yet instead of opening a page with invented content.
+ * Nothing pretends to work: the app starts with no device and no media of its own, and when no protocol can serve a
+ * device the actions that would cast say they are not available instead of opening a page with invented content
+ * (run here with no protocol registered: [NoProtocolApp]).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "fr-w390dp-h1100dp-xhdpi", application = FakeApp::class)
+@Config(sdk = [35], qualifiers = "fr-w390dp-h1100dp-xhdpi", application = NoProtocolApp::class)
 class NotAvailableTest {
     @get:Rule
     val compose = createComposeRule()
 
     private fun start(nav: NavState = NavState(), seed: (MainViewModel) -> Unit = { it.seedMockup() }): MainViewModel {
-        val app = ApplicationProvider.getApplicationContext<FakeApp>()
+        val app = ApplicationProvider.getApplicationContext<NoProtocolApp>()
         runBlocking { app.settings.setOnboardingDone(true) }
         val vm = MainViewModel(app)
         seed(vm)
@@ -89,7 +90,7 @@ class NotAvailableTest {
 
     /** Nothing found: the page offers a new search (discovery searches again), and no way to add a device by hand. */
     @Test fun noDeviceSearchesAgain() {
-        val app = ApplicationProvider.getApplicationContext<FakeApp>()
+        val app = ApplicationProvider.getApplicationContext<NoProtocolApp>()
         start(seed = { it.seedDevices(emptyList(), DiscoveryState(live = false)) })
         compose.onNodeWithText("Relancer la recherche").performScrollTo().performClick()
         advance(300)

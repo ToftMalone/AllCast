@@ -40,13 +40,13 @@ object Protocols {
     fun registry(): CastRegistry = CastRegistry(
         listOfNotNull<CastProtocol>(
             // Google Cast (com.allcast.protocol.googlecast)
-            null,                 // ← GoogleCastProtocol(),
+            com.allcast.protocol.googlecast.GoogleCastProtocol(),
             // DLNA / UPnP AV (com.allcast.protocol.dlna)
-            null,                 // ← DlnaProtocol(),
+            com.allcast.protocol.dlna.DlnaProtocol(),
             // AirPlay (com.allcast.protocol.airplay)
-            null,                 // ← AirPlayProtocol(),
+            com.allcast.protocol.airplay.AirPlayProtocol(),
             // Browser mode (com.allcast.protocol.browser)
-            null,                 // ← BrowserProtocol(),
+            com.allcast.protocol.browser.BrowserProtocol(),
         ),
     )
 }
@@ -56,7 +56,9 @@ To register, replace your own `null` with your protocol's instance, and change n
 protocol has its own line, so four protocols can land in parallel without merge conflicts. A slot left `null`, or a
 `CastJob` missing from `jobs`, keeps the app's honest messages (« La duplication de l’écran arrive dans une prochaine
 version », « Le mode navigateur arrive… », « La diffusion des photos, vidéos et musiques arrive… »). The pages show
-them when `CastController.startMirroring` / `play` / `openBrowser` return false.
+them when `CastController.startMirroring` / `play` / `openBrowser` return false. All four protocols are registered
+now; the messages remain for a device none of them can serve (tested with an empty registry, `NoProtocolApp`). A
+mirroring stream a TV refuses (`MediaNotSupported` while mirroring) says « La TV n’accepte pas ce flux ».
 
 ## 3. The seam (`cast/CastApi.kt`)
 
@@ -202,7 +204,7 @@ interface MirrorSource {
 
 | | Google Cast | DLNA | AirPlay | Browser |
 |---|---|---|---|---|
-| `jobs` | Mirror, Media | Media, Mirror (delayed) | Mirror (delayed), Media | Mirror |
+| `jobs` | Mirror, Media | Media, Mirror (delayed) | Mirror (delayed), Media | Mirror, Media (one shared page per browser) |
 | connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | SOAP AVTransport/RenderingControl; `progress(Secured)` after GetProtocolInfo | pairing (`requestPin`), FairPlay-free HLS/HTTP; `progress(Secured)` | `ctx.http()`, `lease.claimRoot()`, `viewerAddress`, `link = Waiting` |
 | media | `load` → default media receiver LOAD of `RemoteMedia.url`; status from MEDIA_STATUS | SetAVTransportURI + Play (DIDL-Lite with `mimeType`, `sizeBytes`, `artworkUrl`); poll GetPositionInfo for `status` | `/play` with `Content-Location`, `/scrub` for status | — |
 | mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | `TsLiveOutput` (or `HlsLiveStream`), its URL in SetAVTransportURI | `HlsLiveStream(container = Ts)`, `playlistUrl` to `/play` | `Fmp4LiveOutput` → `WebSocket.send`, or `TsLiveOutput` for mpegts.js |

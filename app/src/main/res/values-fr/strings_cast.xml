@@ -10,6 +10,7 @@
     <string name="cast_error_pairing">L’appairage avec la TV a échoué</string>
     <string name="cast_error_not_supported">La TV ne sait pas faire cela</string>
     <string name="cast_error_media">La TV ne peut pas lire ce fichier</string>
+    <string name="cast_error_stream">La TV n’accepte pas ce flux</string>
     <string name="cast_error_lost">Connexion à la TV perdue</string>
     <string name="cast_error_local_network">Allcast a besoin de l’accès au réseau local</string>
     <string name="cast_error_no_wifi">Connectez le téléphone au Wi-Fi</string>

@@ -323,7 +323,10 @@ class CastController(
         _browserAddress.value = null
         release(run)
         emit(Event.LeaveCastFlow)
-        if (error != CastError.PairingCancelled) emit(Event.Notice(error.message))
+        if (error != CastError.PairingCancelled) {
+            // The stream of the screen is not a file: a TV that refuses it says so in its own words.
+            emit(Event.Notice(if (error is CastError.MediaNotSupported) R.string.cast_error_stream else error.message))
+        }
     }
 
     private suspend fun release(run: MirrorRun) {

@@ -22,11 +22,11 @@ Allcast is being built step by step ([the plan](docs/PLAN.md)). Each step only s
 | --- | --- | --- |
 | 1 | Skeleton, theme and every screen of the mockup, light and dark | ✅ done |
 | 2 | Device discovery: Google Cast, AirPlay, DLNA/UPnP and Samsung TVs on the Wi-Fi, Miracast screens over Wi-Fi Direct; one card per TV; automatic ranking (on and free, then busy, then standby) | ✅ done, Freebox Player Pop checked on real hardware |
-| 3 | Casting core: local media server, screen and sound capture, session, notification, Quick Settings tile | ✅ built and tested on the computer, waiting for the protocols |
-| 4 | Google Cast: photos, videos, music, then screen mirroring | 🛠️ in progress |
-| 5 | DLNA: media, then delayed screen | 🛠️ in progress |
-| 6 | AirPlay: code pairing, media, then delayed screen | 🛠️ in progress |
-| 7 | Web browser receiver (QR code) | 🛠️ in progress |
+| 3 | Casting core: local media server, screen and sound capture, session, notification, Quick Settings tile | ✅ done |
+| 4 | Google Cast: photos, videos, music, then screen mirroring | ✅ built and tested on the computer against a simulated receiver; to check on the Freebox Player Pop |
+| 5 | DLNA: media, then delayed screen | ✅ built and tested on the computer against a simulated renderer; to check on a real TV |
+| 6 | AirPlay: code pairing, media, then delayed screen | ✅ built and tested on the computer against a simulated receiver; to check on the Philips TV |
+| 7 | Web browser receiver (QR code) | ✅ built and tested end to end in a real browser (Chromium) |
 | 8 | Miracast: hand-off to the system's cast panel (done), photos and videos on the connected screen | 🛠️ |
 
 Today the app finds the screens around it, shows your real photos, videos and music, and says plainly that casting

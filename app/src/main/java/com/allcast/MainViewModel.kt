@@ -394,7 +394,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the browser mode's page is served (« ip:port »), once the browser protocol serves it; null until then. */
     val browserAddress: StateFlow<String?> = g.cast.browserAddress
 
-    /** « Un autre écran ? »: false while the browser mode is not implemented (the caller says so). */
+    /** « Un autre écran ? »: false when no browser implementation is registered (the caller says so). */
     fun openBrowser(): Boolean = cast.openBrowser()
 
     /** Leaving the browser page while no browser has connected: the waiting stops. */
