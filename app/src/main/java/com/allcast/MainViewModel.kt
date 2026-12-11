@@ -317,4 +317,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** What Recherche looks through: the gallery, plus the mockup's album, video and playlist (demo). */
     val searchableMedia: List<MediaItem> get() = media + DemoData.searchMedia
+
+    // Session unit: the « Infos techniques » state and a demo entry point.
+
+    /** « Infos techniques » open on the session page (kept from one session to the next). */
+    val sessionInfoExpanded = MutableStateFlow(false)
+
+    /**
+     * Demo (screenshots, debug builds): opens the session page on [id] as if mirroring had been running for
+     * [elapsedMs], directly in [status], without the connection steps.
+     */
+    fun demoStartSession(id: String, elapsedMs: Long = 0, status: SessionStatus = SessionStatus.Live) {
+        val d = device(id) ?: return
+        val p = mirrorProtocol(d) ?: return
+        connectJob?.cancel()
+        _connect.value = null
+        val now = SystemClock.elapsedRealtime()
+        _session.value = ScreenSession(
+            id, p, _source.value, now - elapsedMs,
+            status = status,
+            pausedSince = if (status == SessionStatus.Paused) now else null,
+            retry = if (status == SessionStatus.Lost) 2 else 0,
+        )
+        navigate { it.copy(selected = id, page = Page.Session) }
+    }
 }

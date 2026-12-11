@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Session active, infos techniques, connexion perdue, contenu protégé (design/spec/02-cast-flow.md §5–8). -->
+<resources>
+    <string name="session_subtitle_live">Duplication en cours</string>
+    <string name="session_subtitle_paused">Duplication en pause</string>
+    <string name="session_subtitle_lost">Duplication interrompue</string>
+    <string name="session_menu_settings">Réglages</string>
+    <string name="session_menu_stop">Arrêter la diffusion</string>
+
+    <string name="session_live_chip">En direct · %1$s</string>
+    <string name="session_paused_chip">En pause · %1$s</string>
+    <string name="session_preview_label">Ce que voit la TV</string>
+    <string name="session_preview_a11y">Aperçu : ce que montre la TV</string>
+    <string name="session_source_whole">Écran entier</string>
+    <string name="session_source_app">Une seule appli</string>
+    <string name="session_chip_sound_tv">Son sur la TV</string>
+    <string name="session_chip_sound_phone">Son sur le téléphone</string>
+
+    <string name="session_pause">Pause</string>
+    <string name="session_resume">Reprendre</string>
+    <string name="session_stop">Arrêter</string>
+
+    <string name="session_quality">Qualité</string>
+    <string name="session_quality_hint">Auto s’adapte à votre Wi-Fi</string>
+    <string name="session_quality_auto">Auto</string>
+    <string name="session_quality_smooth">Fluide</string>
+    <string name="session_quality_high">Haute qualité</string>
+    <string name="session_sound_tv">Son sur la TV</string>
+    <string name="session_sound_tv_on">Le téléphone reste silencieux</string>
+    <string name="session_sound_tv_off">Le son reste sur le téléphone</string>
+
+    <string name="session_info_title">Infos techniques</string>
+    <string name="session_info_summary">%1$s · %2$dp · %3$d i/s</string>
+    <string name="session_info_expanded">Développé</string>
+    <string name="session_info_collapsed">Réduit</string>
+    <string name="session_metric_resolution">Résolution</string>
+    <string name="session_unit_resolution">p</string>
+    <string name="session_metric_fps">Images par seconde</string>
+    <string name="session_unit_fps">i/s</string>
+    <string name="session_metric_bitrate">Débit</string>
+    <string name="session_unit_bitrate">Mb/s</string>
+    <string name="session_metric_latency">Latence</string>
+    <string name="session_unit_latency">ms</string>
+    <string name="session_connection">Connexion</string>
+    <string name="session_protocol">Protocole</string>
+    <string name="session_also_compatible">Aussi compatible</string>
+    <string name="session_tv_address">Adresse de la TV</string>
+    <string name="session_protocol_note">Choisi seul par Allcast : c’est le plus fluide pour cette TV.</string>
+
+    <string name="session_lost_title">Connexion perdue</string>
+    <!-- %1$s : le nom court de l’appareil (« TV du salon »). La variante « vowel » sert devant une voyelle (élision). -->
+    <string name="session_lost_body">La %1$s ne répond plus. Elle s’est peut-être mise en veille ou a quitté le Wi-Fi.</string>
+    <string name="session_lost_body_vowel">L’%1$s ne répond plus. Elle s’est peut-être mise en veille ou a quitté le Wi-Fi.</string>
+    <string name="session_lost_retrying">Nouvelle tentative…</string>
+    <string name="session_reconnect">Se reconnecter</string>
+    <string name="session_stop_cast">Arrêter la diffusion</string>
+
+    <string name="session_protected_preview">La TV reçoit une image noire</string>
+    <string name="session_protected_title">Contenu protégé</string>
+    <string name="session_protected_body">Cette appli interdit la copie de son écran : la TV reçoit une image noire. Lancez plutôt la vidéo depuis l’appli de la TV, ou avec le bouton Cast de l’appli.</string>
+</resources>

@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
@@ -43,6 +46,7 @@ import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
+import com.allcast.ui.theme.cssLineBox
 
 /** Grouped list shape: [outer] corners at the ends of the group, [inner] between items. */
 fun groupShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 8.dp): Shape = when {
@@ -133,14 +137,17 @@ fun TintedBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(tint.copy(alpha = 0.12f))
-            .padding(start = 16.dp, top = 12.dp, end = if (onDismiss != null) 4.dp else 16.dp, bottom = 12.dp),
+            .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Symbol(icon, Modifier.padding(top = 2.dp), size = 22.dp, filled = iconFilled, tint = tint, description = null)
+        // The glyph's line is taller than the icon: a 22 dp box keeps the glyph 2 dp below the top, as in the mockups.
+        Box(Modifier.padding(top = 2.dp).size(22.dp), contentAlignment = Alignment.Center) {
+            Symbol(icon, Modifier.wrapContentSize(unbounded = true), size = 22.dp, filled = iconFilled, tint = tint, description = null)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = Txt.sectionHeader, color = cs.onSurface)
-            Text(body, style = Txt.supporting, color = cs.onSurfaceVariant)
+            Text(title, style = Txt.sectionHeader.cssLineBox(), color = cs.onSurface)
+            Text(body, style = Txt.supporting.cssLineBox(), color = cs.onSurfaceVariant)
         }
         if (onDismiss != null) {
             IconCircleButton(Sym.Close, onDismiss, Modifier.offset(y = (-4).dp), size = 44.dp, iconSize = 22.dp, tint = cs.onSurface, label = dismissLabel)
@@ -234,12 +241,19 @@ fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, unit
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (icon != null) Symbol(icon, size = 16.dp, tint = cs.onSurfaceVariant, description = null)
-            Text(label, style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1)
+            if (icon != null) {
+                // The glyph's line is taller than the icon (19 dp for 16): keep the row at the label's 16 dp.
+                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    Symbol(icon, Modifier.wrapContentSize(unbounded = true), size = 16.dp, tint = cs.onSurfaceVariant, description = null)
+                }
+            }
+            Text(label, style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant, maxLines = 1)
         }
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(value, Modifier.alignByBaseline(), style = Txt.metric, color = cs.onSurface, maxLines = 1)
-            if (unit.isNotEmpty()) Text(unit, Modifier.alignByBaseline(), style = Txt.caption, color = cs.onSurfaceVariant)
+        // The value's 32 dp line box, as in the mockup: Google Sans Flex is taller than that (35 dp at 28 sp), so it
+        // overflows it evenly instead of growing the tile (82 dp).
+        Row(Modifier.padding(top = 6.dp).height(32.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(value, Modifier.alignByBaseline().wrapContentHeight(unbounded = true), style = Txt.metric, color = cs.onSurface, maxLines = 1)
+            if (unit.isNotEmpty()) Text(unit, Modifier.alignByBaseline(), style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
         }
     }
 }

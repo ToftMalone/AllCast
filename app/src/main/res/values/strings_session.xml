@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Active session, technical info, connection lost, protected content (design/spec/02-cast-flow.md §5–8). -->
+<resources>
+    <string name="session_subtitle_live">Mirroring</string>
+    <string name="session_subtitle_paused">Mirroring paused</string>
+    <string name="session_subtitle_lost">Mirroring interrupted</string>
+    <string name="session_menu_settings">Settings</string>
+    <string name="session_menu_stop">Stop casting</string>
+
+    <string name="session_live_chip">Live · %1$s</string>
+    <string name="session_paused_chip">Paused · %1$s</string>
+    <string name="session_preview_label">What the TV shows</string>
+    <string name="session_preview_a11y">Preview: what the TV shows</string>
+    <string name="session_source_whole">Whole screen</string>
+    <string name="session_source_app">A single app</string>
+    <string name="session_chip_sound_tv">Sound on the TV</string>
+    <string name="session_chip_sound_phone">Sound on the phone</string>
+
+    <string name="session_pause">Pause</string>
+    <string name="session_resume">Resume</string>
+    <string name="session_stop">Stop</string>
+
+    <string name="session_quality">Quality</string>
+    <string name="session_quality_hint">Auto adapts to your Wi-Fi</string>
+    <string name="session_quality_auto">Auto</string>
+    <string name="session_quality_smooth">Smooth</string>
+    <string name="session_quality_high">High quality</string>
+    <string name="session_sound_tv">Sound on the TV</string>
+    <string name="session_sound_tv_on">The phone stays silent</string>
+    <string name="session_sound_tv_off">The sound stays on the phone</string>
+
+    <string name="session_info_title">Technical info</string>
+    <string name="session_info_summary">%1$s · %2$dp · %3$d fps</string>
+    <string name="session_info_expanded">Expanded</string>
+    <string name="session_info_collapsed">Collapsed</string>
+    <string name="session_metric_resolution">Resolution</string>
+    <string name="session_unit_resolution">p</string>
+    <string name="session_metric_fps">Frames per second</string>
+    <string name="session_unit_fps">fps</string>
+    <string name="session_metric_bitrate">Bitrate</string>
+    <string name="session_unit_bitrate">Mb/s</string>
+    <string name="session_metric_latency">Latency</string>
+    <string name="session_unit_latency">ms</string>
+    <string name="session_connection">Connection</string>
+    <string name="session_protocol">Protocol</string>
+    <string name="session_also_compatible">Also compatible</string>
+    <string name="session_tv_address">TV address</string>
+    <string name="session_protocol_note">Picked by Allcast on its own: it is the smoothest for this TV.</string>
+
+    <string name="session_lost_title">Connection lost</string>
+    <!-- %1$s: the device's short name ("Living room TV"). French needs a second form before a vowel. -->
+    <string name="session_lost_body">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
+    <string name="session_lost_body_vowel">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
+    <string name="session_lost_retrying">Trying again…</string>
+    <string name="session_reconnect">Reconnect</string>
+    <string name="session_stop_cast">Stop casting</string>
+
+    <string name="session_protected_preview">The TV gets a black picture</string>
+    <string name="session_protected_title">Protected content</string>
+    <string name="session_protected_body">This app does not allow copying its screen: the TV gets a black picture. Play the video from the TV\'s own app instead, or with the app\'s Cast button.</string>
+</resources>

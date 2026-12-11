@@ -115,6 +115,14 @@ object Txt {
     val micro = rf(11, 14, 500)
 }
 
+/**
+ * The mockups' CSS line box: the extra space of the line height split evenly above and below the text, nothing
+ * trimmed. Compose trims it from the first and last lines by default, so a 15/20 text is 17.5 dp tall instead of 20
+ * and stacked texts come out a few dp shorter than in the mockups.
+ */
+fun TextStyle.cssLineBox(): TextStyle =
+    copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+
 val AllcastTypography = Typography(
     displayLarge = gs(57, 64, 400),
     displayMedium = gs(45, 52, 400),

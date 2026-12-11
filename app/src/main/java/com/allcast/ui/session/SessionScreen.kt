@@ -1,8 +1,346 @@
 package com.allcast.ui.session
 
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
+import com.allcast.Page
+import com.allcast.R
+import com.allcast.data.Quality
+import com.allcast.model.Device
+import com.allcast.model.ScreenSession
+import com.allcast.model.ScreenSource
+import com.allcast.model.SessionStatus
+import com.allcast.ui.components.AllcastSwitch
+import com.allcast.ui.components.CircularSpinner
+import com.allcast.ui.components.DeviceTopBar
+import com.allcast.ui.components.EmptyState
+import com.allcast.ui.components.Hairline
+import com.allcast.ui.components.HeroCard
+import com.allcast.ui.components.InfoChip
+import com.allcast.ui.components.OutlinedPillButton
+import com.allcast.ui.components.PillButton
+import com.allcast.ui.components.SectionCard
+import com.allcast.ui.components.Segment
+import com.allcast.ui.components.SegmentedControl
+import com.allcast.ui.components.SmallTextButton
+import com.allcast.ui.components.StatusBarSpace
+import com.allcast.ui.components.StatusChip
+import com.allcast.ui.components.Symbol
+import com.allcast.ui.components.TintedBanner
+import com.allcast.ui.theme.AllcastTheme
+import com.allcast.ui.theme.Motion
+import com.allcast.ui.theme.Sym
+import com.allcast.ui.theme.Txt
+import com.allcast.ui.theme.cs
+import com.allcast.ui.theme.cssLineBox
+import com.allcast.util.S
+import com.allcast.util.clock
+import kotlinx.coroutines.delay
 
-/** Session active, infos techniques, connexion perdue, contenu protégé. Placeholder until built. */
+/**
+ * Session active (design/spec/02-cast-flow.md §5–8): the live preview with Pause / Arrêter, quality and sound settings
+ * and « Infos techniques » (open in place: Session-infos); the protected-content variant (black picture, warning, no
+ * settings); and « Connexion perdue » with its reconnection.
+ */
 @Composable
-fun SessionScreen(vm: MainViewModel) {}
+fun SessionScreen(vm: MainViewModel) {
+    val current by vm.session.collectAsStateWithLifecycle()
+    // The last session stays drawn while the page closes after « Arrêter ».
+    var last by remember { mutableStateOf(current) }
+    current?.let { last = it }
+    LaunchedEffect(current == null) {
+        if (current == null && vm.nav.value.page == Page.Session) vm.home()
+    }
+    val session = last ?: return
+    val device = vm.device(session.deviceId) ?: return
+    val lost = session.status == SessionStatus.Lost
+
+    // Back returns to the device's Écran tab (the connection steps are not a page to go back to); once the TV is
+    // lost, to the home screen.
+    val onBack = { if (lost) vm.home() else vm.openDevice(device.id) }
+    BackHandler(enabled = current != null, onBack = onBack)
+
+    Column(Modifier.fillMaxSize()) {
+        StatusBarSpace()
+        SessionTopBar(device, session, onBack, vm)
+        AnimatedContent(
+            targetState = lost,
+            transitionSpec = { fadeIn(tween(300, 90, Motion.Emphasized)).togetherWith(fadeOut(tween(90))) },
+            modifier = Modifier.weight(1f),
+            label = "sessionState",
+        ) { isLost ->
+            if (isLost) LostState(vm, session, device) else LiveSession(vm, session, device)
+        }
+    }
+}
+
+@Composable
+private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> Unit, vm: MainViewModel) {
+    var menu by rememberSaveable { mutableStateOf(false) }
+    val subtitle = S(
+        when (session.status) {
+            SessionStatus.Lost -> R.string.session_subtitle_lost
+            SessionStatus.Paused -> R.string.session_subtitle_paused
+            else -> R.string.session_subtitle_live
+        },
+    )
+    val lost = session.status == SessionStatus.Lost
+    Box(Modifier.fillMaxWidth()) {
+        DeviceTopBar(
+            title = device.name,
+            subtitle = subtitle,
+            onBack = onBack,
+            trailingIcon = if (lost) null else Sym.MoreVert,
+            onTrailing = { menu = true },
+        )
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp)) {
+            DropdownMenu(menu && !lost, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(S(R.string.session_menu_settings), style = Txt.body) },
+                    leadingIcon = { Symbol(Sym.Settings, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
+                    onClick = { menu = false; vm.open(Page.Settings) },
+                )
+                DropdownMenuItem(
+                    text = { Text(S(R.string.session_menu_stop), style = Txt.body) },
+                    leadingIcon = { Symbol(Sym.Stop, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
+                    onClick = { menu = false; vm.stopSession() },
+                )
+            }
+        }
+    }
+}
+
+/** Live, paused or protected: the preview card, the actions, the settings (not when protected) and the infos. */
+@Composable
+private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Device) {
+    val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
+    val settings = AllcastTheme.settings
+    val expanded by vm.sessionInfoExpanded.collectAsStateWithLifecycle()
+    val protected = session.status == SessionStatus.Protected
+    val paused = session.status == SessionStatus.Paused
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PreviewCard(session, settings.soundOnTv)
+        if (protected) {
+            TintedBanner(
+                Sym.ShieldLock,
+                S(R.string.session_protected_title),
+                S(R.string.session_protected_body),
+                AllcastTheme.protocols.warning,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedPillButton(
+                S(if (paused) R.string.session_resume else R.string.session_pause),
+                onClick = { haptics.tick(); vm.togglePause() },
+                modifier = Modifier.weight(1f),
+                icon = if (paused) Sym.PlayArrow else Sym.Pause,
+                iconFilled = paused,
+                fg = accent.accent,
+            )
+            PillButton(
+                S(R.string.session_stop),
+                onClick = { vm.stopSession() },
+                modifier = Modifier.weight(1f),
+                icon = Sym.Stop,
+                bg = accent.accent,
+                fg = accent.onAccent,
+            )
+        }
+        if (!protected) {
+            CastSettingsCard(settings.quality, settings.soundOnTv, vm::setQuality, vm::setSoundOnTv)
+        }
+        SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
+    }
+}
+
+/** The hero card: live chip and « Ce que voit la TV », the picture, and what is sent (source, sound). */
+@Composable
+private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean) {
+    val elapsed = rememberElapsed(session)
+    val paused = session.status == SessionStatus.Paused
+    HeroCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusChip(
+                S(if (paused) R.string.session_paused_chip else R.string.session_live_chip, clock(elapsed)),
+                dot = if (paused) cs.outline else AllcastTheme.protocols.live,
+                blink = !paused,
+            )
+            Text(
+                S(R.string.session_preview_label),
+                Modifier.padding(start = 8.dp),
+                style = Txt.labelSmall,
+                color = LocalContentColor.current.copy(alpha = 0.85f),
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        if (session.status == SessionStatus.Protected) ProtectedPreview()
+        else LivePreview { DemoScreenPicture() }
+        Spacer(Modifier.height(14.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            InfoChip(
+                Sym.ScreenShare,
+                S(if (session.source == ScreenSource.WholeScreen) R.string.session_source_whole else R.string.session_source_app),
+            )
+            if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_chip_sound_tv))
+            else InfoChip(Sym.VolumeOff, S(R.string.session_chip_sound_phone))
+        }
+    }
+}
+
+/** The session's running time, ticking every second (frozen while paused). */
+@Composable
+private fun rememberElapsed(session: ScreenSession): Long {
+    val s by rememberUpdatedState(session)
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(session.startedAt, session.pausedSince, session.pausedTotalMs) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(1000 - s.elapsed(now) % 1000)
+        }
+    }
+    return session.elapsed(now)
+}
+
+/** « Qualité » (Auto / Fluide / Haute qualité) and « Son sur la TV ». */
+@Composable
+private fun CastSettingsCard(quality: Quality, soundOnTv: Boolean, onQuality: (Quality) -> Unit, onSound: (Boolean) -> Unit) {
+    val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
+    SectionCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(top = 12.dp, bottom = 14.dp)) {
+            Text(S(R.string.session_quality), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
+            Text(S(R.string.session_quality_hint), style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
+            SegmentedControl(
+                options = listOf(
+                    Segment(Quality.Auto, S(R.string.session_quality_auto)),
+                    Segment(Quality.Smooth, S(R.string.session_quality_smooth)),
+                    Segment(Quality.High, S(R.string.session_quality_high)),
+                ),
+                selected = quality,
+                onSelect = onQuality,
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+                equalWidths = false,
+                selectedColor = accent.accent,
+                onSelectedColor = accent.onAccent,
+            )
+        }
+        Hairline()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .toggleable(soundOnTv, role = Role.Switch) { haptics.tick(); onSound(it) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(S(R.string.session_sound_tv), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
+                Text(
+                    S(if (soundOnTv) R.string.session_sound_tv_on else R.string.session_sound_tv_off),
+                    style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant,
+                )
+            }
+            AllcastSwitch(soundOnTv, onCheckedChange = null, accent = accent.accent, onAccent = accent.onAccent)
+        }
+    }
+}
+
+/** « Connexion perdue »: the spinning cookie, the retry in progress, « Se reconnecter » and « Arrêter la diffusion ». */
+@Composable
+private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device) {
+    val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
+    // The mockup keeps the block 96 dp above the bottom of the frame, navigation bar included.
+    Column(
+        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 76.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        EmptyState(
+            icon = Sym.LinkOff,
+            title = S(R.string.session_lost_title),
+            body = lostBody(device),
+            status = if (session.retry > 0) {
+                {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularSpinner(20.dp, accent.accent)
+                        Text(S(R.string.session_lost_retrying), style = Txt.statusLabel.cssLineBox(), color = cs.onSurfaceVariant)
+                    }
+                }
+            } else null,
+            primary = {
+                PillButton(
+                    S(R.string.session_reconnect),
+                    onClick = { vm.reconnect() },
+                    icon = Sym.Refresh,
+                    bg = accent.accent,
+                    fg = accent.onAccent,
+                )
+            },
+            secondary = {
+                SmallTextButton(S(R.string.session_stop_cast), onClick = { haptics.confirm(); vm.stopSession() }, color = accent.accent)
+            },
+        )
+    }
+}
+
+/**
+ * « La TV du salon ne répond plus… »: the device's name without its brand suffix (« TV du salon – Philips »), with
+ * the French article elided before a vowel.
+ */
+private fun lostBody(device: Device): String {
+    val name = device.name.substringBefore(" – ").trim().ifEmpty { device.name }
+    val vowel = name.firstOrNull()?.lowercaseChar()?.let { it in "aàâeéèêëiîïoôuùûy" } == true
+    return S(if (vowel) R.string.session_lost_body_vowel else R.string.session_lost_body, name)
+}
