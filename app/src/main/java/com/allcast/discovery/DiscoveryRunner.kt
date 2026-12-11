@@ -33,6 +33,10 @@ interface LanLink {
     fun sendSsdp(packet: ByteArray)
     fun httpGet(url: String): String?
     fun httpSoap(url: String, soapAction: String, body: String): String?
+    /** One mDNS datagram straight to [ip]:5353 (RFC 6762 §5.5), from the query socket: its replies come back to it. */
+    fun sendMdnsTo(ip: String, packet: ByteArray) {}
+    /** `GET /info` of an AirPlay receiver at [ip]:[port]: the body (a plist), null when nothing answers with a 200. */
+    fun airplayInfo(ip: String, port: Int = 7000): ByteArray? = null
     fun close()
 }
 
@@ -245,6 +249,15 @@ class DiscoveryRunner(
             for (url in urls) fetch("d:$url") { e ->
                 val xml = l.httpGet(url)
                 apply(e) { if (xml != null) it.onUpnpDescription(url, xml) else it.onUpnpDescriptionFailed(url) }
+            }
+            val airplay = synchronized(lock) { engine.airplayProbes().map { it to engine.airplayProbeQueries(id = 0) } }
+            for ((ip, packets) in airplay) {
+                if (!LanAddress.isLocalHost(ip)) continue
+                packets.forEach { runCatching { l.sendMdnsTo(ip, it) } }
+                fetch("a:$ip") { e ->
+                    val body = l.airplayInfo(ip)
+                    apply(e) { if (body != null) it.onAirPlayInfo(ip, body) else it.onAirPlayInfoFailed(ip) }
+                }
             }
             val samsung = synchronized(lock) { engine.samsungProbes() }
             for (ip in samsung) fetch("s:$ip") { e ->

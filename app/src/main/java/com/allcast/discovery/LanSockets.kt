@@ -9,6 +9,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
+import java.net.Socket
 import java.net.StandardSocketOptions
 import kotlin.concurrent.thread
 
@@ -18,7 +19,9 @@ import kotlin.concurrent.thread
  * - an mDNS listener on 5353 joined to the group (SO_REUSEADDR, next to the system's own socket): announcements, TXT
  *   updates, goodbyes and the replies some responders only multicast;
  * - M-SEARCH from an ephemeral port to 239.255.255.250:1900 (TTL 2); the answers come back to it;
- * - an SSDP listener on 1900 joined to its group: NOTIFY alive, update and byebye.
+ * - an SSDP listener on 1900 joined to its group: NOTIFY alive, update and byebye;
+ * - for an AirPlay probe, an mDNS query sent from the query socket straight to a TV's 5353, and `GET /info` on a TCP
+ *   socket from [tcp] (bound to the Wi-Fi network like the others).
  * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. The two
  * listeners need the multicast lock (held by DeviceDiscovery while this runs); one that cannot open is left out, the
  * others still work. Each socket has its own receive thread, which ends when [close] closes the socket.
@@ -27,6 +30,7 @@ class LanSockets private constructor(
     private val iface: NetworkInterface?,
     private val http: LanHttp,
     private val sink: LanSink,
+    private val tcp: () -> Socket,
 ) : LanLink {
     private val mdnsGroup = InetSocketAddress(InetAddress.getByName(Mdns.GROUP), Mdns.PORT)
     private val ssdpGroup = InetSocketAddress(InetAddress.getByName(Ssdp.GROUP), Ssdp.PORT)
@@ -108,6 +112,17 @@ class LanSockets private constructor(
         ssdpSearch?.send(DatagramPacket(packet, packet.size, ssdpGroup))
     }
 
+    override fun sendMdnsTo(ip: String, packet: ByteArray) {
+        val address = LanAddress.parseIpv4(ip)?.takeIf { LanAddress.isLocal(it) } ?: return
+        mdnsQuery?.send(DatagramPacket(packet, packet.size, InetSocketAddress(address, Mdns.PORT)))
+    }
+
+    override fun airplayInfo(ip: String, port: Int): ByteArray? {
+        val address = LanAddress.parseIpv4(ip)?.takeIf { LanAddress.isLocal(it) } ?: return null
+        return runCatching { tcp().use { s -> AirPlayInfoFetch.get(s, InetSocketAddress(address, port)) } }
+            .onFailure { Log.d(TAG, "airplay info $ip: $it") }.getOrNull()
+    }
+
     override fun httpGet(url: String): String? = http.get(url)
 
     override fun httpSoap(url: String, soapAction: String, body: String): String? = http.soap(url, soapAction, body)
@@ -127,9 +142,15 @@ class LanSockets private constructor(
          * Opens the sockets on the interface [ifaceName] (the Wi-Fi network's), each bound with [bind]; incoming
          * datagrams go to [sink]. Blocking: call it on an IO thread.
          */
-        fun open(ifaceName: String?, bind: (DatagramSocket) -> Unit, http: LanHttp, sink: LanSink): LanSockets {
+        fun open(
+            ifaceName: String?,
+            bind: (DatagramSocket) -> Unit,
+            http: LanHttp,
+            sink: LanSink,
+            tcp: () -> Socket = { Socket() },
+        ): LanSockets {
             val iface = ifaceName?.let { runCatching { NetworkInterface.getByName(it) }.getOrNull() }
-            return LanSockets(iface, http, sink).also { it.open(bind) }
+            return LanSockets(iface, http, sink, tcp).also { it.open(bind) }
         }
     }
 }

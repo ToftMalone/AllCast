@@ -21,7 +21,7 @@ Allcast se construit étape par étape ([le plan](docs/PLAN.md)). Chaque étape 
 | Étape | Contenu | État |
 | --- | --- | --- |
 | 1 | Squelette, thème et tous les écrans de la maquette, en clair et en sombre | ✅ fait |
-| 2 | Découverte : Google Cast, AirPlay, DLNA/UPnP et TV Samsung sur le Wi-Fi, écrans Miracast en Wi-Fi Direct ; une carte par TV ; classement automatique (allumée et libre, puis occupée, puis en veille) | ✅ fait, Freebox Player Pop vérifiée sur du vrai matériel |
+| 2 | Découverte : Google Cast, AirPlay, DLNA/UPnP et TV Samsung sur le Wi-Fi, écrans Miracast en Wi-Fi Direct ; une carte par TV, avec tous les protocoles auxquels elle répond ; AirPlay demandé directement à une TV Cast ou DLNA (mDNS unicast, `/info`) ; classement automatique (allumée et libre, puis occupée, puis en veille) | ✅ fait, Freebox Player Pop vérifiée sur du vrai matériel ; AirPlay de la TV Philips Google TV à revérifier |
 | 3 | Moteur de diffusion : serveur local des médias, capture de l’écran et du son, session, notification, tuile des réglages rapides | ✅ fait |
 | 4 | Google Cast : photos, vidéos, musique, puis duplication de l’écran | ✅ construit et testé sur ordinateur face à un récepteur simulé ; à vérifier sur la Freebox Player Pop |
 | 5 | DLNA : médias, puis écran en différé | ✅ construit et testé sur ordinateur face à un lecteur simulé ; à vérifier sur une vraie TV |

@@ -7,7 +7,7 @@ import java.util.Locale
 
 /**
  * An AirPlay receiver as its `_airplay._tcp` TXT describes it, or as its `_raop._tcp` one does (docs/research/
- * airplay.md §1, discovery.md §2.2).
+ * airplay.md §1, discovery.md §2.2), or as its `GET /info` answer does ([AirPlayTxt.fromInfo], discovery.md §7 #4).
  */
 data class AirPlayInfo(
     /** Instance name: the receiver's name for `_airplay`, `MAC@Name` for `_raop`. */
@@ -122,6 +122,53 @@ object AirPlayTxt {
             host = s.ipv4.firstOrNull() ?: s.addresses.first(),
             ipv4 = s.ipv4,
             port = s.port,
+        )
+    }
+
+    /**
+     * The answer to `GET http://<ip>:7000/info` (a binary or XML plist), read as an AirPlay receiver at [ip]; null when
+     * it is not one. Its keys (openairplay spec, « /info »; pyatv `airplay/utils.py`): `deviceID` (else `macAddress`),
+     * `features` (a 64-bit integer, not the TXT's two words), `statusFlags` (an integer), `name`, `model`,
+     * `manufacturer`, `pw` (a boolean). What discovery uses when the TV's own mDNS answers never reach the phone: the
+     * key is `airplay:info:<ip>`, so it never takes the place of an `_airplay` service of the same receiver.
+     */
+    fun fromInfo(ip: String, plist: Any?, port: Int = 7000): AirPlayInfo? {
+        val m = plist as? Map<*, *> ?: return null
+        fun str(k: String) = (m[k] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        fun num(k: String): Long? = when (val v = m[k]) {
+            is Number -> v.toLong()
+            is String -> parseHex(v) ?: v.toLongOrNull()
+            else -> null
+        }
+        val features = when (val f = m["features"]) {
+            is Number -> f.toLong()
+            is String -> parseFeatures(f)
+            else -> null
+        } ?: return null
+        val deviceId = Macs.normalize(str("deviceID")) ?: Macs.normalize(str("macAddress"))
+        // Without an identity or a name this is not a receiver worth a card.
+        if (deviceId == null && str("name") == null) return null
+        val flags = num("statusFlags")
+        val pw = when (val v = m["pw"]) {
+            is Boolean -> v
+            is String -> v.equals("true", ignoreCase = true) || v == "1"
+            is Number -> v.toLong() != 0L
+            else -> false
+        }
+        return AirPlayInfo(
+            instance = "info:$ip",
+            raop = false,
+            name = str("name") ?: ip,
+            deviceId = deviceId,
+            model = str("model"),
+            manufacturer = str("manufacturer"),
+            features = features,
+            flags = flags,
+            passwordRequired = pw || (flags?.let { it and 0x80L != 0L } ?: false),
+            homeOnly = num("acl") == 1L,
+            host = ip,
+            ipv4 = listOf(ip),
+            port = port,
         )
     }
 

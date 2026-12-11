@@ -228,7 +228,10 @@ class DeviceDiscovery(context: Context) : Discovery {
         val gateway = gatewayOf(lp)
         val open: ((LanSink) -> LanLink?)? = if (n == null) null else { sink ->
             val http = LanHttp(open = { url -> n.openConnection(url, Proxy.NO_PROXY) })
-            LanSockets.open(lp?.interfaceName, bind = { socket -> n.bindSocket(socket) }, http = http, sink = sink)
+            LanSockets.open(
+                lp?.interfaceName, bind = { socket -> n.bindSocket(socket) }, http = http, sink = sink,
+                tcp = { n.socketFactory.createSocket() },
+            )
         }
         runner.start(s, gateway, open)
         lastPeers?.let { (peers, at) -> runner.onMiracastPeers(peers, at) }

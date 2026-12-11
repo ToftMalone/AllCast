@@ -23,8 +23,10 @@ import com.allcast.model.Protocol
  * answer alone) is no device.
  *
  * Per device:
- * - id: `mac:<lowest MAC>`, else `cast:<id>`, else `upnp:<UDN>`, else `ip:<lowest IPv4>`, else `airplay:<instance>`,
- *   else `p2p:<address>`;
+ * - id: `cast:<id>`, else `mac:<lowest MAC>`, else `upnp:<UDN>`, else `ip:<lowest IPv4>`, else `airplay:<instance>`,
+ *   else `p2p:<address>`. Cast's id comes first because a Cast receiver publishes no MAC: a Google TV that also does
+ *   AirPlay would otherwise be `cast:…` before its AirPlay records arrive, `mac:…` while they last, and `cast:…` again
+ *   once they expire, and the screens that hold it by id (the device page, the selection) would lose it;
  * - name: Cast `fn`, else Samsung's name, else UPnP `friendlyName`, else the AirPlay name, else the RAOP one, else the
  *   P2P name (in [Source] order), `[TV] ` removed;
  * - kind, model: the first known in the order Samsung, Cast, AirPlay, RAOP, UPnP, Wi-Fi Direct; manufacturer: UPnP,
@@ -77,8 +79,8 @@ object DeviceMerger {
         val bySource = group.sortedBy { it.source }
         val macs = group.flatMap { it.macs }.toSortedSet()
         val ipv4 = group.flatMap { it.ipv4 }.toSortedSet()
-        val id = macs.firstOrNull()?.let { "mac:$it" }
-            ?: group.firstOrNull { it.source == Source.GoogleCast }?.let { "cast:${it.key}" }
+        val id = group.filter { it.source == Source.GoogleCast }.minOfOrNull { it.key }?.let { "cast:$it" }
+            ?: macs.firstOrNull()?.let { "mac:$it" }
             ?: group.firstOrNull { it.source == Source.Dlna }?.let { "upnp:${it.key}" }
             ?: ipv4.firstOrNull()?.let { "ip:$it" }
             ?: group.filter { it.source == Source.AirPlay || it.source == Source.Raop }.minOfOrNull { it.key }

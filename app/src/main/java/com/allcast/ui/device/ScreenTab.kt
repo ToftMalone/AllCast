@@ -136,6 +136,9 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                         StatusChip(state.replaceFirstChar { it.titlecase() }, dot)
                     }
                     InfoChip(protocol.glyph, protocol.label)
+                    // Every other protocol the device answers to, as information only: Allcast picks the protocol
+                    // itself (a Google TV that also does AirPlay shows both).
+                    for (p in d.protocols) if (p != protocol) InfoChip(p.glyph, p.label)
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(

@@ -1,6 +1,7 @@
 package com.allcast.discovery
 
 import com.allcast.model.Device
+import com.allcast.protocol.airplay.Plist
 import java.util.Locale
 
 /**
@@ -20,6 +21,8 @@ import java.util.Locale
  *   [onTransportInfo];
  * - Samsung: GET [SamsungRest.url] for each of [samsungProbes], pass the body to [onSamsungInfo] (or call
  *   [onSamsungFailed]);
+ * - AirPlay on a screen found another way: for each of [airplayProbes], send [airplayProbeQueries] straight to
+ *   `ip:5353` and GET `http://ip:7000/info`, passing the body to [onAirPlayInfo] (or calling [onAirPlayInfoFailed]);
  * - Cast: [onCastStatus] when a CASTV2 `RECEIVER_STATUS` is read;
  * - Wi-Fi Direct: [onMiracastPeers] with the peers of each `requestPeers`.
  */
@@ -42,6 +45,12 @@ class DiscoveryEngine(
         val miracastTtlMs: Long = 300_000,
         /** SSDP max-age assumed when a device gives none (UDA's recommended minimum). */
         val defaultSsdpMaxAgeS: Int = 1800,
+        /** How long a screen found by Cast or DLNA must have been seen before its AirPlay is probed. */
+        val airplayProbeDelayMs: Long = 3_000,
+        /** Interval between two AirPlay probes of one address. */
+        val airplayProbeMs: Long = 30_000,
+        /** How long a `GET /info` answer describes the receiver after it was read. */
+        val airplayInfoTtlMs: Long = 120_000,
     )
 
     data class TransportTarget(val udn: String, val controlUrl: String, val serviceType: String)
@@ -60,12 +69,16 @@ class DiscoveryEngine(
     private val samsungAttempts = HashMap<String, Long>()
     private val castStatus = HashMap<String, Timed<CastReceiverStatus>>()
     private var peers: Timed<List<MiracastPeer>>? = null
+    private val airplayInfo = HashMap<String, Timed<AirPlayInfo>>()
+    private val airplaySeen = HashMap<String, Long>()
+    private val airplayAttempts = HashMap<String, Long>()
 
     /** Forgets everything (the phone changed networks). */
     fun reset() {
         mdns = MdnsCache(Mdns.ServiceTypes, clock)
         ssdp.clear(); descriptions.clear(); transport.clear(); samsung.clear(); samsungAttempts.clear(); castStatus.clear()
         peers = null
+        airplayInfo.clear(); airplaySeen.clear(); airplayAttempts.clear()
     }
 
     // mDNS.
@@ -198,6 +211,53 @@ class DiscoveryEngine(
         samsungAttempts[ip] = clock()
     }
 
+    // AirPlay on a screen another protocol found.
+
+    /** IPv4 addresses that have an `_airplay` or `_raop` service now. */
+    private fun mdnsAirPlayHosts(): Set<String> =
+        mdns.services().filter { it.type == Mdns.AirPlay || it.type == Mdns.Raop }.flatMap { it.ipv4 }.toSet()
+
+    /**
+     * Screens found by Google Cast or DLNA whose AirPlay is not heard (yet). A TV that has both (a Philips, Sony or TCL
+     * Google TV with AirPlay 2) may run its AirPlay receiver as an Android app, whose platform responder multicasts its
+     * answers instead of replying to our queries (discovery.md, skeptic review #8): if those multicasts never reach
+     * the phone, the TV's AirPlay would stay unseen. So it is asked directly: a unicast mDNS query to `ip:5353`
+     * (RFC 6762 §5.5) and `GET /info` on 7000 (discovery.md §7 #1 and #4). Each address is probed once it has been
+     * seen for [Config.airplayProbeDelayMs] (time for the browse answers to come), then every
+     * [Config.airplayProbeMs] while no `_airplay` service is heard for it.
+     */
+    fun airplayProbes(): List<String> {
+        val now = clock()
+        val candidates = buildSet {
+            for (s in mdns.services()) if (s.type == Mdns.GoogleCast && CastTxt.parse(s)?.toSighting() != null) addAll(s.ipv4)
+            liveDescriptions(now).filter { it.renderers.isNotEmpty() }.forEach { add(it.host) }
+        }.filter { it.isIpv4() && it != gatewayIp }.toSet()
+        airplaySeen.keys.retainAll(candidates)
+        val heard = mdnsAirPlayHosts()
+        return candidates.filter { ip ->
+            val seen = airplaySeen.getOrPut(ip) { now }
+            if (ip in heard || now - seen < config.airplayProbeDelayMs) return@filter false
+            val due = airplayAttempts[ip]?.let { now - it >= config.airplayProbeMs } ?: true
+            if (due) airplayAttempts[ip] = now
+            due
+        }.sorted()
+    }
+
+    /** The unicast mDNS questions of an AirPlay probe: PTR `_airplay` and `_raop`, no known answers. */
+    fun airplayProbeQueries(id: Int = 0): List<ByteArray> = Mdns.query(listOf(Mdns.AirPlay, Mdns.Raop), unicastResponse = true, id = id)
+
+    /** The body of `GET http://[ip]:7000/info`. */
+    fun onAirPlayInfo(ip: String, body: ByteArray) {
+        val plist = Plist.decodeOrNull(body)
+        val info = AirPlayTxt.fromInfo(ip, plist) ?: return
+        airplayInfo[ip] = Timed(info, clock())
+    }
+
+    /** No answer: the last one keeps describing the receiver until it is too old ([Config.airplayInfoTtlMs]). */
+    fun onAirPlayInfoFailed(ip: String) {
+        airplayAttempts[ip] = clock()
+    }
+
     // Cast and Miracast.
 
     fun onCastStatus(castId: String, status: CastReceiverStatus) {
@@ -221,6 +281,7 @@ class DiscoveryEngine(
         val liveLocations = ssdp.values.map { it.location }.toSet()
         descriptions.keys.retainAll(liveLocations)
         samsung.values.removeAll { now - it.at > config.samsungInfoTtlMs }
+        airplayInfo.values.removeAll { now - it.at > config.airplayInfoTtlMs }
         return mdns.tick()
     }
 
@@ -242,6 +303,9 @@ class DiscoveryEngine(
             }
             AirPlayTxt.parse(s)?.let { out += it.toSighting() }
         }
+        // `GET /info` only stands in for an AirPlay the TV's mDNS does not show.
+        val heard = mdnsAirPlayHosts()
+        for ((ip, t) in airplayInfo) if (now - t.at <= config.airplayInfoTtlMs && ip !in heard) out += t.value.toSighting()
         val renderers = HashSet<String>()
         for (d in liveDescriptions(now)) for (r in d.renderers) {
             val key = r.udn?.lowercase(Locale.ROOT) ?: d.location
