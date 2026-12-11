@@ -293,4 +293,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun stopPlayback() {
         _player.value = null
     }
+
+    // Onboarding unit.
+
+    /**
+     * Page the onboarding opens on the first time it shows (0 bienvenue, 1 autorisations, 2 c’est prêt); the
+     * screenshot tests open each page this way.
+     */
+    var onboardingStartPage: Int = 0
 }

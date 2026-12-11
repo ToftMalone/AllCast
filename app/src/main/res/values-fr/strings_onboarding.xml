@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Premier lancement : bienvenue, autorisations, c’est prêt. -->
+<resources>
+    <string name="onboarding_skip">Passer</string>
+
+    <string name="onboarding_welcome_title">Votre téléphone sur le grand écran</string>
+    <string name="onboarding_welcome_body">Photos, vidéos, musique ou l’écran entier, vers n’importe quelle TV ou navigateur. Vous choisissez l’appareil, Allcast s’occupe du reste.</string>
+    <string name="onboarding_start">Commencer</string>
+
+    <string name="onboarding_permissions_title">Autorisations</string>
+    <string name="onboarding_permissions_lead">Trois accès, et c’est tout. Vous pourrez changer d’avis à tout moment dans les réglages.</string>
+    <string name="onboarding_perm_network">Réseau local</string>
+    <string name="onboarding_perm_network_body">Trouver les TV et box de la maison</string>
+    <string name="onboarding_perm_notifications">Notifications</string>
+    <string name="onboarding_perm_notifications_body">Garder la diffusion sous la main</string>
+    <string name="onboarding_perm_capture">Capture d’écran</string>
+    <string name="onboarding_perm_capture_body">Android la demande à chaque duplication</string>
+    <string name="onboarding_perm_granted">Accordée</string>
+    <string name="onboarding_perm_allow">Autoriser</string>
+    <string name="onboarding_perm_allow_a11y">Autoriser : %1$s</string>
+    <string name="onboarding_perm_each_time">À chaque fois</string>
+    <string name="onboarding_privacy_title">Rien n’est enregistré</string>
+    <string name="onboarding_privacy_body">L’image part directement du téléphone vers l’écran, sans passer par Internet.</string>
+    <string name="onboarding_continue">Continuer</string>
+
+    <string name="onboarding_ready_title">C’est prêt</string>
+    <plurals name="onboarding_ready_body">
+        <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi « %2$s ». Touchez-le pour commencer.</item>
+        <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi « %2$s ». Touchez-en un pour commencer.</item>
+    </plurals>
+    <plurals name="onboarding_ready_body_no_ssid">
+        <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi. Touchez-le pour commencer.</item>
+        <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi. Touchez-en un pour commencer.</item>
+    </plurals>
+    <string name="onboarding_ready_searching">Allcast cherche encore les écrans de votre Wi-Fi. Ils apparaîtront sur l’écran d’accueil.</string>
+    <string name="onboarding_found_devices">Appareils trouvés\u00A0: %1$s</string>
+    <string name="onboarding_more_devices">+%1$d</string>
+    <string name="onboarding_open_app">Ouvrir l’app</string>
+</resources>

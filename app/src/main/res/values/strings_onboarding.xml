@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- First launch: welcome, permissions, all set. -->
+<resources>
+    <string name="onboarding_skip">Skip</string>
+
+    <string name="onboarding_welcome_title">Your phone on the big screen</string>
+    <string name="onboarding_welcome_body">Photos, videos, music or the whole screen, to any TV or browser. You choose the device, Allcast takes care of the rest.</string>
+    <string name="onboarding_start">Get started</string>
+
+    <string name="onboarding_permissions_title">Permissions</string>
+    <string name="onboarding_permissions_lead">Three permissions, and that’s all. You can change your mind at any time in the settings.</string>
+    <string name="onboarding_perm_network">Local network</string>
+    <string name="onboarding_perm_network_body">Find the TVs and boxes at home</string>
+    <string name="onboarding_perm_notifications">Notifications</string>
+    <string name="onboarding_perm_notifications_body">Keep casting at hand</string>
+    <string name="onboarding_perm_capture">Screen capture</string>
+    <string name="onboarding_perm_capture_body">Android asks for it each time you mirror</string>
+    <string name="onboarding_perm_granted">Granted</string>
+    <string name="onboarding_perm_allow">Allow</string>
+    <string name="onboarding_perm_allow_a11y">Allow: %1$s</string>
+    <string name="onboarding_perm_each_time">Each time</string>
+    <string name="onboarding_privacy_title">Nothing is recorded</string>
+    <string name="onboarding_privacy_body">The picture goes straight from the phone to the screen, without going through the Internet.</string>
+    <string name="onboarding_continue">Continue</string>
+
+    <string name="onboarding_ready_title">All set</string>
+    <plurals name="onboarding_ready_body">
+        <item quantity="one">%1$d device found on your Wi-Fi “%2$s”. Tap it to start.</item>
+        <item quantity="other">%1$d devices found on your Wi-Fi “%2$s”. Tap one to start.</item>
+    </plurals>
+    <plurals name="onboarding_ready_body_no_ssid">
+        <item quantity="one">%1$d device found on your Wi-Fi. Tap it to start.</item>
+        <item quantity="other">%1$d devices found on your Wi-Fi. Tap one to start.</item>
+    </plurals>
+    <string name="onboarding_ready_searching">Allcast is still looking for the screens on your Wi-Fi. They will show up on the home screen.</string>
+    <string name="onboarding_found_devices">Devices found: %1$s</string>
+    <string name="onboarding_more_devices">+%1$d</string>
+    <string name="onboarding_open_app">Open the app</string>
+</resources>
