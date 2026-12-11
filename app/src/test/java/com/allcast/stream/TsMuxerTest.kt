@@ -142,4 +142,79 @@ class TsMuxerTest {
         assertTrue(after.first { it.pid == TsMuxer.VIDEO_PID }.discontinuity)
         assertTrue(after.filter { it.pid != TsMuxer.VIDEO_PID }.none { it.discontinuity })
     }
+
+    // Padding with null packets (DLNA's live floor, LivePadding).
+
+    /**
+     * A demuxer as a renderer runs it: packets by PID, PES reassembled on payload_unit_start, continuity checked per
+     * PID (skipping PID 0x1FFF, whose counter is undefined), null packets dropped unread.
+     */
+    private class Demuxed(val pes: Map<Int, List<ByteArray>>, val pcrs: List<Long>, val dropped: Int)
+
+    private fun demux(ts: ByteArray): Demuxed {
+        val ps = packets(ts)
+        val pes = HashMap<Int, MutableList<ByteArrayOutputStream>>()
+        val lastCc = HashMap<Int, Int>()
+        var dropped = 0
+        val pcrs = ArrayList<Long>()
+        for (p in ps) {
+            if (p.pid == TsMuxer.NULL_PID) { dropped++; continue }
+            if (p.hasPayload) {
+                lastCc[p.pid]?.let { assertEquals("continuity of pid ${p.pid}", (it + 1) and 0xF, p.cc) }
+                lastCc[p.pid] = p.cc
+            }
+            p.pcr?.let { pcrs += it }
+            if (p.pid == TsMuxer.VIDEO_PID || p.pid == TsMuxer.AUDIO_PID) {
+                val l = pes.getOrPut(p.pid) { ArrayList() }
+                if (p.start) l += ByteArrayOutputStream()
+                l.last().write(p.payload)
+            }
+        }
+        return Demuxed(pes.mapValues { (_, v) -> v.map { it.toByteArray() } }, pcrs, dropped)
+    }
+
+    @Test fun nullPacketIsAValidNullPacket() {
+        val n = TsMuxer.nullPacket()
+        assertEquals(188, n.size)
+        val p = Packet(n)
+        assertEquals(0x47, n[0].toInt())
+        assertEquals(0x1FFF, p.pid)
+        assertEquals(false, p.start)
+        assertEquals(0, (n[1].toInt() and 0x80)) // transport_error_indicator
+        assertEquals(0, (n[3].toInt() and 0xC0)) // not scrambled
+        assertEquals(1, p.afc) // payload only, no adaptation field: no PCR
+        assertEquals(null, p.pcr)
+        assertTrue(p.payload.all { it == 0xFF.toByte() })
+        assertEquals(184, p.payload.size)
+    }
+
+    /** Null packets between the frames (where LiveResource puts them): the same ES, PCRs and continuity, all dropped. */
+    @Test fun nullPacketsBetweenFramesAreDroppedAndKeepThePcr() {
+        val m = TsMuxer(MuxFixtures.video, MuxFixtures.audio)
+        val plain = ByteArrayOutputStream()
+        val padded = ByteArrayOutputStream()
+        val rnd = kotlin.random.Random(5)
+        var nulls = 0
+        padded.write(m.write(MuxFixtures.frames(2.0).first()).also { plain.write(it) })
+        for (f in MuxFixtures.frames(2.0).drop(1)) {
+            // The pacer's top-ups: 0 to 80 null packets in each gap, like a still screen at the floor.
+            repeat(rnd.nextInt(0, 80)) { padded.write(TsMuxer.nullPacket()); nulls++ }
+            padded.write(m.write(f).also { plain.write(it) })
+        }
+        assertTrue(nulls > 1000)
+        val a = demux(plain.toByteArray())
+        val b = demux(padded.toByteArray())
+        assertEquals(0, a.dropped)
+        assertEquals(nulls, b.dropped)
+        assertEquals(a.pes.keys, b.pes.keys)
+        for (pid in a.pes.keys) {
+            assertEquals(a.pes[pid]!!.size, b.pes[pid]!!.size)
+            a.pes[pid]!!.zip(b.pes[pid]!!).forEach { (x, y) -> assertArrayEquals(x, y) }
+        }
+        // PCRs: the same values, strictly increasing, one per video frame (33 ms apart: under the 100 ms rule).
+        assertEquals(a.pcrs, b.pcrs)
+        b.pcrs.zipWithNext().forEach { (x, y) -> assertTrue(y > x); assertTrue(y - x <= 100 * 90) }
+        // No PCR on a null packet: the PCR PID's packets carry them all.
+        assertTrue(packets(padded.toByteArray()).filter { it.pid == TsMuxer.NULL_PID }.none { it.pcr != null })
+    }
 }

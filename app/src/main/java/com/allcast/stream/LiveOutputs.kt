@@ -13,7 +13,9 @@ import java.io.Closeable
  * at PAT/PMT + an IDR, and a key frame is asked for whenever one joins.
  *
  * [framing] is how the body ends on HTTP/1.1 (HTTP/1.0 readers always get a close-delimited body); [headers] are
- * added to the answer (DLNA's `transferMode.dlna.org`, `contentFeatures.dlna.org`).
+ * added to the answer (DLNA's `transferMode.dlna.org`, `contentFeatures.dlna.org`). [padding]: a floor under each
+ * reader's byte rate made of MPEG-TS null packets ([TsMuxer.nullPacket], see [LivePadding]); [freshStartMs]: how old
+ * the IDR a reader starts on may be (see [LiveResource]).
  */
 class TsLiveOutput(
     lease: HttpLease,
@@ -22,8 +24,13 @@ class TsLiveOutput(
     framing: LiveFraming = LiveFraming.Chunked,
     headers: Map<String, String> = emptyMap(),
     mimeType: String = MimeTypes.MPEG_TS,
+    padding: LivePadding? = null,
+    freshStartMs: Long? = null,
 ) : Closeable {
-    val resource = LiveResource(mimeType, framing, headers, onReaderJoined = { bus.requestKeyFrame(force = true) })
+    val resource = LiveResource(
+        mimeType, framing, headers, onReaderJoined = { bus.requestKeyFrame(force = true) },
+        padding = padding, freshStartMs = freshStartMs,
+    )
     val url: String = lease.publish(name, resource)
     private var muxer = TsMuxer(bus.video.value, bus.audio.value)
     private var generation = bus.video.value?.generation ?: 0
@@ -49,6 +56,12 @@ class TsLiveOutput(
     override fun close() {
         subscription?.close()
         resource.close()
+    }
+
+    companion object {
+        /** A floor of [floorBitsPerSecond] made of MPEG-TS null packets, and a burst of [burstBytes] at the start. */
+        fun nullPadding(floorBitsPerSecond: Long, burstBytes: Int): LivePadding =
+            LivePadding(floorBitsPerSecond / 8, burstBytes, TsMuxer.nullPacket())
     }
 }
 

@@ -229,7 +229,23 @@ class TsMuxer(
         const val PMT_PID = 0x1000
         const val VIDEO_PID = 0x100
         const val AUDIO_PID = 0x101
+
+        /** The null packet's PID (ISO/IEC 13818-1 §2.4.3.3, Table 2-3): demuxers discard these packets unread. */
+        const val NULL_PID = 0x1FFF
         private const val MASK_33 = (1L shl 33) - 1
+
+        /**
+         * One null packet: PID 0x1FFF, payload only (`adaptation_field_control` 01), no payload_unit_start, continuity
+         * counter 0 (undefined for null packets, §2.4.3.3), 184 bytes of 0xFF. It carries no PCR and no PES, so it may
+         * sit between any two packets of the mux without touching another PID's continuity or timing: it pads the
+         * byte rate of a live stream (stream/LiveResource.kt, LivePadding).
+         */
+        fun nullPacket(): ByteArray = ByteArray(PACKET_SIZE) { 0xFF.toByte() }.also {
+            it[0] = SYNC
+            it[1] = (NULL_PID shr 8).toByte()
+            it[2] = NULL_PID.toByte()
+            it[3] = 0x10
+        }
 
         /** A 33-bit timestamp in 5 bytes with its 4-bit prefix and marker bits. */
         fun writeTimestamp(b: ByteArray, at: Int, prefix: Int, ts: Long) {

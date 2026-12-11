@@ -294,6 +294,139 @@ class HttpServerTest {
         assertEquals("CCCCDDDD", String(r!!.body))
     }
 
+    /** A 188-byte packet on [pid] whose payload starts with [n] (to check order and loss). */
+    private fun tsPacket(pid: Int, n: Int): ByteArray = ByteArray(188).also {
+        it[0] = 0x47; it[1] = (pid shr 8).toByte(); it[2] = pid.toByte(); it[3] = 0x10
+        it[4] = (n shr 8).toByte(); it[5] = n.toByte()
+    }
+
+    /**
+     * The DLNA live floor over loopback: a still stream (one packet every 40 ms, ~4.7 kB/s) is topped up with null
+     * packets to the floor, within 15 %; the burst comes right after the first start point; the media packets all
+     * arrive, in order, whole; filler never splits a chunk.
+     */
+    @Test fun livePaddingKeepsAFloorRateAndBurstsAtTheStart() {
+        val floor = 500_000L // bytes per second
+        val burst = 500 * 188
+        val live = LiveResource("video/mpeg", LiveFraming.CloseDelimited, padding = LivePadding(floor, burst, TsMuxer.nullPacket()))
+        lease.publish("live/1.ts", live)
+        live.write(tsPacket(0x100, 0) + tsPacket(0x100, 1), startPoint = true)
+        val writing = java.util.concurrent.atomic.AtomicBoolean(true)
+        val writer = Thread {
+            var n = 2
+            while (writing.get()) {
+                Thread.sleep(40)
+                live.write(tsPacket(0x100, n) + tsPacket(0x100, n + 1))
+                n += 2
+            }
+        }.apply { isDaemon = true; start() }
+        val got = ByteArrayOutputStream()
+        val marks = ArrayList<Pair<Long, Int>>() // (ns since the first byte, bytes so far)
+        connect().use { s ->
+            s.getOutputStream().write(raw(url("live/1.ts"), "GET", mapOf("Connection" to "close")))
+            val input = BufferedInputStream(s.getInputStream())
+            while (line(input).isNotEmpty()) { /* headers */ }
+            val buf = ByteArray(8192)
+            var t0 = 0L
+            while (true) {
+                val k = input.read(buf)
+                if (k < 0) break
+                val now = System.nanoTime()
+                if (got.size() == 0) t0 = now
+                got.write(buf, 0, k)
+                marks += (now - t0) to got.size()
+                if (now - t0 > 2_200_000_000L) break
+            }
+        }
+        writing.set(false)
+        writer.join(1000)
+        live.close()
+        val body = got.toByteArray()
+        val whole = body.size / 188 * 188
+        val pids = (0 until whole / 188).map { i ->
+            assertEquals(0x47, body[i * 188].toInt())
+            ((body[i * 188 + 1].toInt() and 0x1F) shl 8) or (body[i * 188 + 2].toInt() and 0xFF)
+        }
+        // The start point, then the burst.
+        assertEquals(listOf(0x100, 0x100), pids.take(2))
+        assertTrue(pids.subList(2, 2 + 500).all { it == TsMuxer.NULL_PID })
+        // Media whole and in order; each chunk (two packets) never split by filler.
+        val media = (0 until whole / 188).filter { pids[it] == 0x100 }
+        val numbers = media.map { ((body[it * 188 + 4].toInt() and 0xFF) shl 8) or (body[it * 188 + 5].toInt() and 0xFF) }
+        assertEquals((0 until numbers.size).toList(), numbers)
+        media.chunked(2).filter { it.size == 2 }.forEach { (a, b) -> assertEquals(a + 1, b) }
+        assertTrue(numbers.size > 60)
+        // The floor, measured after the burst: 0.5 s to 2.0 s after the first byte.
+        fun at(ns: Long) = marks.last { it.first <= ns }.second
+        val rate = (at(2_000_000_000L) - at(500_000_000L)) / 1.5
+        assertTrue("rate $rate B/s", rate in floor * 0.85..floor * 1.15)
+        val r = live.lastReader!!
+        assertEquals(burst.toLong(), r.burstBytes)
+        assertEquals(0, r.skips)
+        assertTrue(r.paddingBytes > r.mediaBytes * 10)
+    }
+
+    /**
+     * A link slower than the floor (a reader that takes ~150 kB/s with a 1 MB/s floor): writes stay blocked, so the
+     * floor is lowered and padding stops, rather than filler piling up ahead of the media; the media still arrives.
+     */
+    @Test fun livePaddingBacksOffOnASlowLink() {
+        val floor = 1_000_000L
+        val live = LiveResource("video/mpeg", LiveFraming.CloseDelimited, padding = LivePadding(floor, 10 * 188, TsMuxer.nullPacket()))
+        lease.publish("live/slow.ts", live)
+        live.write(tsPacket(0x100, 0), startPoint = true)
+        val writing = java.util.concurrent.atomic.AtomicBoolean(true)
+        val writer = Thread {
+            var n = 1
+            while (writing.get()) {
+                Thread.sleep(40)
+                live.write(tsPacket(0x100, n++))
+            }
+        }.apply { isDaemon = true; start() }
+        var media = 0
+        java.net.Socket().use { s ->
+            s.receiveBufferSize = 16 * 1024
+            s.connect(java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), server.port))
+            s.getOutputStream().write(raw(url("live/slow.ts"), "GET", mapOf("Connection" to "close")))
+            val input = BufferedInputStream(s.getInputStream(), 188)
+            while (line(input).isNotEmpty()) { /* headers */ }
+            val packet = ByteArray(188)
+            val t0 = System.nanoTime()
+            while (System.nanoTime() - t0 < 7_000_000_000L) {
+                var k = 0
+                while (k < 188) { val r = input.read(packet, k, 188 - k); if (r < 0) break; k += r }
+                if (k < 188) break
+                if ((((packet[1].toInt() and 0x1F) shl 8) or (packet[2].toInt() and 0xFF)) == 0x100) media++
+                Thread.sleep(1) // ~150 kB/s at most
+            }
+        }
+        writing.set(false)
+        writer.join(1000)
+        val r = live.lastReader!!
+        live.close()
+        assertTrue("floor ${r.floorBytesPerSecond}", r.floorBytesPerSecond < floor)
+        assertTrue("media $media", media > 20)
+    }
+
+    /** With freshStartMs, a start point older than that is not used: the reader waits for the next one. */
+    @Test fun liveFreshStartSkipsAnOldStartPoint() {
+        val live = LiveResource("video/mp2t", LiveFraming.Chunked, freshStartMs = 100)
+        lease.publish("fresh.ts", live)
+        live.write("OLD1".toByteArray(), startPoint = true)
+        live.write("old".toByteArray())
+        Thread.sleep(250)
+        val done = CountDownLatch(1)
+        var r: Response? = null
+        Thread { r = request(url("fresh.ts")); done.countDown() }.start()
+        Thread.sleep(200)
+        live.write("NEW2".toByteArray(), startPoint = true)
+        live.write("new".toByteArray())
+        Thread.sleep(100)
+        live.close()
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertEquals("NEW2new", String(r!!.body))
+    }
+
     @Test fun webSocket() {
         val received = CountDownLatch(2)
         val got = ArrayList<String>()

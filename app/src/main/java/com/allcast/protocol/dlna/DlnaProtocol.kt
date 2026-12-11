@@ -86,6 +86,7 @@ class DlnaProtocol(
             DlnaConnection(
                 renderer, avInfo, rcInfo, sink, lease, context.scope,
                 if (context.job == CastJob.Mirror) screenTitle() else "", clock, timing,
+                DlnaLog { step, outcome, detail -> context.journal(step, outcome, detail) },
             ),
         )
     }

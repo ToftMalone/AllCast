@@ -365,7 +365,7 @@ Server: Android/17 UPnP/1.0 Allcast/1.0
 ### 2.4 Expected latency
 - LIKELY 2–10 s, and higher on TVs that pre-buffer heavily. MirrorCast's approach implies about 20 s.
 - Components: encoder GOP (1–2 s IDR interval needed for joining), the TV's demux/probe buffer (often 1–3 MB or several seconds), and the HTTP reconnect probes.
-- TS cannot get much below about 1.5 s on TV players. **Label this mode "Screen to TV (delayed)", not "mirroring",** unless measurements show otherwise.
+- TS cannot get much below about 1.5 s on TV players. Measured on a GStreamer TV (Philips 55OLED760): about 7 s from its GET to PLAYING at a still screen's byte rate, LIKELY set by a byte buffer; see §2.7. **Label this mode "Screen to TV (delayed)", not "mirroring",** unless measurements show otherwise.
 
 ### 2.5 MuxerTS: why custom, and what it needs
 - **`MediaMuxer` output formats:** `MUXER_OUTPUT_MPEG_4`, `WEBM`, `3GPP`, `HEIF`, `OGG`. **No TS** (VERIFIED, https://developer.android.com/reference/android/media/MediaMuxer.OutputFormat).
@@ -421,6 +421,91 @@ Server: Android/17 UPnP/1.0 Allcast/1.0
 - `KEY_PRIORITY = 0` (realtime).
 - **Fixed output canvas:** keep 1920×1080 landscape and letterbox portrait content with GL rather than renegotiating the resolution on rotation. TVs handle mid-stream SPS resolution changes poorly (LIKELY).
 - AAC-LC 48 kHz stereo at 128–192 kb/s. AC3 would be safer on some old Samsungs (Jellyfin transcodes TS to H.264+AC3 for Samsung), but Android has no AC3 encoder (LIKELY), so AAC is the only option.
+
+### 2.7 Latency on GStreamer renderers: a byte buffer, filled at the stream's byte rate (Philips 55OLED760, 2026-12)
+
+**Observation (journal of 2026-12, Philips 55OLED760/12, Google TV; its renderer is built on the Portable SDK for UPnP
+1.14.6 and fetches with `GStreamer souphttpsrc 1.18.3 libsoup/2.70.0`).** The live MPEG-TS plays, about 10 s late. The
+TV's GET came at 20:12:47.301 and `StartMirroring Ok` at 20:12:56.618, 9.3 s later; but that Ok came only after
+the controller had seen PLAYING on every poll for 2 s (the probe of the time, `liveConfirmMs = 2_000`, polls every
+0.5 s), so PLAYING was first seen at about 20:12:54.1–54.6: **about 7 s (6.8–7.3 s) from the GET to PLAYING**. Over
+its 38.4 s the GET took 8.5 MB, **220.6 kB/s** (1.8 Mbit/s: a mostly still screen). 7 s × 220.6 kB/s ≈ **1.5–1.6 MB**
+taken before PLAYING (the start of the stream, an IDR, may weigh more than the average: a rough figure).
+
+**What GStreamer 1.18.3 does with an `http://` URI (VERIFIED in the 1.18.3 sources, tags `1.18.3` of
+gstreamer, gst-plugins-base, gst-plugins-good, gst-plugins-bad).**
+
+- `gsturidecodebin.c`: `stream_uris[] = { "http://", "https://", … }` → `is_stream = TRUE` (souphttpsrc is not a live
+  source: `is-live` defaults to FALSE in `gstsouphttpsrc.c`, so `is_live_source()` does not clear it). For a stream,
+  `type_found()` puts a **`queue2` between typefind and decodebin, i.e. before `tsdemux`**, with
+  `use-buffering=TRUE`, `max-size-buffers=0`; `max-size-bytes` / `max-size-time` are only changed when playbin's
+  `buffer-size` / `buffer-duration` are set (both default −1, `gstplaybin2.c`). decodebin itself does not buffer
+  (`use-buffering` is only passed down when `!is_stream`).
+- `gstqueue2.c` defaults: `DEFAULT_MAX_SIZE_BYTES (2 * 1024 * 1024)`, `DEFAULT_MAX_SIZE_TIME 2 * GST_SECOND`,
+  `DEFAULT_HIGH_WATERMARK 0.99`, `DEFAULT_LOW_WATERMARK 0.01`, `DEFAULT_USE_RATE_ESTIMATE TRUE`. The buffering level
+  (`get_buffering_level`) is the **maximum** of bytes/max-bytes, time/max-time, buffers/max-buffers and, with the rate
+  estimate, `rate_time`/max-time, where `rate_time = cur_level.bytes / byte_in_rate` (`update_in_rates`). Playback
+  starts when the level reaches the high watermark (99 %), and buffering starts again below the low one (1 %).
+- Before `tsdemux` the buffers from souphttpsrc carry **no timestamps**, so the time level stays 0: what is left is the
+  byte level and the rate estimate.
+- During preroll the decodebin multiqueue takes up to 2 MB / 10 s (`AUTO_PREROLL_*` in `gstdecodebin2.c`), then only
+  5 buffers when playing (`AUTO_PLAY_SIZE_BUFFERS 5`): once the sinks have prerolled, the data piles up in queue2.
+- playbin3's `urisourcebin` (not what this TV seems to use) would be larger still: 10 MB / 5 s, playback at 60 %
+  (`ACTUAL_DEFAULT_BUFFER_SIZE`, `high-percent 60` in `gsturisourcebin.c`).
+- Null packets: the typefinder's `IS_MPEGTS_HEADER` accepts PID 0x1FFF explicitly (`gsttypefindfunctions.c`), and
+  `mpegtsbase.c` drops PID 0x1FFF without a word.
+
+**Reading.** A byte threshold fits: ~1.5–1.6 MB at 220.6 kB/s is the ~7 s measured. Stock queue2 would have stopped
+buffering after ~2 s on its rate estimate (`rate_time` reaches 2 s once 2 s of input are queued); that it did not
+means this TV's player has the rate estimate off or a long `buffer-duration` (TV vendors set these for files), and a
+byte limit decides. But 99 % of queue2's default 2 MB (2 076 180 bytes) would take 9.4 s at that rate, not ~7 s: the
+threshold this TV uses is ~1.5–1.6 MB, a byte count set by the vendor, or something else. **LIKELY, not confirmed**:
+the player's own settings are UNKNOWN (closed firmware), and the padded run's journal is the check (below). The
+latency stays for good: a live source fills the buffer at the pace the player drains it, so the ~7 s of media queued
+when it started are ~7 s of delay for the whole session (the owner felt « a good 10 seconds »).
+
+**What Allcast does (DlnaConnection, LiveResource).** If the latency is a byte count (~1.5–2 MB) over the stream's
+byte rate, raising the byte rate, with bytes that carry no media, cuts it:
+- **A floor of 12 Mbit/s** (`DlnaConnection.LIVE_FLOOR_BITS_PER_SECOND`, the one place it is set) made of MPEG-TS
+  null packets (PID 0x1FFF, payload only, 184 × 0xFF, ISO/IEC 13818-1 §2.4.3.3; continuity counter undefined for that
+  PID). Per reader: whenever no media chunk is ready, the pacer tops up to the floor every 10 ms; media above the floor
+  needs no filler. 1.5–2 MB at 1.5 MB/s = 1–1.4 s instead of ~7 s. 12 Mbit/s is 1.5× the encoder's 8 Mbit/s ceiling
+  and a small share of a phone's 5 GHz uplink.
+- **A link that cannot carry it** (2.4 GHz, a TV far from the router): filler and media share one TCP stream, so
+  filler queued in the phone's send buffer would delay every frame behind it. A padded reader's socket send buffer is
+  capped at 128 kB (the kernel doubles it: ~0.2 s at the floor, against Android's autotuned megabytes), and when
+  writes stay blocked more than half the time for 2 s, that reader's floor is halved, to at most half of what was
+  really sent; below 1 Mbit/s padding stops. It is never raised again for that reader.
+- **A burst of 1 MB** of null packets right after the first chunk (PAT/PMT + an IDR at most 300 ms old, else the next
+  one, which the reader's arrival asks for): the threshold is then reached after ~0.4 s of media at the floor if it
+  is ~1.6 MB, ~0.7 s if it is 2 MB. The filler vanishes in tsdemux, so only the media behind it stays queued. The
+  burst stays well under the smallest estimate of the threshold on purpose: a burst at the threshold would leave
+  queue2 nearly empty once the filler is drained, under the 1 % low watermark at the first hiccup, and the player
+  would pause to buffer it all again. Stale video is never resent to fill the buffer: old frames would be latency.
+- **PCR.** Filler goes only between chunks (a chunk is one frame's whole packets) and a ready chunk always goes first,
+  so every PCR leaves when it would have without padding, give or take one 10 ms top-up. The PCR values are unchanged
+  (in a live push they track the send time, which the padding does not move); spacing stays one per video frame, with
+  the encoder repeating the last frame after 100 ms on a still screen (§2.6). Null packets carry no PCR.
+  (Tests: TsMuxerTest, FfprobeValidationTest, HttpServerTest.)
+- If the player buffers by time instead (stock rate estimate, playbin3), padding changes nothing, and costs only the
+  Wi-Fi bytes.
+
+**Watchdog.** As for AirPlay, a successful Play is not proof. After Play, Allcast polls GetTransportInfo and
+GetPositionInfo every 0.5 s; proof is a GET for the stream, then PLAYING for 3 s with RelTime moving or the stream
+read steadily: on one reader (a new GET restarts the window), counting only what was sent after its burst, at least
+75 % of what was offered (the floor as the pacer offered it, lowered on a slow link, or the stream's own bytes,
+whichever is more), over the whole window and over its last second on its own, with no skip for falling behind.
+Buffers filled once (the phone's capped send buffer, the TV's socket and queue2) cannot pass for the last second's
+reading. Without proof 15 s after Play (the unpadded ~7 s with room, + 3 s + polls), the attempt stops; a renderer
+that never sent a
+GET gets no second framing; the cast fails with `NotSupported` and the detail, and the core goes on with the next
+protocol. The journal records the time from the TV's GET to PLAYING, and the stream's byte rate with padding and
+without (the burst apart), at the proof and when the stream ends.
+
+**To check on the Philips:** the journal's `Status · Ok · playing: TV's GET → PLAYING` line (exact to the 0.5 s poll,
+unlike the old journal's) should drop from ~7 s to ~0.5–1.5 s, and the latency felt from ~10 s to ~1–2 s; its byte
+rates, multiplied by that time, give the TV's real threshold. If it does not drop, the player's limit is a time and
+this section's reading is wrong. A pause shortly after the start would mean the burst still reaches the threshold.
 
 ---
 

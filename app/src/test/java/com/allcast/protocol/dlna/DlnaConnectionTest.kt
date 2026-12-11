@@ -8,6 +8,7 @@ import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
 import com.allcast.cast.CastJob
+import com.allcast.cast.CastJournal
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
 import com.allcast.cast.LinkState
@@ -40,6 +41,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -93,6 +96,10 @@ class DlnaConnectionTest {
         override fun progress(step: ConnectStep) { steps += step }
         override suspend fun requestPin(attempt: Int): String? = null
         override suspend fun http(): CastResult<HttpLease> = CastResult.Ok(phone.lease())
+        val journal = java.util.concurrent.CopyOnWriteArrayList<String>()
+        override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) {
+            journal += "${step.name} · ${outcome.name} · $detail"
+        }
     }
 
     private fun protocol() = DlnaProtocol(socketFactory = { Socket() }, clock = { System.nanoTime() / 1_000_000 }, timing = timing, screenTitle = { "Écran du téléphone" })
@@ -446,29 +453,95 @@ class DlnaConnectionTest {
             assertEquals(0x47, first[188].toInt() and 0xFF)
             assertNull(c.mirrorStats.value.latencyMs)
             assertEquals(CastResult.Done, c.setMirrorPaused(true))
+            // The watchdog's proof, in the journal: the time from the TV's GET to PLAYING, the byte rates.
+            val ok = ctx.journal.single { it.startsWith("Status · Ok · playing: TV's GET → PLAYING ") }
+            assertTrue(ok, "proof: read steadily" in ok)
+            assertTrue(ok, Regex("stream [0-9.]+ [kM]B/s with padding \\(\\+ burst 1\\.0 MB\\), [0-9.]+ [k]?B/s without").containsMatchIn(ok))
+            assertTrue(ctx.journal.first().startsWith("Status · Started · Play sent (close-delimited body)"))
+            // The padding: the TV took at least the floor.
+            await("the floor") { tv.fetches.first { it.method == "GET" }.bytes > DlnaConnection.LIVE_BURST_BYTES + 200_000 }
 
             // The TV's remote stops it: the session ends.
             tv.state = "STOPPED"
             await("closed by the TV") { c.link.value == LinkState.Closed }
             c.stopMirroring()
             assertEquals("Stop", tv.actions().last())
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Status · Ended · live stream: stream ") })
         } finally {
             source.running = false
             c.close()
         }
     }
 
-    @Test fun aTvThatDoesNotPlayTheStreamIsToldHonestly() = runBlocking {
+    @Test fun aTvThatNeverFetchesTheStreamIsLeftForTheNextProtocol() = runBlocking {
         tv.fetchOnPlay = false
         val c = (connect(CastJob.Mirror) as CastResult.Ok).value
         val source = FakeSource()
         try {
             val r = c.startMirroring(source)
-            assertTrue(r.toString(), r.errorOrNull() is CastError.MediaNotSupported)
+            val e = r.errorOrNull()
+            assertTrue(r.toString(), e is CastError.NotSupported)
+            assertTrue(e!!.detail!!, "the renderer never fetched the stream" in e.detail!!)
+            // No GET: another framing would not help. One attempt, the TV stopped after it.
+            assertEquals(1, tv.calls.count { it.action == "SetAVTransportURI" })
+            assertEquals(1, tv.calls.count { it.action == "Stop" })
+        } finally {
+            source.running = false
+            c.close()
+        }
+    }
+
+    @Test fun aTvThatReadsButNeverPlaysIsLeftForTheNextProtocol() = runBlocking {
+        tv.livePlays = false
+        val ctx = Ctx(CastJob.Mirror)
+        val c = (connect(CastJob.Mirror, ctx) as CastResult.Ok).value
+        val source = FakeSource()
+        try {
+            val r = c.startMirroring(source)
+            val e = r.errorOrNull()
+            assertTrue(r.toString(), e is CastError.NotSupported)
+            assertTrue(e!!.detail!!, "fetched the stream but never said PLAYING" in e.detail!!)
+            assertTrue(e.detail!!, "state TRANSITIONING" in e.detail!!)
+            assertTrue(e.detail!!, "with padding" in e.detail!!)
             // Both framings were tried, each on its own URL, and the TV was stopped after each.
             val uris = tv.calls.filter { it.action == "SetAVTransportURI" }.map { it.args["CurrentURI"] }
             assertEquals(2, uris.toSet().size)
             assertEquals(2, tv.calls.count { it.action == "Stop" })
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Status · Failed · no proof of playback") && it.endsWith("trying a chunked body") })
+        } finally {
+            source.running = false
+            c.close()
+        }
+    }
+
+    @Test fun aMovingRelTimeIsProofToo() = runBlocking {
+        tv.liveAdvances = true
+        val ctx = Ctx(CastJob.Mirror)
+        val c = (connect(CastJob.Mirror, ctx) as CastResult.Ok).value
+        val source = FakeSource()
+        try {
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Status · Ok · playing:") && "proof: RelTime moving" in it })
+        } finally {
+            source.running = false
+            c.stopMirroring()
+            c.close()
+        }
+    }
+
+    /** Leaving « Connexion en cours » while the watchdog waits: the TV is stopped, the stream unpublished. */
+    @Test fun cancellingDuringTheWatchdogStopsTheTv() = runBlocking {
+        tv.livePlays = false
+        val c = (connect(CastJob.Mirror) as CastResult.Ok).value
+        val source = FakeSource()
+        try {
+            val job = scope.launch { c.startMirroring(source) }
+            await("the TV's GET") { tv.fetches.any { it.method == "GET" && it.bytes > 0 } }
+            val url = tv.calls.last { it.action == "SetAVTransportURI" }.args.getValue("CurrentURI")
+            job.cancelAndJoin()
+            assertEquals("Stop", tv.actions().last())
+            assertEquals(1, tv.calls.count { it.action == "SetAVTransportURI" })
+            await("the stream unpublished") { !tv.liveReading && runCatching { java.net.URL(url).openConnection().apply { connectTimeout = 1000; readTimeout = 1000 }.let { (it as java.net.HttpURLConnection).responseCode } }.getOrNull() == 404 }
         } finally {
             source.running = false
             c.close()
