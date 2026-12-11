@@ -309,4 +309,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * only; the screenshot tests turn it off, as the mockup has no such section.
      */
     var settingsDemoTools: Boolean = BuildConfig.DEBUG
+
+    // Home unit (Recherche).
+
+    /** The text typed in Recherche, kept while the app runs (and set by the screenshot tests). */
+    val searchQuery = MutableStateFlow("")
+
+    /** What Recherche looks through: the gallery, plus the mockup's album, video and playlist (demo). */
+    val searchableMedia: List<MediaItem> get() = media + DemoData.searchMedia
 }

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Accueil, ses états vides et Recherche. -->
+<resources>
+    <string name="home_greeting">Bonjour ! Sur quel écran on projette aujourd’hui ?</string>
+    <string name="home_discovery_searching">Recherche sur le Wi-Fi « %1$s »…</string>
+    <string name="home_discovery_searching_unnamed">Recherche sur le Wi-Fi…</string>
+    <string name="home_discovery_done">Recherche terminée sur « %1$s »</string>
+    <string name="home_discovery_done_unnamed">Recherche terminée</string>
+
+    <string name="home_badge_recommended">Recommandé</string>
+    <string name="home_action_mirror">Dupliquer l’écran</string>
+    <string name="home_action_mirror_short">Dupliquer</string>
+    <string name="home_a11y_select">Sélectionner</string>
+    <string name="home_a11y_open">Ouvrir</string>
+
+    <string name="home_used_f">utilisée %1$s</string>
+    <string name="home_used_m">utilisé %1$s</string>
+    <string name="home_when_just_now">à l’instant</string>
+    <string name="home_when_this_morning">ce matin</string>
+    <string name="home_when_this_afternoon">cet après-midi</string>
+    <string name="home_when_this_evening">ce soir</string>
+    <string name="home_when_tonight">cette nuit</string>
+    <string name="home_when_yesterday_morning">hier matin</string>
+    <string name="home_when_yesterday_afternoon">hier après-midi</string>
+    <string name="home_when_yesterday_evening">hier soir</string>
+    <string name="home_when_yesterday">hier</string>
+    <string name="home_when_weekday">%1$s</string>
+    <string name="home_when_date">le %1$s</string>
+
+    <string name="home_browser_title">Un autre écran ?</string>
+    <string name="home_browser_subtitle">Ouvrez Allcast dans n’importe quel navigateur</string>
+
+    <string name="home_empty_title">Aucun appareil trouvé</string>
+    <string name="home_empty_body">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone : « %1$s ».</string>
+    <string name="home_empty_body_unnamed">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone.</string>
+    <string name="home_action_rescan">Relancer la recherche</string>
+    <string name="home_action_add_ip">Ajouter par adresse IP</string>
+    <string name="home_tip_title">Astuce</string>
+    <string name="home_tip_deep_sleep">Une TV en veille profonde ne répond pas : allumez-la avec sa télécommande, puis relancez.</string>
+    <string name="home_tip_dismiss">Masquer ce conseil</string>
+
+    <string name="home_wifi_off_title">Le Wi-Fi est désactivé</string>
+    <string name="home_wifi_off_body">Allcast trouve vos écrans sur le Wi-Fi de la maison. Activez-le pour commencer.</string>
+    <string name="home_action_enable_wifi">Activer le Wi-Fi</string>
+    <string name="home_action_wifi_settings">Paramètres Wi-Fi</string>
+
+    <string name="home_search_hint">Rechercher un appareil ou un média</string>
+    <string name="home_search_clear">Effacer</string>
+    <string name="home_filter_all">Tout</string>
+    <string name="home_filter_devices">Appareils</string>
+    <string name="home_filter_media">Médias</string>
+    <string name="home_section_devices">Appareils</string>
+    <string name="home_section_media">Médias</string>
+    <string name="home_ready_f">prête</string>
+    <string name="home_ready_m">prêt</string>
+    <string name="home_tag_photos">Photos</string>
+    <string name="home_tag_video">Vidéo</string>
+    <string name="home_tag_music">Musique</string>
+    <string name="home_search_none">Aucun appareil ni média ne correspond à « %1$s ».</string>
+</resources>

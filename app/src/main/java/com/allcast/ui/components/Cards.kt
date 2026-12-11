@@ -126,6 +126,7 @@ fun TintedBanner(
     modifier: Modifier = Modifier,
     iconFilled: Boolean = false,
     onDismiss: (() -> Unit)? = null,
+    dismissLabel: String? = symbolLabel(Sym.Close),
 ) {
     Row(
         modifier
@@ -142,7 +143,7 @@ fun TintedBanner(
             Text(body, style = Txt.supporting, color = cs.onSurfaceVariant)
         }
         if (onDismiss != null) {
-            IconCircleButton(Sym.Close, onDismiss, Modifier.offset(y = (-4).dp), size = 44.dp, iconSize = 22.dp, tint = cs.onSurfaceVariant)
+            IconCircleButton(Sym.Close, onDismiss, Modifier.offset(y = (-4).dp), size = 44.dp, iconSize = 22.dp, tint = cs.onSurfaceVariant, label = dismissLabel)
         }
     }
 }

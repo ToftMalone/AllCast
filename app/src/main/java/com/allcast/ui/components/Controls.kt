@@ -60,6 +60,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -242,6 +244,8 @@ fun SearchBar(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     autoFocus: Boolean = false,
+    clearLabel: String? = symbolLabel(Sym.Close),
+    fieldLabel: String? = null,
 ) {
     val focus = remember { FocusRequester() }
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -254,13 +258,16 @@ fun SearchBar(
             if (query.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = Txt.input, color = cs.onSurfaceVariant, maxLines = 1)
             BasicTextField(
                 query, onQueryChange,
-                Modifier.fillMaxWidth().focusRequester(focus),
+                Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .then(if (fieldLabel != null) Modifier.semantics { contentDescription = fieldLabel } else Modifier),
                 textStyle = Txt.input.copy(color = cs.onSurface),
                 singleLine = true,
                 cursorBrush = SolidColor(cs.primary),
             )
         }
-        if (query.isNotEmpty()) IconCircleButton(Sym.Close, { onQueryChange("") }, tint = cs.onSurfaceVariant)
+        if (query.isNotEmpty()) IconCircleButton(Sym.Close, { onQueryChange("") }, tint = cs.onSurfaceVariant, label = clearLabel)
         else Spacer(Modifier.width(48.dp))
     }
 }

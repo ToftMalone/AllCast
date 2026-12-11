@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Accueil, its empty states and Recherche. -->
+<resources>
+    <string name="home_greeting">Hello! Which screen are we casting to today?</string>
+    <string name="home_discovery_searching">Searching on the “%1$s” Wi-Fi…</string>
+    <string name="home_discovery_searching_unnamed">Searching on the Wi-Fi…</string>
+    <string name="home_discovery_done">Search finished on “%1$s”</string>
+    <string name="home_discovery_done_unnamed">Search finished</string>
+
+    <string name="home_badge_recommended">Recommended</string>
+    <string name="home_action_mirror">Mirror the screen</string>
+    <!-- The same action in a half-width tile. -->
+    <string name="home_action_mirror_short">Mirror</string>
+    <string name="home_a11y_select">Select</string>
+    <string name="home_a11y_open">Open</string>
+    <string name="home_separator" translatable="false">" · "</string>
+
+    <!-- Last use of the recommended device: « used yesterday evening ». _f for a feminine device name in French
+         (a TV, a box, a speaker), _m otherwise. -->
+    <string name="home_used_f">used %1$s</string>
+    <string name="home_used_m">used %1$s</string>
+    <string name="home_when_just_now">just now</string>
+    <string name="home_when_this_morning">this morning</string>
+    <string name="home_when_this_afternoon">this afternoon</string>
+    <string name="home_when_this_evening">this evening</string>
+    <string name="home_when_tonight">last night</string>
+    <string name="home_when_yesterday_morning">yesterday morning</string>
+    <string name="home_when_yesterday_afternoon">yesterday afternoon</string>
+    <string name="home_when_yesterday_evening">yesterday evening</string>
+    <string name="home_when_yesterday">yesterday</string>
+    <!-- %1$s: a day of the week (« Monday »). -->
+    <string name="home_when_weekday">on %1$s</string>
+    <!-- %1$s: a short date (« Dec 5 »). -->
+    <string name="home_when_date">on %1$s</string>
+
+    <string name="home_browser_title">Another screen?</string>
+    <string name="home_browser_subtitle">Open Allcast in any web browser</string>
+
+    <string name="home_empty_title">No device found</string>
+    <string name="home_empty_body">Check that the TV is on and connected to the same Wi-Fi as this phone: “%1$s”.</string>
+    <string name="home_empty_body_unnamed">Check that the TV is on and connected to the same Wi-Fi as this phone.</string>
+    <string name="home_action_rescan">Search again</string>
+    <string name="home_action_add_ip">Add by IP address</string>
+    <string name="home_tip_title">Tip</string>
+    <string name="home_tip_deep_sleep">A TV in deep standby doesn’t answer: turn it on with its remote, then search again.</string>
+    <string name="home_tip_dismiss">Hide this tip</string>
+
+    <string name="home_wifi_off_title">Wi-Fi is off</string>
+    <string name="home_wifi_off_body">Allcast finds your screens on your home Wi-Fi. Turn it on to get started.</string>
+    <string name="home_action_enable_wifi">Turn on Wi-Fi</string>
+    <string name="home_action_wifi_settings">Wi-Fi settings</string>
+
+    <string name="home_search_hint">Search for a device or a media</string>
+    <string name="home_search_clear">Clear</string>
+    <string name="home_filter_all">All</string>
+    <string name="home_filter_devices">Devices</string>
+    <string name="home_filter_media">Media</string>
+    <string name="home_section_devices">Devices</string>
+    <string name="home_section_media">Media</string>
+    <!-- State of a device in the results (« Living room · ready »): _f / _m as for home_used_f. -->
+    <string name="home_ready_f">ready</string>
+    <string name="home_ready_m">ready</string>
+    <string name="home_tag_photos">Photos</string>
+    <string name="home_tag_video">Video</string>
+    <string name="home_tag_music">Music</string>
+    <string name="home_search_none">No device or media matches “%1$s”.</string>
+</resources>

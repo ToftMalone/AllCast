@@ -84,4 +84,14 @@ object DemoData {
         add(MediaItem(201, MediaType.Audio, "Gymnopédie n° 1", "Satie · Trois Gymnopédies", 205_000, palette = 0xFFB2F1BA to 0xFF2F6A3E, section = "Titres"))
         add(MediaItem(202, MediaType.Audio, "Le Cygne", "Saint-Saëns · Le Carnaval des animaux", 190_000, palette = 0xFF9CF1F0 to 0xFF006A6A, section = "Titres"))
     }
+
+    /**
+     * Media results of the mockup's Recherche (query « salon ») that are not in the gallery: an album, a video and a
+     * playlist. Searched with [media] until the phone's own library is read.
+     */
+    val searchMedia: List<MediaItem> = listOf(
+        MediaItem(300, MediaType.Photo, "Déco du salon", "Album · 24 photos", palette = 0xFFFDE7EE to 0xFFF48FB1, section = "Albums"),
+        MediaItem(301, MediaType.Video, "Anniversaire au salon", "Vidéo · 3:42 · samedi 5 déc.", 222_000, palette = 0xFFF7D6E0 to 0xFFE8B4C4, section = "Samedi 5 décembre"),
+        MediaItem(302, MediaType.Audio, "Salon jazz", "Playlist · 18 titres", palette = 0xFF2B2320 to 0xFFE3A75B, section = "Playlists"),
+    )
 }

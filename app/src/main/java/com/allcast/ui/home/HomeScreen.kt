@@ -1,8 +1,286 @@
 package com.allcast.ui.home
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.allcast.DiscoveryState
 import com.allcast.MainViewModel
+import com.allcast.Page
+import com.allcast.R
+import com.allcast.model.Device
+import com.allcast.ui.components.DiscoveryStatusRow
+import com.allcast.ui.components.EmptyState
+import com.allcast.ui.components.HomeHeader
+import com.allcast.ui.components.PillButton
+import com.allcast.ui.components.SmallTextButton
+import com.allcast.ui.components.StatusBarSpace
+import com.allcast.ui.components.TintedBanner
+import com.allcast.ui.theme.Motion
+import com.allcast.ui.theme.Sym
+import com.allcast.ui.theme.cs
+import com.allcast.util.P
+import com.allcast.util.S
 
-/** Accueil (Main, Accueil-selection, Aucun appareil trouvé, Wi-Fi désactivé). Placeholder until built. */
+/** What the home screen shows. */
+private enum class HomeMode { Devices, NoDevice, WifiOff }
+
+/**
+ * Accueil: the live discovery with the recommended device and the others as tiles (Main), one of them picked
+ * (Accueil-selection: the shell draws the dock), nothing found (Aucun appareil trouvé) or Wi-Fi off.
+ */
 @Composable
-fun HomeScreen(vm: MainViewModel) {}
+fun HomeScreen(vm: MainViewModel) {
+    val nav by vm.nav.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val discovery by vm.discovery.collectAsStateWithLifecycle()
+    val mode = when {
+        !discovery.wifiOn -> HomeMode.WifiOff
+        devices.isEmpty() && !discovery.live -> HomeMode.NoDevice
+        else -> HomeMode.Devices
+    }
+    val onSearch = { vm.open(Page.Search) }
+    val onSettings = { vm.open(Page.Settings) }
+    AnimatedContent(
+        mode,
+        transitionSpec = { fadeIn(tween(300, 90, Motion.Emphasized)).togetherWith(fadeOut(tween(150))) },
+        label = "home",
+    ) { m ->
+        when (m) {
+            HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings)
+            HomeMode.NoDevice -> NoDeviceHome(
+                discovery.ssid, onSearch, onSettings,
+                onRescan = {
+                    vm.refreshDiscovery()
+                    // Demo: the search finds the mockup's devices again (until discovery lands).
+                    vm.demoDiscovery(vm.discovery.value.copy(live = true), empty = false)
+                },
+                onAddIp = { vm.open(Page.AddIp) },
+            )
+            HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
+        }
+    }
+}
+
+@Composable
+private fun DevicesHome(
+    vm: MainViewModel,
+    selectedId: String?,
+    devices: List<Device>,
+    discovery: DiscoveryState,
+    onSearch: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val selected = selectedId?.takeIf { id -> devices.any { it.id == id } }
+    // The recommended device is the one used last; the others are tiles, two per row.
+    val hero = devices.filter { it.lastUsedAt != null }.maxByOrNull { it.lastUsedAt!! }
+    val tiles = devices.filter { it !== hero }
+    val locale = LocalConfiguration.current.locales[0]
+    val now = remember(devices) { System.currentTimeMillis() }
+    // Room for the dock (64 + 24 above the navigation bar) once a device is picked.
+    val bottom by animateDpAsState(if (selected != null) 120.dp else 16.dp, tween(300, easing = Motion.Emphasized), label = "homeBottom")
+
+    fun stateOf(d: Device) = when (selected) {
+        null -> CardState.Normal
+        d.id -> CardState.Selected
+        else -> CardState.Dimmed
+    }
+
+    @Composable
+    fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
+        val protocol = vm.primaryProtocol(d)
+        DeviceCard(
+            device = d,
+            protocol = protocol,
+            hero = isHero,
+            subtitle = deviceSubtitle(d, protocol, withLastUse = isHero, now = now, locale = locale),
+            state = stateOf(d),
+            onSelect = { vm.select(d.id) },
+            onOpen = { vm.openDevice(d.id) },
+            onExpress = {
+                // A Miracast-only TV is reached through the phone's own cast panel: its page explains how.
+                if (d.miracastOnly || vm.mirrorProtocol(d) == null) vm.openDevice(d.id) else vm.startMirroring(d.id)
+            },
+            modifier = modifier,
+        )
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        StatusBarSpace()
+        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        Column(
+            Modifier
+                .padding(start = 16.dp, top = 20.dp, end = 16.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .padding(bottom = bottom),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val ssid = discovery.ssid
+            DiscoveryStatusRow(
+                label = when {
+                    discovery.live && ssid != null -> S(R.string.home_discovery_searching, ssid)
+                    discovery.live -> S(R.string.home_discovery_searching_unnamed)
+                    ssid != null -> S(R.string.home_discovery_done, ssid)
+                    else -> S(R.string.home_discovery_done_unnamed)
+                },
+                live = discovery.live,
+                count = devices.size.takeIf { it > 0 }?.let { P(R.plurals.device_count, it, it) },
+            )
+            if (hero != null) Card(hero, true, Modifier.fillMaxWidth())
+            tiles.chunked(2).forEach { row ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .zIndex(if (row.any { it.id == selected }) 1f else 0f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    row.forEach { d -> Card(d, false, Modifier.weight(1f).fillMaxHeight()) }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            BrowserCard(
+                if (selected != null) CardState.Dimmed else CardState.Normal,
+                onClick = { vm.open(Page.Browser) },
+            )
+        }
+    }
+}
+
+/**
+ * A full-height page that still scrolls when the window is too short: [content] gets at least the viewport's height,
+ * so a weighted region can centre what it holds.
+ */
+@Composable
+private fun FullHeightColumn(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val min = maxHeight
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().heightIn(min = min), content = content)
+        }
+    }
+}
+
+/** The mockups end 20 dp above the frame for the navigation bar; on a device, its real height takes that place. */
+private val MockNavBar: Dp = 20.dp
+
+@Composable
+private fun NoDeviceHome(
+    ssid: String?,
+    onSearch: () -> Unit,
+    onSettings: () -> Unit,
+    onRescan: () -> Unit,
+    onAddIp: () -> Unit,
+) {
+    var tipHidden by rememberSaveable { mutableStateOf(false) }
+    FullHeightColumn {
+        StatusBarSpace()
+        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        DiscoveryStatusRow(
+            label = if (ssid != null) S(R.string.home_discovery_done, ssid) else S(R.string.home_discovery_done_unnamed),
+            live = false,
+            modifier = Modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp),
+        )
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            EmptyState(
+                icon = Sym.WifiFind,
+                title = S(R.string.home_empty_title),
+                body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
+                primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
+                secondary = { SmallTextButton(S(R.string.home_action_add_ip), onAddIp) },
+            )
+        }
+        AnimatedVisibility(!tipHidden, exit = fadeOut(tween(150)) + shrinkVertically(tween(300, easing = Motion.Emphasized))) {
+            TintedBanner(
+                icon = Sym.Lightbulb,
+                title = S(R.string.home_tip_title),
+                body = S(R.string.home_tip_deep_sleep),
+                tint = cs.primary,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                onDismiss = { tipHidden = true },
+                dismissLabel = S(R.string.home_tip_dismiss),
+            )
+        }
+        Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).height(32.dp - MockNavBar))
+    }
+}
+
+@Composable
+private fun WifiOffHome(onSearch: () -> Unit, onSettings: () -> Unit) {
+    val context = LocalContext.current
+    FullHeightColumn {
+        StatusBarSpace()
+        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        // Raised above the centre (padding-bottom 72 in the mockup, its navigation bar included).
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 72.dp - MockNavBar),
+            contentAlignment = Alignment.Center,
+        ) {
+            EmptyState(
+                icon = Sym.WifiOff,
+                title = S(R.string.home_wifi_off_title),
+                body = S(R.string.home_wifi_off_body),
+                primary = {
+                    PillButton(S(R.string.home_action_enable_wifi), {
+                        // Apps cannot turn Wi-Fi on since Android 10: the system's Wi-Fi panel does it.
+                        context.openSettings(Settings.Panel.ACTION_WIFI) || context.openSettings(Settings.ACTION_WIFI_SETTINGS)
+                    }, icon = Sym.PowerSettingsNew)
+                },
+                secondary = {
+                    SmallTextButton(S(R.string.home_action_wifi_settings), { context.openSettings(Settings.ACTION_WIFI_SETTINGS) })
+                },
+            )
+        }
+    }
+}
+
+/** Opens a system settings screen; false when the phone has none for [action]. */
+private fun Context.openSettings(action: String): Boolean = runCatching {
+    startActivity(Intent(action).apply { if (this@openSettings !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+}.isSuccess

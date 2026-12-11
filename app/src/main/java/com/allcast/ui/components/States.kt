@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -31,8 +32,8 @@ fun PulseRings(color: Color, size: Dp, modifier: Modifier = Modifier, count: Int
 
 /**
  * Empty or error state (`EmptyState` / `StateMessage`): a 120 dp Cookie 9 in `surfaceContainerHighest` spinning in
- * 40 s with a 52 dp icon, title GSF 26/32 (mt 28), body RF 15/22 max 300 wide (mt 10), optional [status] (mt 16),
- * then the [primary] button (mt 28) and the [secondary] one (mt 8).
+ * 40 s with a 52 dp icon, title GSF 26/32 (mt 28), body RF 15/22 max 300 wide in balanced lines (mt 10), optional
+ * [status] (mt 16), then the [primary] button (mt 28) and the [secondary] one (mt 8).
  */
 @Composable
 fun EmptyState(
@@ -59,7 +60,10 @@ fun EmptyState(
         Spacer(Modifier.height(28.dp))
         Text(title, style = Txt.stateTitle, color = cs.onSurface, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
-        Text(body, Modifier.widthIn(max = 300.dp), style = Txt.stateBody, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(
+            body, Modifier.widthIn(max = 300.dp),
+            style = Txt.stateBody.copy(lineBreak = LineBreak.Heading), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
         if (status != null) { Spacer(Modifier.height(16.dp)); status() }
         if (primary != null) { Spacer(Modifier.height(28.dp)); primary() }
         if (secondary != null) { Spacer(Modifier.height(8.dp)); secondary() }
