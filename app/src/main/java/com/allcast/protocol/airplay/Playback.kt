@@ -1,0 +1,194 @@
+package com.allcast.protocol.airplay
+
+import com.allcast.cast.CastError
+import com.allcast.cast.PlaybackState
+import java.io.EOFException
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlin.math.roundToLong
+
+/** What a receiver reported about the item it plays, before it becomes a RemoteStatus. */
+data class PlaybackReport(
+    val state: PlaybackState,
+    val positionMs: Long? = null,
+    val durationMs: Long? = null,
+    val error: CastError? = null,
+    /** The receiver stopped the item itself (its remote's Stop, another sender), not at its end. */
+    val stoppedByReceiver: Boolean = false,
+)
+
+/** Reads the receivers' playback reports: `/playback-info` plists and play-queue messages. */
+object PlaybackParser {
+    /** Seconds from a number or a CMTime dictionary (`value`/`timescale`, valid when bit 0 of `flags` is set). */
+    fun seconds(v: Any?): Double? = when (v) {
+        is Number -> v.toDouble().takeIf { it.isFinite() && it >= 0 }
+        is Map<*, *> -> {
+            val value = (v["value"] as? Number)?.toDouble()
+            val scale = (v["timescale"] as? Number)?.toDouble()
+            val flags = (v["flags"] as? Number)?.toLong()
+            if (value == null || scale == null || scale <= 0 || (flags != null && flags and 1L == 0L)) null
+            else (value / scale).takeIf { it.isFinite() && it >= 0 }
+        }
+        else -> null
+    }
+
+    private fun ms(seconds: Double?): Long? = seconds?.let { (it * 1000).roundToLong() }
+
+    /**
+     * `GET /playback-info` (AirPlay 1 and `/play` sessions; openairplay `video/http_requests.md`): `duration`,
+     * `position`, `rate`, `readyToPlay`, `playbackBufferEmpty`, `playbackLikelyToKeepUp`, or an `error` dict.
+     * [started]: the item has already reported a duration (an info without one then means it ended, as pyatv reads it).
+     */
+    fun playbackInfo(info: Map<String, Any?>, started: Boolean): PlaybackReport {
+        (info["error"] as? Map<*, *>)?.let { e ->
+            val code = (e["code"] as? Number)?.toLong()
+            val domain = e["domain"]?.toString()
+            return PlaybackReport(PlaybackState.Idle, error = CastError.MediaNotSupported("playback-info error $code $domain"))
+        }
+        val duration = seconds(info["duration"])?.takeIf { it > 0 }
+        val position = seconds(info["position"])
+        val rate = (info["rate"] as? Number)?.toDouble() ?: 0.0
+        val ready = info["readyToPlay"] as? Boolean
+        val bufferEmpty = info["playbackBufferEmpty"] as? Boolean ?: false
+        val keepUp = info["playbackLikelyToKeepUp"] as? Boolean ?: true
+        if (duration == null && ready != true) {
+            return PlaybackReport(if (started) PlaybackState.Ended else PlaybackState.Buffering)
+        }
+        val state = when {
+            rate > 0 && bufferEmpty && !keepUp -> PlaybackState.Buffering
+            rate > 0 -> PlaybackState.Playing
+            ready == false -> PlaybackState.Buffering
+            else -> PlaybackState.Paused
+        }
+        return PlaybackReport(state, ms(position), ms(duration))
+    }
+
+    /** `GET /scrub` (AirPlay 1): `duration: 83.124794\nposition: 14.467000`. */
+    fun scrub(text: String): Pair<Long?, Long?> {
+        val m = parameters(text)
+        return ms(m["position"]?.toDoubleOrNull()) to ms(m["duration"]?.toDoubleOrNull()?.takeIf { it > 0 })
+    }
+
+    /** `name: value` lines (text/parameters bodies). */
+    fun parameters(text: String): Map<String, String> = text.lines().mapNotNull { l ->
+        val c = l.indexOf(':')
+        if (c <= 0) null else l.substring(0, c).trim().lowercase() to l.substring(c + 1).trim()
+    }.toMap()
+
+    /** A play-queue message the receiver sent (`params.data` of a `POST /command`), decoded. */
+    sealed interface QueueMessage {
+        /** `playbackState`, or a `playbackInfo` response. */
+        data class Report(val report: PlaybackReport) : QueueMessage
+        /** A response to our request number [messageId]. */
+        data class Response(val messageId: Long, val report: PlaybackReport?) : QueueMessage
+        data object Other : QueueMessage
+    }
+
+    /** The command inside an event-channel request body: `{params: {data: <bplist>}}`, or the plist itself. */
+    @Suppress("UNCHECKED_CAST")
+    fun command(body: ByteArray): Map<String, Any?>? {
+        val outer = Plist.decodeOrNull(body) as? Map<String, Any?> ?: return null
+        val data = (outer["params"] as? Map<String, Any?>)?.get("data")
+        return when (data) {
+            is ByteArray -> Plist.decodeOrNull(data) as? Map<String, Any?>
+            is Map<*, *> -> data as Map<String, Any?>
+            else -> outer.takeIf { it["type"] != null }
+        }
+    }
+
+    /**
+     * Interprets a play-queue message (pyatv PR #2941/#2846, dart_cast): `playbackState` with a `name` and `params`
+     * (position, duration, a `playbackState` string), `notification` `itemPlayedToEnd` / `itemFailedToPlayToEnd`, and
+     * `kind: response` answers to `playbackInfo` requests (`rate`, `playbackState`, `position`, `duration`, maybe
+     * under `info`).
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun queueMessage(m: Map<String, Any?>): QueueMessage {
+        val type = m["type"]?.toString()
+        val name = m["name"]?.toString()
+        if (m["kind"] == "response") {
+            val id = (m["messageID"] as? Number)?.toLong() ?: return QueueMessage.Other
+            val info = (m["info"] as? Map<String, Any?>) ?: (m["params"] as? Map<String, Any?>) ?: m
+            return QueueMessage.Response(id, infoReport(info, null))
+        }
+        return when (type) {
+            "notification" -> when (name) {
+                "itemPlayedToEnd" -> QueueMessage.Report(PlaybackReport(PlaybackState.Ended))
+                "itemFailedToPlayToEnd" -> QueueMessage.Report(
+                    PlaybackReport(PlaybackState.Idle, error = CastError.MediaNotSupported("itemFailedToPlayToEnd ${m["params"]}")),
+                )
+                else -> QueueMessage.Other
+            }
+            "playbackState" -> {
+                val params = m["params"] as? Map<String, Any?> ?: emptyMap()
+                val r = infoReport(params, name) ?: return QueueMessage.Other
+                QueueMessage.Report(
+                    if (r.state == PlaybackState.Idle && m["reason"]?.toString() == "ended") r.copy(state = PlaybackState.Ended) else r,
+                )
+            }
+            else -> QueueMessage.Other
+        }
+    }
+
+    private fun infoReport(info: Map<String, Any?>, name: String?): PlaybackReport? {
+        val stateName = (info["playbackState"] ?: info["state"] ?: name)?.toString()
+        val rate = (info["rate"] as? Number)?.toDouble()
+        val state = when (stateName) {
+            "playing" -> PlaybackState.Playing
+            "paused" -> PlaybackState.Paused
+            "loading", "readyToPlay", "buffering", "waiting", "waitingToPlay" -> PlaybackState.Buffering
+            "stopped" -> PlaybackState.Idle
+            "ended", "finished" -> PlaybackState.Ended
+            null -> when {
+                rate == null -> return null
+                rate > 0 -> PlaybackState.Playing
+                else -> PlaybackState.Paused
+            }
+            else -> return null
+        }
+        return PlaybackReport(
+            state = state,
+            positionMs = ms(seconds(info["position"] ?: info["currentTime"] ?: info["elapsedTime"])),
+            durationMs = ms(seconds(info["duration"])?.takeIf { it > 0 }),
+            stoppedByReceiver = state == PlaybackState.Idle,
+        )
+    }
+
+    /** Volume `-30..0` dB (`-144` muted) ↔ 0..1 (OwnTone `airplay_volume_from_pct`, linear in dB). */
+    fun volumeToDb(level: Float): Double = if (level <= 0f) -144.0 else -30.0 + 30.0 * level.coerceIn(0f, 1f)
+
+    fun dbToVolume(db: Double): Float = if (db <= -30.0) 0f else ((db + 30.0) / 30.0).toFloat().coerceIn(0f, 1f)
+}
+
+/** What a receiver's answer means for Allcast (docs/research/airplay.md, OwnTone and pyatv's handling). */
+object AirPlayErrors {
+    fun forStatus(status: Int, what: String): CastError = when (status) {
+        // 470 "Connection Authorization Required", 401/403: pairing needed or refused.
+        401, 403, 470 -> CastError.PairingFailed("$what: $status")
+        404, 405, 501 -> CastError.NotSupported("$what: $status")
+        415 -> CastError.MediaNotSupported("$what: $status")
+        // 453 "Not Enough Bandwidth": the receiver is busy with another sender; 503 likewise.
+        453, 503 -> CastError.Refused("$what: $status")
+        408, 504 -> CastError.Timeout("$what: $status")
+        else -> CastError.Failed("$what: $status")
+    }
+
+    fun forIo(e: Throwable, what: String): CastError = when (e) {
+        is SocketTimeoutException -> CastError.Timeout("$what: ${e.message}")
+        is ConnectException, is NoRouteToHostException, is UnknownHostException -> CastError.Unreachable("$what: ${e.message}")
+        is EOFException -> CastError.LinkLost("$what: closed")
+        is IOException -> CastError.LinkLost("$what: ${e.message}")
+        else -> CastError.Failed("$what: $e")
+    }
+
+    fun forPairing(e: PairingException): CastError = when (e) {
+        is PairingException.WrongPin -> CastError.PairingFailed("wrong PIN")
+        is PairingException.Refused -> CastError.PairingFailed("refused ${e.code}")
+        is PairingException.NotPaired -> CastError.PairingFailed(e.message)
+        is PairingException.Protocol -> CastError.PairingFailed(e.message)
+        is PairingException.Status -> forStatus(e.status, "pairing")
+    }
+}

@@ -14,7 +14,7 @@ object Protocols {
             // DLNA / UPnP AV (com.allcast.protocol.dlna)
             com.allcast.protocol.dlna.DlnaProtocol(),
             // AirPlay (com.allcast.protocol.airplay)
-            null,
+            com.allcast.protocol.airplay.AirPlayProtocol(),
             // Browser mode (com.allcast.protocol.browser)
             com.allcast.protocol.browser.BrowserProtocol(),
         ),

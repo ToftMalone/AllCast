@@ -1,0 +1,179 @@
+package com.allcast.protocol.airplay
+
+import java.io.Closeable
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+/**
+ * An AirPlay 2 receiver on localhost, enough of one for the sender's whole path: `/pair-pin-start`, `/pair-setup`,
+ * `/pair-verify`, then the HAP-encrypted control connection (SETUP with an event port, RECORD, the type-130 stream,
+ * `POST /command`, `/feedback`, `GET_PARAMETER`/`SET_PARAMETER`, `/play`, `/rate`, `/playback-info`, TEARDOWN) and the
+ * encrypted event channel, where it reports playback as receivers do.
+ */
+class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
+    private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    val port: Int get() = server.localPort
+
+    /** `METHOD uri` of every request, in order, all connections. */
+    val requests = CopyOnWriteArrayList<String>()
+    val bodies = CopyOnWriteArrayList<Pair<String, ByteArray>>()
+    val commands = CopyOnWriteArrayList<Map<String, Any?>>()
+    val eventReplies = CopyOnWriteArrayList<Int>()
+    private val sockets = CopyOnWriteArrayList<Socket>()
+    private val events = Executors.newSingleThreadExecutor()
+    @Volatile private var eventStream: MessageStream? = null
+    @Volatile var rate = 0.0
+    @Volatile private var closed = false
+
+    /** Answer to the type-130 SETUP (a receiver without the play queue says 404 or 501). */
+    @Volatile var streamSetupStatus = 200
+    /** Status of a transient M1 (470: Connection Authorization Required). */
+    @Volatile var transientStatus = 200
+
+    fun start(): FakeReceiver {
+        thread(isDaemon = true, name = "fake-airplay") {
+            while (!closed) {
+                val s = try { server.accept() } catch (e: IOException) { break }
+                sockets += s
+                thread(isDaemon = true, name = "fake-airplay-conn") { serve(s) }
+            }
+        }
+        return this
+    }
+
+    /** Closes every control connection (the TV's remote stopped the cast, the TV went to standby). */
+    fun hangUp() = sockets.forEach { runCatching { it.close() } }
+
+    private fun serve(s: Socket) {
+        val stream = MessageStream(s.getInputStream(), s.getOutputStream())
+        try {
+            while (true) {
+                val req = stream.readRequest()
+                requests += "${req.method} ${req.uri}"
+                bodies += "${req.method} ${req.uri}" to req.body
+                var encryptAfter: ByteArray? = null
+                val (status, body, type) = when {
+                    req.uri == "/pair-pin-start" -> { acc.pinStart(); Triple(200, ByteArray(0), null) }
+                    req.uri == "/pair-setup" -> {
+                        val transient = Tlv8.decode(req.body)[Tlv8.FLAGS] != null
+                        if (transient && transientStatus != 200) Triple(transientStatus, ByteArray(0), null)
+                        else {
+                            val out = acc.pairSetup(req.body)
+                            encryptAfter = acc.consumeEstablished()
+                            Triple(200, out, "application/octet-stream")
+                        }
+                    }
+                    req.uri == "/pair-verify" -> {
+                        val out = acc.pairVerify(req.body)
+                        encryptAfter = acc.consumeEstablished()
+                        Triple(200, out, "application/octet-stream")
+                    }
+                    req.method == "SETUP" -> setup(req, stream)
+                    req.method == "RECORD" || req.method == "TEARDOWN" || req.uri == "/feedback" -> Triple(200, ByteArray(0), null)
+                    req.method == "GET_PARAMETER" -> Triple(200, "volume: -15.000000\r\n".toByteArray(), "text/parameters")
+                    req.method == "SET_PARAMETER" -> Triple(200, ByteArray(0), null)
+                    req.uri == "/command" -> command(req)
+                    req.uri == "/play" -> { rate = 1.0; Triple(200, ByteArray(0), null) }
+                    req.uri.startsWith("/rate") -> { rate = req.uri.substringAfter("value=").toDouble(); Triple(200, ByteArray(0), null) }
+                    req.uri.startsWith("/setProperty") || req.uri.startsWith("/scrub") || req.uri == "/stop" -> Triple(200, ByteArray(0), null)
+                    req.uri == "/playback-info" -> Triple(
+                        200,
+                        Plist.encodeBinary(mapOf("duration" to 120.0, "position" to 5.0, "rate" to rate, "readyToPlay" to true)),
+                        ControlChannel.BPLIST,
+                    )
+                    else -> Triple(404, ByteArray(0), null)
+                }
+                val h = Headers()
+                req.headers["CSeq"]?.let { h.set("CSeq", it) }
+                h.set("Server", "AirTunes/870.14.1")
+                if (type != null) h.set("Content-Type", type)
+                stream.write(RtspCodec.format(RtspResponse(req.protocol, status, if (status == 200) "OK" else "Error", h, body)))
+                encryptAfter?.let { shared ->
+                    stream.cipher = HapCipher.controlAccessory(shared)
+                    lastShared = shared
+                }
+            }
+        } catch (e: IOException) {
+            runCatching { s.close() }
+        }
+    }
+
+    @Volatile private var lastShared: ByteArray? = null
+
+    private fun setup(req: RtspRequest, control: MessageStream): Triple<Int, ByteArray, String?> {
+        @Suppress("UNCHECKED_CAST")
+        val body = Plist.decode(req.body) as Map<String, Any?>
+        if (body["streams"] != null) {
+            if (streamSetupStatus != 200) return Triple(streamSetupStatus, ByteArray(0), null)
+            return Triple(200, Plist.encodeBinary(mapOf("streams" to listOf(mapOf("streamID" to 6L, "type" to 130L)))), ControlChannel.BPLIST)
+        }
+        val es = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val shared = lastShared!!
+        thread(isDaemon = true, name = "fake-airplay-events") {
+            val c = runCatching { es.accept() }.getOrNull() ?: return@thread
+            sockets += c
+            es.close()
+            eventStream = MessageStream(c.getInputStream(), c.getOutputStream()).also { it.cipher = HapCipher.eventsAccessory(shared) }
+        }
+        return Triple(200, Plist.encodeBinary(mapOf("eventPort" to es.localPort.toLong(), "timingPort" to 0L)), ControlChannel.BPLIST)
+    }
+
+    private fun command(req: RtspRequest): Triple<Int, ByteArray, String?> {
+        val cmd = PlaybackParser.command(req.body) ?: return Triple(400, ByteArray(0), null)
+        commands += cmd
+        when (cmd["type"]) {
+            "insertPlayQueueItem" -> {
+                sendEvent(mapOf("type" to "playbackState", "name" to "loading", "params" to mapOf("playbackState" to "loading")))
+            }
+            "setRate" -> {
+                rate = (cmd["rate"] as Number).toDouble()
+                val state = if (rate > 0) "playing" else "paused"
+                sendEvent(
+                    mapOf(
+                        "type" to "playbackState", "name" to state,
+                        "params" to mapOf(
+                            "playbackState" to state,
+                            "position" to mapOf("value" to 1_000L, "timescale" to 1000L, "flags" to 1L, "epoch" to 0L),
+                            "duration" to 120.0,
+                        ),
+                    ),
+                )
+            }
+            "playbackInfo" -> sendEvent(
+                mapOf(
+                    "kind" to "response", "messageID" to cmd["messageID"], "rate" to rate,
+                    "playbackState" to if (rate > 0) "playing" else "paused", "position" to 7.0, "duration" to 120.0,
+                ),
+            )
+        }
+        return Triple(200, ByteArray(0), null)
+    }
+
+    /** Sends a play-queue message on the event channel, as the receiver does, and reads the sender's answer. */
+    fun sendEvent(cmd: Map<String, Any?>) {
+        events.execute {
+            // The sender connects the event channel right after SETUP: wait for it.
+            var tries = 0
+            while (eventStream == null && tries++ < 100) Thread.sleep(20)
+            val es = eventStream ?: return@execute
+            runCatching {
+                val h = Headers(listOf("CSeq" to "1", "Content-Type" to ControlChannel.BPLIST))
+                val body = Plist.encodeBinary(mapOf("params" to mapOf("data" to Plist.encodeBinary(cmd))))
+                es.write(RtspCodec.format(RtspRequest("POST", "/command", RtspRequest.RTSP_1_0, h, body)))
+                eventReplies += es.readResponse().status
+            }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        runCatching { server.close() }
+        hangUp()
+        events.shutdownNow()
+    }
+}
