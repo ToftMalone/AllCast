@@ -74,7 +74,6 @@ class DlnaConnection(
     private val sink: SinkProtocols?,
     private val lease: HttpLease,
     private val scope: CoroutineScope,
-    private val proxyHttp: UpnpHttp,
     /** The title the TV shows for the live screen. */
     private val screenTitle: String,
     private val clock: () -> Long,
@@ -148,16 +147,17 @@ class DlnaConnection(
         current = null
         val n = seq.incrementAndGet()
         val name = if (originOf(media.url) != null && originOf(media.url) == originOf(lease.baseUrl)) {
-            "m/$n.${MimeTypes.extension(mime)}"
+            "m/$n.${MimeTypes.extension(tvMime)}"
         } else null
         val url = if (name != null) {
-            lease.publish(name, DlnaMediaResource(media.url, tvMime, features, DlnaFeatures.transferMode(media.type), proxyHttp))
+            lease.publish(name, DlnaMediaResource(media.url, tvMime, features, DlnaFeatures.transferMode(media.type), lease))
         } else media.url
         previous?.name?.let { lease.unpublish(it) }
         fun didl(fourth: String) = Didl.item(
             url, protocolInfo(tvMime, fourth), media.type, media.title,
             artist = media.subtitle.takeIf { media.type == MediaType.Audio },
             artworkUrl = media.artworkUrl, sizeBytes = media.sizeBytes, durationMs = media.durationMs,
+            width = media.width, height = media.height,
         )
         var r = setUri(url, didl(features))
         if (r is SoapOutcome.Fault && r.error.code in REFUSED_FORMAT) {

@@ -84,6 +84,20 @@ class HttpServer(
 
     val leaseCount: Int get() = leases.size
 
+    /**
+     * The resource [url] names when it is one of this server's own (`<origin>/<token>/<name>`, any lease), else null: a
+     * resource can answer with another one's bytes in-process, rather than fetching them again over a socket.
+     */
+    internal fun resolve(url: String): HttpResource? {
+        val prefix = "$origin/"
+        if (!url.startsWith(prefix)) return null
+        val raw = url.substring(prefix.length).substringBefore('?').substringBefore('#')
+        val path = runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        val lease = leases[path.substringBefore('/')] ?: return null
+        if ('/' !in path) return null
+        return lease.resource(path.substringAfter('/'))
+    }
+
     override fun close() {
         running = false
         runCatching { socket?.close() }
@@ -106,7 +120,10 @@ class HttpServer(
             }
             if (active.incrementAndGet() > maxConnections) {
                 active.decrementAndGet()
+                // Every connection is held (a TV that keeps stalled ones open?): the journal says so.
+                val from = client.inetAddress
                 refuse(client, 503)
+                reportUnreadable(from, 503)
                 continue
             }
             connections.add(client)
@@ -242,6 +259,8 @@ class HttpServer(
             version = r.version,
             open = open,
             stray = lease == null,
+            length = x.declaredLength,
+            each = x.logEach,
         )
         if (lease != null) tell(lease, log) else leases.values.forEach { tell(it, log) }
     }
@@ -351,6 +370,12 @@ class HttpLease internal constructor(private val server: HttpServer, val token: 
     fun url(name: String): String = baseUrl + name.split('/').joinToString("/") { encodeSegment(it) }
 
     internal fun resource(name: String): HttpResource? = resources[name]
+
+    /**
+     * The resource of this server [url] names (this lease's or another's), null when the URL is not this server's or
+     * names nothing published now. For serving it again in-process under another name, with other headers.
+     */
+    fun localResource(url: String): HttpResource? = server.resolve(url)
 
     /** `http://<ip>:<port>/` redirects to this lease's root page (the browser mode's address, typed by hand). */
     fun claimRoot() = server.claimRoot(this)

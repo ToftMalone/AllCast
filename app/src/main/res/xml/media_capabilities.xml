@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Allcast reads of the phone's videos (AndroidManifest's android.media.PROPERTY_MEDIA_CAPABILITIES): every
+     format, as recorded. Allcast never decodes a gallery video itself, it hands the file's bytes to the TV, which
+     decodes them. Without this, Android 12+ may transcode an HEVC or HDR video from the camera to AVC on open
+     (compatible media transcoding) before the first byte is served: the TV waits for the whole transcode. -->
+<media-capabilities xmlns:android="http://schemas.android.com/apk/res/android">
+    <format android:name="HEVC" supported="true" />
+    <format android:name="HDR10" supported="true" />
+    <format android:name="HDR10Plus" supported="true" />
+    <format android:name="Dolby-Vision" supported="true" />
+    <format android:name="HLG" supported="true" />
+    <format android:name="SlowMotion" supported="true" />
+</media-capabilities>

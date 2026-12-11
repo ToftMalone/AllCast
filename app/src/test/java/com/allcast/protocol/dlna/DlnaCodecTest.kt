@@ -72,7 +72,7 @@ class DlnaCodecTest {
                 """<item id="0" parentID="-1" restricted="1"><dc:title>Tom &amp; Jerry &lt;&quot;live&quot;&gt;</dc:title>""" +
                 """<upnp:class>object.item.videoItem</upnp:class><upnp:albumArtURI>http://192.168.1.23:8080/tok/art/1.jpg</upnp:albumArtURI>""" +
                 """<res protocolInfo="http-get:*:video/mp4:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000" """ +
-                """size="1234" duration="0:03:12.000">http://192.168.1.23:8080/tok/m/1.mp4?a=1&amp;b=2</res></item></DIDL-Lite>""",
+                """size="1234" duration="0:03:12.000" bitrate="6">http://192.168.1.23:8080/tok/m/1.mp4?a=1&amp;b=2</res></item></DIDL-Lite>""",
             didl,
         )
         val env = Soap.envelope(av, "SetAVTransportURI", listOf("InstanceID" to "0", "CurrentURI" to "u", "CurrentURIMetaData" to didl))
@@ -91,6 +91,34 @@ class DlnaCodecTest {
         assertTrue(d.contains("<upnp:artist>Artist</upnp:artist>"))
         assertFalse(d.contains("size="))
         assertFalse(d.contains("duration="))
+    }
+
+    @Test fun didlResSaysWhatIsKnownOfTheFile() {
+        val pi = protocolInfo("video/mp4", DlnaFeatures.forFile("video/mp4", MediaType.Video))
+        val d = Didl.item("http://h/1.mp4", pi, MediaType.Video, "V", sizeBytes = 48_000_000, durationMs = 12_000, width = 1080, height = 1920)
+        val res = MiniXml.parse(d)!!.descendants().first { it.name == "res" }
+        assertEquals("http-get:*:video/mp4:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", res.attributes["protocolInfo"])
+        assertEquals("48000000", res.attributes["size"])
+        assertEquals("0:00:12.000", res.attributes["duration"])
+        assertEquals("1080x1920", res.attributes["resolution"])
+        // ContentDirectory's bitrate is in bytes per second.
+        assertEquals("4000000", res.attributes["bitrate"])
+        // A photo: its resolution, no bitrate; nothing unknown is guessed.
+        val p = MiniXml.parse(Didl.item("http://h/1.jpg", "x", MediaType.Photo, "P", sizeBytes = 3_000_000, width = 4000, height = 3000))!!
+            .descendants().first { it.name == "res" }
+        assertEquals("4000x3000", p.attributes["resolution"])
+        assertNull(p.attributes["bitrate"])
+        val u = Didl.item("http://h/2.mp4", "x", MediaType.Video, "V", sizeBytes = 10, durationMs = 500, width = 0, height = 720)
+        assertFalse(u.contains("resolution="))
+        assertFalse(u.contains("bitrate="))
+    }
+
+    @Test fun movAnd3gpGoAsMp4ToARendererThatListsOnlyMp4() {
+        val mp4Only = SinkProtocols.parse("http-get:*:video/mp4:*,http-get:*:image/jpeg:*")
+        assertEquals("video/mp4", mp4Only.accepted("video/quicktime"))
+        assertEquals("video/mp4", mp4Only.accepted("video/3gpp"))
+        assertEquals("video/quicktime", SinkProtocols.parse("http-get:*:video/quicktime:*,http-get:*:video/mp4:*").accepted("video/quicktime"))
+        assertEquals("video/mov", SinkProtocols.parse("http-get:*:video/mov:*,http-get:*:video/mp4:*").accepted("video/quicktime"))
     }
 
     @Test fun dlnaFields() {

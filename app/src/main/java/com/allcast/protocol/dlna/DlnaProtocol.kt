@@ -84,7 +84,7 @@ class DlnaProtocol(
         }
         return CastResult.Ok(
             DlnaConnection(
-                renderer, avInfo, rcInfo, sink, lease, context.scope, UpnpHttp(readTimeoutMs = 30_000),
+                renderer, avInfo, rcInfo, sink, lease, context.scope,
                 if (context.job == CastJob.Mirror) screenTitle() else "", clock, timing,
             ),
         )

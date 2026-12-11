@@ -1,6 +1,8 @@
 package com.allcast.stream
 
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -60,17 +62,41 @@ class ByteArraySource(private val bytes: ByteArray) : SeekableSource {
     override fun open(offset: Long): InputStream = ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
 }
 
+/** A file on disk: each request opens it and seeks with the channel (no read from 0 to skip to a range's start). */
+class FileSource(private val file: File) : SeekableSource {
+    override val size: Long get() = if (file.isFile) file.length() else -1
+
+    override fun open(offset: Long): InputStream {
+        val input = FileInputStream(file)
+        try {
+            if (offset > 0) input.channel.position(offset)
+        } catch (e: IOException) {
+            input.close()
+            throw e
+        }
+        return input
+    }
+}
+
 /**
  * A seekable resource served with byte ranges (RFC 9110 §14): `Accept-Ranges: bytes`, 206 with Content-Range for one
  * range, 416 past the end, the whole resource (200) for no range or several ranges. HEAD answers the same headers.
- * [headers] are added to every answer (DLNA's `contentFeatures.dlna.org`…).
+ * [headers] are added to every answer (DLNA's `contentFeatures.dlna.org`…). [logEach]: a media file, each request
+ * written in full in the journal (HttpExchange.logEach).
+ *
+ * Throughput: each request reads its own stream ([SeekableSource.open] at the range's start, no read from 0 to skip
+ * to it) through a [COPY_BUFFER] buffer, written straight to the socket (larger than the connection's output buffer,
+ * so it is not copied twice) with no flush until the body is over; one thread per connection, so the parallel ranges
+ * of a TV (its read of the end of an MP4 for the `moov` box while it reads the start) are served at once.
  */
 class SeekableResource(
     private val source: SeekableSource,
     private val mimeType: String,
     private val headers: Map<String, String> = emptyMap(),
+    private val logEach: Boolean = false,
 ) : ReadOnlyResource() {
     override fun get(exchange: HttpExchange) {
+        if (logEach) exchange.logEach = true
         val size = source.size
         val base = mapOf("Content-Type" to mimeType) + headers
         if (size < 0) {
@@ -91,7 +117,7 @@ class SeekableResource(
     }
 
     private fun copy(input: InputStream, out: OutputStream, length: Long) {
-        val buf = ByteArray(64 * 1024)
+        val buf = ByteArray(minOf(COPY_BUFFER.toLong(), length).toInt().coerceAtLeast(1))
         var left = length
         while (left > 0) {
             val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
@@ -102,6 +128,11 @@ class SeekableResource(
             out.write(buf, 0, n)
             left -= n
         }
+    }
+
+    companion object {
+        /** Bytes read from the source and written to the socket at once. */
+        const val COPY_BUFFER = 256 * 1024
     }
 }
 

@@ -235,7 +235,7 @@ class DlnaConnectionTest {
 
     @Test fun theProxyAnswersRangesAndHeadWithDlnaHeaders() {
         val lease = phone.lease()
-        val r = DlnaMediaResource(core.url("media/8.jpg"), "image/jpeg", DlnaFeatures.forFile("image/jpeg", MediaType.Photo), "Interactive", UpnpHttp())
+        val r = DlnaMediaResource(core.url("media/8.jpg"), "image/jpeg", DlnaFeatures.forFile("image/jpeg", MediaType.Photo), "Interactive", lease)
         val url = java.net.URI(lease.publish("p.jpg", r))
         fun ask(method: String, extra: String): Pair<String, ByteArray> = Socket("127.0.0.1", url.port).use { s ->
             s.getOutputStream().write("$method ${url.rawPath} HTTP/1.1\r\nHost: x\r\n${extra}Connection: close\r\n\r\n".toByteArray())

@@ -1,10 +1,8 @@
 package com.allcast.protocol.dlna
 
 import com.allcast.stream.HttpExchange
+import com.allcast.stream.HttpLease
 import com.allcast.stream.HttpResource
-import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
 import java.util.Locale
 
 /**
@@ -12,70 +10,43 @@ import java.util.Locale
  * with the headers DLNA renderers look for (dlna-browser.md §1.8):
  * - `transferMode.dlna.org`: the mode the renderer asked for when it is a valid one, else Streaming for sound and
  *   video, Interactive for pictures;
- * - `contentFeatures.dlna.org`: the same 4th field as the DIDL's protocolInfo;
+ * - `contentFeatures.dlna.org`: the same 4th field as the DIDL's protocolInfo (`DLNA.ORG_OP=01`: byte seek);
  * - the renderer's spelling of the MIME type ([contentType], from its Sink list).
  *
- * The core's resource has no hook for extra headers (docs/cast-core.md §4: SeekableResource takes them, but the core
- * builds it), so this relays GET and HEAD, with Range, to [upstream] on the phone itself and copies the status,
- * length and range headers back. Nothing leaves the phone but the answer to the renderer.
+ * The core's resource answers in-process ([HttpLease.localResource], looked up at each request: unpublished, it is a
+ * 404), with these headers laid over its own (HttpExchange.overrideHeaders): its Range support (206, Content-Range,
+ * suffix ranges, 416, HEAD) and its throughput are the TV's own. It used to be fetched again over a loopback socket
+ * for each of the TV's requests, which doubled every byte, every connection and every open of the file, and showed
+ * the phone's own fetches in the journal in place of the TV's.
  */
 class DlnaMediaResource(
     private val upstream: String,
     private val contentType: String,
     private val contentFeatures: String,
     private val defaultTransferMode: String,
-    private val http: UpnpHttp,
+    private val lease: HttpLease,
 ) : HttpResource {
     override fun serve(exchange: HttpExchange) {
         val r = exchange.request
+        val dlna = dlnaHeaders(r.header("transfermode.dlna.org"))
         if (r.method != "GET" && r.method != "HEAD") {
             exchange.send(405, mapOf("Allow" to "GET, HEAD"))
             return
         }
-        val dlna = dlnaHeaders(r.header("transfermode.dlna.org"))
-        val forward = buildList { r.header("range")?.let { add("Range" to it) } }
-        val up = try {
-            http.open(r.method, upstream, forward)
-        } catch (e: IOException) {
-            exchange.send(503, dlna)
+        exchange.logEach = true
+        val core = lease.localResource(upstream)
+        if (core == null) {
+            exchange.send(404, dlna)
             return
         }
-        up.use {
-            val h = LinkedHashMap<String, String>()
-            h["Content-Type"] = contentType
-            up.header("accept-ranges")?.let { h["Accept-Ranges"] = it }
-            up.header("content-range")?.let { h["Content-Range"] = it }
-            h.putAll(dlna)
-            val length = up.header("content-length")?.trim()?.toLongOrNull()
-            when {
-                up.status != 200 && up.status != 206 -> {
-                    h.remove("Content-Type")
-                    exchange.send(up.status, h)
-                }
-                length != null -> exchange.sendFixed(up.status, h, length) { out -> copy(up.body, out, length) }
-                else -> exchange.sendStream(up.status, h, chunked = false) { out -> copy(up.body, out, Long.MAX_VALUE) }
-            }
-        }
+        exchange.overrideHeaders(mapOf("Content-Type" to contentType) + dlna)
+        core.serve(exchange)
     }
 
     /** The DLNA headers of an answer to a request that asked for [requestedMode] (`transferMode.dlna.org`). */
     fun dlnaHeaders(requestedMode: String?): Map<String, String> {
         val mode = MODES.firstOrNull { it.equals(requestedMode?.trim(), ignoreCase = true) } ?: defaultTransferMode
         return linkedMapOf("transferMode.dlna.org" to mode, "contentFeatures.dlna.org" to contentFeatures)
-    }
-
-    private fun copy(input: InputStream, out: OutputStream, length: Long) {
-        val buf = ByteArray(64 * 1024)
-        var left = length
-        while (left > 0) {
-            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-            if (n < 0) {
-                if (length == Long.MAX_VALUE) return
-                throw IOException("upstream ended early")
-            }
-            out.write(buf, 0, n)
-            left -= n
-        }
     }
 
     private companion object {

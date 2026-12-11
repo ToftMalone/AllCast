@@ -39,6 +39,8 @@ class HttpRequest(
  * the path inside the lease (its token left out), [bytes] the body bytes written, [open] true for the head of a body
  * still being written (a live stream: its record with [open] false comes when it ends).
  *
+ * [length] tells a body the client left early ([bytes] below it) from a whole one.
+ *
  * [stray]: a request no lease answered (unknown or missing token, `/`, a CORS preflight, an unreadable request). It
  * goes to every open lease, with an empty [name] (the path may hold another lease's token) and, for an unreadable
  * request, method `?` and no headers.
@@ -55,6 +57,13 @@ class HttpLog(
     val version: String,
     val open: Boolean,
     val stray: Boolean = false,
+    /** The body length the answer declared (Content-Length), -1 when it had none (a live stream, no answer). */
+    val length: Long = -1,
+    /**
+     * A media file (HttpExchange.logEach): the journal writes each of its requests in full (the TV's Range, the
+     * throughput), not only the first of its kind.
+     */
+    val each: Boolean = false,
 )
 
 /**
@@ -97,6 +106,28 @@ class HttpExchange internal constructor(
     /** Called once the head of a body of unknown length (a live stream, a WebSocket) is written. */
     internal var onOpenBody: (() -> Unit)? = null
 
+    /** The Content-Length of the answer, -1 when it has none. */
+    internal var declaredLength = -1L
+        private set
+
+    /**
+     * A media file: the journal writes each request of it in full, with its Range and throughput (HttpLog.each), rather
+     * than folding it with the others of its kind. Set by the resource before it answers.
+     */
+    @Volatile var logEach = false
+
+    private var overrides: Map<String, String> = emptyMap()
+
+    /**
+     * Headers that replace or complete the ones the answering resource gives (DLNA's `contentFeatures.dlna.org`, the
+     * renderer's spelling of the MIME type), set before handing the exchange to another resource. `Content-Type`
+     * replaces the resource's own only when it gives one (an error answer has no body to type).
+     */
+    fun overrideHeaders(headers: Map<String, String>) {
+        check(!responded) { "already answered" }
+        overrides = overrides + headers
+    }
+
     private fun counted(out: OutputStream): OutputStream = object : OutputStream() {
         override fun write(b: Int) { out.write(b); bodyBytes++ }
         override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); bodyBytes += len }
@@ -133,6 +164,7 @@ class HttpExchange internal constructor(
 
     /** A response of [length] bytes written by [write] (not called for HEAD). */
     fun sendFixed(status: Int, headers: Map<String, String>, length: Long, write: (OutputStream) -> Unit) {
+        declaredLength = length
         writeHead(status, headers + ("Content-Length" to length.toString()), close = !keepAlive)
         if (!request.isHead && length > 0) write(counted(output))
         output.flush()
@@ -188,6 +220,7 @@ class HttpExchange internal constructor(
             all["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
         }
         all.putAll(headers)
+        for ((k, v) in overrides) if (k != "Content-Type" || "Content-Type" in all) all[k] = v
         if (!upgrade) all["Connection"] = if (close) "close" else "keep-alive"
         for ((k, v) in all) sb.append(k).append(": ").append(v).append("\r\n")
         sb.append("\r\n")

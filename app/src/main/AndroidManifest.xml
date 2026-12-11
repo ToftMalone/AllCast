@@ -60,6 +60,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Allcast"
         tools:targetApi="33">
+        <!-- Gallery videos are served as recorded (HEVC, HDR): no transcoding on open (res/xml/media_capabilities.xml). -->
+        <property
+            android:name="android.media.PROPERTY_MEDIA_CAPABILITIES"
+            android:resource="@xml/media_capabilities" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

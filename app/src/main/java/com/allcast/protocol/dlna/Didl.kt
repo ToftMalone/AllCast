@@ -115,7 +115,10 @@ class SinkProtocols(val entries: List<ProtocolInfoEntry>) {
             "audio/wav" -> listOf("audio/x-wav", "audio/wave", "audio/l16")
             "audio/ogg" -> listOf("application/ogg", "audio/x-ogg")
             "video/x-matroska" -> listOf("video/x-mkv", "video/mkv")
-            "video/quicktime" -> listOf("video/mov")
+            // MOV and 3GP are ISO base media files like MP4: a renderer that lists only MP4 is sent them as MP4 (its
+            // player probes the boxes, not the brand).
+            "video/quicktime" -> listOf("video/mov", "video/mp4")
+            "video/3gpp" -> listOf("video/3gp", "video/mp4")
             "video/mp4" -> listOf("video/mpeg4", "video/x-m4v")
             "video/mpeg" -> listOf("video/mp2t")
             "video/mp2t" -> listOf("video/mpeg")
@@ -139,7 +142,9 @@ object Didl {
 
     /**
      * One item: [title], its class, the artist line for music, the artwork, and one `res` with its protocolInfo,
-     * size and duration when known. Values are escaped; the whole document is escaped again by the SOAP envelope.
+     * and what is known of size, duration, resolution (`WxH`) and bitrate (ContentDirectory: bytes per second, the
+     * file's average, from its size and duration). A renderer sizes its buffer and its first read from these rather
+     * than probing the file for them. Values are escaped; the whole document is escaped again by the SOAP envelope.
      */
     fun item(
         url: String,
@@ -151,6 +156,8 @@ object Didl {
         artworkUrl: String? = null,
         sizeBytes: Long? = null,
         durationMs: Long? = null,
+        width: Int? = null,
+        height: Int? = null,
     ): String {
         val sb = StringBuilder(HEAD)
         sb.append("""<item id="0" parentID="-1" restricted="1">""")
@@ -164,6 +171,10 @@ object Didl {
         sb.append("<res protocolInfo=\"").append(Xml.escape(protocolInfo)).append('"')
         if (sizeBytes != null && sizeBytes >= 0) sb.append(" size=\"").append(sizeBytes).append('"')
         if (durationMs != null && durationMs > 0) sb.append(" duration=\"").append(UpnpTime.duration(durationMs)).append('"')
+        if (width != null && height != null && width > 0 && height > 0) sb.append(" resolution=\"").append(width).append('x').append(height).append('"')
+        if (sizeBytes != null && sizeBytes > 0 && durationMs != null && durationMs >= 1000 && type != MediaType.Photo) {
+            sb.append(" bitrate=\"").append(sizeBytes * 1000 / durationMs).append('"')
+        }
         sb.append('>').append(Xml.escape(url)).append("</res>")
         sb.append("</item></DIDL-Lite>")
         return sb.toString()

@@ -257,10 +257,20 @@ interface MirrorSource {
   - `claimRoot()`: the browser mode's typed address goes to this lease.
   - `baseUrl`, `address`, `port`, `onClose { }`, `close()` (removes everything it published).
 - Resources (`fun interface HttpResource { fun serve(exchange: HttpExchange) }`):
-  - `SeekableResource(source: SeekableSource, mime, headers)`: 200, single-range 206, 416. Multi-range is answered
-    200 whole. A size below 0 is streamed.
+  - `SeekableResource(source: SeekableSource, mime, headers, logEach = false)`: 200, single-range 206 (suffix
+    ranges `bytes=-N` included), 416. Multi-range is answered 200 whole. A size below 0 is streamed. Each request
+    opens its own stream at the range's start and copies it through a 256 KiB buffer straight to the socket, flushed
+    once at the end; one thread per connection, so a TV's parallel ranges (the `moov` at the end of a phone MP4
+    while it reads the start) are answered at once, even while it stalls another connection. `logEach`: a media
+    file, each request of it written in full in the journal.
   - `ContentUriSource(resolver, uri)` reads a MediaStore item through `openFileDescriptor`, and seeks with the
-    channel.
+    channel. The manifest's `PROPERTY_MEDIA_CAPABILITIES` (`res/xml/media_capabilities.xml`) declares every format
+    (HEVC, HDR, slow motion) supported, so Android 12+ never transcodes a camera video on open before its first byte.
+    `FileSource(file)` does the same for a file on disk (the tests).
+  - Serving a resource again under another name, in-process: `HttpLease.localResource(url)` finds the resource of
+    any lease of the same server, `HttpExchange.overrideHeaders(map)` lays headers over its own (`Content-Type` only
+    where it gives one). DLNA's `DlnaMediaResource` does this (the renderer's MIME spelling, `transferMode.dlna.org`,
+    `contentFeatures.dlna.org`) rather than fetching the file again over a loopback socket.
   - `BytesResource(bytes, mime, headers)`.
   - `DynamicResource(mime, headers) { bytes? }` (404 while null, no-cache).
   - `LiveResource(mime, framing = Chunked | CloseDelimited, headers, bufferBytes = 8 MB, onReaderJoined)`: a growing
@@ -402,7 +412,10 @@ interface MirrorSource {
     <TV>`), every URL handed out with its token left out (`url http://<ip>:<port>/…/airplay/index.m3u8`), and what the
     TV fetches: client IP, method, path, Range, status, bytes, duration, HTTP version, User-Agent. The first request
     of each kind (method, path with its numbers folded, status) is written in full; the later ones are counted into
-    one summary line every 10 s and when the lease closes. A live body is written when it opens and when it ends
+    one summary line every 10 s and when the lease closes. A media file's requests (`HttpExchange.logEach`) are
+    each written in full, the first 40 per lease: the TV's reading order (HEAD, a GET left early, the Range to the
+    end for the `moov`, the ranges back) with `2.1 MB of 48.0 MB` when it left early and the request's average
+    throughput (`9.4 MB/s`) past 256 kB. A connection refused because all are held is a `503` line. A live body is written when it opens and when it ends
     (`HttpLease.requestListener`, `publishListener`).
   - A mirroring teardown writes `Link · Ended · closed by Allcast in N ms`; a new session that waited 5 s for the
     previous one's teardown writes a `Timeout` line.
@@ -421,6 +434,9 @@ interface MirrorSource {
 
 - `stream/`:
   - `HttpServerTest`: ranges, HEAD, tokens, CORS, keep-alive, HTTP/1.0, LAN filter, live streams, WebSocket;
+  - `MediaServingTest`: a phone video read as a TV reads it (HEAD, a GET left early, a suffix range, ranges on one
+    keep-alive connection, 416), parallel ranges while a connection stalls, the DLNA headers in-process, what the
+    journal is told, and a 50 MB file's loopback throughput above 60 MB/s (directly and under a DLNA lease);
   - `BitstreamTest`, `TsMuxerTest`, `Fmp4MuxerTest`, `HlsTest` (structure, packet by packet and box by box);
   - `FfprobeValidationTest`: real x264 and AAC streams made by ffmpeg at test time, muxed to TS, fMP4 and HLS (TS and
     fMP4 segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.

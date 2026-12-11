@@ -198,6 +198,9 @@ data class RemoteMedia(
     val startMs: Long = 0,
     val sizeBytes: Long? = null,
     val autoplay: Boolean = true,
+    /** Picture size as shown (rotation applied), null when unknown: DLNA's `res@resolution`. */
+    val width: Int? = null,
+    val height: Int? = null,
 )
 
 /** Figures the protocol measured for a mirroring session (null: not measured). */

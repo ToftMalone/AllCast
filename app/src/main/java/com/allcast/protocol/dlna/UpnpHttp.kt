@@ -26,7 +26,7 @@ class HttpReply(val status: Int, val headers: Map<String, String>, val body: Byt
     }
 }
 
-/** An HTTP answer whose body is still to be read from [body] (the media proxy streams it). Close it when done. */
+/** An HTTP answer whose body is still to be read from [body]. Close it when done. */
 class HttpStreamReply internal constructor(
     val status: Int,
     val headers: Map<String, String>,
@@ -41,9 +41,8 @@ class HttpStreamReply internal constructor(
 class NotLocalException(url: String) : IOException("not a local address: $url")
 
 /**
- * The plain HTTP/1.1 client of the DLNA control point: SOAP actions, descriptions, SCPDs, and the media proxy's
- * fetches from Allcast's own server. One connection per request (`Connection: close`), which every TV handles; short
- * timeouts; bodies capped at [maxBytes]. A raw socket rather than HttpURLConnection, for exact control of what TVs
+ * The plain HTTP/1.1 client of the DLNA control point: SOAP actions, descriptions, SCPDs. One connection per request
+ * (`Connection: close`), which every TV handles; short timeouts; bodies capped at [maxBytes]. A raw socket rather than HttpURLConnection, for exact control of what TVs
  * see (header names and order, `M-POST`, HTTP/1.1 framing) and to read the body of a 500 (a SOAP fault).
  *
  * Only URLs whose host is a literal local address are fetched ([LanAddress.isLocalUrl]): a name is never resolved.
