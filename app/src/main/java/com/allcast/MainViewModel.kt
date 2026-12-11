@@ -341,4 +341,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         navigate { it.copy(selected = id, page = Page.Session) }
     }
+
+    // Other ways to cast (unit "other": Navigateur, Ajout-IP).
+
+    /** What answered at an address typed on Ajout-IP: its name, kind and protocols (any order). */
+    data class ProbeResult(val host: String, val name: String, val kind: com.allcast.model.DeviceKind, val protocols: List<Protocol>)
+
+    /** Values the Ajout-IP form starts with (screenshot tests: the mockup's typed address, name and room). */
+    data class AddIpDraft(val ip: String = "", val name: String = "", val room: String? = null)
+
+    /**
+     * Result of probing the address typed on Ajout-IP. Probing comes with discovery (step 2): until then only
+     * [demoAddIp] sets it.
+     */
+    private val _probe = MutableStateFlow<ProbeResult?>(null)
+    val probe: StateFlow<ProbeResult?> = _probe.asStateFlow()
+
+    /** Addresses added by hand, most recent first (the history chips of Ajout-IP). */
+    private val _addressHistory = MutableStateFlow<List<String>>(emptyList())
+    val addressHistory: StateFlow<List<String>> = _addressHistory.asStateFlow()
+
+    /** Initial values of the Ajout-IP form, null for an empty form. */
+    var addIpDraft: AddIpDraft? = null
+        private set
+
+    /**
+     * Address shown by the browser mode instead of the phone's Wi-Fi one, null to use the phone's. Screenshot tests
+     * only (Robolectric has no Wi-Fi).
+     */
+    var demoBrowserAddress: String? = null
+
+    /**
+     * Adds a device typed by IP address. Its protocols are unknown until probing exists (step 2), so it has no endpoint
+     * yet (it shows with the browser colours, Device.primary) and its address is kept in its id, « ip:<host> ».
+     */
+    fun addManualDevice(name: String, room: String?, host: String) {
+        val id = "ip:$host"
+        val kind = _probe.value?.takeIf { it.host == host }?.kind ?: com.allcast.model.DeviceKind.Unknown
+        val device = Device(id, name, room, kind, endpoints = emptyList(), lastUsedAt = null, manual = true)
+        _devices.update { list -> list.filterNot { it.id == id } + device }
+        _addressHistory.update { (listOf(host) + it).distinct().take(5) }
+        addIpDraft = null
+    }
+
+    /** The Ajout-IP form as the mockup draws it (screenshot tests and debug demos). */
+    fun demoAddIp(draft: AddIpDraft?, probe: ProbeResult?, history: List<String>) {
+        addIpDraft = draft
+        _probe.value = probe
+        _addressHistory.value = history
+    }
 }

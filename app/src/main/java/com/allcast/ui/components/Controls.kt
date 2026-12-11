@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -274,7 +275,8 @@ fun SearchBar(
 
 /**
  * Filled text field of the mockups: r16/16/4/4 on `surfaceContainerHigh`, padding 8/4/6/16, leading 24 icon, label RF
- * 12/16 500 (`primary` when focused), value RF 16/24, 2 dp `primary` indicator when focused, 44 dp clear button.
+ * 12/16 500 (`primary` when focused), value RF 16/24, 2 dp `primary` indicator when focused, 44 dp clear button
+ * ([clearLabel] for screen readers) unless [clearable] is false (a 12 dp spacer instead, as « Nom » on Ajout-IP).
  */
 @Composable
 fun AllcastTextField(
@@ -288,6 +290,8 @@ fun AllcastTextField(
     onDone: (() -> Unit)? = null,
     isError: Boolean = false,
     focusRequester: FocusRequester? = null,
+    clearable: Boolean = true,
+    clearLabel: String? = symbolLabel(Sym.Cancel),
 ) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -312,13 +316,13 @@ fun AllcastTextField(
     ) {
         if (leadingIcon != null) Symbol(leadingIcon, size = 24.dp, tint = cs.onSurfaceVariant, description = null)
         Column(Modifier.weight(1f)) {
-            Text(label, style = Txt.labelSmall, color = if (isError) cs.error else if (focused) cs.primary else cs.onSurfaceVariant)
+            Text(label, style = Txt.labelSmall.copy(lineHeightStyle = FieldLines), color = if (isError) cs.error else if (focused) cs.primary else cs.onSurfaceVariant)
             Box(contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = Txt.input, color = cs.onSurfaceVariant, maxLines = 1)
+                if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = Txt.input.copy(lineHeightStyle = FieldLines), color = cs.onSurfaceVariant, maxLines = 1)
                 BasicTextField(
                     value, onValueChange,
                     Modifier.fillMaxWidth().then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
-                    textStyle = Txt.input.copy(color = cs.onSurface),
+                    textStyle = Txt.input.copy(color = cs.onSurface, lineHeightStyle = FieldLines),
                     singleLine = true,
                     cursorBrush = SolidColor(if (isError) cs.error else cs.primary),
                     interactionSource = source,
@@ -327,10 +331,16 @@ fun AllcastTextField(
                 )
             }
         }
-        if (value.isNotEmpty()) IconCircleButton(Sym.Cancel, { onValueChange("") }, size = 44.dp, iconSize = 22.dp, tint = cs.onSurfaceVariant)
+        if (clearable && value.isNotEmpty()) IconCircleButton(Sym.Cancel, { onValueChange("") }, size = 44.dp, iconSize = 22.dp, tint = cs.onSurfaceVariant, label = clearLabel)
         else Spacer(Modifier.width(12.dp))
     }
 }
+
+/**
+ * Full 16 + 24 dp lines for the label and value, as in the mockups' CSS (Compose trims the first and last lines by
+ * default, which made a field without a clear button 46 dp tall instead of 54).
+ */
+private val FieldLines = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 
 /** Onboarding page dots: current 28 × 8 `primary`, others 8 × 8 `outlineVariant`, gap 8. */
 @Composable

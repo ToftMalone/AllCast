@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Other ways to cast: Navigateur (browser mode), Miracast, Ajout par adresse IP. -->
+<resources>
+    <!-- Mode navigateur -->
+    <string name="other_browser_title">Another screen</string>
+    <string name="other_browser_subtitle">Browser mode</string>
+    <string name="other_browser_qr_a11y">QR code of the address</string>
+    <string name="other_browser_instruction">Scan it with the other screen, or open this address in its browser:</string>
+    <string name="other_browser_copy">Copy</string>
+    <string name="other_browser_share">Share</string>
+    <string name="other_browser_copied">Address copied</string>
+    <string name="other_browser_waiting_title">Waiting for a screen…</string>
+    <string name="other_browser_waiting_body">Keep this page open: casting starts as soon as the address is opened.</string>
+    <string name="other_browser_footnote">Chrome, Edge, Firefox or Safari, on the same Wi-Fi “%1$s”.</string>
+    <string name="other_browser_footnote_no_ssid">Chrome, Edge, Firefox or Safari, on the same Wi-Fi.</string>
+    <string name="other_browser_wifi_title">Wi-Fi required</string>
+    <string name="other_browser_wifi_body">Connect this phone to Wi-Fi: the other screen opens its address on that same network.</string>
+    <string name="other_browser_wifi_action">Wi-Fi settings</string>
+    <string name="other_browser_help_title">Browser mode</string>
+    <string name="other_browser_help_1">Connect the other screen to the same Wi-Fi as this phone.</string>
+    <string name="other_browser_help_2">Open its browser, then scan the code or type the address.</string>
+    <string name="other_browser_help_3">Keep this page open while you cast.</string>
+
+    <!-- Appareil Miracast -->
+    <string name="other_miracast_subtitle">Screen · %1$s</string>
+    <string name="other_miracast_hero_title_tv">This TV uses Miracast</string>
+    <string name="other_miracast_hero_title_device">This device uses Miracast</string>
+    <string name="other_miracast_body_smart_view">Android can already mirror your screen to it: Allcast opens the right tool for you, Smart View on this Samsung.</string>
+    <string name="other_miracast_body_cast">If this phone supports Miracast, Android can already mirror your screen to it: Allcast opens its cast settings for you.</string>
+    <string name="other_miracast_steps">In 3 steps</string>
+    <string name="other_miracast_step_open">Tap “%1$s”</string>
+    <string name="other_miracast_step_choose">Choose “%1$s”</string>
+    <string name="other_miracast_step_stop_smart_view">To stop, tap the Smart View bubble</string>
+    <string name="other_miracast_step_stop_cast">To stop, disconnect the TV in these same settings</string>
+    <string name="other_miracast_why_title">Why not right here?</string>
+    <string name="other_miracast_why_body">Miracast goes through the phone’s Wi-Fi Direct, which only Android can drive. The picture will look just as good.</string>
+    <string name="other_miracast_open_smart_view">Open Smart View</string>
+    <string name="other_miracast_open_cast">Open cast settings</string>
+    <string name="other_miracast_open_failed">Android’s cast settings could not be opened</string>
+    <string name="other_miracast_help_title">Miracast</string>
+    <string name="other_miracast_help_1">If the TV does not show up, turn it on and pick its “Screen Mirroring” source.</string>
+    <string name="other_miracast_help_2">Keep the phone’s Wi-Fi on, even if the TV is on another network.</string>
+    <string name="other_miracast_help_3">Allcast does not drive this cast: stop it from Android’s tool.</string>
+
+    <!-- Ajout par adresse IP -->
+    <string name="other_addip_title">Add a device</string>
+    <string name="other_addip_subtitle">By IP address</string>
+    <string name="other_addip_intro">Your TV does not show up? Type its IP address: you will find it in its network settings.</string>
+    <string name="other_addip_ip_label">Device IP address</string>
+    <string name="other_addip_clear">Clear</string>
+    <string name="other_addip_ip_error">Four numbers from 0 to 255, like 192.168.1.47</string>
+    <string name="other_addip_found">Device found</string>
+    <string name="other_addip_found_also">%1$s · also %2$s</string>
+    <string name="other_addip_name_label">Name</string>
+    <string name="other_addip_rooms">Room</string>
+    <string name="other_addip_room_living">Living room</string>
+    <string name="other_addip_room_bedroom">Bedroom</string>
+    <string name="other_addip_room_office">Office</string>
+    <string name="other_addip_room_kitchen">Kitchen</string>
+    <string name="other_addip_room_other">Other…</string>
+    <string name="other_addip_room_custom_label">Room name</string>
+    <string name="other_addip_add">Add the device</string>
+    <string name="other_addip_added">Device added: %1$s</string>
+
+    <string name="other_help_ok">Got it</string>
+</resources>

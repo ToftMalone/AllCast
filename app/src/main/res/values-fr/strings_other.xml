@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Autres façons de diffuser : mode navigateur, Miracast, ajout par adresse IP. -->
+<resources>
+    <!-- Mode navigateur -->
+    <string name="other_browser_title">Un autre écran</string>
+    <string name="other_browser_subtitle">Mode navigateur</string>
+    <string name="other_browser_qr_a11y">Code QR de l’adresse</string>
+    <string name="other_browser_instruction">Scannez-le avec l’autre écran, ou ouvrez cette adresse dans son navigateur :</string>
+    <string name="other_browser_copy">Copier</string>
+    <string name="other_browser_share">Partager</string>
+    <string name="other_browser_copied">Adresse copiée</string>
+    <string name="other_browser_waiting_title">En attente d’un écran…</string>
+    <string name="other_browser_waiting_body">Laissez cette page ouverte : la diffusion démarre dès que l’adresse est ouverte.</string>
+    <string name="other_browser_footnote">Chrome, Edge, Firefox ou Safari, sur le même Wi-Fi « %1$s ».</string>
+    <string name="other_browser_footnote_no_ssid">Chrome, Edge, Firefox ou Safari, sur le même Wi-Fi.</string>
+    <string name="other_browser_wifi_title">Wi-Fi requis</string>
+    <string name="other_browser_wifi_body">Connectez ce téléphone au Wi-Fi : l’autre écran ouvre son adresse sur ce même réseau.</string>
+    <string name="other_browser_wifi_action">Réglages Wi-Fi</string>
+    <string name="other_browser_help_title">Mode navigateur</string>
+    <string name="other_browser_help_1">Connectez l’autre écran au même Wi-Fi que ce téléphone.</string>
+    <string name="other_browser_help_2">Ouvrez son navigateur, puis scannez le code ou tapez l’adresse.</string>
+    <string name="other_browser_help_3">Laissez cette page ouverte pendant la diffusion.</string>
+
+    <!-- Appareil Miracast -->
+    <string name="other_miracast_subtitle">Écran · %1$s</string>
+    <string name="other_miracast_hero_title_tv">Cette TV utilise Miracast</string>
+    <string name="other_miracast_hero_title_device">Cet appareil utilise Miracast</string>
+    <string name="other_miracast_body_smart_view">Android sait déjà y dupliquer votre écran : Allcast vous ouvre le bon outil, Smart View sur ce Samsung.</string>
+    <string name="other_miracast_body_cast">Si ce téléphone gère Miracast, Android sait déjà y dupliquer votre écran : Allcast vous ouvre ses réglages de diffusion.</string>
+    <string name="other_miracast_steps">En 3 étapes</string>
+    <string name="other_miracast_step_open">Touchez « %1$s »</string>
+    <string name="other_miracast_step_choose">Choisissez « %1$s »</string>
+    <string name="other_miracast_step_stop_smart_view">Pour arrêter, touchez la bulle Smart View</string>
+    <string name="other_miracast_step_stop_cast">Pour arrêter, déconnectez la TV dans ces mêmes réglages</string>
+    <string name="other_miracast_why_title">Pourquoi pas directement ici ?</string>
+    <string name="other_miracast_why_body">Miracast passe par le Wi-Fi Direct du téléphone, que seul Android peut piloter. L’image sera tout aussi belle.</string>
+    <string name="other_miracast_open_smart_view">Ouvrir Smart View</string>
+    <string name="other_miracast_open_cast">Ouvrir la diffusion</string>
+    <string name="other_miracast_open_failed">Impossible d’ouvrir la diffusion d’Android</string>
+    <string name="other_miracast_help_title">Miracast</string>
+    <string name="other_miracast_help_1">Si la TV n’apparaît pas, allumez-la et choisissez sa source « Screen Mirroring ».</string>
+    <string name="other_miracast_help_2">Gardez le Wi-Fi du téléphone activé, même si la TV est sur un autre réseau.</string>
+    <string name="other_miracast_help_3">Allcast ne pilote pas cette diffusion : arrêtez-la depuis l’outil d’Android.</string>
+
+    <!-- Ajout par adresse IP -->
+    <string name="other_addip_title">Ajouter un appareil</string>
+    <string name="other_addip_subtitle">Par adresse IP</string>
+    <string name="other_addip_intro">Votre TV n’apparaît pas ? Saisissez son adresse IP : elle se trouve dans ses réglages réseau.</string>
+    <string name="other_addip_ip_label">Adresse IP de l’appareil</string>
+    <string name="other_addip_clear">Effacer</string>
+    <string name="other_addip_ip_error">Quatre nombres de 0 à 255, comme 192.168.1.47</string>
+    <string name="other_addip_found">Appareil trouvé</string>
+    <string name="other_addip_found_also">%1$s · aussi %2$s</string>
+    <string name="other_addip_name_label">Nom</string>
+    <string name="other_addip_rooms">Pièce</string>
+    <string name="other_addip_room_living">Salon</string>
+    <string name="other_addip_room_bedroom">Chambre</string>
+    <string name="other_addip_room_office">Bureau</string>
+    <string name="other_addip_room_kitchen">Cuisine</string>
+    <string name="other_addip_room_other">Autre…</string>
+    <string name="other_addip_room_custom_label">Nom de la pièce</string>
+    <string name="other_addip_add">Ajouter l’appareil</string>
+    <string name="other_addip_added">Appareil ajouté : %1$s</string>
+
+    <string name="other_help_ok">Compris</string>
+</resources>
