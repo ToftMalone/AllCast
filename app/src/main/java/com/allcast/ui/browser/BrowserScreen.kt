@@ -66,6 +66,7 @@ import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Protocol
 import com.allcast.ui.LocalToaster
+import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.HeroCard
 import com.allcast.ui.components.OutlinedPillButton
@@ -122,6 +123,7 @@ fun BrowserScreen(
                 if (address != null) {
                     AddressHero(address)
                     WaitingCard()
+                    DemoNote(S(R.string.demo_browser))
                 } else {
                     NoWifiHero()
                 }

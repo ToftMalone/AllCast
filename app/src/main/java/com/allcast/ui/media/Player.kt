@@ -70,6 +70,7 @@ import com.allcast.Page
 import com.allcast.R
 import com.allcast.model.MediaType
 import com.allcast.model.PlayerState
+import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.CookieShape
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.DockTab
@@ -179,6 +180,7 @@ private fun PlayerContent(vm: MainViewModel, s: PlayerState, deviceName: String?
                 fg = accent.accent,
                 size = PillSize.Medium,
             )
+            DemoNote(S(R.string.demo_player))
         }
     }
 }

@@ -190,10 +190,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val paired = mutableSetOf<String>()
 
-    /** Code typed on the AirPlay screen. */
+    /**
+     * The devices, media, connections, sessions and playback are still the mockup's demo: discovery and the protocols
+     * land in the next steps. While true, the screens that would look like they work say so (ui/components/Demo.kt).
+     * The screenshot tests turn it off, as the mockups have no such notice.
+     */
+    var demoContent: Boolean = true
+
+    /**
+     * Code typed on the AirPlay screen. Demo: the code is not checked yet, so the device is not remembered as paired
+     * (AirPlay pairing comes with the protocol).
+     */
     fun submitPin(id: String, code: String): Boolean {
         if (code.length != 4) return false
-        paired += id
         device(id)?.let { d -> mirrorProtocol(d)?.let { connect(id, it) } }
         return true
     }

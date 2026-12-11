@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Protocol
+import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.CloseBar
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
@@ -120,6 +121,7 @@ fun PinScreen(vm: MainViewModel, id: String) {
                 )
             }
             PinBoxes(code, Modifier.padding(top = 24.dp, bottom = 16.dp))
+            DemoNote(S(R.string.demo_pin), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
         }
         NumericKeypad(
             onDigit = { d -> if (code.length < PIN_LENGTH) { haptics.tick(); code += d } },

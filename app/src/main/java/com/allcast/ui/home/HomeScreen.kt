@@ -51,6 +51,7 @@ import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
 import com.allcast.model.Device
+import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.DiscoveryStatusRow
 import com.allcast.ui.components.EmptyState
 import com.allcast.ui.components.HomeHeader
@@ -157,6 +158,7 @@ private fun DevicesHome(
                 .padding(bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            DemoNote(S(R.string.demo_home))
             val ssid = discovery.ssid
             DiscoveryStatusRow(
                 label = when {

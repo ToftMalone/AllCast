@@ -130,7 +130,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
             }
         }
         val toaster = remember { Toaster() }
-        CompositionLocalProvider(LocalToaster provides toaster) {
+        CompositionLocalProvider(LocalToaster provides toaster, com.allcast.ui.components.LocalDemo provides vm.demoContent) {
             Box(Modifier.fillMaxSize().background(cs.surface).then(if (systemBars != null) Modifier.padding(systemBars) else Modifier)) {
                 if (!settings.onboardingDone) {
                     Onboarding(vm, onDone = { vm.updateSettings { setOnboardingDone(true) } })

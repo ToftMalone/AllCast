@@ -46,6 +46,7 @@ import com.allcast.ConnectState
 import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Protocol
+import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.CircularSpinner
 import com.allcast.ui.components.CloseBar
 import com.allcast.ui.components.OutlinedPillButton
@@ -108,6 +109,7 @@ fun ConnectingScreen(vm: MainViewModel, id: String) {
                 },
                 Modifier.padding(start = 16.dp, top = 24.dp, end = 16.dp),
             )
+            DemoNote(S(R.string.demo_connecting), Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
         }
         Box(
             Modifier

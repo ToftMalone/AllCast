@@ -50,7 +50,7 @@
     <string name="session_lost_title">Connection lost</string>
     <!-- %1$s: the device's short name ("Living room TV"). French needs a second form before a vowel. -->
     <string name="session_lost_body">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
-    <string name="session_lost_body_vowel">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
+    <string name="session_lost_body_device">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
     <string name="session_lost_retrying">Trying again…</string>
     <string name="session_reconnect">Reconnect</string>
     <string name="session_stop_cast">Stop casting</string>

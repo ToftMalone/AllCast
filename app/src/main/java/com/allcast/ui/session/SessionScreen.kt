@@ -49,6 +49,9 @@ import com.allcast.model.Device
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
+import com.allcast.ui.components.DemoNote
+import com.allcast.ui.device.nameInSentence
+import com.allcast.ui.device.shortName
 import com.allcast.ui.components.AllcastSwitch
 import com.allcast.ui.components.CircularSpinner
 import com.allcast.ui.components.DeviceTopBar
@@ -197,6 +200,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             CastSettingsCard(settings.quality, settings.soundOnTv, vm::setQuality, vm::setSoundOnTv)
         }
         SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
+        DemoNote(S(R.string.demo_session))
     }
 }
 
@@ -336,11 +340,14 @@ private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device)
 }
 
 /**
- * « La TV du salon ne répond plus… »: the device's name without its brand suffix (« TV du salon – Philips »), with
- * the French article elided before a vowel.
+ * « La TV du salon ne répond plus… »: the device's name without its brand suffix (« TV du salon – Philips »), with the
+ * article French needs (nameInSentence), capitalised. « Elle » only suits a TV; any other name gets the neutral
+ * « L’appareil », as its gender is unknown (« Chromecast Bureau » is masculine).
  */
 private fun lostBody(device: Device): String {
-    val name = device.name.substringBefore(" – ").trim().ifEmpty { device.name }
-    val vowel = name.firstOrNull()?.lowercaseChar()?.let { it in "aàâeéèêëiîïoôuùûy" } == true
-    return S(if (vowel) R.string.session_lost_body_vowel else R.string.session_lost_body, name)
+    val name = shortName(device.name)
+    val phrase = nameInSentence(name).replaceFirstChar { it.titlecase() }
+    val lower = name.lowercase()
+    val tv = Regex("\\btv\\b").containsMatchIn(lower) || lower.startsWith("télé")
+    return S(if (tv) R.string.session_lost_body else R.string.session_lost_body_device, phrase)
 }

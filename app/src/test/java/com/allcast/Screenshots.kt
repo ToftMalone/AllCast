@@ -33,6 +33,7 @@ fun ComposeContentTestRule.shot(
         app.settings.setTheme(if (dark) ThemeMode.Dark else ThemeMode.Light)
     }
     val vm = MainViewModel(app)
+    vm.demoContent = false // The mockups have no demo notice.
     vm.navigate { nav }
     setup(vm)
     mainClock.autoAdvance = false

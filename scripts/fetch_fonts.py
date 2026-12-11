@@ -57,7 +57,7 @@ def icon_font() -> None:
     names = sorted(set(re.findall(r'=\s*"([a-z0-9_]+)"', SYMBOLS.read_text())))
     if not names:
         sys.exit("No icon names found in Symbols.kt")
-    query = ("family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0..1,0"
+    query = ("family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@48,400,0..1,0"
              f"&icon_names={','.join(names)}")
     save_as_ttf(fetch(css_font_url(query)), "material_symbols_rounded.ttf")
     print(f"  {len(names)} icons")
