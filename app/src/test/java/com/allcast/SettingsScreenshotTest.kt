@@ -5,12 +5,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.allcast.cast.CastJournal
 import com.allcast.cast.CastJournal.Outcome
 import com.allcast.cast.CastJournal.Step
+import com.allcast.capture.focus.UsageAccess
 import com.allcast.data.AppSettings
 import com.allcast.model.Protocol
 import com.allcast.data.ThemeMode
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,8 +36,12 @@ class SettingsScreenshotTest {
      * mockup's « Protocoles » and « Mes appareils » sections are gone: the page is shorter than the artboard.
      */
     @Suppress("UNUSED_PARAMETER")
-    private fun mockup(vm: MainViewModel) {
+    private fun mockup(vm: MainViewModel) = settingsAs(usageAccess = true)
+
+    /** The default settings, with usage access granted or not (« Photos en plein écran sur la TV »). */
+    private fun settingsAs(usageAccess: Boolean) {
         val d = AppSettings()
+        UsageAccess.override = usageAccess
         runBlocking {
             ApplicationProvider.getApplicationContext<FakeApp>().settings.apply {
                 setTheme(ThemeMode.System)
@@ -44,6 +50,7 @@ class SettingsScreenshotTest {
                 setMaxResolution(d.maxResolution)
                 setSoundOnTv(d.soundOnTv)
                 setKeepScreenOn(d.keepScreenOn)
+                setGalleryFullscreen(d.galleryFullscreen)
                 setHaptics(d.haptics)
             }
         }
@@ -56,6 +63,14 @@ class SettingsScreenshotTest {
     @Test
     @Config(qualifiers = "+h1980dp-night")
     fun reglagesSombre() = compose.shot("Reglages-sombre", dark = true, nav = settings, setup = ::mockup)
+
+    /** « Photos en plein écran sur la TV » on, without usage access: the row says why and opens Android's settings. */
+    @Test
+    @Config(qualifiers = "+h1980dp")
+    fun reglagesSansAccesUtilisation() = compose.shot("Reglages-acces-utilisation", nav = settings) { settingsAs(usageAccess = false) }
+
+    @After
+    fun forgetUsageAccess() { UsageAccess.override = null }
 
     /** A Philips TV that refused Google Cast, then mirrored over AirPlay with a code (newest first). */
     private fun journal(vm: MainViewModel) {

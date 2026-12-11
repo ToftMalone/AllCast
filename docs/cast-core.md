@@ -294,6 +294,22 @@ interface MirrorSource {
     directly (no preview, no protected detection).
   - The relay also takes a 240 px readback every 250 ms. It feeds the session page's preview (1 per second) and
     `BlackFrameDetector`: at least 97 % of pixels at or below 2/255 for 2 s means `SessionStatus.Protected`.
+  - « Photos en plein écran sur la TV » (a setting, on by default; Smart View-like): while a gallery app is in front,
+    the photo (or video) it shows between black bars fills the TV.
+    - `capture/focus/`: with usage access (`PACKAGE_USAGE_STATS`, granted by the user in Android's settings;
+      Réglages explains it and opens them), the last `ACTIVITY_RESUMED` usage event, read every 500 ms, names the app
+      in front. A gallery is an app the phone names (`CATEGORY_APP_GALLERY`, or `ACTION_VIEW` of an image type
+      without being a browser; `<queries>` in the manifest) or a well-known one (Samsung, Google Photos, Xiaomi…).
+    - While a gallery is in front, the readbacks go on even when the screen sends no frame. `BarDetector` looks for the
+      picture: rows and columns at least 94 % dark (luma ≤ 24), thin light bands near the edges (status bar, gesture
+      handle, the gallery's toolbars) ignored, bars on two opposite sides, even, at least 4 %; a picture at least
+      30 × 15 % of the screen and mostly light (a dark-mode list is no picture). `CropTracker`: the same rectangle
+      (±2 %) for 300 ms makes the crop; 500 ms without bars, or 1.5 s of rectangles that never settle, ends it.
+    - `GlRelay.setCrop` draws only that part of the screen, as large as the frame allows (aspect kept), in a 350 ms
+      eased move, redrawing the last frame meanwhile; a key frame follows. The encoder's size never changes, so
+      neither Cast Streaming nor AirPlay sees a new format. The gallery leaving, the setting off, a rotation or a
+      pause bring the whole screen back. The technical journal gets one line per change (gallery in front or left,
+      crop on with its rectangle, off).
   - `VideoEncoder` is the hardware H.264 encoder fed by a Surface. Settings: priority 0, no B-frames, CBR when
     supported, previous frame repeated after 100 ms, IDR every `keyFrameIntervalS`, SPS and PPS before every IDR. It
     falls back to simpler settings, then to 3/4 of the size. `requestKeyFrame` and `setBitrate` act at once.

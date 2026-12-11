@@ -26,6 +26,10 @@
     <string name="settings_resolution_4k" translatable="false">4K</string>
     <string name="settings_sound">Sound on the TV</string>
     <string name="settings_sound_sub">The sound goes with the picture</string>
+    <string name="settings_gallery">Gallery photos fullscreen on the TV</string>
+    <string name="settings_gallery_sub">While the screen is cast, a gallery’s photo or video fills the TV</string>
+    <string name="settings_gallery_access_sub">Needs usage access, to know when a gallery is open. Allcast reads nothing else and keeps nothing.</string>
+    <string name="settings_gallery_access">Allow usage access</string>
     <string name="settings_awake">Screen always on</string>
     <string name="settings_awake_sub">While casting</string>
 

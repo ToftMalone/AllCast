@@ -29,6 +29,11 @@ data class AppSettings(
     val soundOnTv: Boolean = true,
     /** The phone's screen stays on during a cast. */
     val keepScreenOn: Boolean = true,
+    /**
+     * While the screen is mirrored, a photo (or a video) a gallery app shows between black bars fills the TV
+     * (capture/PhotoFrame.kt); needs usage access, to know the gallery is in front.
+     */
+    val galleryFullscreen: Boolean = true,
     val haptics: Boolean = true,
     val onboardingDone: Boolean = false,
     /** Permission groups already requested once, to detect a permanent denial. */
@@ -49,6 +54,7 @@ open class SettingsRepository(private val context: Context) {
         val resolution = stringPreferencesKey("max_resolution")
         val sound = booleanPreferencesKey("sound_on_tv")
         val awake = booleanPreferencesKey("keep_screen_on")
+        val gallery = booleanPreferencesKey("gallery_fullscreen")
         val haptics = booleanPreferencesKey("haptics")
         val onboarding = booleanPreferencesKey("onboarding_done")
         val asked = stringSetPreferencesKey("asked_permissions")
@@ -63,6 +69,7 @@ open class SettingsRepository(private val context: Context) {
             maxResolution = p[K.resolution]?.let { runCatching { MaxResolution.valueOf(it) }.getOrNull() } ?: d.maxResolution,
             soundOnTv = p[K.sound] ?: d.soundOnTv,
             keepScreenOn = p[K.awake] ?: d.keepScreenOn,
+            galleryFullscreen = p[K.gallery] ?: d.galleryFullscreen,
             haptics = p[K.haptics] ?: d.haptics,
             onboardingDone = p[K.onboarding] ?: d.onboardingDone,
             askedPermissions = p[K.asked] ?: d.askedPermissions,
@@ -75,6 +82,7 @@ open class SettingsRepository(private val context: Context) {
     suspend fun setMaxResolution(v: MaxResolution) = context.store.edit { it[K.resolution] = v.name }
     suspend fun setSoundOnTv(v: Boolean) = context.store.edit { it[K.sound] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.store.edit { it[K.awake] = v }
+    suspend fun setGalleryFullscreen(v: Boolean) = context.store.edit { it[K.gallery] = v }
     suspend fun setHaptics(v: Boolean) = context.store.edit { it[K.haptics] = v }
     suspend fun setOnboardingDone(done: Boolean = true) = context.store.edit { it[K.onboarding] = done }
     suspend fun markAsked(group: String) = context.store.edit { it[K.asked] = (it[K.asked] ?: emptySet()) + group }

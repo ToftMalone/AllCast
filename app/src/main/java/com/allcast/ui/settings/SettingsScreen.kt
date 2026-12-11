@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -25,23 +26,27 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.allcast.BuildConfig
 import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
+import com.allcast.capture.focus.UsageAccess
 import com.allcast.data.MaxResolution
 import com.allcast.data.Quality
 import com.allcast.data.ThemeMode
@@ -50,6 +55,7 @@ import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.SectionHeader
 import com.allcast.ui.components.Segment
 import com.allcast.ui.components.SegmentedControl
+import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
 import com.allcast.ui.components.groupShape
@@ -128,7 +134,7 @@ fun SettingsScreen(vm: MainViewModel) {
             SettingsSectionHeader(S(R.string.settings_section_cast))
             SettingsGroup {
                 SettingsRow(
-                    0, 4, Sym.HighQuality, S(R.string.settings_quality), S(R.string.settings_quality_sub),
+                    0, 5, Sym.HighQuality, S(R.string.settings_quality), S(R.string.settings_quality_sub),
                     bottom = {
                         SegmentedControl(
                             options = listOf(
@@ -144,7 +150,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     },
                 )
                 SettingsRow(
-                    1, 4, Sym.AspectRatio, S(R.string.settings_resolution), S(R.string.settings_resolution_sub),
+                    1, 5, Sym.AspectRatio, S(R.string.settings_resolution), S(R.string.settings_resolution_sub),
                     bottom = {
                         SegmentedControl(
                             options = listOf(
@@ -158,10 +164,11 @@ fun SettingsScreen(vm: MainViewModel) {
                         )
                     },
                 )
-                SwitchRow(2, 4, Sym.VolumeUp, S(R.string.settings_sound), S(R.string.settings_sound_sub), settings.soundOnTv) { v ->
+                SwitchRow(2, 5, Sym.VolumeUp, S(R.string.settings_sound), S(R.string.settings_sound_sub), settings.soundOnTv) { v ->
                     vm.updateSettings { setSoundOnTv(v) }
                 }
-                SwitchRow(3, 4, Sym.MobileLockPortrait, S(R.string.settings_awake), S(R.string.settings_awake_sub), settings.keepScreenOn) { v ->
+                GalleryRow(3, 5, settings.galleryFullscreen) { v -> vm.updateSettings { setGalleryFullscreen(v) } }
+                SwitchRow(4, 5, Sym.MobileLockPortrait, S(R.string.settings_awake), S(R.string.settings_awake_sub), settings.keepScreenOn) { v ->
                     vm.updateSettings { setKeepScreenOn(v) }
                 }
             }
@@ -283,6 +290,44 @@ internal fun SwitchRow(
         index, count, icon, title, subtitle,
         interaction = Modifier.toggleable(checked, role = Role.Switch) { v -> haptics.tick(); onChange(v) },
         trailing = { AllcastSwitch(checked, onCheckedChange = null) },
+    )
+}
+
+/**
+ * « Photos en plein écran sur la TV » (not in the mockup): a switch row. On without usage access (granted in Android's
+ * settings, never by a dialog), its subtitle says why it is needed and a text button opens those settings; turning it
+ * on without the access opens them at once. The access is read again each time the page comes back.
+ */
+@Composable
+private fun GalleryRow(index: Int, count: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(UsageAccess.granted(context)) }
+    LifecycleResumeEffect(Unit) {
+        granted = UsageAccess.granted(context)
+        onPauseOrDispose { }
+    }
+    val haptics = AllcastTheme.haptics
+    val missing = checked && !granted
+    SettingsRow(
+        index, count, Sym.PhotoLibrary, S(R.string.settings_gallery),
+        S(if (missing) R.string.settings_gallery_access_sub else R.string.settings_gallery_sub),
+        interaction = Modifier.toggleable(checked, role = Role.Switch) { v ->
+            haptics.tick()
+            onChange(v)
+            if (v && !granted) UsageAccess.openSettings(context)
+        },
+        trailing = { AllcastSwitch(checked, onCheckedChange = null) },
+        bottom = if (!missing) null else {
+            {
+                // The button's own 12 dp padding sits left of the text column.
+                SmallTextButton(
+                    S(R.string.settings_gallery_access),
+                    onClick = { UsageAccess.openSettings(context) },
+                    modifier = Modifier.offset(x = (-12).dp),
+                    icon = Sym.OpenInNew,
+                )
+            }
+        },
     )
 }
 

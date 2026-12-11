@@ -35,6 +35,48 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app update: installs the APK of a newer GitHub release once the user confirms. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- « Photos en plein écran sur la TV » (capture/focus/): which app is in front during a mirroring, to tell a
+         gallery. Granted by the user in Android's usage access settings (Réglages explains it); nothing is kept. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Package visibility (Android 11+) for capture/focus/GalleryFocus.kt: the apps that are galleries or open photos,
+         the web browsers (left out of them), and the well-known galleries. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_GALLERY" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <package android:name="com.sec.android.gallery3d" />
+        <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.google.android.apps.photosgo" />
+        <package android:name="com.miui.gallery" />
+        <package android:name="com.oneplus.gallery" />
+        <package android:name="com.coloros.gallery3d" />
+        <package android:name="com.oppo.gallery3d" />
+        <package android:name="com.vivo.gallery" />
+        <package android:name="com.huawei.photos" />
+        <package android:name="com.android.gallery3d" />
+        <package android:name="com.motorola.gallery" />
+        <package android:name="com.asus.gallery" />
+        <package android:name="com.sonyericsson.album" />
+        <package android:name="com.lge.gallery" />
+        <package android:name="com.nothing.gallery" />
+        <package android:name="com.transsion.gallery" />
+        <package android:name="com.simplemobiletools.gallery.pro" />
+        <package android:name="org.fossify.gallery" />
+        <package android:name="com.alensw.PicFolder" />
+    </queries>
 
     <!-- Plain HTTP stays on the local network: TVs fetch the screen's stream over http:// (AirPlay's HLS). -->
     <application

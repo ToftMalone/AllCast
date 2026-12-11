@@ -28,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -123,7 +124,10 @@ class MirrorService : Service() {
             shutdown()
             return
         }
-        val c = runCatching { ScreenCapture(this, projection, req.soundOnTv, req.quality, req.maxLines) }
+        val c = runCatching { ScreenCapture(
+                this, projection, req.soundOnTv, req.quality, req.maxLines,
+                app.settings.settings.map { it.galleryFullscreen },
+            ) }
             .onFailure { Log.w(TAG, "capture", it) }.getOrNull()
         if (c == null) {
             runCatching { projection.stop() }

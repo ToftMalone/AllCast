@@ -23,6 +23,9 @@ interface CaptureHandle : MirrorSource {
     /** Set when the capture stopped on its own (the system revoked the projection, the screen locked, an encoder died). */
     val ended: StateFlow<CastError?>
 
+    /** What the capture did on its own (a gallery's photo shown fullscreen…), one line each, for the technical journal. */
+    val notes: kotlinx.coroutines.flow.Flow<String> get() = kotlinx.coroutines.flow.emptyFlow()
+
     fun setPaused(paused: Boolean)
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)

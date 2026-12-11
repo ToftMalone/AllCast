@@ -29,7 +29,11 @@ import java.util.concurrent.TimeUnit
  *   with the frame's own timestamp;
  * - [paused]: frames are not drawn, so the encoder repeats the last one (the TV keeps the paused picture);
  * - a few times a second, a small copy is read back: the session page's preview ([onPreview]) and the protected
- *   content detection ([BlackFrameDetector]).
+ *   content detection ([BlackFrameDetector]); with [steadyReadback], also while the screen does not change (the
+ *   gallery's photo detection needs to see a still photo);
+ * - [setCrop]: only a part of the screen is drawn, as large as the frame allows (a gallery's photo, PhotoFrame.kt),
+ *   with a short eased move from the full screen and back. The frame's size never changes: the encoder, its parameter
+ *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike.
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -48,7 +52,16 @@ class GlRelay private constructor(
         private set
     private var frameWidth = 0
     private var frameHeight = 0
+    private var screenWidth = 0
+    private var screenHeight = 0
     private var content = ContentRect(0, 0, 0, 0)
+    // The crop: drawn now ([cropFrom] → [cropTo], eased from [cropStart]); NormRect.FULL is the whole screen.
+    private var cropFrom = NormRect.FULL
+    private var cropTo = NormRect.FULL
+    private var cropStart = 0L
+    private val cropTex = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private var frames = 0L
+    private var lastPtsNs = 0L
     private val matrix = FloatArray(16)
     private var readFbo = 0
     private var readTex = 0
@@ -58,6 +71,39 @@ class GlRelay private constructor(
     private var lastRead = 0L
     @Volatile var paused = false
     @Volatile private var closed = false
+
+    /** Readbacks go on a few times a second even when the screen sends no new frame. */
+    @Volatile var steadyReadback = false
+        set(value) {
+            val start = value && !field
+            field = value
+            if (start) handler.post(steadyTick)
+        }
+
+    private val steadyTick = object : Runnable {
+        override fun run() {
+            if (closed || !steadyReadback) return
+            val now = SystemClock.elapsedRealtime()
+            if (frames > 0 && now - lastRead >= READ_INTERVAL_MS && onReadback != null) {
+                lastRead = now
+                runCatching { readback(now) }.onFailure { Log.w(TAG, "steady readback", it) }
+            }
+            handler.postDelayed(this, READ_INTERVAL_MS)
+        }
+    }
+
+    /** Draws the last frame again while the crop moves (the screen may send no frame meanwhile). */
+    private val cropTick = object : Runnable {
+        override fun run() {
+            if (closed) return
+            if (frames > 0) runCatching { drawOutput(System.nanoTime()) }.onFailure { Log.w(TAG, "crop frame", it) }
+            if (progress(SystemClock.elapsedRealtime()) < 1f) handler.postDelayed(this, FRAME_MS)
+            else onCropSettled?.invoke(cropTo.takeIf { it != NormRect.FULL })
+        }
+    }
+
+    /** Called once a crop's move ends (the GL thread). */
+    var onCropSettled: ((NormRect?) -> Unit)? = null
 
     /** A readback: RGBA bytes, width, height, time (ms). Called on the GL thread. */
     var onReadback: ((ByteArray, Int, Int, Long) -> Unit)? = null
@@ -94,6 +140,8 @@ class GlRelay private constructor(
         surfaceTexture.setDefaultBufferSize(screenWidth, screenHeight)
         surfaceTexture.setOnFrameAvailableListener({ onFrame() }, handler)
         inputSurface = Surface(surfaceTexture)
+        this.screenWidth = screenWidth
+        this.screenHeight = screenHeight
         setReadSize(screenWidth, screenHeight)
     }
 
@@ -136,9 +184,42 @@ class GlRelay private constructor(
     /** The display's size changed (rotation): the input buffers follow, and the picture's place in the frame. */
     fun setInputSize(screenWidth: Int, screenHeight: Int, rect: ContentRect) = runOnGl {
         surfaceTexture.setDefaultBufferSize(screenWidth, screenHeight)
+        this.screenWidth = screenWidth
+        this.screenHeight = screenHeight
         setReadSize(screenWidth, screenHeight)
         content = rect
+        // The crop was a part of the screen as it was: back to the whole screen at once.
+        cropFrom = NormRect.FULL
+        cropTo = NormRect.FULL
     }
+
+    /**
+     * Shows only [crop] of the screen (null: the whole screen), filling the frame as far as its aspect allows; the
+     * picture moves there in [CROP_MS], from where it is now.
+     */
+    fun setCrop(crop: NormRect?) = runOnGl {
+        val target = crop ?: NormRect.FULL
+        if (target == cropTo) return@runOnGl
+        val now = SystemClock.elapsedRealtime()
+        cropFrom = currentCrop(now)
+        cropTo = target
+        cropStart = now
+        handler.removeCallbacks(cropTick)
+        handler.post(cropTick)
+    }
+
+    /** Runs [block] on the GL thread, later. */
+    fun post(block: () -> Unit) {
+        handler.post { if (!closed) block() }
+    }
+
+    private fun progress(now: Long): Float = ((now - cropStart).toFloat() / CROP_MS).coerceIn(0f, 1f)
+
+    private fun currentCrop(now: Long): NormRect = CropMath.lerp(cropFrom, cropTo, CropMath.ease(progress(now)))
+
+    private fun placement(crop: NormRect): ContentRect =
+        if (crop == NormRect.FULL) content
+        else CropMath.destination(crop, screenWidth, screenHeight, frameWidth, frameHeight)
 
     private fun onFrame() {
         if (closed) return
@@ -151,19 +232,35 @@ class GlRelay private constructor(
                 lastRead = now
                 readback(now)
             }
-            if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
-            EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
-            GLES20.glViewport(0, 0, frameWidth, frameHeight)
-            GLES20.glClearColor(0f, 0f, 0f, 1f)
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            // GL's origin is bottom-left: the content rectangle's y counts from the bottom.
-            GLES20.glViewport(content.x, frameHeight - content.y - content.height, content.width, content.height)
-            draw(flip = false)
-            EGLExt.eglPresentationTimeANDROID(display, encoderSurface, ts)
-            EGL14.eglSwapBuffers(display, encoderSurface)
+            frames++
+            drawOutput(ts)
         } catch (e: RuntimeException) {
             Log.w(TAG, "relay frame", e)
         }
+    }
+
+    /** Draws the current texture into the encoder's surface, with the crop as it is now, at [ts] (ns, monotonic). */
+    private fun drawOutput(ts: Long) {
+        if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
+        val now = SystemClock.elapsedRealtime()
+        val t = CropMath.ease(progress(now))
+        val src = CropMath.lerp(cropFrom, cropTo, t)
+        val dst = if (t >= 1f) placement(cropTo) else CropMath.lerp(placement(cropFrom), placement(cropTo), t)
+        EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
+        GLES20.glViewport(0, 0, frameWidth, frameHeight)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        // GL's origin is bottom-left: the content rectangle's y counts from the bottom.
+        GLES20.glViewport(dst.x, frameHeight - dst.y - dst.height, dst.width, dst.height)
+        cropTex.clear()
+        cropTex.put(CropMath.texCoords(src))
+        cropTex.position(0)
+        draw(flip = false, texCoords = cropTex)
+        // Redraws between the screen's frames: the times only go forward.
+        val pts = maxOf(ts, lastPtsNs + 1_000)
+        lastPtsNs = pts
+        EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
+        EGL14.eglSwapBuffers(display, encoderSurface)
     }
 
     private fun readback(now: Long) {
@@ -182,14 +279,14 @@ class GlRelay private constructor(
         onReadback?.invoke(bytes, readW, readH, now)
     }
 
-    private fun draw(flip: Boolean) {
+    private fun draw(flip: Boolean, texCoords: FloatBuffer = TEX) {
         GLES20.glUseProgram(program)
         val pos = GLES20.glGetAttribLocation(program, "aPos")
         val tex = GLES20.glGetAttribLocation(program, "aTex")
         GLES20.glEnableVertexAttribArray(pos)
         GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, if (flip) QUAD_FLIPPED else QUAD)
         GLES20.glEnableVertexAttribArray(tex)
-        GLES20.glVertexAttribPointer(tex, 2, GLES20.GL_FLOAT, false, 0, TEX)
+        GLES20.glVertexAttribPointer(tex, 2, GLES20.GL_FLOAT, false, 0, texCoords)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, matrix, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
@@ -222,6 +319,8 @@ class GlRelay private constructor(
         if (closed) return
         runOnGl {
             closed = true
+            handler.removeCallbacks(steadyTick)
+            handler.removeCallbacks(cropTick)
             runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
             runCatching { inputSurface.release() }
             runCatching { surfaceTexture.release() }
@@ -240,6 +339,9 @@ class GlRelay private constructor(
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val READ_LONG_SIDE = 240
         private const val READ_INTERVAL_MS = 250L
+        /** The crop's move. */
+        private const val CROP_MS = 350L
+        private const val FRAME_MS = 16L
 
         private const val VERTEX = """
             attribute vec4 aPos;

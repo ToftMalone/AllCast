@@ -16,11 +16,23 @@ import com.allcast.cast.CaptureStats
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
 import com.allcast.cast.StreamFormat
+import com.allcast.capture.focus.GalleryFocus
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.io.Closeable
@@ -37,6 +49,11 @@ import java.io.Closeable
  * Threads: every control step (the display, the encoder's start and release, a rotation, the projection's callbacks)
  * runs on its own thread, never the main one: an encoder that takes hundreds of milliseconds to stop, or the GL
  * relay's wait, never holds the app's frames (coming back to Allcast while it casts draws at once).
+ *
+ * « Photos en plein écran sur la TV » ([photoSetting]): while a gallery app is in front ([GalleryFocus], asked every
+ * half second), each readback is searched for a photo between black bars ([BarDetector], [CropTracker]); once it holds
+ * still, the relay shows only the photo, as large as the TV frame allows, until the bars or the gallery go. The
+ * changes go to the technical journal ([notes]), one line each.
  */
 class ScreenCapture(
     private val context: Context,
@@ -44,6 +61,7 @@ class ScreenCapture(
     soundOnTv: Boolean,
     private var quality: Quality,
     private val maxLines: Int,
+    photoSetting: Flow<Boolean> = flowOf(false),
 ) : CaptureHandle, Closeable {
     override val bus = FrameBus()
     private val thread = HandlerThread("allcast-capture").apply { start() }
@@ -58,6 +76,9 @@ class ScreenCapture(
     override val ended: StateFlow<CastError?> = _ended.asStateFlow()
     private val _stats = MutableStateFlow(CaptureStats())
     override val stats: StateFlow<CaptureStats> = _stats.asStateFlow()
+    private val _notes = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    override val notes: SharedFlow<String> = _notes.asSharedFlow()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var display: VirtualDisplay? = null
     private var relay: GlRelay? = null
@@ -74,6 +95,22 @@ class ScreenCapture(
     private val detector = BlackFrameDetector()
     private val previewThrottle = PreviewThrottle(PREVIEW_INTERVAL_MS)
     @Volatile private var closed = false
+
+    // Gallery photos: the setting and the gallery in front (the capture's thread), the crop (the GL thread).
+    private var photoMode = false
+    private var focus: GalleryFocus? = null
+    @Volatile private var gallery: String? = null
+    private val bars = BarDetector()
+    private val cropTracker = CropTracker()
+    private var crop: NormRect? = null
+    private val focusTick = object : Runnable {
+        override fun run() {
+            if (closed || !photoMode) return
+            val f = focus ?: GalleryFocus.of(context).also { focus = it }
+            setGallery(f?.galleryInFront())
+            control.postDelayed(this, FOCUS_INTERVAL_MS)
+        }
+    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -104,7 +141,11 @@ class ScreenCapture(
             dpi = context.resources.displayMetrics.densityDpi
             bus.keyFrameRequester = { encoder?.requestKeyFrame() }
             if (soundOnTv) silencer.mute()
+            scope.launch {
+                photoSetting.distinctUntilChanged().collect { on -> control.post { setPhotoMode(on) } }
+            }
         } catch (t: Throwable) {
+            scope.cancel()
             // A failed start (a projection already stopped…) leaves no thread behind.
             thread.quitSafely()
             throw t
@@ -165,7 +206,9 @@ class ScreenCapture(
         enc.onFailure = { control.post { if (!closed) end(CastError.CaptureFailed("encoder: $it")) } }
         encoder = enc
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
-            r.onReadback = { rgba, w, h, now -> onReadback(rgba, w, h, now) }
+            r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
+            r.onCropSettled = { bus.requestKeyFrame() }
+            r.steadyReadback = gallery != null
         }
         val r = relay
         if (r != null) {
@@ -192,14 +235,52 @@ class ScreenCapture(
         ).also { displays?.registerDisplayListener(displayListener, control) }
     }.onFailure { Log.w(TAG, "virtual display", it) }.getOrNull()
 
-    private fun onReadback(rgba: ByteArray, w: Int, h: Int, now: Long) {
+    private fun onReadback(relay: GlRelay, rgba: ByteArray, w: Int, h: Int, now: Long) {
         val prot = detector.offer(rgba, now)
         if (prot != _protected.value) _protected.value = prot
+        val found = if (gallery != null && !paused && !prot) cropTracker.offer(bars.detect(rgba, w, h), now) else null
+        if (found == null && gallery == null) cropTracker.reset()
+        applyCrop(relay, found)
         // A small picture (the readback's 240 px), made here on the GL thread, at most once a second: the page only
         // draws a bitmap that is ready.
         if (previewThrottle.due(now)) {
             _preview.value = runCatching { GlRelay.bitmap(rgba, w, h) }.getOrNull()
         }
+    }
+
+    /** Shows [target] of the screen on the TV (null: all of it), and says so in the journal (the GL thread). */
+    private fun applyCrop(relay: GlRelay, target: NormRect?) {
+        if (target == crop) return
+        crop = target
+        relay.setCrop(target)
+        note(if (target == null) "Photo fullscreen off" else "Photo fullscreen on: ${target.describe(screenW, screenH)}")
+    }
+
+    /** « Photos en plein écran sur la TV » turned on or off (the capture's thread). */
+    private fun setPhotoMode(on: Boolean) {
+        if (closed || on == photoMode) return
+        photoMode = on
+        control.removeCallbacks(focusTick)
+        if (on) control.post(focusTick) else setGallery(null)
+    }
+
+    /** The gallery in front changed (the capture's thread): the readbacks follow; without one, the crop goes. */
+    private fun setGallery(pkg: String?) {
+        if (pkg == gallery) return
+        val before = gallery
+        gallery = pkg
+        note(if (pkg != null) "Gallery in front: $pkg" else "Gallery left: $before")
+        val r = relay ?: return
+        r.steadyReadback = pkg != null
+        if (pkg == null) r.post {
+            cropTracker.reset()
+            applyCrop(r, null)
+        }
+    }
+
+    private fun note(line: String) {
+        Log.i(TAG, line)
+        _notes.tryEmit(line)
     }
 
     /** The screen turned (or the shared app resized): the display follows; a native canvas restarts the encoder. */
@@ -222,6 +303,11 @@ class ScreenCapture(
             startEncoder()
         }
         enc.requestKeyFrame()
+        // The crop was a part of the screen as it was (setInputSize dropped it): the search starts again.
+        r?.post {
+            cropTracker.reset()
+            if (crop != null) { crop = null; note("Photo fullscreen off (screen resized)") }
+        }
     }
 
     private var statsPolling = false
@@ -280,6 +366,7 @@ class ScreenCapture(
     override fun close() {
         if (closed) return
         closed = true
+        scope.cancel()
         val work = Runnable {
             runCatching { displays?.unregisterDisplayListener(displayListener) }
             runCatching { display?.release() }
@@ -305,5 +392,6 @@ class ScreenCapture(
         const val TAG = "AllcastCapture"
         const val FORMAT_TIMEOUT_MS = 5_000L
         const val PREVIEW_INTERVAL_MS = 1_000L
+        const val FOCUS_INTERVAL_MS = 500L
     }
 }
