@@ -581,3 +581,50 @@ Other spot checks, all CONFIRMED:
 - **Legal and ToS:** does driving a CAF custom receiver from a non-SDK sender breach 3.4.2? Does using Google's built-in mirroring receiver from a third-party sender breach any device or Google terms beyond the SDK terms? Trademark use of "Chromecast" and the "AllCast" name: needs counsel.
 - **`wss://` fallback:** the only valid-certificate fallback is a public hostname with a public certificate that resolves to a LAN IP (the Plex `*.plex.direct` pattern). That conflicts with the "nothing leaves the LAN" rule, because the TV would make a public DNS lookup. The product owner must decide whether `ws://` failure on some devices is acceptable.
 - **DMR behaviour on photos:** what is the real idle timeout for a still photo in the DMR? Issue 282046056 could not be read in full.
+
+---
+
+## 8. Receivers that call every app unavailable (Philips 55OLED760/12, checked 2026-12-11)
+
+What the hardware said: the TV answers CASTV2 on port 8009 and RECEIVER_STATUS, but GET_APP_AVAILABILITY calls
+`0F5096E8`, `674A0243` and even the Default Media Receiver `CC1AD845` APP_UNAVAILABLE. Before that check existed, a
+LAUNCH of `0F5096E8` was answered LAUNCH_ERROR. Chrome never launches an app called unavailable; Allcast now still
+tries LAUNCH once with a 5 s timeout (an Android TV receiver may answer availability wrongly for a sender that is not
+Chrome), keeps both answers in the journal (`CC1AD845 APP_UNAVAILABLE; LAUNCH -> …`), and adds a summary of the
+receiver's own status (`isStandBy`, `isActiveInput`, volume, running apps, unknown keys such as `userEq`). Either way
+a failure is NotSupported, so the core falls back to AirPlay or DLNA at once.
+
+What the web says about Google TV / Android TV builds that refuse casts:
+
+- **Basic TV mode (VERIFIED for Google TV):** Google's help page lists « Cast content from another device » among the
+  things basic TV cannot do, and going back to the full Google TV needs a factory reset. Sony's support says the same
+  for its Google TV sets: « the cast function will be invalid if set up with Basic TV mode ». A Philips Google TV set
+  up without a Google account is in this mode. That the receiver still answers on 8009 but calls every app
+  unavailable in that mode is **LIKELY** (it matches what this TV does, and `674A0243`, a non-web app, is refused too,
+  which points to a receiver-wide block rather than one app missing), not documented.
+- **Chromecast built-in app disabled or broken (VERIFIED as a cause of failed casts, UNKNOWN as the cause here):**
+  Philips' own Google TV page asks to check Settings > Apps > See all apps > Show system apps > Chromecast built-in
+  and enable it, then reboot. Sony gives the same path and adds clearing the data of, or uninstalling the updates of,
+  Android System WebView and Chromecast built-in (the Default Media Receiver is a web app run in WebView). A fully
+  disabled Chromecast built-in would most likely not answer on 8009 at all, so on this TV the broken-WebView case
+  fits better than the disabled one.
+- **No Philips-specific « Chromecast built-in » switch was found** in Philips' documentation for 2023-25 Google TV
+  sets; Google says Chromecast built-in is turned on automatically on Android TV and Google TV devices.
+- **Nothing documents GET_APP_AVAILABILITY depending on the sender** (UNKNOWN): Google's Android TV receiver
+  troubleshooting only covers Cast Connect apps (serial number, package name, LaunchRequestChecker), where the Web
+  Receiver opens instead of the native app; it says nothing of a web app being refused.
+
+What the owner can check on the TV: whether it was set up as « basic TV » (no Google account on the home screen);
+the Chromecast built-in and Android System WebView system apps (enabled, updated); then cast once from Chrome or
+YouTube to see whether Google's own senders get through. The journal line now shows the receiver's status to tell
+these apart (an idle Backdrop app running with every app unavailable fits basic TV).
+
+Sources:
+
+- Google TV help, « Use basic TV »: https://support.google.com/googletv/answer/10408998
+- Sony, « Google cast feature fails when casting from mobile devices or computers to the TV »:
+  https://www.sony.ca/en/electronics/support/televisions-projectors-lcd-tvs-android-/articles/00114152
+- Philips, « How do I cast to my Philips Google TV? »: https://acc.usa.philips.com/c-f/XC000020880/how-do-i-cast-to-my-philips-google-tv
+- Google, Chromecast built-in setup essentials: https://support.google.com/chromecastbuiltin/answer/7020323
+- Google Cast, Android TV receiver troubleshooting: https://developers.google.com/cast/docs/android_tv_receiver/troubleshooting
+- 9to5Google, « Google TV basic TV mode » (2021): https://9to5google.com/2021/02/24/google-tv-basic-tv-mode/

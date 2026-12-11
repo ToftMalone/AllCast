@@ -117,6 +117,8 @@ class GoogleCastLoopbackTest {
         assertEquals("abc", statuses.single().first)
         assertEquals(CastReceiverStatus(standBy = false, appRunning = true, appName = "YouTube"), statuses.single().second)
         // The virtual connections: receiver-0, then the app's transport.
+        // (The fake reads on its own thread: wait until the transport's CONNECT has landed.)
+        assertNotNull(receiver.next { it.namespace == Ns.CONNECTION && it.destinationId == "transport-1" })
         assertEquals(listOf("receiver-0", "transport-1"), receiver.received.filter { it.namespace == Ns.CONNECTION }.map { it.destinationId })
         val launch = receiver.received.first { parseJsonObject(it.payloadUtf8)?.str("type") == "LAUNCH" }
         assertEquals(CastApps.DEFAULT_MEDIA_RECEIVER, parseJsonObject(launch.payloadUtf8)!!.str("appId"))
@@ -215,14 +217,72 @@ class GoogleCastLoopbackTest {
         c.close()
     }
 
-    @Test fun mirroringAppMissingIsNotSupportedWithoutLaunching() = runBlocking {
-        receiver.unavailableApps = setOf(CastApps.MIRRORING)
+    @Test fun unavailableAppIsStillLaunchedOnce() = runBlocking {
+        // Some Android TV receivers call an app unavailable to a sender that is not Chrome, then launch it.
+        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        val c = connect(CastJob.Media)
+        assertEquals(LinkState.Connected, c.link.value)
+        assertEquals(1, sent("LAUNCH").size)
+        assertEquals(CastResult.Done, c.load(media))
+        assertEquals(PlaybackState.Playing, c.status.value.state)
+        c.close()
+    }
+
+    @Test fun unavailableAndLaunchErrorIsNotSupportedWithBothAnswers() = runBlocking {
+        receiver.unavailableApps = setOf(CastApps.MIRRORING, CastApps.ANDROID_MIRRORING)
+        receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "NOT_FOUND")
+        receiver.otherApp = "E8C28D3C" to "Backdrop"
+        receiver.extraStatus = mapOf("userEq" to emptyMap<String, Any>())
         val e = connectError(CastJob.Mirror)
         assertTrue("$e", e is CastError.NotSupported)
-        assertEquals("0F5096E8 APP_UNAVAILABLE; 674A0243 APP_AVAILABLE", e.detail)
-        assertTrue(sent("LAUNCH").isEmpty())
-        // The Android receiver was only asked about.
+        assertEquals(
+            "0F5096E8 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR NOT_FOUND; 674A0243 APP_UNAVAILABLE; " +
+                "receiver isStandBy=false isActiveInput=true volume=0.4 attenuation apps=[E8C28D3C Backdrop] +userEq",
+            e.detail,
+        )
+        // One LAUNCH of the mirroring app; the Android receiver was only asked about.
+        assertEquals(listOf(CastApps.MIRRORING), sent("LAUNCH").map { it.str("appId") })
         assertEquals(listOf(listOf(CastApps.MIRRORING), listOf(CastApps.ANDROID_MIRRORING)), sent("GET_APP_AVAILABILITY").map { it["appId"] })
+    }
+
+    @Test fun unavailableAndRefusedOnTheTvStillFallsBack() = runBlocking {
+        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        receiver.refuseLaunch = true
+        val e = connectError(CastJob.Media)
+        assertTrue("$e", e is CastError.NotSupported)
+        assertTrue(e.detail!!, e.detail!!.startsWith("CC1AD845 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR USER_NOT_ALLOWED; receiver "))
+    }
+
+    @Test fun unavailableLaunchTimeoutIsBounded() = runBlocking {
+        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        receiver.ignoreLaunch = true
+        val slow = GoogleCastProtocol(
+            opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
+            clock = { clockMs },
+            // A long ordinary launch timeout: the unavailable app's own short one must apply.
+            timing = fastTiming.copy(launchTimeoutMs = 60_000, unavailableLaunchTimeoutMs = 500),
+        )
+        val d = device(receiver.listen())
+        val t0 = System.nanoTime()
+        val r = slow.connect(d, d.endpoints[0], Ctx(CastJob.Media))
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        val e = (r as CastResult.Err).error
+        assertTrue("$e", e is CastError.NotSupported)
+        assertTrue(e.detail!!, e.detail!!.startsWith("CC1AD845 APP_UNAVAILABLE; LAUNCH -> no answer in 500 ms; receiver "))
+        assertTrue("took $ms ms", ms < 3_000)
+        assertEquals(1, sent("LAUNCH").size)
+    }
+
+    @Test fun receiverStatusSummary() {
+        val st = ReceiverStatus.parse(
+            mapOf(
+                "applications" to listOf(mapOf("appId" to "E8C28D3C", "displayName" to "Backdrop", "isIdleScreen" to true)),
+                "isActiveInput" to false,
+                "userEq" to emptyMap<String, Any?>(),
+            ),
+        )
+        assertEquals(listOf("userEq"), st.otherKeys)
+        assertEquals("receiver isStandBy=? isActiveInput=false apps=[E8C28D3C Backdrop idle] +userEq", st.summary())
     }
 
     @Test fun launchNotFoundIsNotSupported() = runBlocking {

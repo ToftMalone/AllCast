@@ -24,8 +24,10 @@ import kotlinx.coroutines.selects.select
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
  * 8009, the Default Media Receiver (`CC1AD845`) for photos, videos and music, and Cast Streaming to Google's
  * mirroring receiver (`0F5096E8`) for the screen. Both are asked for with GET_APP_AVAILABILITY before LAUNCH, as
- * Chrome does: a receiver without them answers NotSupported, and the core
- * then goes on with the device's next protocol (AirPlay on a Google TV that also does it).
+ * Chrome does. Unlike Chrome, an app called unavailable is still launched once, with a short timeout: an Android TV
+ * receiver may answer availability wrongly for a sender that is not Chrome. When that LAUNCH fails too, the answer
+ * is NotSupported (both answers and the receiver's own status in the detail), and the core then goes on with the
+ * device's next protocol (AirPlay on a Google TV that also does it).
  *
  * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
  * receiver app needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
@@ -47,6 +49,11 @@ class GoogleCastProtocol(
         /** GET_APP_AVAILABILITY: without an answer, Allcast launches anyway. */
         val availabilityTimeoutMs: Long = 5_000,
         val launchTimeoutMs: Long = 30_000,
+        /**
+         * LAUNCH of an app GET_APP_AVAILABILITY called APP_UNAVAILABLE: tried once anyway, but not waited for long,
+         * so that the core falls back quickly when the receiver meant it.
+         */
+        val unavailableLaunchTimeoutMs: Long = 5_000,
         /**
          * How long a launch waits once the TV asks its user to allow the sender (LAUNCH_STATUS
          * USER_PENDING_AUTHORIZATION): Chromium kLaunchMaxTimeout.
@@ -88,7 +95,7 @@ class GoogleCastProtocol(
             endpoint.attributes["castId"]?.let { id -> runCatching { onReceiverStatus?.invoke(id, status.toDiscovery()) } }
             context.progress(ConnectStep.Found)
 
-            val app = when (val l = launchFor(channel, context.job)) {
+            val app = when (val l = launchFor(channel, context.job, status)) {
                 is CastResult.Ok -> l.value
                 is CastResult.Err -> return fail(channel, l.error)
             }
@@ -122,16 +129,26 @@ class GoogleCastProtocol(
 
     /**
      * Launches the first receiver app of [job] the receiver offers ([CastApps.candidates]), asking it first with
-     * GET_APP_AVAILABILITY as Chrome does: an app the receiver does not have is NotSupported (the core goes on with
-     * the device's next protocol), not Refused. The receiver's own words go in the
-     * error detail.
+     * GET_APP_AVAILABILITY as Chrome does. An app called APP_UNAVAILABLE is still launched once, with
+     * [Timing.unavailableLaunchTimeoutMs], since an Android TV receiver may answer availability wrongly for a sender
+     * that is not Chrome; if that fails too, the app is NotSupported whatever the receiver said (the core goes on with
+     * the device's next protocol). The detail keeps both answers (`CC1AD845 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR
+     * NOT_FOUND`) and, on failure, a summary of the receiver's own [status] (standby, input, running apps).
      */
-    internal suspend fun launchFor(channel: CastChannel, job: CastJob): CastResult<ReceiverApp> {
+    internal suspend fun launchFor(channel: CastChannel, job: CastJob, status: ReceiverStatus? = null): CastResult<ReceiverApp> {
         val notes = ArrayList<String>()
         for (appId in CastApps.candidates(job)) {
             if (availability(channel, appId) == AppAvailability.Unavailable) {
-                notes += "$appId APP_UNAVAILABLE"
-                continue
+                when (val r = launch(channel, appId, timing.unavailableLaunchTimeoutMs)) {
+                    is CastResult.Ok -> {
+                        CastLog.w("$appId APP_UNAVAILABLE; LAUNCH -> ok")
+                        return r
+                    }
+                    is CastResult.Err -> {
+                        notes += "$appId APP_UNAVAILABLE; LAUNCH -> ${unavailableLaunchNote(r.error, appId)}"
+                        continue
+                    }
+                }
             }
             when (val r = launch(channel, appId)) {
                 is CastResult.Ok -> return r
@@ -140,7 +157,17 @@ class GoogleCastProtocol(
         }
         // None offered: say what the receiver has of the other known receivers, without launching them.
         for (probe in CastApps.probes(job)) notes += "$probe ${availability(channel, probe).wire}"
+        status?.let { notes += it.summary() }
         return CastResult.Err(CastError.NotSupported(notes.joinToString("; ")))
+    }
+
+    /** What a LAUNCH of an app called unavailable got, for the error detail (`LAUNCH_ERROR NOT_FOUND`). */
+    private fun unavailableLaunchNote(error: CastError, appId: String): String = when (error) {
+        is CastError.Timeout ->
+            if (error.detail.orEmpty().endsWith("USER_PENDING_AUTHORIZATION")) "USER_PENDING_AUTHORIZATION, not approved in time"
+            else "no answer in ${timing.unavailableLaunchTimeoutMs} ms"
+        is CastError.LinkLost -> "connection lost"
+        else -> error.detail.orEmpty().removeSuffix(" $appId").ifBlank { error.toString() }
     }
 
     /** GET_APP_AVAILABILITY for one app (Chromium `CreateGetAppAvailabilityRequest`: `appId` is a list). */
@@ -158,11 +185,11 @@ class GoogleCastProtocol(
      * receiver cancels the launch (pychromecast does), and once in the bare form (no language, no app types) when
      * it calls the request invalid.
      */
-    private suspend fun launch(channel: CastChannel, appId: String): CastResult<ReceiverApp> {
+    private suspend fun launch(channel: CastChannel, appId: String, timeoutMs: Long = timing.launchTimeoutMs): CastResult<ReceiverApp> {
         var bare = false
         var cancelled = false
         while (true) {
-            val r = launchOnce(channel, appId, bare)
+            val r = launchOnce(channel, appId, bare, timeoutMs)
             if (r !is LaunchReply.Error) return when (r) {
                 is LaunchReply.Launched -> CastResult.Ok(r.app)
                 is LaunchReply.TimedOut -> CastResult.Err(
@@ -186,7 +213,7 @@ class GoogleCastProtocol(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // select onTimeout
-    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean): LaunchReply {
+    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean, timeoutMs: Long): LaunchReply {
         val id = channel.nextRequestId()
         val inbox = Channel<Inbound>(Channel.UNLIMITED)
         val listener: (Inbound) -> Unit = { if (it.namespace == Ns.RECEIVER) inbox.trySend(it) }
@@ -194,7 +221,7 @@ class GoogleCastProtocol(
         try {
             if (!channel.send(CastChannel.RECEIVER_0, Ns.RECEIVER, launchMessage(id, appId, bare))) return LaunchReply.Down
             val start = System.nanoTime() / 1_000_000
-            var deadline = start + timing.launchTimeoutMs
+            var deadline = start + timeoutMs
             var awaitingUser = false
             while (true) {
                 val left = deadline - System.nanoTime() / 1_000_000
@@ -282,8 +309,7 @@ class GoogleCastProtocol(
          *
          * - The TV's user said no, or the TV cannot ask them: Refused.
          * - The app does not exist on this receiver or is not offered to this sender, or the receiver will not take
-         *   the request: NotSupported (the core goes on with the device's next
-     *   protocol).
+         *   the request: NotSupported (the core goes on with the device's next protocol).
          * - The app did not start in time: Timeout. Cancelled twice: Failed.
          */
         fun launchError(type: String?, reason: String?, extendedError: String?, error: String?, appId: String): CastError {

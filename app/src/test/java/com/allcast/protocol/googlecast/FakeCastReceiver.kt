@@ -29,6 +29,10 @@ class FakeCastReceiver(
     @Volatile var answerAvailability = true
     /** The next LAUNCHes are answered with these (their `requestId` added), in order, before launching normally. */
     val launchReplies = java.util.concurrent.ConcurrentLinkedQueue<JsonObject>()
+    /** LAUNCH goes unanswered (a receiver that ignores it). */
+    @Volatile var ignoreLaunch = false
+    /** Extra keys of RECEIVER_STATUS.status (vendor fields such as `userEq`). */
+    @Volatile var extraStatus: Map<String, Any> = emptyMap()
     /** LAUNCH_STATUS USER_PENDING_AUTHORIZATION first, then the app launches after this many ms (null: off). */
     @Volatile var approveAfterMs: Long? = null
     @Volatile var silent = false
@@ -108,6 +112,7 @@ class FakeCastReceiver(
             "isActiveInput" to true,
         )
         standBy?.let { status["isStandBy"] = it }
+        status.putAll(extraStatus)
         return linkedMapOf("type" to "RECEIVER_STATUS", "requestId" to (requestId ?: 0), "status" to status)
     }
 
@@ -142,6 +147,7 @@ class FakeCastReceiver(
                     }
                     "LAUNCH" -> {
                         val appId = json.str("appId")!!
+                        if (ignoreLaunch) return
                         if (refuseLaunch) {
                             send("receiver-0", m.sourceId, Ns.RECEIVER, mapOf("type" to "LAUNCH_ERROR", "requestId" to rid, "extendedError" to "USER_NOT_ALLOWED"))
                             return

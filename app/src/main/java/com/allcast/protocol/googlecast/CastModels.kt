@@ -57,6 +57,11 @@ data class ReceiverStatus(
     val muted: Boolean?,
     /** `volume.controlType`: `attenuation`, `master` or `fixed` (a fixed volume cannot be set). */
     val volumeControl: String?,
+    /**
+     * The keys of `status` Allcast does not read (`userEq`, vendor fields…), for the journal: what a TV says of itself
+     * when it turns an app down.
+     */
+    val otherKeys: List<String> = emptyList(),
 ) {
     fun app(appId: String): ReceiverApp? = applications.firstOrNull { it.appId.equals(appId, ignoreCase = true) }
 
@@ -68,7 +73,30 @@ data class ReceiverStatus(
         return CastReceiverStatus(standBy = isStandBy, appRunning = running != null, appName = running?.displayName)
     }
 
+    /**
+     * A short summary of the receiver's own status for the journal, when it turned Allcast's app down:
+     * `receiver isStandBy=false isActiveInput=true volume=0.4 attenuation apps=[E8C28D3C Backdrop idle] +userEq`.
+     */
+    fun summary(): String = buildString {
+        append("receiver")
+        append(" isStandBy=").append(isStandBy?.toString() ?: "?")
+        append(" isActiveInput=").append(isActiveInput?.toString() ?: "?")
+        if (volumeLevel != null || volumeControl != null || muted == true) {
+            append(" volume=").append(volumeLevel?.let { "%.2f".format(Locale.ROOT, it).trimEnd('0').trimEnd('.') } ?: "?")
+            volumeControl?.let { append(' ').append(it) }
+            if (muted == true) append(" muted")
+        }
+        append(" apps=[")
+        append(applications.joinToString(", ") { a ->
+            listOfNotNull(a.appId, a.displayName?.take(24), "idle".takeIf { a.isIdleScreen }).joinToString(" ")
+        })
+        append(']')
+        if (otherKeys.isNotEmpty()) append(' ').append(otherKeys.take(6).joinToString(" ") { "+$it" })
+    }
+
     companion object {
+        private val KNOWN_KEYS = setOf("applications", "volume", "isStandBy", "isActiveInput")
+
         /** Reads the `status` object of a RECEIVER_STATUS message. */
         fun parse(status: JsonObject): ReceiverStatus {
             val volume = status.obj("volume")
@@ -89,6 +117,7 @@ data class ReceiverStatus(
                 volumeLevel = volume?.num("level"),
                 muted = volume?.bool("muted"),
                 volumeControl = volume?.str("controlType"),
+                otherKeys = status.keys.filter { it !in KNOWN_KEYS },
             )
         }
 
