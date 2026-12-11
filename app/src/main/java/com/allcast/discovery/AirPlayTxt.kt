@@ -45,8 +45,11 @@ data class AirPlayInfo(
     /** HTTP Live Streaming (bit 4): what Allcast mirrors the screen with, a few seconds late. */
     val hls: Boolean get() = feature(4)
 
-    /** Apple's screen mirroring (bit 7). Needs FairPlay: information only, Allcast does not use it. */
+    /** Apple's screen mirroring (bit 7). */
     val screen: Boolean get() = feature(7)
+
+    /** Screen mirroring Allcast can do live: see [AirPlayTxt.liveScreen]. */
+    val liveScreen: Boolean get() = features?.let { AirPlayTxt.liveScreen(it) } ?: false
 
     /** Audio (bit 9). */
     val audio: Boolean get() = feature(9)
@@ -62,6 +65,7 @@ data class AirPlayInfo(
     fun capabilitySet(): Set<Capability> = buildSet {
         if (video) add(Capability.Video)
         if (video && hls) add(Capability.MirrorDelayed)
+        if (liveScreen && !homeOnly && !passwordRequired) add(Capability.Mirror)
         if (photo) add(Capability.Photo)
         if (audio) add(Capability.Audio)
     }
@@ -94,6 +98,19 @@ data class AirPlayInfo(
 }
 
 object AirPlayTxt {
+    /**
+     * Whether a receiver with [features] takes the live screen (stream type 110) without FairPlay: screen mirroring
+     * (bit 7), CoreUtils/HomeKit pairing (bits 38, 43, 46 or 48), and neither FairPlay SAP (bit 14) nor SAPv2.5 (bit
+     * 12). Such a receiver keys the screen's frames from the pair-verify secret (docs/research/airplay.md §4.1:
+     * doubletake `internal/airplay/compatibility.go` lines 75-94, `discovery.go` lines 618-620; confirmed on a TCL Roku
+     * TV whose mask differs from the Philips 55OLED760's only by bit 57, doubletake issue #70). Apple TVs, which
+     * advertise bit 14, want FairPlay: not for Allcast.
+     */
+    fun liveScreen(features: Long): Boolean {
+        fun bit(n: Int) = features and (1L shl n) != 0L
+        return bit(7) && (bit(38) || bit(43) || bit(46) || bit(48)) && !bit(14) && !bit(12)
+    }
+
     /** Reads an `_airplay._tcp` or `_raop._tcp` service; null for other types. */
     fun parse(s: MdnsService): AirPlayInfo? {
         val raop = when (s.type) {

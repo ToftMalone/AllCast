@@ -28,6 +28,17 @@ class ProtocolChoiceTest {
         assertEquals(Protocol.Dlna, device(dlna).mirrorProtocol)
     }
 
+    /** AirPlay's live screen (a receiver that takes it without FairPlay) comes before DLNA's delayed stream. */
+    @Test fun liveAirPlayBeforeDelayedDlna() {
+        val live = airplay.copy(capabilities = airplay.capabilities + Capability.Mirror)
+        assertEquals(Protocol.AirPlay, device(dlna, live).mirrorProtocol)
+        assertEquals(Protocol.GoogleCast, device(dlna, live, cast).mirrorProtocol)
+        // Without the live protocol (tried and failed), DLNA, then nothing more.
+        assertEquals(Protocol.Dlna, device(dlna, live).best(Capability.Mirror) { it != Protocol.AirPlay })
+        // Media keep their own ranking.
+        assertEquals(Protocol.Dlna, device(dlna, live).best(Capability.Video))
+    }
+
     @Test fun mediaPrefersCastThenDlnaThenAirPlay() {
         assertEquals(Protocol.GoogleCast, device(airplay, dlna, cast).best(Capability.Video))
         assertEquals(Protocol.Dlna, device(airplay, dlna).best(Capability.Photo))

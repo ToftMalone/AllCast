@@ -1,0 +1,304 @@
+package com.allcast.protocol.airplay
+
+import com.allcast.capture.EncodedFrame
+import com.allcast.capture.FrameBus
+import com.allcast.capture.FrameSubscription
+import com.allcast.capture.Track
+import com.allcast.protocol.airplay.crypto.ChaCha20Poly1305
+import com.allcast.protocol.airplay.crypto.Hkdf
+import com.allcast.stream.H264
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.IOException
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+
+/**
+ * The clock of the live screen: the monotonic clock (System.nanoTime, the base of the capture's `ptsUs`). Frame
+ * headers carry it as NTP 32.32 seconds with no epoch; the timing port answers with the same clock plus the NTP epoch,
+ * which the receiver takes off again, so both land on one time base (doubletake `internal/airplay/mirror.go`
+ * `ntpBootTimestamp` lines 3053-3059 and `respondToNTPTiming` lines 2723-2784, commit 3c768321).
+ */
+internal object MirrorClock {
+    /** [ns] of the monotonic clock as NTP 32.32 seconds, without the epoch (frame headers). */
+    fun ntp(ns: Long): Long {
+        val t = maxOf(ns, 0L)
+        val sec = t / 1_000_000_000L
+        val frac = ((t % 1_000_000_000L) shl 32) / 1_000_000_000L
+        return (sec shl 32) or frac
+    }
+
+    /** Now, for the timing port: [ntp] of the same clock plus the NTP epoch. */
+    fun timingNow(): Long = ntp(System.nanoTime()) + (TimingResponder.NTP_EPOCH_OFFSET shl 32)
+}
+
+/**
+ * The live screen's wire format on the data connection (`dataPort` of the type-110 stream SETUP), as Apple's senders
+ * write it (the 128-byte `APScreenProtocolHeader`): doubletake `internal/airplay/mirror.go` `sendCodecFrame` lines
+ * 2211-2250, `sendFrame` lines 2263-2330, `dataHeartbeatLoop` lines 2410-2440; UxPlay `lib/raop_rtp_mirror.c` reads the
+ * same header (size LE at 0, type at 4, NTP time LE at 8).
+ *
+ * - Codec packet, in the clear: size, type 1, option 0x16 0x01 (H.264 `avcC`), the NTP time, the picture size as
+ *   little-endian floats at 16, 40 and 56; the payload is the `avcC` record.
+ * - Picture: size (with the 16-byte tag), type 0, 0x10 at byte 5 for an IDR, the NTP time; the payload is the access
+ *   unit in AVCC (4-byte lengths, no SPS/PPS/AUD), sealed with ChaCha20-Poly1305, the 128-byte header as AAD, the
+ *   nonce 4 zero bytes then a 64-bit little-endian counter from 0 ([ChaCha20Poly1305.counterNonce]).
+ * - Heartbeat: a bare header, type 2, 0x1E at byte 6, about once a second after the first picture.
+ *
+ * The key ([key]) is HKDF-SHA512 of the pair-verify X25519 secret, salt `DataStream-Salt` + the stream's
+ * `streamConnectionID` in unsigned decimal, info `DataStream-Output-Encryption-Key` (doubletake `mirror.go`
+ * `deriveChaChaKey` lines 2395-2408, used for receivers with CoreUtils pairing, lines 1488-1508). FairPlay's AES-CTR key
+ * holder (UxPlay `lib/mirror_buffer.c` lines 52-63) is for receivers with feature bit 14: not used here.
+ */
+object MirrorFraming {
+    const val HEADER = 128
+    const val TYPE_PICTURE = 0
+    const val TYPE_CODEC = 1
+    const val TYPE_HEARTBEAT = 2
+
+    const val SALT = "DataStream-Salt"
+    const val INFO = "DataStream-Output-Encryption-Key"
+
+    fun key(shared: ByteArray, streamConnectionId: Long): ByteArray =
+        Hkdf.sha512(shared, SALT + java.lang.Long.toUnsignedString(streamConnectionId), INFO)
+
+    fun codecHeader(payloadSize: Int, ntp: Long, width: Int, height: Int): ByteArray {
+        val h = ByteArray(HEADER)
+        putInt(h, 0, payloadSize)
+        h[4] = TYPE_CODEC.toByte()
+        h[6] = 0x16
+        h[7] = 0x01
+        putLong(h, 8, ntp)
+        for (off in intArrayOf(16, 40, 56)) {
+            putInt(h, off, java.lang.Float.floatToIntBits(width.toFloat()))
+            putInt(h, off + 4, java.lang.Float.floatToIntBits(height.toFloat()))
+        }
+        return h
+    }
+
+    /** The header of a picture whose sealed payload (AVCC + tag) is [sealedSize] bytes. */
+    fun pictureHeader(sealedSize: Int, idr: Boolean, ntp: Long): ByteArray {
+        val h = ByteArray(HEADER)
+        putInt(h, 0, sealedSize)
+        h[4] = TYPE_PICTURE.toByte()
+        h[5] = if (idr) 0x10 else 0
+        putLong(h, 8, ntp)
+        return h
+    }
+
+    fun heartbeat(): ByteArray = ByteArray(HEADER).also { it[4] = TYPE_HEARTBEAT.toByte(); it[6] = 0x1E }
+
+    /** The picture [avcc] sealed for frame [counter]: ciphertext then tag. */
+    fun seal(key: ByteArray, counter: Long, header: ByteArray, avcc: ByteArray): ByteArray =
+        ChaCha20Poly1305.seal(key, ChaCha20Poly1305.counterNonce(counter), avcc, header)
+
+    /**
+     * The `avcC` record of [sps] and [pps] (ISO 14496-15 §5.2.4.1, 4-byte lengths), followed by the 4-byte trailer
+     * doubletake sends (`buildAVCCConfig`, `mirror.go` lines 2173-2191).
+     */
+    fun avcC(sps: ByteArray, pps: ByteArray): ByteArray = ByteArrayOutputStream().apply {
+        write(1)
+        write(sps[1].toInt() and 0xFF); write(sps[2].toInt() and 0xFF); write(sps[3].toInt() and 0xFF)
+        write(0xFF)
+        write(0xE1); write(sps.size ushr 8); write(sps.size and 0xFF); write(sps)
+        write(1); write(pps.size ushr 8); write(pps.size and 0xFF); write(pps)
+        write(byteArrayOf(2, 0, 0, 0))
+    }.toByteArray()
+
+    fun int(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8) or
+            ((b[off + 2].toInt() and 0xFF) shl 16) or ((b[off + 3].toInt() and 0xFF) shl 24)
+
+    fun long(b: ByteArray, off: Int): Long =
+        (int(b, off).toLong() and 0xFFFFFFFFL) or (int(b, off + 4).toLong() shl 32)
+
+    private fun putInt(b: ByteArray, off: Int, v: Int) {
+        for (i in 0 until 4) b[off + i] = (v ushr (8 * i)).toByte()
+    }
+
+    private fun putLong(b: ByteArray, off: Int, v: Long) {
+        for (i in 0 until 8) b[off + i] = (v ushr (8 * i)).toByte()
+    }
+}
+
+/**
+ * The data connection of the live screen: H.264 from the capture ([FrameBus], one subscription, video only) to the
+ * receiver, framed and sealed by [MirrorFraming]. One thread writes the pictures, one the heartbeat, one watches the
+ * connection: the receiver closing it ends the stream ([onClosed], null for a plain close, else the error). A
+ * consumer that falls [MAX_LAG_MS] behind restarts at the next key frame (the bus asks the encoder for one), which
+ * keeps the picture live rather than late.
+ *
+ * Timestamps: each picture is stamped with its capture time ([EncodedFrame.ptsUs], monotonic) plus [leadNs], the
+ * playout lead announced as `latencyMs` (doubletake `frameTimeAtNow`, `mirror.go` lines 2898-2940).
+ */
+class MirrorStream(
+    private val socket: Socket,
+    private val key: ByteArray,
+    private val bus: FrameBus,
+    private val leadNs: Long,
+    private val onClosed: (IOException?) -> Unit,
+) : Closeable {
+    private val out = socket.getOutputStream()
+    private val writeLock = Any()
+    @Volatile private var closed = false
+    private var sub: FrameSubscription? = null
+
+    private var counter = 0L
+    private var lastNtp = 0L
+    private var sentSps: ByteArray? = null
+    private var sentPps: ByteArray? = null
+
+    val pictures = AtomicLong()
+    val keyFrames = AtomicLong()
+    val codecPackets = AtomicLong()
+    val bytes = AtomicLong()
+    val heartbeats = AtomicLong()
+    /** System.nanoTime of the first picture written, 0 until then. */
+    @Volatile var firstPictureAtNs = 0L
+        private set
+    /** The picture size of the last codec packet. */
+    @Volatile var size: Pair<Int, Int>? = null
+        private set
+    /** Bytes the receiver sent back on the data connection (none expected). */
+    val received = AtomicLong()
+
+    fun start(): MirrorStream {
+        val s = bus.subscribe("airplay-live", setOf(Track.Video), maxLatencyMs = MAX_LAG_MS)
+        sub = s
+        thread(name = "allcast-airplay-live", isDaemon = true) { pump(s) }
+        thread(name = "allcast-airplay-live-heartbeat", isDaemon = true) { heartbeat() }
+        thread(name = "allcast-airplay-live-read", isDaemon = true) { watch() }
+        return this
+    }
+
+    private fun pump(s: FrameSubscription) {
+        try {
+            while (!closed) {
+                val f = s.poll(500) ?: if (s.isClosed) break else continue
+                if (f.track == Track.Video) send(f)
+            }
+        } catch (e: IOException) {
+            fail(e)
+        } finally {
+            s.close()
+        }
+    }
+
+    /** Writes one access unit: the codec packet first when its SPS/PPS are new, then the sealed picture. */
+    internal fun send(f: EncodedFrame) {
+        val nals = H264.nals(f.data)
+        val format = bus.video.value
+        val sps = nals.lastOrNull { H264.type(it) == H264.NAL_SPS } ?: format?.sps?.takeIf { f.key }
+        val pps = nals.lastOrNull { H264.type(it) == H264.NAL_PPS } ?: format?.pps?.takeIf { f.key }
+        val ntp = stamp(f.ptsUs)
+        if (f.key && sps != null && pps != null && (!sps.contentEquals(sentSps) || !pps.contentEquals(sentPps))) {
+            val parsed = H264.parseSps(sps)
+            val w = parsed?.width ?: format?.width ?: 0
+            val h = parsed?.height ?: format?.height ?: 0
+            val config = MirrorFraming.avcC(sps, pps)
+            write(MirrorFraming.codecHeader(config.size, ntp, w, h), config)
+            sentSps = sps
+            sentPps = pps
+            size = w to h
+            codecPackets.incrementAndGet()
+        }
+        // Nothing decodable before the first codec packet.
+        if (sentSps == null) return
+        val avcc = H264.avcc(nals.filter { H264.type(it) !in PARAMETER_NALS })
+        if (avcc.isEmpty()) return
+        val header = MirrorFraming.pictureHeader(avcc.size + ChaCha20Poly1305.TAG_BYTES, f.key, ntp)
+        val sealed = MirrorFraming.seal(key, counter++, header, avcc)
+        write(header, sealed)
+        pictures.incrementAndGet()
+        if (f.key) keyFrames.incrementAndGet()
+        if (firstPictureAtNs == 0L) firstPictureAtNs = System.nanoTime()
+    }
+
+    /** The capture time plus the lead, never going back (a receiver orders pictures by it). */
+    private fun stamp(ptsUs: Long): Long {
+        var ntp = MirrorClock.ntp(ptsUs * 1000 + leadNs)
+        if (ntp <= lastNtp) ntp = lastNtp + 1
+        lastNtp = ntp
+        return ntp
+    }
+
+    private fun write(header: ByteArray, payload: ByteArray?) {
+        val buf = if (payload == null) header else header + payload
+        synchronized(writeLock) {
+            if (closed) throw IOException("closed")
+            out.write(buf)
+            out.flush()
+        }
+        bytes.addAndGet(buf.size.toLong())
+    }
+
+    private fun heartbeat() {
+        try {
+            while (!closed) {
+                Thread.sleep(HEARTBEAT_MS)
+                if (closed) break
+                if (firstPictureAtNs == 0L) continue
+                write(MirrorFraming.heartbeat(), null)
+                heartbeats.incrementAndGet()
+            }
+        } catch (e: IOException) {
+            fail(e)
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    /** The receiver sends nothing on this connection: a read that ends means it closed it. */
+    private fun watch() {
+        val buf = ByteArray(4096)
+        try {
+            socket.soTimeout = 0
+            val input = socket.getInputStream()
+            while (!closed) {
+                val n = input.read(buf)
+                if (n < 0) { fail(null); return }
+                received.addAndGet(n.toLong())
+            }
+        } catch (e: IOException) {
+            fail(e)
+        }
+    }
+
+    private fun fail(e: IOException?) {
+        if (closed) return
+        closed = true
+        sub?.close()
+        runCatching { socket.close() }
+        onClosed(e)
+    }
+
+    /** For the journal: pictures, key frames, codec packets, bytes, heartbeats, first picture after [sinceNs]. */
+    fun describe(sinceNs: Long? = null): String {
+        val first = firstPictureAtNs
+        val firstText = when {
+            first == 0L -> "no picture yet"
+            sinceNs != null -> "first picture after ${(first - sinceNs) / 1_000_000} ms"
+            else -> "pictures flowing"
+        }
+        val sz = size?.let { "${it.first}×${it.second}" } ?: "?"
+        return "${pictures.get()} pictures ($sz, ${keyFrames.get()} key, codec ×${codecPackets.get()}), " +
+            "${bytes.get() / 1024} kB, heartbeats ×${heartbeats.get()}, $firstText" +
+            if (received.get() > 0) ", ${received.get()} B back" else ""
+    }
+
+    val isClosed: Boolean get() = closed
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        sub?.close()
+        runCatching { socket.close() }
+    }
+
+    companion object {
+        const val HEARTBEAT_MS = 1000L
+        /** More than this much video queued for the receiver: drop it and start again at a key frame. */
+        const val MAX_LAG_MS = 500L
+        private val PARAMETER_NALS = setOf(H264.NAL_AUD, H264.NAL_SPS, H264.NAL_PPS)
+    }
+}

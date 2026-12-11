@@ -70,7 +70,7 @@ class AirPlayOnCastTvTest {
             assertTrue(maker, info.needsPin) // 0x200: a code on the first connection
             assertFalse(maker, info.passwordRequired || info.homeOnly)
             val s = info.toSighting()
-            assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Audio), s.capabilities)
+            assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Mirror, Capability.Audio), s.capabilities)
             val e = DeviceMerger.merge(listOf(s)).single().endpoint(Protocol.AirPlay)!!
             val t = AirPlayTarget.from("x", e)
             assertTrue(maker, t.playQueue && t.hapPairing)

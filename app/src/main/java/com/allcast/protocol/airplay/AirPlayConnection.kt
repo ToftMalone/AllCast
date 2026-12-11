@@ -39,8 +39,9 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * An open AirPlay session as the core sees it: media by URL (play queue or `/play`), the screen as a live HLS stream
- * a few seconds late, volume when the receiver answers `GET_PARAMETER volume`.
+ * An open AirPlay session as the core sees it: media by URL (play queue or `/play`), the screen live ([LiveScreen],
+ * when [first] is a mirroring session) or as a live HLS stream 15 to 20 s late, volume when the receiver answers
+ * `GET_PARAMETER volume`.
  *
  * [reopen] opens a new session on the same receiver (pairing kept in memory, so no code): the play queue has no
  * « replace the item », and `stop` only pauses on tvOS, so a second file is played on a fresh session.
@@ -53,22 +54,34 @@ class AirPlayConnection internal constructor(
     volumeDb: Double?,
     private val clock: () -> Long,
     private val log: AirPlayLog = AirPlayLog.None,
+    /** When the live screen fails, the HLS stream on a new session; else the failure goes back to the core. */
+    private val hlsAfterLive: Boolean = true,
 ) : CastConnection {
     override val protocol = Protocol.AirPlay
     private val target = first.target
+    private val hasVolume = volumeDb != null
 
-    override val capabilities = ConnectionCapabilities(
-        media = buildSet {
-            add(MediaType.Video)
-            add(MediaType.Audio)
-            if (target.photo) add(MediaType.Photo)
-        },
-        mirror = target.hls,
-        pause = true,
-        seek = true,
-        volume = volumeDb != null,
-        delayedMirror = true,
-    )
+    override val capabilities: ConnectionCapabilities
+        get() = ConnectionCapabilities(
+            media = buildSet {
+                add(MediaType.Video)
+                add(MediaType.Audio)
+                if (target.photo) add(MediaType.Photo)
+            },
+            mirror = target.hls || session.mirror,
+            pause = true,
+            seek = true,
+            volume = hasVolume,
+            delayedMirror = !session.mirror,
+        )
+
+    /** The live screen while it runs. */
+    @Volatile private var liveScreen: LiveScreen? = null
+    /** stopMirroring() came while the live screen was starting: no HLS stream after it. */
+    @Volatile private var liveStopped = false
+
+    /** How long the receiver must keep the live screen before it counts as sent ([LiveScreen.PROOF_MS]; tests shorten it). */
+    internal var liveProofMs: Long = LiveScreen.PROOF_MS
 
     private val _link = MutableStateFlow<LinkState>(LinkState.Connected)
     override val link: StateFlow<LinkState> = _link
@@ -129,6 +142,7 @@ class AirPlayConnection internal constructor(
         s.listener = object : SessionListener {
             override fun onCommand(command: Map<String, Any?>) {
                 if (session !== s) return
+                if (s.mirror) { liveScreen?.event(command); return }
                 diag?.queueMessage(command)
                 if (UnhandledUrl.isRequest(command)) {
                     unhandledUrl(s, command)
@@ -245,7 +259,7 @@ class AirPlayConnection internal constructor(
 
     /** A fresh session for a second item (see the class comment). */
     private suspend fun freshSession(): AirPlaySession {
-        if (!used) { used = true; return session }
+        if (!used && !session.mirror) { used = true; return session }
         poll?.cancel()
         val old = session
         val s = reopen()
@@ -443,6 +457,29 @@ class AirPlayConnection internal constructor(
      * fetched yet keeps the usual waits.
      */
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
+        if (session.mirror) {
+            val r = startLive(source)
+            if (r is CastResult.Ok || !hlsAfterLive || closing || liveStopped) return r
+            // The live screen failed: the HLS stream on a session of its own, the mirroring session closed first (a
+            // TV built on a third-party receiver serves one session at a time).
+            val error = (r as CastResult.Err).error
+            log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Started, "live screen failed (${error.detail ?: error}): the HLS stream instead")
+            val switched = lock.withLock {
+                guard("mirror") {
+                    val old = session
+                    old.close()
+                    if (closing) return@guard CastResult.Err(CastError.Failed("closed"))
+                    val s = reopen()
+                    session = s
+                    unhandledSeen.clear()
+                    attach(s)
+                    used = false
+                    started = false
+                    CastResult.Done
+                }
+            }
+            if (switched is CastResult.Err) return switched
+        }
         val segS = segmentSeconds(target)
         val stream = when (val r = lock.withLock { openStream(source, segS) }) {
             is CastResult.Ok -> r.value
@@ -479,6 +516,27 @@ class AirPlayConnection internal constructor(
             wait = awaitProof(stream, watch, gated = true)
         }
         return lock.withLock { judge(stream, watch, wait.verdict, wait.waitedMs, wait.noFetch) }
+    }
+
+    /**
+     * The live screen on the mirroring session ([LiveScreen]): Ok once the receiver kept the pictures for
+     * [liveProofMs]. Its data connection closing later ends the link (the TV's own Stop, its input changed).
+     */
+    private suspend fun startLive(source: MirrorSource): CastResult<Unit> {
+        val s = session
+        val live = LiveScreen(s, log)
+        liveStopped = false
+        liveScreen = live
+        val r = live.start(source, liveProofMs) { e ->
+            // Only once it runs: while it starts, the failure is start()'s answer.
+            if (session === s && liveScreen === live && mirroring && !closing) {
+                log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "live screen: receiver closed the data connection${e?.let { " (${it.javaClass.simpleName})" } ?: ""}: ${live.running?.describe() ?: ""}")
+                _link.value = if (e == null) LinkState.Closed else LinkState.Lost(AirPlayErrors.forIo(e, "live screen"))
+            }
+        }
+        if (r is CastResult.Ok) mirroring = true
+        else if (liveScreen === live) liveScreen = null
+        return r
     }
 
     /** How a wait for proof ended: its [verdict] (null: none), how long it waited, and whether no playlist was fetched. */
@@ -675,6 +733,12 @@ class AirPlayConnection internal constructor(
 
     override suspend fun stopMirroring() {
         proof?.abort()
+        liveScreen?.let { live ->
+            liveScreen = null
+            liveStopped = true
+            val sent = live.running?.describe()
+            live.stop()?.let { log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "live screen TEARDOWN: $it${sent?.let { d -> "; sent $d" } ?: ""}") }
+        }
         lock.withLock {
             mirroring = false
             poll?.cancel()
@@ -691,6 +755,7 @@ class AirPlayConnection internal constructor(
         closing = true
         proof?.abort()
         withContext(NonCancellable) {
+            liveScreen?.let { liveScreen = null; it.stop() }
             poll?.cancel()
             runCatching { session.close() }
             hls?.close()

@@ -43,8 +43,9 @@ data class Endpoint(
  *
  * The user picks a device, never a protocol, and has no order to set: Allcast takes the protocol that does the job
  * best, by a fixed ranking per capability ([Ranking]):
- * - mirroring the screen: Google Cast (Cast Streaming, live, low latency), then AirPlay (HLS, a few seconds late),
- *   then DLNA (an MPEG-TS or HLS stream, a few seconds late). A device that only answers to Miracast is handed to the
+ * - mirroring the screen: the live protocols first (Google Cast's Cast Streaming, then AirPlay's own screen
+ *   mirroring on receivers that take it without FairPlay), then the delayed streams: DLNA (an MPEG-TS stream, a few
+ *   seconds late), then AirPlay's HLS (15 to 20 s late). A device that only answers to Miracast is handed to the
  *   phone's own cast panel (Smart View, [miracastOnly]); Allcast does not mirror over Miracast itself.
  * - videos, photos and music: Google Cast (its receiver plays the file and reports its state), then DLNA (a UPnP
  *   renderer fetches the file), then AirPlay.
@@ -80,12 +81,17 @@ data class Device(
             Capability.Video, Capability.Audio, Capability.Photo -> Ranking.Media
             null -> Ranking.Display
         }
-        return ranking.firstOrNull { p ->
+        fun pick(live: Boolean) = ranking.firstOrNull { p ->
             if (!among(p)) return@firstOrNull false
             val e = endpoint(p) ?: return@firstOrNull false
-            need == null || need in e.capabilities ||
-                (need == Capability.Mirror && Capability.MirrorDelayed in e.capabilities)
+            when {
+                live -> Capability.Mirror in e.capabilities
+                else -> need == null || need in e.capabilities ||
+                    (need == Capability.Mirror && Capability.MirrorDelayed in e.capabilities)
+            }
         }
+        // Mirroring: a protocol that mirrors live comes before any delayed stream, whatever their order.
+        return (if (need == Capability.Mirror) pick(live = true) else null) ?: pick(live = false)
     }
 
     /** The protocol the device is shown with (its card colour and shape). */
@@ -106,7 +112,8 @@ data class Device(
     /** The fixed rankings of the protocols, best first, per job. */
     object Ranking {
         /**
-         * Mirroring the screen: live Cast Streaming first, then the delayed streams by their delay. DLNA's live
+         * Mirroring the screen: the live protocols first ([best] takes an endpoint with [Capability.Mirror] before
+         * any delayed one, so AirPlay's live screen comes before DLNA), then the delayed streams by their delay. DLNA's live
          * MPEG-TS (one HTTP body, padded so the TV's byte buffer fills at once) comes before AirPlay's HLS, which can
          * never start before three 4 s segments (RFC 8216 §6.3.3), so 15 to 20 s behind. Miracast is the system's.
          */

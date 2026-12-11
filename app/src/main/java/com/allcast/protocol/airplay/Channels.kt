@@ -30,6 +30,12 @@ object SenderIdentity {
     const val USER_AGENT = "AirPlay/870.14.1"
     const val CLIENT_NAME = "Allcast"
 
+    /** The same protocol version, as the mirroring session SETUP's `sourceVersion`. */
+    const val SOURCE_VERSION = "870.14.1"
+
+    /** The mirroring session SETUP's `model`: what the sender is, generically (doubletake sends « Linux »). */
+    const val MODEL = "Android"
+
     /**
      * A random, locally administered MAC-like id for this app run (the session SETUP's `deviceID`): not the phone's
      * address, not kept.
@@ -231,13 +237,20 @@ class EventChannel(
 
 /**
  * The NTP-style timing port announced in the session SETUP (`timingProtocol: NTP`): the receiver sends 32-byte
- * requests (type 0x52) and gets our clock back (type 0xD3), as pyatv's `TimingServer` does. Without an answer some
- * receivers never start.
+ * requests (type 0x52, `0x80 0xD2`) and gets our clock back (type 0xD3), as pyatv's `TimingServer` does. Without an
+ * answer some receivers never start. [clock] is our time as a 64-bit NTP timestamp: the wall clock by default; the
+ * live screen answers with the monotonic clock its frames are stamped with ([MirrorClock]). [probe] sends requests
+ * of our own, for receivers that wait for the sender to start the exchange (doubletake `mirror.go`
+ * `sendNTPTimingProbes`, three requests 100 ms apart); their answers are ignored.
  */
-class TimingResponder(bind: InetAddress?) : Closeable {
+class TimingResponder(bind: InetAddress?, private val clock: () -> Long = { ntp(System.currentTimeMillis()) }) : Closeable {
     private val socket = DatagramSocket(InetSocketAddress(bind, 0))
     val port: Int get() = socket.localPort
     @Volatile private var closed = false
+
+    /** Timing requests the receiver sent, and answers to our probes (for the journal). */
+    val requests = java.util.concurrent.atomic.AtomicInteger()
+    val answers = java.util.concurrent.atomic.AtomicInteger()
 
     fun start(): TimingResponder {
         thread(name = "allcast-airplay-timing", isDaemon = true) {
@@ -246,7 +259,10 @@ class TimingResponder(bind: InetAddress?) : Closeable {
                 try {
                     val p = DatagramPacket(buf, buf.size)
                     socket.receive(p)
-                    reply(buf.copyOf(p.length), System.currentTimeMillis())?.let {
+                    val req = buf.copyOf(p.length)
+                    if (req.size >= 2 && (req[1].toInt() and 0x7F) == 0x53) answers.incrementAndGet()
+                    replyNtp(req, clock())?.let {
+                        requests.incrementAndGet()
                         socket.send(DatagramPacket(it, it.size, p.socketAddress))
                     }
                 } catch (_: IOException) {
@@ -257,6 +273,24 @@ class TimingResponder(bind: InetAddress?) : Closeable {
         return this
     }
 
+    /** Sends three timing requests to the receiver's timing port, 100 ms apart, on a thread of its own. */
+    fun probe(host: String, port: Int) {
+        thread(name = "allcast-airplay-timing-probe", isDaemon = true) {
+            runCatching {
+                val to = InetSocketAddress(host, port)
+                for (seq in 1..3) {
+                    if (closed) return@runCatching
+                    val r = ByteArray(32)
+                    r[0] = 0x80.toByte(); r[1] = 0xD2.toByte()
+                    r[2] = (seq ushr 8).toByte(); r[3] = seq.toByte()
+                    putLong(r, 24, clock())
+                    socket.send(DatagramPacket(r, r.size, to))
+                    if (seq < 3) Thread.sleep(100)
+                }
+            }
+        }
+    }
+
     override fun close() {
         closed = true
         socket.close()
@@ -264,10 +298,13 @@ class TimingResponder(bind: InetAddress?) : Closeable {
 
     companion object {
         /** NTP seconds between 1900 and 1970. */
-        private const val NTP_EPOCH_OFFSET = 2_208_988_800L
+        const val NTP_EPOCH_OFFSET = 2_208_988_800L
 
-        /** The answer to a timing request, or null when [req] is not one. */
-        fun reply(req: ByteArray, nowMs: Long): ByteArray? {
+        /** The answer to a timing request at wall-clock [nowMs], or null when [req] is not one. */
+        fun reply(req: ByteArray, nowMs: Long): ByteArray? = replyNtp(req, ntp(nowMs))
+
+        /** The answer to a timing request at [now] (64-bit NTP), or null when [req] is not one. */
+        fun replyNtp(req: ByteArray, now: Long): ByteArray? {
             if (req.size < 32 || (req[1].toInt() and 0x7F) != 0x52) return null
             val out = ByteArray(32)
             out[0] = req[0]
@@ -275,7 +312,6 @@ class TimingResponder(bind: InetAddress?) : Closeable {
             out[2] = 0; out[3] = 7
             // reference time = the request's send time; then receive and send times = now.
             System.arraycopy(req, 24, out, 8, 8)
-            val now = ntp(nowMs)
             putLong(out, 16, now)
             putLong(out, 24, now)
             return out

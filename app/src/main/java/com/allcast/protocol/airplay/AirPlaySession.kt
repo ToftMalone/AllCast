@@ -44,6 +44,9 @@ data class AirPlayTarget(
     val photo: Boolean get() = feature(1)
     val hls: Boolean get() = feature(4)
 
+    /** The live screen without FairPlay ([AirPlayTxt.liveScreen]: bit 7, CoreUtils pairing, no bit 12 or 14). */
+    val liveScreen: Boolean get() = AirPlayTxt.liveScreen(features)
+
     /** HomeKit-style pairing and encryption: bits 38 (CoreUtils), 43 (system pairing), 46 (HomeKit), 48 (transient). */
     val hapPairing: Boolean get() = feature(38) || feature(43) || feature(46) || feature(48)
 
@@ -79,7 +82,10 @@ data class AirPlayTarget(
 }
 
 /** A failure on the way, already in the seam's terms. */
-class AirPlayFailure(val error: CastError) : Exception(error.toString())
+open class AirPlayFailure(val error: CastError) : Exception(error.toString())
+
+/** The receiver refused the screen-mirroring session itself (its control SETUP): the live screen is not for it. */
+class LiveScreenRefused(error: CastError) : AirPlayFailure(error)
 
 /** How media is sent to this receiver. */
 enum class AirPlayMode {
@@ -151,6 +157,11 @@ class AirPlaySession private constructor(
     mode: AirPlayMode,
     private val scope: CoroutineScope,
     private val log: AirPlayLog,
+    /**
+     * A screen-mirroring session (`isScreenMirroringSession`, no play queue): the live screen's streams are added by
+     * [LiveScreen]. Its media cannot go by URL.
+     */
+    val mirror: Boolean = false,
 ) {
     var mode: AirPlayMode = mode
         private set
@@ -171,6 +182,26 @@ class AirPlaySession private constructor(
     private var timing: TimingResponder? = null
     private var events: EventChannel? = null
     private var feedback: Job? = null
+
+    /** The pair-verify secret the session's keys come from (the live screen's key too); null for AirPlay 1. */
+    internal var shared: ByteArray? = null
+        private set
+    private var local: InetAddress? = null
+    private var sockets: SocketFactory = SocketFactory.Default
+
+    /** Mirroring session: the receiver refused a session SETUP alone; the first stream SETUP carries its keys. */
+    internal var mediaFirst = false
+        private set
+    /** Mirroring session: the receiver said `skipRecord`. */
+    internal var skipRecord = false
+    internal var recordSent = false
+    /** `/feedback` answers: how many, and the last status. */
+    @Volatile internal var feedbacks = 0
+        private set
+    @Volatile internal var lastFeedback: Int? = null
+        private set
+    internal val timingResponder: TimingResponder? get() = timing
+    private val sessionUuid = UUID.randomUUID().toString().uppercase()
     var streamId: Long? = null
         private set
     @Volatile private var closed = false
@@ -205,6 +236,10 @@ class AirPlaySession private constructor(
         else control.request(method, uri, body, contentType)
 
     private suspend fun setUp(shared: ByteArray, local: InetAddress?, sockets: SocketFactory) {
+        this.shared = shared
+        this.local = local
+        this.sockets = sockets
+        if (mirror) return setUpMirror()
         val t = withContext(Dispatchers.IO) { TimingResponder(control.localAddress).start() }
         timing = t
         val setup = control.plist(
@@ -247,6 +282,96 @@ class AirPlaySession private constructor(
         }
     }
 
+    /**
+     * The keys of a screen-mirroring session (doubletake `internal/airplay/mirror.go` `sessionPlist` lines 449-474,
+     * commit 3c768321), minus what would borrow an Apple device's identity (its OS build): our random device id as
+     * `deviceID` and `macAddress`, timing by NTP on our port (PTP needs UDP 319/320, which an app cannot bind).
+     */
+    internal fun mirrorKeys(timingPort: Int): Map<String, Any?> = mapOf(
+        "deviceID" to SenderIdentity.deviceId,
+        "macAddress" to SenderIdentity.deviceId,
+        "sessionUUID" to sessionUuid,
+        "sourceVersion" to SenderIdentity.SOURCE_VERSION,
+        "name" to SenderIdentity.CLIENT_NAME,
+        "model" to SenderIdentity.MODEL,
+        "isScreenMirroringSession" to true,
+        "timingProtocol" to "NTP",
+        "timingPort" to timingPort,
+    )
+
+    /**
+     * The screen-mirroring session's control SETUP (doubletake `controlPlist`, `mirror.go` lines 476-485): the session
+     * alone, with `combinedGetInfoWithControlSetup`, before any stream. A receiver that refuses that order (400, 405,
+     * 406, 415, 455 or 501, doubletake `setupOrderRejected` lines 524-535) gets the session's keys with the first
+     * stream SETUP instead ([mediaFirst]). Its answer: the event port, the receiver's timing port (probed at once),
+     * `skipRecord`, and its display.
+     */
+    private suspend fun setUpMirror() {
+        val t = withContext(Dispatchers.IO) { TimingResponder(control.localAddress, MirrorClock::timingNow).start() }
+        timing = t
+        val r = control.plist(
+            "SETUP", null,
+            mirrorKeys(t.port) + mapOf("updateSessionRequest" to false, "combinedGetInfoWithControlSetup" to true),
+        )
+        when {
+            r.ok -> {
+                val seen = streamAnswer(r.plistDict())
+                log.line(CastJournal.Step.Connect, CastJournal.Outcome.Ok, "live screen: control SETUP 200$seen")
+                startFeedback()
+            }
+            r.status in SETUP_ORDER_REJECTED -> {
+                mediaFirst = true
+                log.line(CastJournal.Step.Connect, CastJournal.Outcome.Started, "live screen: control SETUP ${r.status}, the session goes with the first stream")
+            }
+            else -> {
+                log.line(CastJournal.Step.Connect, CastJournal.Outcome.Failed, "live screen: control SETUP ${r.status}")
+                throw LiveScreenRefused(AirPlayErrors.forStatus(r.status, "SETUP mirroring session"))
+            }
+        }
+    }
+
+    /**
+     * Reads what a SETUP answer of the mirroring session sets up: connects the event channel and probes the timing
+     * port the first time they appear, keeps `skipRecord`. What it saw, for the journal (« · eventPort 1234… »).
+     */
+    internal suspend fun streamAnswer(d: Map<String, Any?>?): String {
+        if (d == null) return ""
+        val parts = ArrayList<String>()
+        (d["eventPort"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { port ->
+            parts += "eventPort $port"
+            val key = shared
+            if (events == null && key != null) events = connectEvents(port, key, local, sockets)
+        }
+        (d["timingPort"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { port ->
+            parts += "timingPort $port"
+            timing?.probe(target.host, port)
+        }
+        if (d["skipRecord"] == true) { skipRecord = true; parts += "skipRecord" }
+        ((d["info"] as? Map<*, *>)?.get("displays") as? List<*>)?.firstOrNull()?.let { disp ->
+            val m = disp as? Map<*, *>
+            val w = (m?.get("widthPixels") ?: m?.get("width")) as? Number
+            val h = (m?.get("heightPixels") ?: m?.get("height")) as? Number
+            if (w != null && h != null) parts += "display ${w.toInt()}×${h.toInt()}"
+        }
+        return parts.joinToString("") { " · $it" }
+    }
+
+    /** A TCP connection to the receiver's [port] (the live screen's data connection), through the Wi-Fi. */
+    internal suspend fun connectData(port: Int): java.net.Socket = withContext(Dispatchers.IO) {
+        sockets.connect(target.host, port, local, CONNECT_TIMEOUT_MS).apply {
+            runCatching { sendBufferSize = 64 * 1024 }
+        }
+    }
+
+    /** RECORD on the session, once, unless the receiver said `skipRecord` (doubletake `recordSession`, lines 899-925). */
+    internal suspend fun recordOnce(): String {
+        if (skipRecord) return "skipped"
+        if (recordSent) return "sent"
+        val r = control.request("RECORD", headers = listOf("Range" to "npt=0-", "RTP-Info" to "seq=0;rtptime=0"))
+        if (r.ok) recordSent = true
+        return r.status.toString()
+    }
+
     private suspend fun connectEvents(port: Int, shared: ByteArray, local: InetAddress?, sockets: SocketFactory): EventChannel {
         // The receiver may open the port a moment after answering (pyatv retries 5 times, 1 s apart).
         var last: IOException? = null
@@ -266,13 +391,16 @@ class AirPlaySession private constructor(
         throw AirPlayFailure(AirPlayErrors.forIo(last ?: ConnectException(), "event channel"))
     }
 
-    private fun startFeedback() {
+    internal fun startFeedback() {
+        if (feedback != null) return
         feedback = scope.launch {
             while (isActive && !closed) {
                 delay(FEEDBACK_INTERVAL_MS)
                 if (closed) break
                 try {
-                    control.request("POST", "/feedback")
+                    val r = control.request("POST", "/feedback")
+                    lastFeedback = r.status
+                    feedbacks++
                 } catch (e: IOException) {
                     ended(e)
                     return@launch
@@ -280,6 +408,9 @@ class AirPlaySession private constructor(
             }
         }
     }
+
+    /** The receiver closed the session or the link failed: what [ended] does, for the live screen's data connection. */
+    internal fun lost(e: IOException?) = ended(e)
 
     /** Reads `/playback-info` (the `/play` modes). */
     suspend fun playbackInfo(): RtspResponse = http("GET", "/playback-info")
@@ -370,9 +501,12 @@ class AirPlaySession private constructor(
         const val MAX_PIN_ATTEMPTS = 5
         const val REMOTE_CONTROL_STREAM = 130
         const val VIDEO_CLIENT_TYPE_UUID = "A6B27562-B43A-4F2D-B75F-82391E250194"
+        /** Statuses that refuse a SETUP's order or shape rather than the sender (doubletake `setupOrderRejected`). */
+        val SETUP_ORDER_REJECTED = setOf(400, 405, 406, 415, 455, 501)
 
         /**
          * Connects, pairs and sets the session up. [onFound] is called once the receiver answered (« TV trouvée »).
+         * [mirror]: a screen-mirroring session for the live screen ([LiveScreen]) instead of one for media by URL.
          * Throws [AirPlayFailure]; cancellation propagates (sockets are closed).
          */
         suspend fun open(
@@ -383,9 +517,11 @@ class AirPlaySession private constructor(
             sockets: SocketFactory = SocketFactory.Default,
             onFound: () -> Unit = {},
             log: AirPlayLog = AirPlayLog.None,
+            mirror: Boolean = false,
         ): AirPlaySession {
             if (target.homeOnly) throw AirPlayFailure(CastError.Refused("home only (acl=1)"))
             val mode = when {
+                mirror && target.liveScreen -> AirPlayMode.Queue
                 target.hapPairing && target.playQueue -> AirPlayMode.Queue
                 target.hapPairing && target.playV1 -> AirPlayMode.PlayEncrypted
                 target.playV1 -> AirPlayMode.PlayPlain
@@ -405,7 +541,7 @@ class AirPlaySession private constructor(
             }
             val (ch, shared) = Pairer(target, connector, pins, onFound, log).pair()
             ch.encrypt(HapCipher.control(shared))
-            val session = AirPlaySession(target, ch, mode, scope, log)
+            val session = AirPlaySession(target, ch, mode, scope, log, mirror = mirror && target.liveScreen)
             try {
                 session.setUp(shared, local, sockets)
             } catch (t: Throwable) {

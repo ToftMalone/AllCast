@@ -232,10 +232,10 @@ interface MirrorSource {
 
 | | Google Cast | DLNA | AirPlay | Browser |
 |---|---|---|---|---|
-| `jobs` | Mirror, Media | Media, Mirror (delayed) | Mirror (delayed), Media | Mirror, Media (one shared page per browser) |
-| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | SOAP AVTransport/RenderingControl; `progress(Secured)` after GetProtocolInfo | pairing (`requestPin`), FairPlay-free HLS/HTTP; `progress(Secured)` | `ctx.http()`, `lease.claimRoot()`, `viewerAddress`, `link = Waiting` |
+| `jobs` | Mirror, Media | Media, Mirror (delayed) | Mirror (live on CoreUtils receivers, else delayed), Media | Mirror, Media (one shared page per browser) |
+| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | SOAP AVTransport/RenderingControl; `progress(Secured)` after GetProtocolInfo | pairing (`requestPin`), FairPlay-free; for Mirror on a receiver with `liveScreen`, a screen-mirroring session; `progress(Secured)` | `ctx.http()`, `lease.claimRoot()`, `viewerAddress`, `link = Waiting` |
 | media | `load` → default media receiver LOAD of `RemoteMedia.url`; status from MEDIA_STATUS | SetAVTransportURI + Play (DIDL-Lite with `mimeType`, `sizeBytes`, `artworkUrl`); poll GetPositionInfo for `status` | `/play` with `Content-Location`, `/scrub` for status | — |
-| mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | `TsLiveOutput` (or `HlsLiveStream`), its URL in SetAVTransportURI | `HlsLiveStream(container = Ts)`, `playlistUrl` to `/play` | `Fmp4LiveOutput` → `WebSocket.send`, or `TsLiveOutput` for mpegts.js |
+| mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | `TsLiveOutput` (or `HlsLiveStream`), its URL in SetAVTransportURI | live: streams 96 and 110, then `MirrorStream` subscribes to `bus` (H.264, ChaCha20-Poly1305 per picture); else `HlsLiveStream(container = Ts)`, `playlistUrl` to the play queue or `/play` | `Fmp4LiveOutput` → `WebSocket.send`, or `TsLiveOutput` for mpegts.js |
 | measured stats | latency from RTCP → `mirrorStats` | none (null) | none (null) | echo round trip → `mirrorStats` |
 
 ## 4. Local HTTP server (`stream/`)

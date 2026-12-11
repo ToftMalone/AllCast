@@ -1,0 +1,354 @@
+package com.allcast.protocol.airplay
+
+import android.content.Context
+import com.allcast.cast.CaptureStats
+import com.allcast.cast.CastConnection
+import com.allcast.cast.CastContext
+import com.allcast.cast.CastError
+import com.allcast.cast.CastJob
+import com.allcast.cast.CastJournal
+import com.allcast.cast.CastResult
+import com.allcast.cast.ConnectStep
+import com.allcast.cast.LinkState
+import com.allcast.cast.MirrorSource
+import com.allcast.cast.StreamFormat
+import com.allcast.cast.StreamRequest
+import com.allcast.capture.EncodedFrame
+import com.allcast.capture.FrameBus
+import com.allcast.capture.Track
+import com.allcast.data.AppSettings
+import com.allcast.discovery.AirPlayTxt
+import com.allcast.model.Capability
+import com.allcast.model.Device
+import com.allcast.model.DeviceKind
+import com.allcast.model.Endpoint
+import com.allcast.model.Protocol
+import com.allcast.protocol.airplay.crypto.ChaCha20Poly1305
+import com.allcast.protocol.airplay.crypto.Poly1305
+import com.allcast.stream.H264
+import com.allcast.stream.HttpLease
+import com.allcast.stream.MuxFixtures
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.random.Random
+
+/**
+ * AirPlay's own screen mirroring (stream type 110) without FairPlay, against [FakeReceiver] reading the data
+ * connection as a receiver does: the mirroring session, the stream SETUPs, the codec packet, the pictures sealed with
+ * the key from the pair-verify secret, the heartbeat, the teardown; the receiver refusing it; the framing itself.
+ */
+class LiveScreenTest {
+    private val receivers = ArrayList<FakeReceiver>()
+    private val scopes = ArrayList<CoroutineScope>()
+    private val sources = ArrayList<LiveSource>()
+
+    @After fun tearDown() {
+        sources.forEach { it.stop() }
+        receivers.forEach { it.close() }
+        scopes.forEach { it.cancel() }
+    }
+
+    private class Ctx(override val scope: CoroutineScope, override val job: CastJob) : CastContext {
+        val journal = CopyOnWriteArrayList<String>()
+        val steps = CopyOnWriteArrayList<ConnectStep>()
+        override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) {
+            journal += "${step.name} ${outcome.name} $detail"
+        }
+        override val android: Context get() = throw UnsupportedOperationException()
+        override val settings = AppSettings()
+        override val localAddress: String? = null
+        override fun progress(step: ConnectStep) { steps += step }
+        override suspend fun requestPin(attempt: Int): String? = "1234"
+        override suspend fun http(): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
+    }
+
+    /** The phone's screen, faked in real time: 30 fps, a key frame every second, stamped on the monotonic clock. */
+    private class LiveSource : MirrorSource {
+        override val bus = FrameBus()
+        override val stats = MutableStateFlow(CaptureStats())
+        var request: StreamRequest? = null
+        @Volatile private var running = true
+        private val keyNow = java.util.concurrent.atomic.AtomicBoolean(true)
+        override fun requestKeyFrame() { keyNow.set(true) }
+        override fun setBitrate(bitsPerSecond: Int) {}
+        fun stop() { running = false }
+        override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
+            this.request = request
+            bus.keyFrameRequester = { keyNow.set(true) }
+            bus.setVideoFormat(MuxFixtures.video)
+            kotlin.concurrent.thread(isDaemon = true, name = "fake-live-capture") {
+                val rnd = Random(5)
+                var i = 0
+                while (running) {
+                    val key = keyNow.getAndSet(false) || i % 30 == 0
+                    val slice = byteArrayOf(if (key) 0x65 else 0x41) + rnd.nextBytes(if (key) 3000 else 400)
+                    val nals = if (key) listOf(MuxFixtures.SPS_HIGH_320, MuxFixtures.PPS_HIGH_320, slice) else listOf(slice)
+                    bus.publish(EncodedFrame(Track.Video, H264.annexB(nals), System.nanoTime() / 1000, key))
+                    i++
+                    Thread.sleep(33)
+                }
+            }
+            return CastResult.Ok(StreamFormat(MuxFixtures.video, null))
+        }
+    }
+
+    /** The Philips 55OLED760/12's mask: bits 7 (screen), 38/43/46/48 (CoreUtils, HomeKit pairing), no 12 or 14. */
+    private val philips = "0x7F8AD0,0x18BCF46"
+
+    private fun receiver() = FakeReceiver(FakeAccessory(pin = "1234")).start().also { receivers += it }
+
+    private fun ctx(job: CastJob = CastJob.Mirror) = Ctx(CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }, job)
+
+    private fun source() = LiveSource().also { sources += it }
+
+    private fun device(r: FakeReceiver, withDlna: Boolean = false): Pair<Device, Endpoint> {
+        val e = Endpoint(
+            protocol = Protocol.AirPlay,
+            host = "127.0.0.1",
+            port = r.port,
+            capabilities = setOf(Capability.Video, Capability.Audio, Capability.MirrorDelayed, Capability.Mirror),
+            needsPin = true,
+            attributes = mapOf(
+                "features" to "0x" + java.lang.Long.toHexString(AirPlayTxt.parseFeatures(philips)!!),
+                "flags" to "0x244",
+                "deviceId" to UUID.randomUUID().toString(),
+                "airplayPort" to r.port.toString(),
+            ),
+        )
+        val dlna = Endpoint(Protocol.Dlna, "127.0.0.1", 1, setOf(Capability.MirrorDelayed, Capability.Video))
+        return Device("d-" + UUID.randomUUID(), "TV", DeviceKind.Tv, if (withDlna) listOf(e, dlna) else listOf(e)) to e
+    }
+
+    private suspend fun connect(d: Pair<Device, Endpoint>, c: Ctx): CastResult<CastConnection> =
+        AirPlayProtocol(clock = { 1L }).connect(d.first, d.second, c)
+
+    private suspend fun <T> eventually(what: String, ms: Long = 5000, block: () -> T?): T {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            block()?.let { return it }
+            kotlinx.coroutines.delay(20)
+        }
+        throw AssertionError("timed out waiting for $what")
+    }
+
+    /**
+     * The live screen on the Philips' kind of receiver: a mirroring session (NTP timing, our device id, no FairPlay
+     * key), the audio and screen stream SETUPs, RECORD, then pictures the receiver decrypts with the key from the
+     * pair-verify secret, a codec packet first with the picture's size, timestamps going forward; then the stream's
+     * TEARDOWN and the session's.
+     */
+    @Test fun liveScreenOnACoreUtilsReceiver() = runBlocking {
+        val r = receiver()
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session LiveScreen · features 0x18bcf46007f8ad0") })
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok live screen: control SETUP 200 · eventPort ") && it.contains("timingPort") })
+        val session = r.mirrorSessions.single()
+        assertEquals(true, session["isScreenMirroringSession"])
+        assertEquals("NTP", session["timingProtocol"])
+        assertEquals(true, session["combinedGetInfoWithControlSetup"])
+        for (k in listOf("ekey", "eiv", "et", "osBuildVersion")) assertFalse(k, session.containsKey(k))
+        // No play queue on a mirroring session.
+        assertFalse(r.streamSetups.any { (it["type"] as Number).toInt() == 130 })
+        assertFalse(conn.capabilities.delayedMirror)
+
+        conn.liveProofMs = 1500
+        val src = source()
+        val result = conn.startMirroring(src)
+        assertTrue(result.toString(), result is CastResult.Ok)
+        assertEquals(null, src.request!!.audio)
+        assertEquals(listOf(96, 110), r.streamSetups.map { (it["type"] as Number).toInt() })
+        val screen = r.streamSetups.last()
+        assertEquals(LiveScreen.LEAD_MS, (screen["latencyMs"] as Number).toLong())
+        assertEquals(16, (screen["shk"] as ByteArray).size)
+        assertTrue((screen["streamConnectionID"] as Number).toLong() > 0)
+        val setupAt = r.requests.indexOfLast { it.startsWith("SETUP ") }
+        assertTrue(r.requests.toString(), r.requests.indexOfFirst { it.startsWith("RECORD ") } > setupAt)
+
+        eventually("pictures") { r.screenPictures.size.takeIf { it >= 10 } }
+        assertEquals(r.screenErrors.toString(), 0, r.screenErrors.size)
+        val codec = r.screenCodecs.first()
+        assertEquals(320f, codec.width)
+        assertEquals(240f, codec.height)
+        assertArrayEquals(MuxFixtures.SPS_HIGH_320, codec.sps)
+        assertArrayEquals(MuxFixtures.PPS_HIGH_320, codec.pps)
+        val first = r.screenPictures.first()
+        assertTrue(first.idr)
+        // No parameter sets nor delimiters in a picture: they go in the codec packet.
+        assertEquals(listOf(H264.NAL_IDR), first.nalTypes)
+        val stamps = r.screenPictures.map { it.ntp }
+        assertEquals(stamps.sorted(), stamps)
+        // The time a picture is shown: its capture time plus the lead, on the monotonic clock.
+        val nowNtp = MirrorClock.ntp(System.nanoTime())
+        assertTrue(stamps.last() <= nowNtp + MirrorClock.ntp(LiveScreen.LEAD_MS * 1_000_000L))
+        assertTrue(r.timingAnswers + r.timingProbes > 0)
+        eventually("heartbeat", 3000) { r.screenHeartbeats.takeIf { it > 0 } }
+        val ok = c.journal.single { it.startsWith("Status Ok live screen: receiver kept the stream 1.5 s") }
+        assertTrue(ok, ok.contains("320×240") && ok.contains("feedback"))
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen: audio SETUP 200 · screen SETUP 200") && it.contains("RECORD 200") })
+
+        conn.stopMirroring()
+        val teardown = r.bodies.first { it.first.startsWith("TEARDOWN") }
+        @Suppress("UNCHECKED_CAST")
+        val streams = (Plist.decode(teardown.second) as Map<String, Any?>)["streams"] as List<Map<String, Any?>>
+        assertEquals(110L, (streams.single()["type"] as Number).toLong())
+        conn.close()
+        assertEquals(2, r.requests.count { it.startsWith("TEARDOWN") })
+    }
+
+    /**
+     * A receiver that refuses the screen stream, on a device that DLNA also mirrors: NotSupported (the core goes on
+     * with DLNA), the receiver remembered for this app run, and the next mirroring does not even connect.
+     */
+    @Test fun refusedScreenStreamFallsBackAndIsRemembered() = runBlocking {
+        val r = receiver()
+        r.screenSetupStatus = 403
+        val d = device(r, withDlna = true)
+        val c = ctx()
+        val conn = (connect(d, c) as CastResult.Ok).value as AirPlayConnection
+        val result = conn.startMirroring(source())
+        val error = (result as CastResult.Err).error
+        assertTrue(error.toString(), error is CastError.NotSupported)
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen: audio SETUP 200") && it.contains("screen SETUP 403") })
+        // Nothing was set up for the screen stream: no stream TEARDOWN, the audio stream's RTCP socket closed.
+        conn.close()
+        assertEquals(1, r.requests.count { it.startsWith("TEARDOWN") })
+        val target = AirPlayTarget.from(d.first.id, d.second)
+        assertTrue(LiveScreenMemory.refused(target.memoryKey) != null)
+
+        val before = r.requests.size
+        val c2 = ctx()
+        val again = connect(d, c2)
+        assertTrue(again.toString(), (again as CastResult.Err).error is CastError.NotSupported)
+        assertEquals(before, r.requests.size)
+        assertTrue(c2.journal.toString(), c2.journal.single().startsWith("Connect Failed live screen refused earlier in this run"))
+    }
+
+    /** A receiver that refuses the session SETUP alone (455) gets the session's keys with the audio stream SETUP. */
+    @Test fun mediaFirstOrder() = runBlocking {
+        val r = receiver()
+        r.mirrorSetupStatus = 455
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Started live screen: control SETUP 455") })
+        conn.liveProofMs = 500
+        val result = conn.startMirroring(source())
+        assertTrue(result.toString(), result is CastResult.Ok)
+        assertEquals(2, r.mirrorSessions.size)
+        @Suppress("UNCHECKED_CAST")
+        val audio = (r.mirrorSessions.last()["streams"] as List<Map<String, Any?>>).single()
+        assertEquals(96L, (audio["type"] as Number).toLong())
+        eventually("pictures") { r.screenPictures.size.takeIf { it >= 3 } }
+        assertEquals(0, r.screenErrors.size)
+        conn.close()
+    }
+
+    /** The receiver closes the data connection at the first picture (a wrong key, say): not a working screen. */
+    @Test fun receiverClosingTheDataConnectionIsNoProof() = runBlocking {
+        val r = receiver()
+        r.closeScreenAfter = 1
+        val c = ctx()
+        val conn = (connect(device(r, withDlna = true), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 3000
+        val result = conn.startMirroring(source())
+        val error = (result as CastResult.Err).error
+        assertTrue(error.toString(), error is CastError.NotSupported && error.detail!!.contains("closed the data connection"))
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen: receiver closed the data connection") })
+        // The stream was set up: its TEARDOWN goes out.
+        assertTrue(r.bodies.any { it.first.startsWith("TEARDOWN") && it.second.isNotEmpty() })
+        assertEquals(LinkState.Connected, conn.link.value)
+        conn.close()
+    }
+
+    /** Media on a receiver that also takes the live screen still uses a play-queue session. */
+    @Test fun mediaJobKeepsThePlayQueue() = runBlocking {
+        val r = receiver()
+        val c = ctx(CastJob.Media)
+        val conn = (connect(device(r), c) as CastResult.Ok).value
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session Queue") })
+        assertTrue(r.mirrorSessions.isEmpty())
+        assertTrue(conn.capabilities.delayedMirror)
+        conn.close()
+    }
+
+    @Test fun liveScreenFromFeatures() {
+        assertTrue(AirPlayTxt.liveScreen(AirPlayTxt.parseFeatures(philips)!!))
+        // TCL 55R617 Roku TV (doubletake issue #70) and an LG webOS TV.
+        assertTrue(AirPlayTxt.liveScreen(0x38bcf46007f8ad0L))
+        assertTrue(AirPlayTxt.liveScreen(0x38bcb46007f8ad0L))
+        // Apple TV 4K (FairPlay SAP, bit 14): HLS only.
+        assertFalse(AirPlayTxt.liveScreen(AirPlayTxt.parseFeatures("0x4A7FDFD5,0x3C155FDE")!!))
+        // No screen bit, or no CoreUtils pairing.
+        assertFalse(AirPlayTxt.liveScreen(0x18bcf46007f8ad0L and (1L shl 7).inv()))
+        assertFalse(AirPlayTxt.liveScreen((1L shl 7) or (1L shl 4)))
+    }
+
+    /** The key of the pictures: HKDF-SHA512, salt « DataStream-Salt » + the id in unsigned decimal (Python's hmac). */
+    @Test fun pictureKey() {
+        val shared = ByteArray(32) { it.toByte() }
+        assertEquals("c93b36fced0702083f662b78fa397ee834eebf04e8525e94c6876a10aec7525a", hex(MirrorFraming.key(shared, 1234567890123456789L)))
+        assertEquals("738dbafeb6b578a77b07323adcf09867ec5921aac04031c4d6415974b6c5a80c", hex(MirrorFraming.key(shared, -1L)))
+    }
+
+    @Test fun headers() {
+        val codec = MirrorFraming.codecHeader(40, 0x0102030405060708L, 1920, 1080)
+        assertEquals(128, codec.size)
+        assertEquals(40, MirrorFraming.int(codec, 0))
+        assertEquals(listOf(1, 0, 0x16, 1), (4..7).map { codec[it].toInt() })
+        assertEquals(0x0102030405060708L, MirrorFraming.long(codec, 8))
+        for (off in intArrayOf(16, 40, 56)) {
+            assertEquals(1920f, java.lang.Float.intBitsToFloat(MirrorFraming.int(codec, off)))
+            assertEquals(1080f, java.lang.Float.intBitsToFloat(MirrorFraming.int(codec, off + 4)))
+        }
+        val idr = MirrorFraming.pictureHeader(116, idr = true, ntp = 5L)
+        assertEquals(listOf(0, 0x10, 0, 0), (4..7).map { idr[it].toInt() })
+        assertEquals(0, MirrorFraming.pictureHeader(116, idr = false, ntp = 5L)[5].toInt())
+        val hb = MirrorFraming.heartbeat()
+        assertEquals(listOf(0, 0, 0, 0, 2, 0, 0x1E, 0), (0..7).map { hb[it].toInt() })
+        val avcC = MirrorFraming.avcC(MuxFixtures.SPS_HIGH_320, MuxFixtures.PPS_HIGH_320)
+        assertEquals(listOf(1, 0x64, 0, 0x0D, 0xFF, 0xE1), (0..5).map { avcC[it].toInt() and 0xFF })
+        // One sealed picture opens with the header as AAD and the counter nonce, and not with another header.
+        val key = ByteArray(32) { 7 }
+        val avcc = H264.avcc(listOf(byteArrayOf(0x65, 1, 2, 3)))
+        val h = MirrorFraming.pictureHeader(avcc.size + 16, true, 9L)
+        val sealed = MirrorFraming.seal(key, 3, h, avcc)
+        assertArrayEquals(avcc, ChaCha20Poly1305.open(key, ChaCha20Poly1305.counterNonce(3), sealed, h))
+        assertNull(ChaCha20Poly1305.open(key, ChaCha20Poly1305.counterNonce(3), sealed, MirrorFraming.pictureHeader(avcc.size + 16, false, 9L)))
+    }
+
+    @Test fun clock() {
+        assertEquals(1L shl 32, MirrorClock.ntp(1_000_000_000L))
+        assertEquals((2L shl 32) or (1L shl 31), MirrorClock.ntp(2_500_000_000L))
+        val now = MirrorClock.timingNow() ushr 32
+        assertTrue(now >= TimingResponder.NTP_EPOCH_OFFSET)
+    }
+
+    /** The fast Poly1305 against the BigInteger form, on every length around the block size and random keys. */
+    @Test fun poly1305MatchesTheReference() {
+        val rnd = Random(11)
+        for (len in (0..70) + listOf(1000, 4097)) {
+            repeat(3) {
+                val key = rnd.nextBytes(32)
+                // Keys with every bit set push the carries.
+                if (it == 2) key.fill(0xFF.toByte(), 0, 32)
+                val msg = rnd.nextBytes(len).also { m -> if (it == 2) m.fill(0xFF.toByte()) }
+                assertArrayEquals("len $len", Poly1305.reference(key, msg), Poly1305.mac(key, msg))
+            }
+        }
+    }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+}

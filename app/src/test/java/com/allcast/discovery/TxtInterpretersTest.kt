@@ -110,7 +110,9 @@ class TxtInterpretersTest {
         assertTrue(a.hls)
         assertFalse(a.needsPin)
         assertEquals(DeviceKind.Tv, a.kind)
-        assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Audio), a.capabilitySet())
+        // Bit 7 with CoreUtils pairing and no FairPlay: the live screen.
+        assertTrue(a.liveScreen)
+        assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Mirror, Capability.Audio), a.capabilitySet())
     }
 
     private fun AirPlayInfo.feature0() = features!! and 1L != 0L

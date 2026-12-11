@@ -60,6 +60,32 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var queuePosition: Double? = 7.0
     /** The status `/play` gets (a TV without `/play` says 404). */
     @Volatile var playStatus = 200
+    /** Status of a screen-mirroring session's control SETUP (455: wants the media-first order; 403: refused). */
+    @Volatile var mirrorSetupStatus = 200
+    /** Status of the screen audio stream's SETUP (type 96). */
+    @Volatile var audioSetupStatus = 200
+    /** Status of the screen stream's SETUP (type 110). */
+    @Volatile var screenSetupStatus = 200
+    /** Closes the screen's data connection after this many pictures (0: never), as a receiver that dislikes them. */
+    @Volatile var closeScreenAfter = 0
+    /** The screen-mirroring session SETUP bodies (`isScreenMirroringSession`). */
+    val mirrorSessions = CopyOnWriteArrayList<Map<String, Any?>>()
+    /** Stream descriptors of every stream SETUP, in order. */
+    val streamSetups = CopyOnWriteArrayList<Map<String, Any?>>()
+    /** The screen's codec packets: picture size from the header, SPS and PPS from the `avcC`. */
+    val screenCodecs = CopyOnWriteArrayList<ScreenCodec>()
+    /** The screen's pictures, decrypted. */
+    val screenPictures = CopyOnWriteArrayList<ScreenPicture>()
+    /** What went wrong on the data connection (a picture that does not decrypt, a malformed one). */
+    val screenErrors = CopyOnWriteArrayList<String>()
+    @Volatile var screenHeartbeats = 0
+    /** Timing answers the sender gave to our requests, and the sender's own probes. */
+    @Volatile var timingAnswers = 0
+    @Volatile var timingProbes = 0
+
+    data class ScreenCodec(val width: Float, val height: Float, val sps: ByteArray, val pps: ByteArray, val ntp: Long)
+    data class ScreenPicture(val idr: Boolean, val ntp: Long, val nalTypes: List<Int>)
+
     /** The `/playback-info` plist. */
     @Volatile var playbackInfo: Map<String, Any?> = mapOf("duration" to 120.0, "position" to 5.0, "readyToPlay" to true)
 
@@ -159,10 +185,39 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     private fun setup(req: RtspRequest, control: MessageStream): Triple<Int, ByteArray, String?> {
         @Suppress("UNCHECKED_CAST")
         val body = Plist.decode(req.body) as Map<String, Any?>
-        if (body["streams"] != null) {
-            if (streamSetupStatus != 200) return Triple(streamSetupStatus, ByteArray(0), null)
-            return Triple(200, Plist.encodeBinary(mapOf("streams" to listOf(mapOf("streamID" to 6L, "type" to 130L)))), ControlChannel.BPLIST)
+        val mirror = body["isScreenMirroringSession"] == true
+        if (mirror) mirrorSessions += body
+        @Suppress("UNCHECKED_CAST")
+        val streams = body["streams"] as? List<Map<String, Any?>>
+        if (streams == null && mirror && mirrorSetupStatus != 200) return Triple(mirrorSetupStatus, ByteArray(0), null)
+        if (streams != null) {
+            val desc = streams.first()
+            streamSetups += desc
+            val answer: Map<String, Any?> = when ((desc["type"] as Number).toInt()) {
+                96 -> {
+                    if (audioSetupStatus != 200) return Triple(audioSetupStatus, ByteArray(0), null)
+                    mapOf("streams" to listOf(mapOf("type" to 96L, "dataPort" to 7100L, "controlPort" to 7101L)))
+                }
+                110 -> {
+                    if (screenSetupStatus != 200) return Triple(screenSetupStatus, ByteArray(0), null)
+                    val port = screen((desc["streamConnectionID"] as Number).toLong())
+                    mapOf("streams" to listOf(mapOf("type" to 110L, "dataPort" to port.toLong())))
+                }
+                else -> {
+                    if (streamSetupStatus != 200) return Triple(streamSetupStatus, ByteArray(0), null)
+                    mapOf("streams" to listOf(mapOf("streamID" to 6L, "type" to 130L)))
+                }
+            }
+            // A stream SETUP that also carries the mirroring session's keys (media first) creates the session too.
+            if (!mirror) return Triple(200, Plist.encodeBinary(answer), ControlChannel.BPLIST)
+            val session = Plist.decode(sessionSetupTriple(body).second) as Map<*, *>
+            return Triple(200, Plist.encodeBinary(answer + session.mapKeys { it.key.toString() }), ControlChannel.BPLIST)
         }
+        return sessionSetupTriple(body)
+    }
+
+    private fun sessionSetupTriple(body: Map<String, Any?>): Triple<Int, ByteArray, String?> {
+        val mirror = body["isScreenMirroringSession"] == true
         val es = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val shared = lastShared!!
         thread(isDaemon = true, name = "fake-airplay-events") {
@@ -171,7 +226,100 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             es.close()
             eventStream = MessageStream(c.getInputStream(), c.getOutputStream()).also { it.cipher = HapCipher.eventsAccessory(shared) }
         }
-        return Triple(200, Plist.encodeBinary(mapOf("eventPort" to es.localPort.toLong(), "timingPort" to 0L)), ControlChannel.BPLIST)
+        val timingPort = if (mirror) timing((body["timingPort"] as? Number)?.toInt() ?: 0) else 0
+        return Triple(200, Plist.encodeBinary(mapOf("eventPort" to es.localPort.toLong(), "timingPort" to timingPort.toLong())), ControlChannel.BPLIST)
+    }
+
+    /**
+     * The receiver's timing port: counts the sender's probes, and asks the sender's port [senderPort] for its time
+     * once (a 0xD2 request), counting the answer.
+     */
+    private fun timing(senderPort: Int): Int {
+        val u = java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())
+        u.soTimeout = 3000
+        thread(isDaemon = true, name = "fake-airplay-timing") {
+            if (senderPort > 0) runCatching {
+                val r = ByteArray(32).also { it[0] = 0x80.toByte(); it[1] = 0xD2.toByte() }
+                u.send(java.net.DatagramPacket(r, r.size, InetAddress.getLoopbackAddress(), senderPort))
+            }
+            val buf = ByteArray(64)
+            repeat(8) {
+                val p = java.net.DatagramPacket(buf, buf.size)
+                if (runCatching { u.receive(p) }.isFailure) return@repeat
+                when (buf[1].toInt() and 0xFF) {
+                    0xD3 -> timingAnswers++
+                    0xD2 -> timingProbes++
+                }
+            }
+            u.close()
+        }
+        return u.localPort
+    }
+
+    /**
+     * The screen's data connection, read as a receiver of the live screen does (UxPlay `lib/raop_rtp_mirror.c` for
+     * the header; the ChaCha20-Poly1305 key of CoreUtils receivers): codec packets parsed, pictures decrypted with
+     * the key from the pair-verify secret and [id], the nonce counting from 0; a picture that does not decrypt
+     * closes the connection.
+     */
+    private fun screen(id: Long): Int {
+        val ss = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val key = MirrorFraming.key(lastShared!!, id)
+        thread(isDaemon = true, name = "fake-airplay-screen") {
+            val c = runCatching { ss.accept() }.getOrNull() ?: return@thread
+            ss.close()
+            sockets += c
+            val input = java.io.DataInputStream(c.getInputStream())
+            var counter = 0L
+            try {
+                while (true) {
+                    val h = ByteArray(MirrorFraming.HEADER)
+                    input.readFully(h)
+                    val payload = ByteArray(MirrorFraming.int(h, 0))
+                    input.readFully(payload)
+                    when (h[4].toInt()) {
+                        MirrorFraming.TYPE_CODEC -> {
+                            val spsLen = ((payload[6].toInt() and 0xFF) shl 8) or (payload[7].toInt() and 0xFF)
+                            val sps = payload.copyOfRange(8, 8 + spsLen)
+                            val p = 8 + spsLen + 1
+                            val ppsLen = ((payload[p].toInt() and 0xFF) shl 8) or (payload[p + 1].toInt() and 0xFF)
+                            val pps = payload.copyOfRange(p + 2, p + 2 + ppsLen)
+                            screenCodecs += ScreenCodec(
+                                java.lang.Float.intBitsToFloat(MirrorFraming.int(h, 16)),
+                                java.lang.Float.intBitsToFloat(MirrorFraming.int(h, 20)),
+                                sps, pps, MirrorFraming.long(h, 8),
+                            )
+                        }
+                        MirrorFraming.TYPE_PICTURE -> {
+                            val plain = com.allcast.protocol.airplay.crypto.ChaCha20Poly1305.open(
+                                key, com.allcast.protocol.airplay.crypto.ChaCha20Poly1305.counterNonce(counter++), payload, h,
+                            )
+                            if (plain == null) {
+                                screenErrors += "picture ${counter - 1} does not decrypt"
+                                c.close()
+                                return@thread
+                            }
+                            val types = ArrayList<Int>()
+                            var i = 0
+                            while (i + 4 <= plain.size) {
+                                val l = MirrorFraming.int(byteArrayOf(plain[i + 3], plain[i + 2], plain[i + 1], plain[i]), 0)
+                                if (l <= 0 || i + 4 + l > plain.size) { screenErrors += "bad AVCC length $l"; break }
+                                types += plain[i + 4].toInt() and 0x1F
+                                i += 4 + l
+                            }
+                            if (i != plain.size) screenErrors += "AVCC leftovers"
+                            screenPictures += ScreenPicture(h[5].toInt() == 0x10, MirrorFraming.long(h, 8), types)
+                            if (closeScreenAfter in 1..screenPictures.size) { c.close(); return@thread }
+                        }
+                        MirrorFraming.TYPE_HEARTBEAT -> screenHeartbeats++
+                        else -> screenErrors += "type ${h[4]}"
+                    }
+                }
+            } catch (e: IOException) {
+                runCatching { c.close() }
+            }
+        }
+        return ss.localPort
     }
 
     private fun command(req: RtspRequest): Triple<Int, ByteArray, String?> {

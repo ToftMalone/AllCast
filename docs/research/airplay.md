@@ -22,8 +22,9 @@ Sources were read as of December 2026. They include pyatv master at `b277a4c` (0
    - The "Saisissez le code affiché sur la TV" prompt is HAP-style pair-setup: `POST /pair-pin-start` makes the TV show a 4-digit code, then SRP-6a 3072/SHA-512 + Ed25519 + X25519 + ChaCha20-Poly1305 + HKDF-SHA-512. It is done once; every later session runs pair-verify.
    - Speakers usually accept **transient** pairing (fixed PIN 3939, no UI).
    - Kotlin + BouncyCastle (lightweight API) covers every primitive. The one catch: BC's SRP6 `M1` formula is not the HAP one, so it must be hand-written. Estimate **~2–3 person-weeks** for pairing and the encrypted channel, test vectors included.
-3. **True AirPlay screen mirroring needs Apple FairPlay.** Status: VERIFIED.
-   - The mirroring SETUP must carry a 72-byte FairPlay-encrypted AES key (`ekey`), negotiated through `/fp-setup`.
+3. **True AirPlay screen mirroring needs Apple FairPlay on receivers with the legacy AES key holder; not on CoreUtils receivers.** Status: corrected 2026-12-11, see §4.1.
+   - On Apple TVs, UxPlay/RPiPlay and AirServer (feature bit 14, FairPlay SAP), the mirroring SETUP must carry a 72-byte FairPlay-encrypted AES key (`ekey`), negotiated through `/fp-setup`.
+   - On TVs built on Apple's receiver SDK with CoreUtils pairing and **no bit 14** (Philips, Roku, LG, TCL, Hisense…), the screen's frames are keyed from the pair-verify secret with ChaCha20-Poly1305: no FairPlay. Allcast implements this ("live screen", §4.1).
    - No open-source or licensable sender-side FairPlay exists. Receivers such as UxPlay only emulate the server side, with a library of "unclear legal status".
    - **Do not build it.** It is not feasible legally or practically for Allcast.
    - The honest alternative is a **"live screen (delayed)" HLS stream** served from the phone and queued with `mediaType: "streaming"`. Expect **~5–6 s latency with 1 s segments and ~8–10 s with 2 s segments**. These figures are derived from RFC 8216 rules and still need measurement. Label the feature as delayed, never as "mirroring".
@@ -391,7 +392,42 @@ Other pitfalls:
 
 ## 4. Question 3: screen
 
-### 4.1 True AirPlay mirroring requires FairPlay. Do not build it.
+### 4.1 True AirPlay mirroring: FairPlay on legacy-AES receivers, the pair-verify key on CoreUtils receivers
+
+**Correction (2026-12-11).** The first version of this section, and finding #6 of the skeptic review, generalised from
+UxPlay, whose code only has the FairPlay/legacy-AES key holder. That holds for receivers with the legacy AES key holder
+(Apple TV, UxPlay/RPiPlay, AirServer). **CoreUtils receivers without feature bit 14 use the pair-verify DataStream
+key instead, and need no FairPlay.** Evidence (read at doubletake commit 3c768321, omarroth/doubletake, LGPL-3.0):
+
+- doubletake `internal/airplay/discovery.go` lines 618-620: FairPlay SAP is used only when bit 14 is set; lines 539-540
+  and 610-611: CoreUtils pairing = bits 38, 43, 46, 48. `fairplay.go` lines 28-31: no bit 14 → `/fp-setup` is skipped;
+  `cmd/doubletake/main.go` lines 559-571 log "FairPlay SAP unsupported … continuing with pair-verify DataStream setup".
+- `compatibility.go` lines 75-94: media security comes from the CoreUtils capability ("Apple's
+  apsession_createKeyHolder"); with it, ChaCha20-Poly1305 and no `ekey`/`eiv` at the session root.
+- `mirror.go` lines 1488-1508 and 2391-2405: the video key is HKDF-SHA512(pair-verify X25519 secret, salt
+  `"DataStream-Salt" + streamConnectionID` in unsigned decimal, info `"DataStream-Output-Encryption-Key"`, 32 bytes).
+  Each frame: 128-byte header (size LE at 0 including the 16-byte tag, type at 4, 0x10 at 5 for IDR, NTP time LE at 8),
+  AVCC payload sealed with ChaCha20-Poly1305, header as AAD, nonce `00000000 || LE64(n)` from 0 (lines 2263-2330).
+  Codec packet in the clear: type 1, 0x16 0x01 at 6-7, width/height floats at 16, 40, 56, payload `avcC` (lines
+  2211-2250). Heartbeat: type 2, 0x1E at 6, once a second (lines 2410-2440).
+- doubletake issue #70: a TCL 55R617 Roku TV, features `0x38bcf46007f8ad0`, confirmed working ("FairPlay SAP unsupported
+  … continuing with pair-verify DataStream setup", "mirror session ready"). The Philips 55OLED760's
+  `0x18bcf46007f8ad0` differs only by bit 57.
+
+The Philips mask has bits 7 (screen), 38, 43, 46, 48 and 51, and none of 12, 14, 23, 26, 27. Remaining risks for it:
+timing (bit 41 PTP is set; an app cannot bind UDP 319/320, so Allcast asks for NTP: whether the Philips accepts NTP for
+mirroring is unknown), the exact SETUP shape and order (Allcast does control-first, then media-first after a 400, 405,
+406, 415, 455 or 501, like doubletake), and the TV itself (not tried yet).
+
+What Allcast does (`protocol/airplay/Mirroring.kt`, `MirrorStream.kt`): on a receiver with bit 7, CoreUtils pairing and
+neither bit 12 nor 14, the Mirror job opens a screen-mirroring session (pair-verify, then SETUP with
+`isScreenMirroringSession`, NTP on our port, `combinedGetInfoWithControlSetup`), the screen audio stream (type 96, no
+packets yet), the screen stream (type 110, `latencyMs` 100), the data connection, RECORD, then the H.264 pictures as
+above, with `/feedback` every 2 s. It counts as sent once the data connection stayed open 3 s after the first picture
+(the receiver reports nothing else). A receiver that refuses any of it is remembered for the app run and the core goes
+on with DLNA; with no other protocol, the HLS stream of §4.2 follows. Each step goes to the technical journal.
+
+The earlier analysis, still right for legacy-AES receivers:
 
 - In AirPlay 1, mirroring connects to port 7100: `POST /stream` with a bplist containing `param1` = "AES key, encrypted with FairPlay" (72 bytes) and `param2` = IV (VERIFIED, openairplay `screen_mirroring/http_requests.md`).
 - In AirPlay 2, the mirroring SETUP carries `ekey` (72 bytes) and `eiv` (16). The receiver calls `fairplay_decrypt(...)` after the `/fp-setup` handshake, and with pairing it hashes the result with the ECDH secret (VERIFIED, UxPlay `lib/raop_handlers.h` lines ~756–905).
@@ -400,7 +436,8 @@ Other pitfalls:
 - Apple has no sender licensing path for Android. Using Apple marks is restricted to referential "compatible with" use with no implied endorsement (VERIFIED, https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html). Re-implementing FairPlay would mean reverse engineering Apple's DRM. Copyright and anti-circumvention risk is LIKELY, and it conflicts with the "without Apple DRM" constraint.
 - Narrow exception: some cheap AirPlay-1 dongles (MiraScreen E5S/K6/G5 Plus) accept *unencrypted* AirPlay-1 mirroring. A proof of concept claims "~10–50 msec delay" (rabits/wlroots-airplay-screen-mirror README, https://github.com/rabits/wlroots-airplay-screen-mirror). Status LIKELY. This is a niche; only consider it after a device-verified whitelist.
 
-**Verdict: true mirroring to Apple TV and AirPlay 2 TVs is NOT feasible for Allcast.**
+**Verdict: true mirroring to Apple TVs (bit 14) is NOT feasible for Allcast. To CoreUtils TVs without bit 14 it is
+(see the correction above), and Allcast does it.**
 
 ### 4.2 Alternative: live HLS from the phone, started through the play queue
 
@@ -508,7 +545,7 @@ Sources: pyatv `airplayv2.setup_audio_stream` and OwnTone `airplay.c` (VERIFIED)
 
 Legend: ✅ feasible, ⚠️ feasible with caveats, ❌ not feasible, ❓ unknown. The status label follows. Latency is the time from user action to TV, or glass-to-glass for the screen.
 
-| Receiver | Photo | Video file (MP4) | Music | Live screen via HLS | True mirroring |
+| Receiver | Photo | Video file (MP4) | Music | Live screen via HLS | True mirroring (corrected 2026-12-11: ✅ LIKELY on CoreUtils TVs without bit 14, §4.1) |
 |---|---|---|---|---|---|
 | **Apple TV, tvOS 17** | ❓ `/photo` not advertised; ⚠️ photo-as-video LIKELY | ✅ `/play` (Protocol B) VERIFIED-in-code / LIKELY; queue also LIKELY. Start ~1–3 s | ✅ queue URL LIKELY; RAOP/AP2 audio VERIFIED (tvOS 14.5 tested) | ✅ LIKELY, ~5–6 s (T=1) / ~8–10 s (T=2) | ❌ FairPlay (VERIFIED) |
 | **Apple TV, tvOS 18** | as above | ⚠️ `/play` reported broken (#2512); queue LIKELY | as above (LIKELY) | ✅ LIKELY, same latency | ❌ |
@@ -643,7 +680,7 @@ Verdict key: **confirmed** (a primary source agrees), **refuted** (a primary sou
 | 3 | AirPlay 1 `/play` (Protocol B) is broken on tvOS 18, 26 and 27. | **confirmed** (as consistent user reports, which is all that exists). | #2512 (2024-10-01, tvOS 18.0): `GET /playback-info` gives 500. It was closed by the reporter as a duplicate of #2403, not fixed. #2821 (2026-02-05, tvOS 26.2): 500, still open.<br><br>#2906 (2026-08-16, tvOS 26.6): `/play` 200, `/playback-info` 500, "only a GET /favicon.ico" reached the server. Comment of 2026-10-22, tvOS 27.0: 403.<br><br>The maintainer has commented on none of them. |
 | 4 | Protocol C (play queue via a type-130 remote-control stream and `POST /command`) works on tvOS 26.5/27.x and on LG, HLS live included. | **confirmed as reported tests**, with four corrections. | The PR #2941 doc text and the `_queue_item()` code match the report verbatim. PR #2846 comments (jstuart0 2026-10-22, dylansallred 10-25, vanities 10-29, rickducott 11-15, nogitaldistalgico 11-17) match the table.<br><br>**Corrections:**<br>(a) **"`stop`" does not stop on tvOS. "`stop` only pauses"** (jstuart0, tvOS 27.0). To stop, close the connection. Fix §2.3 step 7.<br>(b) **Neither PR has a maintainer review.** #2941 shows "No reviews". A downstream user (thezigpc, 2026-11-22) says #2846 "fails 55 of pyatv's own tests that 0.18.0 passes". Treat the PRs as protocol notes, not reference code.<br>(c) **Gating:** #2941 picks the queue only when `SupportsAirPlayVideoV2 (bit 49) AND NOT SupportsAirPlayVideoV1 (bit 0)` (`_video_v2_only()`). Apple TV advertises bit 0, so that PR still sends Apple TVs down the broken `/play` path. The report also omits **bit 33 `SupportsAirPlayVideoPlayQueue`** (pyatv `utils.py`). Decoded, it is **set** on both the Apple TV 4K (tvOS 14.7) and the LG strings and **clear** on the HomePod. Allcast should use the queue for every receiver with bit 33 or 49, and keep `/play` only as a fallback for receivers without them, or for tvOS ≤ 17 once tested.<br>(d) The "tvOS 18: queue LIKELY" cell in §6 has **no test report**. It should read UNKNOWN. |
 | 5 | LG webOS answers 404 to `/play` and needs PIN pairing. | **confirmed** | #1518 log: "HTTP/1.1 404 Not Found" (Server AirTunes/377.25.06, LG UM7300PUA, 2021). #2393 shows "Pairing: Mandatory". The 501 errors seen there come from the later `PUT /setProperty`. The PR #2941 description says the LG "does not accept transient pairing". |
-| 6 | True AirPlay mirroring needs FairPlay (`ekey` of 72 bytes, `/fp-setup`); there is no open-source sender. | **confirmed** | UxPlay `lib/raop_handlers.h`: `#define EKEY_SIZE 72`, then `fairplay_decrypt(conn->fairplay, eaeskey, aeskey)`, then a SHA hash with the ECDH secret. The README says "The legal status of that library is unclear". Searches found only receivers, plus the rabits PoC, which is AirPlay 1 only, unencrypted, MiraScreen only, and lists AirPlay 2 "w/o fp-setup" as TODO.<br><br>**Nuance:** sender-side FairPlay has been built commercially. Besides AirParrot, UxPlay's code names the Windows sender **AirMyPC** as an "old protocol" client. Whether these are licensed is unknown. That does not change the verdict for Allcast: no legal or open path exists. |
+| 6 | True AirPlay mirroring needs FairPlay (`ekey` of 72 bytes, `/fp-setup`); there is no open-source sender. | **confirmed for legacy-AES receivers; wrong in general (corrected 2026-12-11)** | UxPlay `lib/raop_handlers.h`: `#define EKEY_SIZE 72`, then `fairplay_decrypt(conn->fairplay, eaeskey, aeskey)`, then a SHA hash with the ECDH secret. The README says "The legal status of that library is unclear". Searches found only receivers, plus the rabits PoC, which is AirPlay 1 only, unencrypted, MiraScreen only, and lists AirPlay 2 "w/o fp-setup" as TODO.<br><br>**Nuance:** sender-side FairPlay has been built commercially. Besides AirParrot, UxPlay's code names the Windows sender **AirMyPC** as an "old protocol" client. Whether these are licensed is unknown. That does not change the verdict for Allcast: no legal or open path exists.<br><br>**Correction:** FairPlay is needed for legacy-AES receivers (feature bit 14: Apple TV, UxPlay/RPiPlay, AirServer). CoreUtils receivers without bit 14 use the pair-verify DataStream key (ChaCha20-Poly1305), with no `/fp-setup` and no `ekey`: doubletake does it, confirmed on a TCL Roku TV (issue #70). UxPlay only shows the legacy key holder. See §4.1. |
 | 7 | tvOS 18+ receivers no longer advertise `deviceid`. | **confirmed** | Apple Platform Deployment, verbatim: "For an Apple TV with tvOS 18 or later, AirPlay receivers no longer advertise their device ID (MAC address)."<br><br>Consequences:<br>- PR #2941 builds `channelID` from TXT `deviceid`, so it would be `"-RCS-2"` on tvOS 18+.<br>- PR #2846 hard-codes `'36:CB:3F:E1:93:B0-RCS-1'` and still works on tvOS 27. So `channelID` is probably not validated (LIKELY, as the report says). |
 | 8 | "Only People Sharing This Home" (`acl=1`) is impossible to support (VERIFIED, pyatv). | **confirmed on outcome**; the TXT mapping should be **LIKELY**, not VERIFIED. | Apple TV User Guide (tvOS 26): "Only people you've added to your home in the Home app can stream content". That needs an Apple Account and Home membership, so it is impossible for Allcast. Mapping it to `acl=1` is pyatv's inference; the code comment reads "only devices belonging to the same home (not supported by pyatv)". Apple 102324 confirms the first-time onscreen code. |
 | 9 | Receivers treat the sender identity fields (`User-Agent`, `model`, `osName`, `osVersion`, `sourceVersion`) as opaque. This is implied by §2.2 and §8; the report only mentions OwnTone's HomePod OS 27 fix. | **refuted (as an implicit assumption)**. This is a new architecture risk. | OwnTone commit `34603ba` (2026-09-22, released in 29.4 on 2026-11-22): "Fix AirPlay to HomePod OS 27 not working. Sets user agent to a value the device will accept, since Apple seems to have introduced validation." Default `user_agent = "AirPlay/999.0.0"`.<br><br>pyatv master sends `User-Agent: AirPlay/550.10`, and PR #2846 changed it to `AirPlay/870.14.1`. **Every working pyatv SETUP declares `model: "iPhone14,3"`, `osName: "iPhone OS"`, `osVersion: "16.5"`.**<br><br>So Allcast may have to present an Apple-like sender identity to be accepted. That is a product and honesty decision (the no-fake rule) and a legal question. Apple can also raise the bar with a version check in any update. Add this to §8 Risks. |
