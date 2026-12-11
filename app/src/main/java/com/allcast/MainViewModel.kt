@@ -301,4 +301,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * screenshot tests open each page this way.
      */
     var onboardingStartPage: Int = 0
+
+    // Settings unit (Réglages).
+
+    /**
+     * Shows the « Démo » section at the bottom of Réglages (empty and error states of the home screen). Debug builds
+     * only; the screenshot tests turn it off, as the mockup has no such section.
+     */
+    var settingsDemoTools: Boolean = BuildConfig.DEBUG
 }

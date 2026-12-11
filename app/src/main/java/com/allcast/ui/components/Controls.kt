@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -140,7 +141,8 @@ fun <T> SegmentedControl(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (option.icon != null) Symbol(option.icon, size = 18.dp, filled = active, tint = fg, description = null)
-                        Text(option.label, style = Txt.segmentLabel, color = fg, maxLines = 1, softWrap = false)
+                        // A label a little too wide spills into the padding (as in CSS) instead of being cut.
+                        Text(option.label, Modifier.wrapContentWidth(unbounded = true), style = Txt.segmentLabel, color = fg, maxLines = 1, softWrap = false)
                     }
                 }
             },

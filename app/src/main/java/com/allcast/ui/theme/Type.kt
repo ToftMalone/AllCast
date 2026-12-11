@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -40,6 +41,12 @@ val SymbolsFilled = FontFamily(
 
 private fun lsPx(px: Float, size: Float): TextUnit = (px / size).em
 
+/**
+ * CSS line boxes: the leading is split evenly above and below every line, the first and last included (Compose's
+ * default trims it at both ends, which makes each text a few dp shorter than in the mockups).
+ */
+private val CssLineHeight = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+
 /** Google Sans Flex text style, sizes in sp matching the dp values of the mockups; [tracking] in px as in the mockups. */
 fun gs(size: Int, line: Int = size, weight: Int = 500, tracking: Float = 0f, tnum: Boolean = false) = TextStyle(
     fontFamily = GoogleSansFlex,
@@ -48,6 +55,7 @@ fun gs(size: Int, line: Int = size, weight: Int = 500, tracking: Float = 0f, tnu
     fontWeight = FontWeight(weight),
     letterSpacing = lsPx(tracking, size.toFloat()),
     fontFeatureSettings = if (tnum) "tnum" else null,
+    lineHeightStyle = CssLineHeight,
 )
 
 /** Roboto Flex text style. Its digits are tabular by default (the bundled subset has no tnum feature). */
@@ -57,6 +65,7 @@ fun rf(size: Number, line: Number = size.toFloat() * 1.4f, weight: Int = 400, tr
     lineHeight = line.toFloat().sp,
     fontWeight = FontWeight(weight),
     letterSpacing = lsPx(tracking, size.toFloat()),
+    lineHeightStyle = CssLineHeight,
 )
 
 /**

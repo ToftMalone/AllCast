@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings, plus the texts of the cast notification and the Quick Settings tile (design/spec/04 §4, §5). -->
+<resources>
+    <string name="settings_title">Settings</string>
+    <string name="settings_version" translatable="false">Allcast %1$s</string>
+
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_sub">Follows the Android setting by default</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_dynamic">Dynamic colors</string>
+    <string name="settings_dynamic_sub">Colors follow your wallpaper</string>
+
+    <string name="settings_section_cast">Casting</string>
+    <string name="settings_quality">Default quality</string>
+    <string name="settings_quality_sub">Auto adapts to your Wi-Fi</string>
+    <string name="settings_quality_auto">Auto</string>
+    <string name="settings_quality_smooth">Smooth</string>
+    <string name="settings_quality_high">High quality</string>
+    <string name="settings_resolution">Maximum resolution</string>
+    <string name="settings_resolution_sub">Lower it if the picture stutters</string>
+    <string name="settings_resolution_720" translatable="false">720p</string>
+    <string name="settings_resolution_1080" translatable="false">1080p</string>
+    <string name="settings_resolution_4k" translatable="false">4K</string>
+    <string name="settings_sound">Sound on the TV</string>
+    <string name="settings_sound_sub">The sound goes with the picture</string>
+    <string name="settings_awake">Screen always on</string>
+    <string name="settings_awake_sub">While casting</string>
+
+    <string name="settings_section_protocols">Protocols</string>
+    <string name="settings_priority">Priority order</string>
+    <string name="settings_priority_sub">When a device speaks several, Allcast takes the first one in the list</string>
+    <string name="settings_move">Move %1$s</string>
+    <string name="settings_move_up">Move up</string>
+    <string name="settings_move_down">Move down</string>
+
+    <string name="settings_section_devices">My devices</string>
+    <string name="settings_device_subtitle" translatable="false">%1$s · %2$s</string>
+    <string name="settings_favorite_remove">Remove from favorites</string>
+    <string name="settings_favorite_add">Add to favorites</string>
+    <string name="settings_rename">Rename</string>
+    <string name="settings_add_ip">Add by IP address</string>
+
+    <string name="settings_rename_title">Rename the device</string>
+    <string name="settings_rename_label">Name</string>
+    <string name="settings_rename_confirm">Rename</string>
+
+    <string name="settings_section_app">App</string>
+    <string name="settings_haptics">Haptic feedback</string>
+    <string name="settings_haptics_sub">Vibrations on important actions</string>
+    <string name="settings_changelog">What’s new</string>
+    <string name="settings_about">About</string>
+    <string name="settings_footer">Allcast %1$s · Nothing leaves your local network.</string>
+
+    <string name="settings_help_title">Help</string>
+    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. When a device speaks several protocols, the priority order decides which one is used.\n\nA device that is not found on its own can be added by its IP address.\n\nNothing leaves your local network: the phone talks to your screens directly.</string>
+    <string name="settings_help_replay">Replay the introduction</string>
+    <string name="settings_ok">OK</string>
+
+    <string name="settings_changelog_loading">Reading the notes of each version…</string>
+    <string name="settings_changelog_failed">Could not read the notes: %1$s</string>
+    <string name="settings_changelog_empty">No version published yet.</string>
+    <string name="settings_changelog_version">Version %1$s</string>
+    <string name="settings_changelog_installed">Installed</string>
+    <string name="settings_retry">Retry</string>
+
+    <string name="settings_about_body">Casts the phone’s screen, photos, videos and music to a TV or a web browser on the same Wi-Fi network.</string>
+    <string name="settings_about_privacy">Nothing leaves your local network: no account, no analytics, no Google Play services. Only the update check and the release notes come from GitHub.</string>
+    <string name="settings_about_license">Free software under the GNU GPL v3 license.</string>
+    <string name="settings_about_check">Check for updates</string>
+    <string name="settings_about_checking">Checking…</string>
+    <string name="settings_about_up_to_date">Allcast is up to date.</string>
+    <string name="settings_about_available">Version %1$s is available.</string>
+
+    <!-- Debug builds only: shows the home screen's empty and error states with the demo content. -->
+    <string name="settings_demo">Demo</string>
+    <string name="settings_demo_no_device">No device found</string>
+    <string name="settings_demo_no_device_sub">Home screen without any device</string>
+    <string name="settings_demo_wifi_off">Wi-Fi off</string>
+    <string name="settings_demo_wifi_off_sub">Home screen without Wi-Fi</string>
+    <string name="settings_demo_normal">Back to normal</string>
+    <string name="settings_demo_normal_sub">The mockup’s devices</string>
+
+    <!-- Cast notification (foreground service) and Quick Settings tile. -->
+    <string name="settings_notif_channel">Cast in progress</string>
+    <string name="settings_notif_channel_desc">Shows that a cast is running, with Pause and Stop.</string>
+    <string name="settings_notif_title_screen">Casting the screen</string>
+    <string name="settings_notif_text">On %1$s · %2$s</string>
+    <string name="settings_notif_pause">Pause</string>
+    <string name="settings_notif_resume">Resume</string>
+    <string name="settings_notif_stop">Stop</string>
+    <string name="settings_tile_label" translatable="false">Allcast</string>
+    <string name="settings_tile_no_device">No recent TV</string>
+</resources>

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Réglages, et les textes de la notification de diffusion et de la tuile des Réglages rapides (design/spec/04 §4, §5). -->
+<resources>
+    <string name="settings_title">Réglages</string>
+
+    <string name="settings_section_appearance">Apparence</string>
+    <string name="settings_theme">Thème</string>
+    <string name="settings_theme_sub">Suit le réglage Android par défaut</string>
+    <string name="settings_theme_system">Système</string>
+    <string name="settings_theme_light">Clair</string>
+    <string name="settings_theme_dark">Sombre</string>
+    <string name="settings_dynamic">Couleurs dynamiques</string>
+    <string name="settings_dynamic_sub">Les couleurs suivent votre fond d’écran</string>
+
+    <string name="settings_section_cast">Diffusion</string>
+    <string name="settings_quality">Qualité par défaut</string>
+    <string name="settings_quality_sub">Auto s’adapte à votre Wi-Fi</string>
+    <string name="settings_quality_auto">Auto</string>
+    <string name="settings_quality_smooth">Fluide</string>
+    <string name="settings_quality_high">Haute qualité</string>
+    <string name="settings_resolution">Résolution maximale</string>
+    <string name="settings_resolution_sub">Baissez-la si l’image saccade</string>
+    <string name="settings_sound">Son sur la TV</string>
+    <string name="settings_sound_sub">Le son part avec l’image</string>
+    <string name="settings_awake">Écran toujours allumé</string>
+    <string name="settings_awake_sub">Pendant une diffusion</string>
+
+    <string name="settings_section_protocols">Protocoles</string>
+    <string name="settings_priority">Ordre de priorité</string>
+    <string name="settings_priority_sub">Quand un appareil en parle plusieurs, Allcast prend le premier de la liste</string>
+    <string name="settings_move">Déplacer %1$s</string>
+    <string name="settings_move_up">Monter</string>
+    <string name="settings_move_down">Descendre</string>
+
+    <string name="settings_section_devices">Mes appareils</string>
+    <string name="settings_favorite_remove">Retirer des favoris</string>
+    <string name="settings_favorite_add">Ajouter aux favoris</string>
+    <string name="settings_rename">Renommer</string>
+    <string name="settings_add_ip">Ajouter par adresse IP</string>
+
+    <string name="settings_rename_title">Renommer l’appareil</string>
+    <string name="settings_rename_label">Nom</string>
+    <string name="settings_rename_confirm">Renommer</string>
+
+    <string name="settings_section_app">Application</string>
+    <string name="settings_haptics">Retour haptique</string>
+    <string name="settings_haptics_sub">Vibrations sur les actions importantes</string>
+    <string name="settings_changelog">Journal des nouveautés</string>
+    <string name="settings_about">À propos</string>
+    <string name="settings_footer">Allcast %1$s · Rien ne quitte votre réseau local.</string>
+
+    <string name="settings_help_title">Aide</string>
+    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Quand un appareil parle plusieurs protocoles, l’ordre de priorité décide lequel est utilisé.\n\nUn appareil qui n’est pas trouvé tout seul peut être ajouté par son adresse IP.\n\nRien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
+    <string name="settings_help_replay">Revoir la présentation</string>
+    <string name="settings_ok">OK</string>
+
+    <string name="settings_changelog_loading">Lecture des notes de chaque version…</string>
+    <string name="settings_changelog_failed">Lecture des notes impossible : %1$s</string>
+    <string name="settings_changelog_empty">Aucune version publiée pour l’instant.</string>
+    <string name="settings_changelog_version">Version %1$s</string>
+    <string name="settings_changelog_installed">Installée</string>
+    <string name="settings_retry">Réessayer</string>
+
+    <string name="settings_about_body">Diffuse l’écran, les photos, les vidéos et la musique du téléphone sur une TV ou un navigateur web du même réseau Wi-Fi.</string>
+    <string name="settings_about_privacy">Rien ne quitte votre réseau local : pas de compte, pas de statistiques, pas de services Google Play. Seules la recherche de mises à jour et les notes de version viennent de GitHub.</string>
+    <string name="settings_about_license">Logiciel libre sous licence GNU GPL v3.</string>
+    <string name="settings_about_check">Rechercher une mise à jour</string>
+    <string name="settings_about_checking">Recherche…</string>
+    <string name="settings_about_up_to_date">Allcast est à jour.</string>
+    <string name="settings_about_available">La version %1$s est disponible.</string>
+
+    <!-- Versions de débogage seulement : montre les états vides et d’erreur de l’accueil avec le contenu de démo. -->
+    <string name="settings_demo">Démo</string>
+    <string name="settings_demo_no_device">Aucun appareil trouvé</string>
+    <string name="settings_demo_no_device_sub">L’accueil sans aucun appareil</string>
+    <string name="settings_demo_wifi_off">Wi-Fi désactivé</string>
+    <string name="settings_demo_wifi_off_sub">L’accueil sans Wi-Fi</string>
+    <string name="settings_demo_normal">Retour à la normale</string>
+    <string name="settings_demo_normal_sub">Les appareils de la maquette</string>
+
+    <!-- Notification de diffusion (service au premier plan) et tuile des Réglages rapides. -->
+    <string name="settings_notif_channel">Diffusion en cours</string>
+    <string name="settings_notif_channel_desc">Indique qu’une diffusion est en cours, avec Pause et Arrêter.</string>
+    <string name="settings_notif_title_screen">Diffusion de l’écran en cours</string>
+    <string name="settings_notif_text">Sur %1$s · %2$s</string>
+    <string name="settings_notif_pause">Pause</string>
+    <string name="settings_notif_resume">Reprendre</string>
+    <string name="settings_notif_stop">Arrêter</string>
+    <string name="settings_tile_no_device">Aucune TV récente</string>
+</resources>
