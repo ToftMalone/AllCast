@@ -1,6 +1,10 @@
 package com.allcast.protocol.airplay
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -13,6 +17,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** What Allcast says about itself to receivers: its own name, nothing borrowed from Apple devices. */
@@ -76,6 +81,11 @@ class ControlChannel(private val socket: Socket, readTimeoutMs: Int = 10_000) : 
         socket.soTimeout = readTimeoutMs
     }
 
+    /** How long a response may take before the request fails with a timeout (pair-verify uses a shorter one). */
+    var readTimeoutMs: Int
+        get() = socket.soTimeout
+        set(value) { runCatching { socket.soTimeout = value } }
+
     fun encrypt(cipher: HapCipher) {
         stream.cipher = cipher
     }
@@ -85,6 +95,11 @@ class ControlChannel(private val socket: Socket, readTimeoutMs: Int = 10_000) : 
     /**
      * Sends a request and waits for its response. [uri] null means the session URI. Throws IOException (timeout,
      * closed connection, a response that is not RTSP/HTTP).
+     *
+     * A blocking socket read does not see coroutine cancellation: by default a cancelled request still waits for its
+     * answer (up to the read timeout), which keeps the connection usable. With [abortOnCancel] (the session's
+     * teardown), cancelling the request closes the connection at once, so a `withTimeout` around it really returns
+     * on time.
      */
     suspend fun request(
         method: String,
@@ -93,7 +108,35 @@ class ControlChannel(private val socket: Socket, readTimeoutMs: Int = 10_000) : 
         contentType: String? = null,
         headers: List<Pair<String, String>> = emptyList(),
         protocol: String = RtspRequest.RTSP_1_0,
+        abortOnCancel: Boolean = false,
     ): RtspResponse = mutex.withLock {
+        if (!abortOnCancel) exchange(method, uri, body, contentType, headers, protocol)
+        else coroutineScope {
+            val finished = AtomicBoolean(false)
+            val watchdog = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!finished.get()) close()
+                }
+            }
+            try {
+                exchange(method, uri, body, contentType, headers, protocol)
+            } finally {
+                finished.set(true)
+                watchdog.cancel()
+            }
+        }
+    }
+
+    private suspend fun exchange(
+        method: String,
+        uri: String?,
+        body: ByteArray,
+        contentType: String?,
+        headers: List<Pair<String, String>>,
+        protocol: String,
+    ): RtspResponse =
         withContext(Dispatchers.IO) {
             if (closed) throw SocketException("closed")
             val h = Headers()
@@ -114,11 +157,16 @@ class ControlChannel(private val socket: Socket, readTimeoutMs: Int = 10_000) : 
                 throw e
             }
         }
-    }
 
     /** A plist request (`application/x-apple-binary-plist`). */
-    suspend fun plist(method: String, uri: String?, body: Any, headers: List<Pair<String, String>> = emptyList(), protocol: String = RtspRequest.RTSP_1_0) =
-        request(method, uri, Plist.encodeBinary(body), BPLIST, headers, protocol)
+    suspend fun plist(
+        method: String,
+        uri: String?,
+        body: Any,
+        headers: List<Pair<String, String>> = emptyList(),
+        protocol: String = RtspRequest.RTSP_1_0,
+        abortOnCancel: Boolean = false,
+    ) = request(method, uri, Plist.encodeBinary(body), BPLIST, headers, protocol, abortOnCancel)
 
     override fun close() {
         closed = true

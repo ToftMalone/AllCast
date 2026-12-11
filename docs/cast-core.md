@@ -406,6 +406,10 @@ interface MirrorSource {
     (`HttpLease.requestListener`, `publishListener`).
   - A mirroring teardown writes `Link · Ended · closed by Allcast in N ms`; a new session that waited 5 s for the
     previous one's teardown writes a `Timeout` line.
+  - A protocol adds its own lines through `CastContext.journal(step, outcome, detail)` (written under the device's
+    name, the protocol and the job): what only it sees, such as AirPlay's session mode, the receiver's
+    `/playback-info` or play-queue reports, the requests the TV makes for the HLS stream and the session's teardown.
+    Changes only, never one line per poll; local addresses, never a URL token.
   - Réglages › Application › « Journal technique » opens `Page.Journal` (`ui/settings/JournalScreen.kt`, not in the
     mockups: Réglages' top bar and segmented rows). The lines are technical and untranslated (for the developer);
     the page's own texts are resources (`strings_settings.xml`). « Copier » puts `MainViewModel.journalText()` on the

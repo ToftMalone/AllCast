@@ -1,8 +1,10 @@
 package com.allcast.protocol.airplay
 
 import com.allcast.cast.CastError
+import com.allcast.cast.CastJournal
 import com.allcast.discovery.AirPlayTxt
 import com.allcast.model.Endpoint
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +20,7 @@ import java.net.ConnectException
 import java.net.InetAddress
 import java.net.SocketException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** A receiver as discovery described it, and what that says Allcast should do with it. */
 data class AirPlayTarget(
@@ -31,6 +34,8 @@ data class AirPlayTarget(
     val memoryKey: String,
     val passwordRequired: Boolean = false,
     val homeOnly: Boolean = false,
+    /** The model the device publishes (`AppleTV6,2`, a TV's own model), when it does. */
+    val model: String? = null,
 ) {
     fun feature(n: Int) = features and (1L shl n) != 0L
 
@@ -48,11 +53,14 @@ data class AirPlayTarget(
     /** The play queue (bit 33 SupportsAirPlayVideoPlayQueue, bit 49 SupportsAirPlayVideoV2), or an AirPlay 2 TV with no `/play`. */
     val playQueue: Boolean get() = feature(33) || feature(49) || (hapPairing && !playV1)
 
+    /** An Apple TV (tvOS's own player), not a TV built on a third-party AirPlay receiver. */
+    val apple: Boolean get() = model?.startsWith("AppleTV") == true
+
     /** The TV shows a code: PIN required (0x8) or one-time pairing (0x200). */
     val needsPin: Boolean get() = flags and 0x8L != 0L || flags and 0x200L != 0L
 
     companion object {
-        fun from(deviceKey: String, e: Endpoint): AirPlayTarget {
+        fun from(deviceKey: String, e: Endpoint, model: String? = null): AirPlayTarget {
             val a = e.attributes
             val port = a["airplayPort"]?.toIntOrNull() ?: e.port.takeIf { it > 0 } ?: a["raopPort"]?.toIntOrNull() ?: 7000
             return AirPlayTarget(
@@ -64,6 +72,7 @@ data class AirPlayTarget(
                 memoryKey = a["deviceId"] ?: deviceKey,
                 passwordRequired = a["password"] == "true",
                 homeOnly = a["homeOnly"] == "true",
+                model = model,
             ).let { if (e.needsPin && !it.needsPin) it.copy(flags = it.flags or 0x200L) else it }
         }
     }
@@ -90,6 +99,38 @@ interface SessionListener {
     fun onEnded(byReceiver: Boolean, error: CastError?) {}
 }
 
+/** Lines for the technical journal (CastContext.journal) from the AirPlay side: local addresses only, no token. */
+fun interface AirPlayLog {
+    fun line(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String)
+
+    companion object {
+        val None = AirPlayLog { _, _, _ -> }
+    }
+}
+
+/**
+ * The sessions being torn down, per receiver. A TV built on a third-party AirPlay receiver serves one sender at a
+ * time: a pair-verify that comes while the previous session is still closing stalls until it times out (Philips
+ * 55OLED760, journal of 2026-12). A new session with the same receiver waits for the teardown first.
+ */
+internal object Teardowns {
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    fun begin(key: String): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { pending[key] = it }
+
+    fun end(key: String, done: CompletableDeferred<Unit>) {
+        done.complete(Unit)
+        pending.remove(key, done)
+    }
+
+    /** Waits (at most [capMs]) for a teardown of [key] in progress; true when there was one. */
+    suspend fun await(key: String, capMs: Long): Boolean {
+        val d = pending[key] ?: return false
+        withTimeoutOrNull(capMs) { d.await() }
+        return true
+    }
+}
+
 /** Answers the code screen: the 4 digits typed for [attempt] (1, then 2+ after a wrong code), null when cancelled. */
 fun interface PinSource {
     suspend fun pin(attempt: Int): String?
@@ -109,9 +150,14 @@ class AirPlaySession private constructor(
     val control: ControlChannel,
     mode: AirPlayMode,
     private val scope: CoroutineScope,
+    private val log: AirPlayLog,
 ) {
     var mode: AirPlayMode = mode
         private set
+
+    /** Something was sent to play (`/play` or a queue item): the teardown stops it first. */
+    @Volatile var played = false
+    @Volatile private var stopSent = false
 
     private var timing: TimingResponder? = null
     private var events: EventChannel? = null
@@ -125,17 +171,24 @@ class AirPlaySession private constructor(
     val playSessionId: String = UUID.randomUUID().toString().uppercase()
 
     /** A play-queue command (`POST /command`, `params.data` = the command as a binary plist). */
-    suspend fun command(cmd: Map<String, Any?>): RtspResponse {
+    suspend fun command(cmd: Map<String, Any?>, abortOnCancel: Boolean = false): RtspResponse {
         val id = streamId ?: throw IllegalStateException("no remote-control stream")
         return control.plist(
             "POST", "/command", mapOf("params" to mapOf("data" to Plist.encodeBinary(cmd))),
             headers = listOf("X-Apple-StreamID" to id.toString()),
+            abortOnCancel = abortOnCancel,
         )
     }
 
     /** HTTP/1.1 requests of the `/play` family, with the session id. */
-    suspend fun http(method: String, uri: String, body: ByteArray = ByteArray(0), contentType: String? = null, extra: List<Pair<String, String>> = emptyList()) =
-        control.request(method, uri, body, contentType, listOf("X-Apple-Session-ID" to playSessionId) + extra, RtspRequest.HTTP_1_1)
+    suspend fun http(
+        method: String,
+        uri: String,
+        body: ByteArray = ByteArray(0),
+        contentType: String? = null,
+        extra: List<Pair<String, String>> = emptyList(),
+        abortOnCancel: Boolean = false,
+    ) = control.request(method, uri, body, contentType, listOf("X-Apple-Session-ID" to playSessionId) + extra, RtspRequest.HTTP_1_1, abortOnCancel)
 
     /** Requests of the `/rate`, `/scrub`, `/setProperty` family: RTSP inside an AirPlay 2 session, HTTP otherwise. */
     suspend fun control(method: String, uri: String, body: ByteArray = ByteArray(0), contentType: String? = null): RtspResponse =
@@ -208,6 +261,7 @@ class AirPlaySession private constructor(
         feedback = scope.launch {
             while (isActive && !closed) {
                 delay(FEEDBACK_INTERVAL_MS)
+                if (closed) break
                 try {
                     control.request("POST", "/feedback")
                 } catch (e: IOException) {
@@ -236,19 +290,73 @@ class AirPlaySession private constructor(
         control.close()
     }
 
-    /** Ends the session (TEARDOWN when it is still up) and closes every socket. Playback stops on the TV. */
+    /**
+     * Stops what plays (`POST /stop`, or the queue's `stop`), once, within [TEARDOWN_STEP_MS]. Returns what the
+     * receiver answered (« 200 », « timeout »…), null when there was nothing to stop.
+     */
+    suspend fun stopPlayback(): String? {
+        if (!played || stopSent || control.closed) return null
+        stopSent = true
+        return withContext(NonCancellable) {
+            bounded {
+                if (mode == AirPlayMode.Queue && streamId != null) command(mapOf("type" to "stop"), abortOnCancel = true)
+                else http("POST", "/stop", abortOnCancel = true)
+            }
+        }
+    }
+
+    /**
+     * Ends the session and closes every socket, in at most about 2 × [TEARDOWN_STEP_MS] whatever the receiver does:
+     * `POST /stop` when something played (pyatv relies on TEARDOWN alone, but a third-party receiver may keep its
+     * player and its session until its own timeout), TEARDOWN, then the event, timing and control connections. A
+     * request that does not answer in time closes the connection (a blocking read does not see cancellation). The
+     * outcome goes to the technical journal. A new session with the same receiver waits for this ([Teardowns]).
+     */
     suspend fun close() {
         if (closed) { release(); return }
         closed = true
-        feedback?.cancel()
-        withContext(NonCancellable) {
-            if (mode != AirPlayMode.PlayPlain) withTimeoutOrNull(2000) { runCatching { control.request("TEARDOWN") } }
-            release()
+        val done = Teardowns.begin(target.memoryKey)
+        try {
+            withContext(NonCancellable) {
+                val t0 = System.nanoTime()
+                val parts = ArrayList<String>(2)
+                stopPlayback()?.let { parts += "stop $it" }
+                if (mode != AirPlayMode.PlayPlain) parts += "TEARDOWN " + bounded { control.request("TEARDOWN", abortOnCancel = true) }
+                release()
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "teardown: ${parts.joinToString().ifEmpty { "sockets closed" }} ($ms ms)")
+            }
+        } finally {
+            Teardowns.end(target.memoryKey, done)
+        }
+    }
+
+    /** Runs one teardown request within [TEARDOWN_STEP_MS]: its status, « timeout », or the I/O error's name. */
+    private suspend fun bounded(request: suspend () -> RtspResponse): String {
+        if (control.closed) return "skipped (closed)"
+        val t0 = System.nanoTime()
+        return try {
+            withTimeoutOrNull(TEARDOWN_STEP_MS) { request() }?.status?.toString() ?: "timeout"
+        } catch (e: IOException) {
+            // The deadline closed the connection under the read: that is the timeout.
+            if ((System.nanoTime() - t0) / 1_000_000 >= TEARDOWN_STEP_MS) "timeout" else e.javaClass.simpleName
+        } catch (e: IllegalStateException) {
+            "skipped"
         }
     }
 
     companion object {
         const val CONNECT_TIMEOUT_MS = 5000
+        /** Each teardown request (`/stop`, TEARDOWN) gets this long, then the connection is closed. */
+        const val TEARDOWN_STEP_MS = 1500L
+        /** How long a new session waits for the previous one with the same receiver to finish closing. */
+        const val TEARDOWN_WAIT_MS = 4000L
+        /** Pair-verify is two quick messages: a receiver silent this long is busy, not slow. */
+        const val VERIFY_TIMEOUT_MS = 5000
+        /** The pause before the one retry of a pair-verify that timed out or was reset. */
+        const val VERIFY_RETRY_DELAY_MS = 1500L
+        const val READ_TIMEOUT_MS = 10_000
+        const val VERIFY_ATTEMPTS = 2
         const val FEEDBACK_INTERVAL_MS = 2000L
         const val MAX_PIN_ATTEMPTS = 5
         const val REMOTE_CONTROL_STREAM = 130
@@ -265,6 +373,7 @@ class AirPlaySession private constructor(
             local: InetAddress? = null,
             sockets: SocketFactory = SocketFactory.Default,
             onFound: () -> Unit = {},
+            log: AirPlayLog = AirPlayLog.None,
         ): AirPlaySession {
             if (target.homeOnly) throw AirPlayFailure(CastError.Refused("home only (acl=1)"))
             val mode = when {
@@ -273,16 +382,21 @@ class AirPlaySession private constructor(
                 target.playV1 -> AirPlayMode.PlayPlain
                 else -> throw AirPlayFailure(CastError.NotSupported("no video by URL"))
             }
+            if (target.passwordRequired && mode != AirPlayMode.PlayPlain) throw AirPlayFailure(CastError.NotSupported("password"))
+            // The previous session with this receiver may still be closing (Stop, then a new cast right away).
+            val t0 = System.nanoTime()
+            if (Teardowns.await(target.memoryKey, TEARDOWN_WAIT_MS)) {
+                log.line(CastJournal.Step.Connect, CastJournal.Outcome.Started, "waited ${(System.nanoTime() - t0) / 1_000_000} ms for the previous session's teardown")
+            }
             val connector = Connector(target, local, sockets)
             if (mode == AirPlayMode.PlayPlain) {
                 val ch = connector.connect()
                 onFound()
-                return AirPlaySession(target, ch, mode, scope)
+                return AirPlaySession(target, ch, mode, scope, log)
             }
-            if (target.passwordRequired) throw AirPlayFailure(CastError.NotSupported("password"))
-            val (ch, shared) = Pairer(target, connector, pins, onFound).pair()
+            val (ch, shared) = Pairer(target, connector, pins, onFound, log).pair()
             ch.encrypt(HapCipher.control(shared))
-            val session = AirPlaySession(target, ch, mode, scope)
+            val session = AirPlaySession(target, ch, mode, scope, log)
             try {
                 session.setUp(shared, local, sockets)
             } catch (t: Throwable) {
@@ -305,7 +419,13 @@ class AirPlaySession private constructor(
         }
     }
 
-    private class Pairer(val target: AirPlayTarget, val connector: Connector, val pins: PinSource, val onFound: () -> Unit) {
+    private class Pairer(
+        val target: AirPlayTarget,
+        val connector: Connector,
+        val pins: PinSource,
+        val onFound: () -> Unit,
+        val log: AirPlayLog,
+    ) {
         private val identity = PairingMemory.identity
         private var found = false
 
@@ -320,19 +440,7 @@ class AirPlaySession private constructor(
 
         /** A channel ready for encryption, and the shared secret its keys come from. */
         suspend fun pair(): Pair<ControlChannel, ByteArray> {
-            PairingMemory[target.memoryKey]?.let { acc ->
-                val ch = connect()
-                try {
-                    return ch to PairVerify(identity, exchange(ch)).verify(acc)
-                } catch (e: PairingException) {
-                    // The TV forgot us (reset, too many controllers) or refuses: a new code is needed.
-                    PairingMemory.forget(target.memoryKey)
-                    ch.close()
-                } catch (e: IOException) {
-                    ch.close()
-                    throw AirPlayFailure(AirPlayErrors.forIo(e, "pair-verify"))
-                }
-            }
+            PairingMemory[target.memoryKey]?.let { acc -> verifyKnown(acc)?.let { return it } }
             if (!target.needsPin && target.transientPairing) {
                 val ch = connect()
                 try {
@@ -354,6 +462,38 @@ class AirPlaySession private constructor(
             } catch (e: IOException) {
                 ch.close()
                 throw AirPlayFailure(AirPlayErrors.forIo(e, "pair-verify"))
+            }
+        }
+
+        /**
+         * Pair-verify with the keys of this app run. A timeout or a reset is retried once on a fresh connection after
+         * [VERIFY_RETRY_DELAY_MS]: the receiver may still be busy closing the previous session. Null when the TV no
+         * longer knows us (then a new code is needed).
+         */
+        private suspend fun verifyKnown(acc: AccessoryKeys): Pair<ControlChannel, ByteArray>? {
+            var attempt = 1
+            while (true) {
+                val ch = connect()
+                ch.readTimeoutMs = VERIFY_TIMEOUT_MS
+                try {
+                    val shared = PairVerify(identity, exchange(ch)).verify(acc)
+                    ch.readTimeoutMs = READ_TIMEOUT_MS
+                    return ch to shared
+                } catch (e: PairingException) {
+                    // The TV forgot us (reset, too many controllers) or refuses: a new code is needed.
+                    PairingMemory.forget(target.memoryKey)
+                    ch.close()
+                    return null
+                } catch (e: IOException) {
+                    ch.close()
+                    if (attempt >= VERIFY_ATTEMPTS) throw AirPlayFailure(AirPlayErrors.forIo(e, "pair-verify"))
+                    log.line(
+                        CastJournal.Step.Connect, CastJournal.Outcome.Failed,
+                        "pair-verify: ${e.javaClass.simpleName} ${e.message ?: ""}; again in ${VERIFY_RETRY_DELAY_MS} ms",
+                    )
+                    attempt++
+                    delay(VERIFY_RETRY_DELAY_MS)
+                }
             }
         }
 

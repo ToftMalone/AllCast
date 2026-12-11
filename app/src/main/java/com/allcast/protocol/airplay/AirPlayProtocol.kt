@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastJob
+import com.allcast.cast.CastJournal
 import com.allcast.cast.CastProtocol
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
@@ -45,16 +46,23 @@ class AirPlayProtocol(
     }
 
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
-        val target = AirPlayTarget.from(device.id, endpoint)
+        val target = AirPlayTarget.from(device.id, endpoint, device.model)
         val local = context.localAddress?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
         val pins = PinSource { attempt -> context.requestPin(attempt) }
-        suspend fun open(found: () -> Unit) = AirPlaySession.open(target, pins, context.scope, local, sockets, found)
+        val log = AirPlayLog { step, outcome, detail -> context.journal(step, outcome, detail) }
+        suspend fun open(found: () -> Unit) = AirPlaySession.open(target, pins, context.scope, local, sockets, found, log)
         val first = try {
             open { context.progress(ConnectStep.Found) }
         } catch (e: AirPlayFailure) {
             return CastResult.Err(e.error)
         }
         context.progress(ConnectStep.Secured)
+        // Which way media goes to this receiver, for hardware reports.
+        context.journal(
+            CastJournal.Step.Connect, CastJournal.Outcome.Ok,
+            "session ${first.mode} · features 0x${java.lang.Long.toHexString(target.features)} · flags 0x${java.lang.Long.toHexString(target.flags)}" +
+                " · model ${target.model ?: "?"}",
+        )
         val volume = if (context.job == CastJob.Media) readVolume(first) else null
         return CastResult.Ok(
             AirPlayConnection(
@@ -64,6 +72,7 @@ class AirPlayProtocol(
                 lease = { context.http() },
                 volumeDb = volume,
                 clock = clock,
+                log = log,
             ),
         )
     }

@@ -180,6 +180,9 @@ class CastController(
             }
         }
 
+        override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) =
+            this@CastController.journal.record(device.name, protocol, job, step, outcome, null, detail)
+
         override suspend fun http(): CastResult<HttpLease> {
             val r = host.lease(peer)
             when (r) {

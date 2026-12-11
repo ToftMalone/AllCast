@@ -136,6 +136,13 @@ interface CastContext {
      * own random token in every URL. Close it when done (closing the connection closes it too). Err(NoWifi) off Wi-Fi.
      */
     suspend fun http(): CastResult<HttpLease>
+
+    /**
+     * Writes a line about this connection in the technical journal (CastJournal: memory only), for what only the
+     * protocol sees: what the receiver reported, what it fetched, how the session ended. Local addresses only, never
+     * a URL token. Keep it to changes, not one line per poll: the journal holds 50 lines.
+     */
+    fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) {}
 }
 
 /** Whether the link to the device is up. */

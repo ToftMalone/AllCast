@@ -48,6 +48,18 @@ class TsMuxerTest {
         ((b[at].toLong() and 0x0E) shl 29) or ((b[at + 1].toLong() and 0xFF) shl 22) or ((b[at + 2].toLong() and 0xFE) shl 14) or
             ((b[at + 3].toLong() and 0xFF) shl 7) or ((b[at + 4].toLong() and 0xFE) ushr 1)
 
+    /** AAC encoded before the key frame the stream starts on, delivered after it: dropped, not clamped to PTS 0. */
+    @Test fun audioBeforeTheFirstFrameIsDropped() {
+        val m = TsMuxer(MuxFixtures.video, MuxFixtures.audio)
+        val frames = MuxFixtures.frames(1.0, gop = 30, startUs = 1_000_000_000L)
+        val key = frames.first { it.track == Track.Video && it.key }
+        assertTrue(m.write(key).isNotEmpty())
+        val early = com.allcast.capture.EncodedFrame(Track.Audio, ByteArray(200), key.ptsUs - 40_000, true)
+        assertEquals(0, m.write(early).size)
+        val late = com.allcast.capture.EncodedFrame(Track.Audio, ByteArray(200), key.ptsUs + 20_000, true)
+        assertTrue(m.write(late).isNotEmpty())
+    }
+
     @Test fun psiTablesAndCrc() {
         val ps = packets(mux())
         assertEquals(0, ps[0].pid)

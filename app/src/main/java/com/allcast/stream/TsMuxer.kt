@@ -16,8 +16,8 @@ import java.io.ByteArrayOutputStream
  * - audio on PID 0x101 (stream type 0x0F), one ADTS frame per PES; without video the PCR goes on the audio PID;
  * - continuity counters per PID, adaptation-field stuffing, 33-bit 90 kHz timestamps.
  *
- * Timestamps are rebased: the first frame written is time 0, PTS = time + [ptsDelayMs], PCR = time. [write] returns
- * whole 188-byte packets.
+ * Timestamps are rebased: the first frame written is time 0, PTS = time + [ptsDelayMs], PCR = time; audio from before
+ * time 0 is dropped. [write] returns whole 188-byte packets.
  */
 class TsMuxer(
     private var video: VideoFormat?,
@@ -59,6 +59,9 @@ class TsMuxer(
         if (frame.track == Track.Video && video == null) return ByteArray(0)
         if (frame.track == Track.Audio && audio == null) return ByteArray(0)
         if (baseUs == Long.MIN_VALUE) baseUs = frame.ptsUs
+        // Audio encoded before the first frame (the key frame an HLS segment starts on) but delivered after it: drop it.
+        // Clamped to 0 it would put several AAC frames on the same PTS, and a player can wait forever to sync them.
+        if (frame.track == Track.Audio && frame.ptsUs < baseUs) return ByteArray(0)
         val t90 = ((frame.ptsUs - baseUs).coerceAtLeast(0) * 9 / 100)
         val pts = (t90 + ptsDelayMs * 90) and MASK_33
         val out = ByteArrayOutputStream(frame.data.size + 1024)

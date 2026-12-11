@@ -25,7 +25,7 @@ Allcast is being built step by step ([the plan](docs/PLAN.md)). Each step only s
 | 3 | Casting core: local media server, screen and sound capture, session, notification, Quick Settings tile; when a device refuses its best protocol, its next one is tried; a technical log in Settings (in memory only) to copy for the developer, with what the TV fetches from the phone (or asks in vain); the screen capture survives a fallback and a quick restart | ✅ done |
 | 4 | Google Cast: photos, videos, music, then screen mirroring | ✅ built and tested on the computer against a simulated receiver; to check on the Freebox Player Pop |
 | 5 | DLNA: media, then delayed screen | ✅ built and tested on the computer against a simulated renderer; to check on a real TV |
-| 6 | AirPlay: code pairing, media, then delayed screen | ✅ built and tested on the computer against a simulated receiver; to check on the Philips TV |
+| 6 | AirPlay: code pairing, media, then delayed screen | ✅ built and tested on the computer against a simulated receiver; on the Philips TV it connects but the delayed screen spun: 4 s segments and a legal live start, clean teardown, receiver reports in the technical log, to check again |
 | 7 | Web browser receiver (QR code) | ✅ built and tested end to end in a real browser (Chromium) |
 | 8 | Miracast: hand-off to the system's cast panel (done), photos and videos on the connected screen | 🛠️ |
 

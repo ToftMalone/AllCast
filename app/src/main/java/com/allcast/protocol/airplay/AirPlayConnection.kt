@@ -3,6 +3,7 @@ package com.allcast.protocol.airplay
 import com.allcast.cast.Canvas
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastError
+import com.allcast.cast.CastJournal
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectionCapabilities
 import com.allcast.cast.LinkState
@@ -24,12 +25,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.URI
 import java.util.Locale
@@ -49,6 +52,7 @@ class AirPlayConnection internal constructor(
     private val lease: suspend () -> CastResult<HttpLease>,
     volumeDb: Double?,
     private val clock: () -> Long,
+    private val log: AirPlayLog = AirPlayLog.None,
 ) : CastConnection {
     override val protocol = Protocol.AirPlay
     private val target = first.target
@@ -81,6 +85,7 @@ class AirPlayConnection internal constructor(
     private var started = false
     private var poll: Job? = null
     private var hls: HlsLiveStream? = null
+    @Volatile private var diag: PlaybackDiagnostics? = null
     private var mirroring = false
     @Volatile private var closing = false
 
@@ -92,6 +97,7 @@ class AirPlayConnection internal constructor(
         s.listener = object : SessionListener {
             override fun onCommand(command: Map<String, Any?>) {
                 if (session !== s) return
+                diag?.queueMessage(command)
                 when (val m = PlaybackParser.queueMessage(command)) {
                     is PlaybackParser.QueueMessage.Report -> report(m.report)
                     is PlaybackParser.QueueMessage.Response -> m.report?.let { report(it) }
@@ -172,25 +178,23 @@ class AirPlayConnection internal constructor(
                 val uuid = UUID.randomUUID().toString().uppercase()
                 val insert = s.command(mapOf("type" to "insertPlayQueueItem", "item" to QueueItems.item(uuid, url, startMs, live)))
                 if (!insert.ok) return CastResult.Err(AirPlayErrors.forStatus(insert.status, "insertPlayQueueItem"))
+                s.played = true
                 itemUuid = uuid
                 // Pause at the end of the item instead of moving on (iOS, macOS).
                 s.command(mapOf("type" to "setProperty", "property" to "actionAtItemEnd", "value" to 1))
                 checked(s.command(mapOf("type" to "setRate", "rate" to rate)), "setRate")
             }
             AirPlayMode.PlayEncrypted -> {
-                val body = mapOf(
-                    "Content-Location" to url,
-                    "Start-Position-Seconds" to startMs / 1000.0,
-                    "uuid" to UUID.randomUUID().toString().uppercase(),
-                    "streamType" to 1,
-                    "mediaType" to if (live) "streaming" else "file",
-                    "rate" to rate,
-                    "volume" to 1.0,
-                )
-                val play = s.http("POST", "/play", Plist.encodeBinary(body), ControlChannel.BPLIST)
+                val play = s.http("POST", "/play", Plist.encodeBinary(PlayRequest.body(url, startMs, rate, live)), ControlChannel.BPLIST, PlayRequest.headers)
                 if (!play.ok) return CastResult.Err(AirPlayErrors.forStatus(play.status, "/play"))
+                s.played = true
+                // What pyatv sends after /play (AirPlayV2.play_url); /rate matters most: without it the item starts paused.
+                s.control("PUT", "/setProperty?isInterestedInDateRange", Plist.encodeBinary(mapOf("value" to true)), ControlChannel.BPLIST)
                 s.control("PUT", "/setProperty?actionAtItemEnd", Plist.encodeBinary(mapOf("value" to 0)), ControlChannel.BPLIST)
-                checked(s.control("POST", "/rate?value=${rateText(rate)}"), "/rate")
+                val r = checked(s.control("POST", "/rate?value=${rateText(rate)}"), "/rate")
+                s.control("PUT", "/setProperty?forwardEndTime", Plist.encodeBinary(mapOf("value" to QueueItems.invalidTime)), ControlChannel.BPLIST)
+                s.control("PUT", "/setProperty?reverseEndTime", Plist.encodeBinary(mapOf("value" to QueueItems.invalidTime)), ControlChannel.BPLIST)
+                r
             }
             AirPlayMode.PlayPlain -> {
                 // Start-Position is a fraction of the duration in AirPlay 1.
@@ -198,6 +202,7 @@ class AirPlayConnection internal constructor(
                 val text = "Content-Location: $url\nStart-Position: ${"%.6f".format(Locale.ROOT, fraction)}\n"
                 val play = s.http("POST", "/play", text.toByteArray(), ControlChannel.TEXT_PARAMETERS)
                 if (!play.ok) return CastResult.Err(AirPlayErrors.forStatus(play.status, "/play"))
+                s.played = true
                 if (!autoplay) s.control("POST", "/rate?value=0.000000")
                 CastResult.Done
             }
@@ -211,6 +216,7 @@ class AirPlayConnection internal constructor(
         poll = scope.launch {
             while (isActive && session === s) {
                 delay(POLL_MS)
+                diag?.tick()
                 try {
                     pollOnce(s)
                 } catch (e: IOException) {
@@ -229,6 +235,7 @@ class AirPlayConnection internal constructor(
                 val r = s.playbackInfo()
                 @Suppress("UNCHECKED_CAST")
                 val info = r.plist() as? Map<String, Any?>
+                diag?.playbackInfo(r.status, info)
                 if (r.ok && info != null) report(PlaybackParser.playbackInfo(info, started))
             }
         }
@@ -318,32 +325,51 @@ class AirPlayConnection internal constructor(
         }
     }
 
+    /**
+     * The screen as a live HLS stream (docs/research/airplay.md §4.2). The playlist is handed over only once it has a
+     * legal live start point (three target durations of media, [com.allcast.stream.HlsLiveStart]), with the audio
+     * track in it from the first segment; then the receiver's requests and reports go to the technical journal.
+     */
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> = lock.withLock {
         guard("mirror") {
             if (!target.hls) return@guard CastResult.Err(CastError.NotSupported("no HLS"))
+            val segS = segmentSeconds(target)
             val opened = source.open(
                 StreamRequest(
                     maxWidth = 1920, maxHeight = 1080, maxFps = 30, maxBitrate = 8_000_000,
-                    keyFrameIntervalS = SEGMENT_S, canvas = Canvas.Landscape, audio = AudioCodec.Aac,
+                    keyFrameIntervalS = segS, canvas = Canvas.Landscape, audio = AudioCodec.Aac,
                 ),
             )
             if (opened is CastResult.Err) return@guard opened
+            // The PMT lists the tracks the stream starts with: a stream started before the AAC encoder's first output
+            // would stay video-only.
+            if (source.bus.audio.value == null) withTimeoutOrNull(AUDIO_WAIT_MS) { source.bus.audio.first { it != null } }
             val l = when (val r = lease()) {
                 is CastResult.Ok -> r.value
                 is CastResult.Err -> return@guard r
             }
-            val stream = HlsLiveStream(l, source.bus, prefix = "airplay", container = HlsContainer.Ts, targetDurationS = SEGMENT_S).start()
-            hls = stream
-            // The receiver must find a segment at once (a 404 playlist ends the item).
-            if (!withContext(Dispatchers.IO) { stream.awaitReady(READY_TIMEOUT_MS) }) {
-                stream.close(); hls = null
+            val stream = HlsLiveStream(
+                l, source.bus, prefix = "airplay", container = HlsContainer.Ts, targetDurationS = segS,
+                onFetch = { f -> diag?.fetch(f) },
+            )
+            val d = PlaybackDiagnostics(log, stats = { stream.stats() })
+            diag = d
+            hls = stream.start()
+            // A playlist the receiver can start on (a 404 playlist ends the item; one short segment has no live start).
+            val legal = withContext(Dispatchers.IO) { stream.awaitLiveStart(startTimeoutMs(segS)) }
+            if (!legal && !stream.ready) {
+                stream.close(); hls = null; diag = null
                 return@guard CastResult.Err(CastError.CaptureFailed("no HLS segment"))
             }
             val s = freshSession()
+            log.line(
+                CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
+                "HLS ${hostPort(stream.playlistUrl)} · ${s.mode} · ${stream.stats().describe()}${if (legal) "" else " · no live start point yet"}",
+            )
             mirroring = true
             item = stream.playlistUrl
             val r = playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
-            if (r is CastResult.Ok) startPolling(s) else { stream.close(); hls = null; mirroring = false }
+            if (r is CastResult.Ok) startPolling(s) else { stream.close(); hls = null; diag = null; mirroring = false }
             r
         }
     }
@@ -352,8 +378,11 @@ class AirPlayConnection internal constructor(
         lock.withLock {
             mirroring = false
             poll?.cancel()
+            // The receiver's player goes first (POST /stop), then the stream it reads.
+            session.stopPlayback()?.let { log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "stop: $it") }
             hls?.close()
             hls = null
+            diag = null
         }
     }
 
@@ -362,9 +391,10 @@ class AirPlayConnection internal constructor(
         closing = true
         withContext(NonCancellable) {
             poll?.cancel()
+            runCatching { session.close() }
             hls?.close()
             hls = null
-            runCatching { session.close() }
+            diag = null
         }
     }
 
@@ -372,11 +402,54 @@ class AirPlayConnection internal constructor(
 
     companion object {
         const val POLL_MS = 1000L
-        /** HLS segment length: ~8-10 s behind the phone (3 segments of hold-back, research §4.2). */
-        const val SEGMENT_S = 2
-        const val READY_TIMEOUT_MS = 15_000L
+
+        /**
+         * HLS segment length on TVs built on a third-party AirPlay receiver (Philips, Sony, TCL, LG…): 4 s. Their
+         * receiver SDK buffers forever on 2-second live segments while it plays 4-second ones (Apple Developer Forums
+         * thread 750162, receiver SDK 3.3.0.54; the Philips 55OLED760 spun the same way). The screen is then about
+         * 15 to 20 s late: 3 segments of hold-back plus the one being made.
+         */
+        const val SEGMENT_S = 4
+
+        /** On an Apple TV (tvOS's own player): ~8-10 s behind the phone (research §4.2). */
+        const val APPLE_SEGMENT_S = 2
+
+        /** How long the audio format may take to appear after the capture opened. */
+        const val AUDIO_WAIT_MS = 2000L
+
+        fun segmentSeconds(target: AirPlayTarget) = if (target.apple) APPLE_SEGMENT_S else SEGMENT_S
+
+        /** Enough for the live start point (about 4 segments) and a slow first key frame. */
+        fun startTimeoutMs(segS: Int) = segS * 6_000L + 5_000L
+
+        /** `host:port` of [url]: the journal never shows the lease's token. */
+        fun hostPort(url: String): String = runCatching { URI(url).let { "${it.host}:${it.port}" } }.getOrDefault("?")
+
         const val MAX_PHOTO_BYTES = 32 * 1024 * 1024
     }
+}
+
+/**
+ * The `/play` request of an encrypted AirPlay 2 session, as pyatv sends it (`AirPlayV2.play_url`, headers of
+ * `protocols/raop/protocols/airplayv2.py`), minus what would borrow an Apple device's identity (model, OS build, MAC)
+ * and the timing figures it sends « for reference ». A live stream is `streaming`, as in the play queue.
+ */
+object PlayRequest {
+    val headers: List<Pair<String, String>> = listOf("X-Apple-ProtocolVersion" to "1", "X-Apple-Stream-ID" to "1")
+
+    fun body(url: String, startMs: Long, rate: Double, live: Boolean): Map<String, Any?> = mapOf(
+        "Content-Location" to url,
+        "Start-Position-Seconds" to startMs / 1000.0,
+        "uuid" to UUID.randomUUID().toString().uppercase(),
+        "streamType" to 1,
+        "mediaType" to if (live) "streaming" else "file",
+        "playbackRestrictions" to 0,
+        "referenceRestrictions" to 3,
+        "clientBundleID" to "com.allcast",
+        "clientProcName" to SenderIdentity.CLIENT_NAME,
+        "volume" to 1.0,
+        "rate" to rate,
+    )
 }
 
 /** The play-queue items macOS sends (pyatv PR #2941 `_queue_item`, dart_cast `unifiedQueueItem`). */
