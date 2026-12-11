@@ -17,14 +17,19 @@ class PlaybackProofTest {
 
     private fun range(start: Double, dur: Double) = mapOf("start" to start, "duration" to dur)
 
-    @Test fun readyWithRateIsProof() {
+    /** readyToPlay and a rate are what a spinning player reports too: a sign of life at most, never proof. */
+    @Test fun readyWithRateIsNotProof() {
         val p = proof()
         p.playbackInfo(mapOf("readyToPlay" to false, "rate" to 1.0))
-        assertNull(p.verdict.value)
         p.playbackInfo(mapOf("readyToPlay" to true, "rate" to 0.0))
+        assertNull(p.alive)
+        // The owner's symptom: ready, rate 1, an empty buffer that will not keep up.
+        p.playbackInfo(mapOf("readyToPlay" to true, "rate" to 1.0, "playbackBufferEmpty" to true, "playbackLikelyToKeepUp" to false))
+        assertNull(p.alive)
         assertNull(p.verdict.value)
-        p.playbackInfo(mapOf("readyToPlay" to true, "rate" to 1.0))
-        assertEquals(PlaybackProof.Verdict.Playing("playback-info readyToPlay, rate 1.0"), p.verdict.value)
+        p.playbackInfo(mapOf("readyToPlay" to true, "rate" to 1.0, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true))
+        assertEquals("playback-info readyToPlay, rate 1.0", p.alive)
+        assertNull(p.verdict.value)
     }
 
     @Test fun advancingPositionIsProof() {
@@ -36,31 +41,41 @@ class PlaybackProofTest {
         assertEquals(PlaybackProof.Verdict.Playing("position 10.0 -> 11.2 s"), p.verdict.value)
     }
 
-    @Test fun loadedRangesGrowingBySegmentIsProof() {
+    /** A player that downloads but cannot render grows its loaded ranges too. */
+    @Test fun loadedRangesGrowingIsOnlyLife() {
         val p = proof()
         p.playbackInfo(mapOf("loadedTimeRanges" to listOf(range(0.0, 4.0))))
         p.playbackInfo(mapOf("loadedTimeRanges" to listOf(range(0.0, 6.0))))
-        assertNull(p.verdict.value)
+        assertNull(p.alive)
         p.playbackInfo(mapOf("loadedTimeRanges" to listOf(range(0.0, 8.0))))
-        assertEquals(PlaybackProof.Verdict.Playing("loaded 4.0 -> 8.0 s"), p.verdict.value)
-    }
-
-    /** The start window (and the next segment) is what a stalled player fetches too; two past the hand-off is not. */
-    @Test fun fetchingPastTheHandOffIsProof() {
-        val p = proof()
-        listOf("index.m3u8", "seg1.ts", "seg2.ts", "seg3.ts", "seg4.ts").forEach { p.fetch(fetch(it)) }
-        p.fetch(fetch("seg5.ts", error = "SocketException"))
+        assertEquals("loaded 4.0 -> 8.0 s", p.alive)
         assertNull(p.verdict.value)
-        p.fetch(fetch("seg5.ts"))
-        assertTrue(p.verdict.value.toString(), (p.verdict.value as PlaybackProof.Verdict.Playing).why.startsWith("fetched seg5.ts"))
     }
 
-    @Test fun queueReportsPlaying() {
+    /** The start window is what a stalled player fetches; past it is a sign of life, not proof of rendering. */
+    @Test fun fetchingPastTheHandOffIsOnlyLife() {
+        val p = proof()
+        listOf("index.m3u8", "seg1.ts", "seg2.ts", "seg3.ts").forEach { p.fetch(fetch(it)) }
+        p.fetch(fetch("seg4.ts", error = "SocketException"))
+        assertNull(p.alive)
+        p.fetch(fetch("seg4.ts"))
+        assertEquals("fetched seg4.ts, past the hand-off's seg3", p.alive)
+        p.fetch(fetch("seg9.ts"))
+        assertNull(p.verdict.value)
+    }
+
+    /** A queue that says playing proves nothing until its position moves. */
+    @Test fun queuePlayingNeedsAMovingPosition() {
         val p = proof()
         p.queueMessage(mapOf("type" to "playbackState", "name" to "loading", "params" to mapOf("playbackState" to "loading")))
+        assertNull(p.alive)
+        p.queueMessage(mapOf("type" to "playbackState", "name" to "playing", "params" to mapOf("playbackState" to "playing", "position" to cmTime(1.0))))
+        assertEquals("play queue reports playing", p.alive)
         assertNull(p.verdict.value)
         p.queueMessage(mapOf("type" to "playbackState", "name" to "playing", "params" to mapOf("playbackState" to "playing", "position" to cmTime(1.0))))
-        assertEquals(PlaybackProof.Verdict.Playing("play queue reports playing"), p.verdict.value)
+        assertNull(p.verdict.value)
+        p.queueMessage(mapOf("type" to "playbackState", "name" to "playing", "params" to mapOf("playbackState" to "playing", "position" to cmTime(2.5))))
+        assertEquals(PlaybackProof.Verdict.Playing("position 1.0 -> 2.5 s"), p.verdict.value)
     }
 
     @Test fun receiverErrorSettlesAtOnce() {
@@ -68,7 +83,8 @@ class PlaybackProofTest {
         p.playbackInfo(mapOf("error" to mapOf("code" to -12938L, "domain" to "CoreMediaErrorDomain")))
         assertEquals(PlaybackProof.Verdict.Failed("playback-info error -12938 CoreMediaErrorDomain"), p.verdict.value)
         // The first verdict stays.
-        p.playbackInfo(mapOf("readyToPlay" to true, "rate" to 1.0))
+        p.playbackInfo(mapOf("position" to 1.0))
+        p.playbackInfo(mapOf("position" to 5.0))
         assertTrue(p.verdict.value is PlaybackProof.Verdict.Failed)
     }
 
@@ -79,7 +95,7 @@ class PlaybackProofTest {
         p.playbackInfo(mapOf("readyToPlay" to false, "rate" to 1.0))
         assertEquals(
             "playback-info ready=false empty=null full=null keepUp=null rate=1.0 duration=no loaded=none seekable=none; " +
-                "fetched playlist x?, segments x1, newest seg1 (hand-off at seg3)",
+                "fetched playlist x?, segments x1, newest seg1 (hand-off at seg3); life: none",
             p.describe(null),
         )
     }

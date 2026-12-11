@@ -12,13 +12,12 @@ import java.util.Locale
  * 200, then spin forever (the Philips 55OLED760's AirPlay receiver did): [AirPlayConnection.startMirroring] waits for
  * proof before it says the picture is on its way, and otherwise lets the core go on with the device's next protocol.
  *
- * Proof is any of:
- * - a `/playback-info` that is `readyToPlay` with a rate above 0, or a play-queue report that the item plays;
- * - a position that moves forward by [POSITION_STEP_S] or more between two reports;
- * - loaded time ranges whose end moves forward by a whole segment or more (the player keeps buffering live media);
- * - the receiver fetching a segment made [NEW_SEGMENTS] or more segments after the hand-off ([baseSequence] is the
- *   last segment of the playlist then): a stalled player fetches the start window, a playing one follows the live
- *   edge.
+ * The only proof is a position that moves forward by [POSITION_STEP_S] or more between two reports (`/playback-info`,
+ * or the play queue's reports): that is the player rendering. What a stalled, spinning player reports too is not
+ * proof: `readyToPlay` only says the item loaded and `rate` is the requested rate (it stays 1 on an empty buffer), a
+ * play queue may say `playing` while it waits, and a player that cannot render (bad timestamps, a decoder that
+ * refuses the stream) can keep reloading the live playlist, fetching new segments and growing its loaded ranges.
+ * Those are signs of life ([alive]): they only decide whether the wait goes on past [STALL_MS], and go to the journal.
  *
  * A receiver error (`/playback-info` `error`, `itemFailedToPlayToEnd`) settles it the other way at once.
  */
@@ -44,9 +43,17 @@ internal class PlaybackProof(
     private var segmentFetches = 0
     private var failedFetches = 0
     private var newestFetched: Long? = null
+    @Volatile private var life: String? = null
+
+    /** The first sign of life the receiver gave (see the class), or null: none yet. */
+    val alive: String? get() = life
 
     private fun settle(v: Verdict) {
         _verdict.compareAndSet(null, v)
+    }
+
+    private fun sign(why: String) {
+        if (life == null) life = why
     }
 
     /** A `/playback-info` plist. */
@@ -58,10 +65,9 @@ internal class PlaybackProof(
             return
         }
         val rate = (info["rate"] as? Number)?.toDouble() ?: 0.0
-        if (info["readyToPlay"] == true && rate > 0) {
-            settle(Verdict.Playing("playback-info readyToPlay, rate ${num(rate)}"))
-            return
-        }
+        // Not stalled by its own flags: a buffer that is not empty and a player not expected to run dry.
+        val stalled = info["playbackBufferEmpty"] == true || info["playbackLikelyToKeepUp"] == false
+        if (info["readyToPlay"] == true && rate > 0 && !stalled) sign("playback-info readyToPlay, rate ${num(rate)}")
         advanced(PlaybackParser.seconds(info["position"]), loadedEnd(info["loadedTimeRanges"]))
     }
 
@@ -75,10 +81,7 @@ internal class PlaybackProof(
         } ?: return
         lastReport = "queue ${report.state}" + (report.positionMs?.let { " pos=${num(it / 1000.0)}" } ?: "")
         report.error?.let { settle(Verdict.Failed("queue ${it.detail ?: it}")); return }
-        if (report.state == PlaybackState.Playing) {
-            settle(Verdict.Playing("play queue reports playing"))
-            return
-        }
+        if (report.state == PlaybackState.Playing) sign("play queue reports playing")
         @Suppress("UNCHECKED_CAST")
         val params = (m["params"] as? Map<String, Any?>) ?: (m["info"] as? Map<String, Any?>) ?: m
         advanced(report.positionMs?.let { it / 1000.0 }, loadedEnd(params["loadedTimeRanges"]))
@@ -96,7 +99,7 @@ internal class PlaybackProof(
         if (loaded != null) {
             val first = firstLoadedEnd
             if (first == null) firstLoadedEnd = loaded
-            else if (loaded - first >= segmentS) settle(Verdict.Playing("loaded ${num(first)} -> ${num(loaded)} s"))
+            else if (loaded - first >= segmentS) sign("loaded ${num(first)} -> ${num(loaded)} s")
         }
     }
 
@@ -107,9 +110,8 @@ internal class PlaybackProof(
         if (f.error != null) { failedFetches++; return }
         segmentFetches++
         newestFetched = maxOf(newestFetched ?: seq, seq)
-        if (seq >= baseSequence + NEW_SEGMENTS) {
-            settle(Verdict.Playing("fetched ${f.name}, $NEW_SEGMENTS+ segments after the hand-off (last was seg$baseSequence)"))
-        }
+        // Past the start window: the player reloads the live playlist and follows it.
+        if (seq > baseSequence) sign("fetched ${f.name}, past the hand-off's seg$baseSequence")
     }
 
     fun abort() = settle(Verdict.Aborted)
@@ -123,6 +125,7 @@ internal class PlaybackProof(
         if (failedFetches > 0) append(" (").append(failedFetches).append(" cut)")
         append(", newest ").append(newestFetched?.let { "seg$it" } ?: "none")
         append(" (hand-off at seg").append(baseSequence).append(')')
+        append("; life: ").append(life ?: "none")
     }
 
     companion object {
@@ -131,16 +134,20 @@ internal class PlaybackProof(
          * (at least three 4-second segments, 12 s of media) already served from the phone on the LAN: a player that
          * works fetches the playlist and its first segments in a second or two and starts. 20 s is five target
          * durations: room for a slow player to reload the playlist on its own schedule (once per target duration,
-         * RFC 8216 §6.3.4), buffer three segments and start, and for the [NEW_SEGMENTS] newer segments (8 s of media)
-         * to appear and be fetched, while « Connexion en cours » never waits more than that before the next protocol.
+         * RFC 8216 §6.3.4), buffer three segments and start, while « Connexion en cours » never waits more than that
+         * before the next protocol.
          */
         const val DEADLINE_MS = 20_000L
 
+        /**
+         * How long a receiver that gives no sign of life (see the class) is waited for, rather than [DEADLINE_MS]: in
+         * 10 s (two and a half target durations) a live player has reloaded the playlist at least twice and fetched a
+         * segment made after the hand-off, so one that did not and reports no ready player is stalled.
+         */
+        const val STALL_MS = 10_000L
+
         /** How far the position must move to count as playing (a live player may report small jitter first). */
         const val POSITION_STEP_S = 1.0
-
-        /** How many segments past the hand-off's last segment a fetch must be to count as following the live edge. */
-        const val NEW_SEGMENTS = 2
 
         private val SEGMENT = Regex("""^seg(\d+)\.""")
 

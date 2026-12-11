@@ -422,7 +422,8 @@ class AirPlaySessionTest {
         r.fetchOnPlay = true
         r.playbackInfo = spinning
         withServer { c ->
-            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = conn.playProofMs
             assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session PlayEncrypted · features 0x") })
             val source = FakeSource()
             val mirroring = async { conn.startMirroring(source) }
@@ -433,10 +434,14 @@ class AirPlaySessionTest {
             eventually("status") { c.journal.firstOrNull { it.startsWith("Status Started playback-info: ready=false empty=true") } }
             // Still on « Connexion en cours » while the TV only buffers.
             assertFalse(mirroring.isCompleted)
-            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true)
+            // Ready with a rate is not enough: only the position moving is.
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 10.0)
+            kotlinx.coroutines.delay(2500)
+            assertFalse(mirroring.isCompleted)
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 11.5)
             val result = withTimeout(5000) { mirroring.await() }
             assertTrue(result.toString(), result is CastResult.Ok)
-            assertTrue(c.journal.toString(), c.journal.any { it == "Status Ok receiver plays: playback-info readyToPlay, rate 1.0" })
+            assertTrue(c.journal.toString(), c.journal.any { it == "Status Ok receiver plays: position 10.0 -> 11.5 s" })
             assertEquals(AirPlayConnection.SEGMENT_S, source.request!!.keyFrameIntervalS)
             @Suppress("UNCHECKED_CAST")
             val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
@@ -468,18 +473,68 @@ class AirPlaySessionTest {
             val result = conn.startMirroring(FakeSource())
             val error = (result as CastResult.Err).error
             assertTrue(error.toString(), error is CastError.NotSupported)
-            assertTrue(error.detail!!, error.detail!!.startsWith("AirPlay receiver accepted the stream but never played it: no sign of playback in 2 s; playback-info ready=false"))
-            assertTrue(error.detail!!, error.detail!!.contains("fetched playlist x1, segments x0"))
-            assertFalse(error.detail!!, error.detail!!.contains("airplay/"))
+            // Short: the core journals it again; the evidence is in the connection's own line.
+            assertEquals("AirPlay receiver accepted the stream but never played it: no sign of life in 2.5 s", error.detail)
             val playAt = r.requests.indexOf("POST /play")
             val stopAt = r.requests.indexOf("POST /stop")
             assertTrue(r.requests.toString(), playAt >= 0 && stopAt > playAt)
             assertTrue((System.nanoTime() - t0) / 1_000_000 >= 2500)
-            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed receiver accepted the stream but never played it") && it.contains("stop: 200") })
+            val failed = c.journal.single { it.startsWith("StartMirroring Failed receiver accepted the stream but never played it") }
+            assertTrue(failed, failed.contains("(no sign of life in 2.5 s): playback-info ready=false") && failed.contains("fetched playlist x1, segments x0"))
+            assertTrue(failed, failed.contains("life: none") && failed.endsWith("stop: 200") && !failed.contains("airplay/"))
             // What the core does next: stopMirroring() then close(); the item is not stopped twice.
             conn.stopMirroring()
             conn.close()
             assertEquals(1, r.requests.count { it == "POST /stop" })
+        }
+    }
+
+    /** A TV that gives no sign of life is given up on at the stall deadline, not the full one. */
+    @Test fun noSignOfLifeGivesUpEarly() = runBlocking {
+        val r = receiver()
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 1500
+            conn.playProofMs = 30_000
+            val t0 = System.nanoTime()
+            val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
+            assertEquals(CastError.NotSupported("AirPlay receiver accepted the stream but never played it: no sign of life in 1.5 s"), error)
+            assertTrue((System.nanoTime() - t0) / 1_000_000 < 20_000)
+            conn.close()
+        }
+    }
+
+    /** A TV that looks alive (ready, rate 1, buffer fine) but whose position never moves: the full deadline, then fallback. */
+    @Test fun aliveButStillFallsBackAtTheDeadline() = runBlocking {
+        val r = receiver()
+        r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 5.0)
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 2500
+            conn.playProofMs = 4000
+            val t0 = System.nanoTime()
+            val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
+            assertEquals(CastError.NotSupported("AirPlay receiver accepted the stream but never played it: no moving position in 4 s"), error)
+            assertTrue((System.nanoTime() - t0) / 1_000_000 >= 4000)
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed") && it.contains("life: playback-info readyToPlay, rate 1.0") })
+            conn.close()
+        }
+    }
+
+    /** A receiver error ends the wait at once, as a stream error (the stream notice if no protocol is left). */
+    @Test fun receiverErrorWhileWaiting() = runBlocking {
+        val r = receiver()
+        r.playbackInfo = mapOf("error" to mapOf("code" to -12938L, "domain" to "CoreMediaErrorDomain"))
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
+            val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
+            assertEquals(
+                CastError.MediaNotSupported("AirPlay receiver accepted the stream but never played it: reported playback-info error -12938 CoreMediaErrorDomain"),
+                error,
+            )
+            assertTrue(r.requests.contains("POST /stop"))
+            conn.close()
         }
     }
 
