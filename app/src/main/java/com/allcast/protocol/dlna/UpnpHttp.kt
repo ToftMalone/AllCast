@@ -26,8 +26,8 @@ class HttpReply(val status: Int, val headers: Map<String, String>, val body: Byt
     }
 }
 
-/** An HTTP answer whose body is still to be read from [body]. Close it when done. */
-class HttpStreamReply internal constructor(
+/** An HTTP answer whose body is still to be read from [body] ([UpnpHttp.request] reads it). Close it when done. */
+private class HttpStreamReply(
     val status: Int,
     val headers: Map<String, String>,
     val body: InputStream,
@@ -65,8 +65,8 @@ class UpnpHttp(
 
     fun get(url: String): HttpReply = request("GET", url)
 
-    /** Sends a request and returns once the status line and headers are read; the body is left to the caller. */
-    fun open(method: String, url: String, headers: List<Pair<String, String>> = emptyList(), body: ByteArray? = null): HttpStreamReply {
+    /** Sends a request and returns once the status line and headers are read; the body is left to [request]. */
+    private fun open(method: String, url: String, headers: List<Pair<String, String>> = emptyList(), body: ByteArray? = null): HttpStreamReply {
         if (!LanAddress.isLocalUrl(url)) throw NotLocalException(url)
         val uri = URI(url)
         val host = uri.host

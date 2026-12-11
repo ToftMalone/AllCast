@@ -281,6 +281,22 @@ class DlnaConnectionTest {
         c.close()
     }
 
+    @Test fun theRenderersSpellingKeepsTheFileExtension() = runBlocking {
+        tv.sink = "http-get:*:audio/x-flac:*,http-get:*:image/jpg:*"
+        val c = connected()
+        core.publish("media/8.flac", BytesResource(video.copyOf(4000), "audio/flac"))
+        assertEquals(CastResult.Done, c.load(media(MediaType.Audio, "media/8.flac", "audio/flac")))
+        core.publish("media/6.jpg", BytesResource(photo, "image/jpeg"))
+        assertEquals(CastResult.Done, c.load(media(MediaType.Photo, "media/6.jpg", "image/jpeg")))
+        val uris = tv.calls.filter { it.action == "SetAVTransportURI" }.map { it.args.getValue("CurrentURI") }
+        assertTrue(uris[0], uris[0].endsWith(".flac"))
+        assertTrue(uris[1], uris[1].endsWith(".jpg"))
+        val res = tv.calls.filter { it.action == "SetAVTransportURI" }.map { didlOf(it).descendants().first { e -> e.name == "res" }.attributes["protocolInfo"]!! }
+        assertTrue(res[0], res[0].startsWith("http-get:*:audio/x-flac:"))
+        assertTrue(res[1], res[1].startsWith("http-get:*:image/jpg:"))
+        c.close()
+    }
+
     @Test fun aRefusedDlnaFieldIsRetriedWithAWildcard() = runBlocking {
         tv.refuseDlnaFields = true
         val c = connected()

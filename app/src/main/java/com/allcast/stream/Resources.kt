@@ -156,13 +156,24 @@ object MimeTypes {
 
     fun forName(name: String): String? = byExtension[name.substringAfterLast('.', "").lowercase()]
 
-    /** The usual file extension of [type] (renderers that guess from the URL get it right), "bin" when unknown. */
+    /**
+     * The usual file extension of [type] (renderers that guess from the URL get it right), "bin" when unknown. A
+     * renderer's own spelling (`image/jpg`, `audio/x-flac`, `video/x-mkv`…) gives the same extension as the usual one.
+     */
     fun extension(type: String): String {
-        val t = type.substringBefore(';').trim().lowercase()
-        return preferred[t] ?: byExtension.entries.firstOrNull { it.value.substringBefore(';') == t }?.key ?: "bin"
+        val raw = type.substringBefore(';').trim().lowercase()
+        val t = normalize(raw) ?: raw
+        return preferred[t] ?: aliases[t] ?: byExtension.entries.firstOrNull { it.value.substringBefore(';') == t }?.key ?: "bin"
     }
 
     private val preferred = mapOf("image/jpeg" to "jpg", "video/mp4" to "mp4", "audio/mp4" to "m4a", "audio/mpeg" to "mp3", "video/mp2t" to "ts", "audio/ogg" to "ogg")
+
+    /** Spellings renderers list in their Sink that [normalize] keeps as they are. */
+    private val aliases = mapOf(
+        "video/x-mkv" to "mkv", "video/mkv" to "mkv", "video/mpeg4" to "mp4", "video/x-m4v" to "m4v",
+        "video/mov" to "mov", "video/3gp" to "3gp", "audio/l16" to "wav", "audio/x-mpeg" to "mp3",
+        "application/ogg" to "ogg", "audio/x-ogg" to "ogg", "video/mpeg" to "mpg",
+    )
 
     /** [type] as receivers expect it (`audio/x-wav` → `audio/wav`, `audio/mp4a-latm` → `audio/mp4`…). */
     fun normalize(type: String?): String? = when (type?.lowercase()) {

@@ -34,6 +34,8 @@ class DlnaMediaResource(
             return
         }
         exchange.logEach = true
+        // A source of unknown size (its stat failed) is sent close-delimited, as the old relay did: not chunked.
+        exchange.closeDelimited = true
         val core = lease.localResource(upstream)
         if (core == null) {
             exchange.send(404, dlna)

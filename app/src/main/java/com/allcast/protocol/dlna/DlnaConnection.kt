@@ -147,7 +147,8 @@ class DlnaConnection(
         current = null
         val n = seq.incrementAndGet()
         val name = if (originOf(media.url) != null && originOf(media.url) == originOf(lease.baseUrl)) {
-            "m/$n.${MimeTypes.extension(tvMime)}"
+            // The renderer's spelling first (.mp4 for a .mov it takes as MP4), else the file's own type.
+            "m/$n.${MimeTypes.extension(tvMime).takeIf { it != "bin" } ?: MimeTypes.extension(mime)}"
         } else null
         val url = if (name != null) {
             lease.publish(name, DlnaMediaResource(media.url, tvMime, features, DlnaFeatures.transferMode(media.type), lease))

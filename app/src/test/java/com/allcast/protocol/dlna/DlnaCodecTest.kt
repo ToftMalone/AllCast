@@ -4,6 +4,7 @@ import com.allcast.cast.CastError
 import com.allcast.discovery.MiniXml
 import com.allcast.discovery.Upnp
 import com.allcast.model.MediaType
+import com.allcast.stream.MimeTypes
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
@@ -119,6 +120,23 @@ class DlnaCodecTest {
         assertEquals("video/mp4", mp4Only.accepted("video/3gpp"))
         assertEquals("video/quicktime", SinkProtocols.parse("http-get:*:video/quicktime:*,http-get:*:video/mp4:*").accepted("video/quicktime"))
         assertEquals("video/mov", SinkProtocols.parse("http-get:*:video/mov:*,http-get:*:video/mp4:*").accepted("video/quicktime"))
+    }
+
+    @Test fun everySinkSpellingKeepsAFileExtension() {
+        // The published name's extension follows the renderer's spelling (players that pick by extension).
+        val core = listOf(
+            "audio/mp4", "audio/mpeg", "audio/flac", "audio/wav", "audio/ogg", "video/x-matroska", "video/quicktime",
+            "video/3gpp", "video/mp4", "video/mp2t", "image/jpeg",
+        )
+        for (mime in core) for (alias in SinkProtocols.aliases(mime)) {
+            assertTrue("$alias gave .bin", MimeTypes.extension(alias) != "bin")
+        }
+        assertEquals("flac", MimeTypes.extension("audio/x-flac"))
+        assertEquals("jpg", MimeTypes.extension("image/jpg"))
+        assertEquals("m4a", MimeTypes.extension("audio/x-m4a"))
+        assertEquals("mkv", MimeTypes.extension("video/x-mkv"))
+        assertEquals("mp4", MimeTypes.extension("video/mpeg4"))
+        assertEquals("mov", MimeTypes.extension("video/mov"))
     }
 
     @Test fun dlnaFields() {

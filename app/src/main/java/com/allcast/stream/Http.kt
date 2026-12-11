@@ -116,6 +116,12 @@ class HttpExchange internal constructor(
      */
     @Volatile var logEach = false
 
+    /**
+     * A body of unknown length is delimited by closing the connection, never chunked, whatever the answering resource
+     * asks ([sendStream]): set by DLNA's media resource, since TVs' players handle chunked framing least well.
+     */
+    @Volatile var closeDelimited = false
+
     private var overrides: Map<String, String> = emptyMap()
 
     /**
@@ -172,11 +178,11 @@ class HttpExchange internal constructor(
 
     /**
      * A body of unknown length (a live stream): chunked on HTTP/1.1 when [chunked], else delimited by closing the
-     * connection (always for HTTP/1.0 clients, which do not know chunked encoding). [write] gets a stream that
+     * connection (always for HTTP/1.0 clients, which do not know chunked encoding, and when [closeDelimited]). [write] gets a stream that
      * frames what it is given; it returns when the body is over.
      */
     fun sendStream(status: Int, headers: Map<String, String>, chunked: Boolean, write: (OutputStream) -> Unit) {
-        val useChunked = chunked && !request.isHttp10
+        val useChunked = chunked && !request.isHttp10 && !closeDelimited
         if (!useChunked) keepAlive = false
         val h = if (useChunked) headers + ("Transfer-Encoding" to "chunked") else headers
         writeHead(status, h, close = !keepAlive)

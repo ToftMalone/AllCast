@@ -270,7 +270,9 @@ interface MirrorSource {
   - Serving a resource again under another name, in-process: `HttpLease.localResource(url)` finds the resource of
     any lease of the same server, `HttpExchange.overrideHeaders(map)` lays headers over its own (`Content-Type` only
     where it gives one). DLNA's `DlnaMediaResource` does this (the renderer's MIME spelling, `transferMode.dlna.org`,
-    `contentFeatures.dlna.org`) rather than fetching the file again over a loopback socket.
+    `contentFeatures.dlna.org`) rather than fetching the file again over a loopback socket. It also sets
+    `HttpExchange.closeDelimited`: a source of unknown size (its stat failed) is then sent close-delimited, not
+    chunked, to the TV.
   - `BytesResource(bytes, mime, headers)`.
   - `DynamicResource(mime, headers) { bytes? }` (404 while null, no-cache).
   - `LiveResource(mime, framing = Chunked | CloseDelimited, headers, bufferBytes = 8 MB, onReaderJoined)`: a growing
