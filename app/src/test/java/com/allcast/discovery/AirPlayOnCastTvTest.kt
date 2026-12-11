@@ -156,6 +156,10 @@ class AirPlayOnCastTvTest {
         assertTrue(body.contentEquals(AirPlayInfoFetch.read(ByteArrayInputStream(reply("HTTP/1.0 200 OK", withLength = false)))))
         assertNull(AirPlayInfoFetch.read(ByteArrayInputStream(reply("HTTP/1.1 403 Forbidden")))) // tvOS 26
         assertNull(AirPlayInfoFetch.read(ByteArrayInputStream("garbage".toByteArray())))
+        // A chunked answer is not mistaken for a plist (the request is HTTP/1.0, so a server should not send one).
+        val chunked = ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${body.size.toString(16)}\r\n").toByteArray() +
+            body + "\r\n0\r\n\r\n".toByteArray()
+        assertNull(AirPlayInfoFetch.read(ByteArrayInputStream(chunked)))
     }
 
     // The engine probes the AirPlay of a Cast TV it does not hear AirPlay from.

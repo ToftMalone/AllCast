@@ -24,8 +24,8 @@ import kotlinx.coroutines.selects.select
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
  * 8009, the Default Media Receiver (`CC1AD845`) for photos, videos and music, and Cast Streaming to Google's
  * mirroring receiver (`0F5096E8`) for the screen. Both are asked for with GET_APP_AVAILABILITY before LAUNCH, as
- * Chrome does: a receiver without them answers NotSupported, which the app shows as « The TV cannot do this »;
- * the core does not retry another protocol today.
+ * Chrome does: a receiver without them answers NotSupported, and the core
+ * then goes on with the device's next protocol (AirPlay on a Google TV that also does it).
  *
  * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
  * receiver app needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
@@ -122,8 +122,8 @@ class GoogleCastProtocol(
 
     /**
      * Launches the first receiver app of [job] the receiver offers ([CastApps.candidates]), asking it first with
-     * GET_APP_AVAILABILITY as Chrome does: an app the receiver does not have is NotSupported (shown as « The TV
-     * cannot do this », not retried with another protocol today), not Refused. The receiver's own words go in the
+     * GET_APP_AVAILABILITY as Chrome does: an app the receiver does not have is NotSupported (the core goes on with
+     * the device's next protocol), not Refused. The receiver's own words go in the
      * error detail.
      */
     internal suspend fun launchFor(channel: CastChannel, job: CastJob): CastResult<ReceiverApp> {
@@ -282,8 +282,8 @@ class GoogleCastProtocol(
          *
          * - The TV's user said no, or the TV cannot ask them: Refused.
          * - The app does not exist on this receiver or is not offered to this sender, or the receiver will not take
-         *   the request: NotSupported (shown as « The TV cannot do this »; the core does not fall back to another
-     *   protocol today).
+         *   the request: NotSupported (the core goes on with the device's next
+     *   protocol).
          * - The app did not start in time: Timeout. Cancelled twice: Failed.
          */
         fun launchError(type: String?, reason: String?, extendedError: String?, error: String?, appId: String): CastError {

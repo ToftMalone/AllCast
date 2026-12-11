@@ -20,7 +20,9 @@ object AirPlayInfoFetch {
         socket.connect(address, CONNECT_TIMEOUT_MS)
         socket.soTimeout = READ_TIMEOUT_MS
         val host = address.address.hostAddress + ":" + address.port
-        val request = "GET /info HTTP/1.1\r\nHost: $host\r\nUser-Agent: Allcast/1.0\r\nConnection: close\r\n\r\n"
+        // HTTP/1.0: the answer comes whole, never chunked (a receiver on a generic Java HTTP server would chunk a 1.1
+        // answer); an RTSP server answers it the same.
+        val request = "GET /info HTTP/1.0\r\nHost: $host\r\nUser-Agent: Allcast/1.0\r\nConnection: close\r\n\r\n"
         socket.getOutputStream().apply { write(request.toByteArray(Charsets.US_ASCII)); flush() }
         return read(socket.getInputStream())
     }
@@ -50,6 +52,9 @@ object AirPlayInfoFetch {
                     val status = head.first().split(' ').getOrNull(1)?.toIntOrNull()
                     val proto = head.first().substringBefore('/')
                     if ((proto != "HTTP" && proto != "RTSP") || status != 200) return null
+                    // A chunked body is not read as a plist (its chunk sizes would sit in it): nothing rather than junk.
+                    if (head.drop(1).any { it.substringBefore(':').trim().equals("Transfer-Encoding", true) &&
+                            !it.substringAfter(':').trim().equals("identity", true) }) return null
                     length = head.drop(1).firstOrNull { it.substringBefore(':').trim().equals("Content-Length", true) }
                         ?.substringAfter(':')?.trim()?.toIntOrNull()
                     if (length != null && (length < 0 || length > MAX_BYTES)) return null

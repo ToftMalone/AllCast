@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -88,7 +89,9 @@ private val TvGlyph = Color(0xFFCBBEFF)
 @Composable
 fun PinScreen(vm: MainViewModel, id: String) {
     val device = vm.device(id)
-    val protocol = device?.let { it.mirrorProtocol ?: it.primary } ?: Protocol.AirPlay
+    // The protocol that asks for the code (AirPlay after a Google Cast refusal, on a TV that does both).
+    val connecting = vm.connect.collectAsStateWithLifecycle().value?.takeIf { it.deviceId == id }
+    val protocol = connecting?.protocol ?: device?.let { it.mirrorProtocol ?: it.primary } ?: Protocol.AirPlay
     val haptics = AllcastTheme.haptics
     var code by rememberSaveable(id) { mutableStateOf("") }
     val toaster = LocalToaster.current
