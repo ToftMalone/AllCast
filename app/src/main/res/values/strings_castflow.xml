@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cast flow: the Screen tab of a device, Connecting, AirPlay code. -->
+<resources>
+    <!-- Screen tab -->
+    <string name="castflow_screen_subtitle">Screen · %1$s</string>
+    <string name="castflow_ready">Ready</string>
+    <string name="castflow_full_hd">Full HD</string>
+    <string name="castflow_screen_title">What should the TV show?</string>
+    <string name="castflow_screen_body">Choose, then tap “Mirror screen”.</string>
+    <string name="castflow_source_whole">Whole screen</string>
+    <string name="castflow_source_whole_desc">Everything on screen, notifications included</string>
+    <string name="castflow_source_app">A single app</string>
+    <string name="castflow_source_app_desc">Only the chosen app, the rest stays private</string>
+    <string name="castflow_source_app_unavailable">Needs Android 14 or later</string>
+    <string name="castflow_dnd_title">Your notifications will be visible</string>
+    <string name="castflow_dnd_body">Turn on “Do not disturb” to keep them to yourself.</string>
+    <string name="castflow_dnd_dismiss">Hide this tip</string>
+    <string name="castflow_mirror">Mirror screen</string>
+    <string name="castflow_mirror_footnote">Android will ask you to confirm the sharing.</string>
+    <string name="castflow_favorite_add">Add to favourites</string>
+    <string name="castflow_favorite_remove">Remove from favourites</string>
+
+    <!-- Connecting -->
+    <string name="castflow_connecting_title">Connecting to %1$s…</string>
+    <string name="castflow_connecting_subtitle">%1$s · a few seconds</string>
+    <string name="castflow_steps">Steps</string>
+    <string name="castflow_step_found">TV found on the Wi-Fi</string>
+    <string name="castflow_step_secure">Secure connection</string>
+    <string name="castflow_step_image">Sending the picture</string>
+    <string name="castflow_step_running">%1$s…</string>
+    <string name="castflow_step_done_state">Done</string>
+    <string name="castflow_step_running_state">In progress</string>
+    <string name="castflow_step_pending_state">Coming next</string>
+    <string name="castflow_cancel">Cancel</string>
+
+    <!-- A device name inside a sentence (French adds « la » or « l’ »). -->
+    <string name="castflow_name_tv">%1$s</string>
+    <string name="castflow_name_vowel">%1$s</string>
+
+    <!-- AirPlay code -->
+    <string name="castflow_pin_tv_caption">%1$s code</string>
+    <string name="castflow_pin_title">Enter the code shown on the TV</string>
+    <string name="castflow_pin_body">It appears on %1$s. You won’t be asked for it again.</string>
+    <string name="castflow_pin_group">4-digit code</string>
+    <plurals name="castflow_pin_typed">
+        <item quantity="one">%1$d of 4 digits entered</item>
+        <item quantity="other">%1$d of 4 digits entered</item>
+    </plurals>
+</resources>

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Parcours de diffusion : onglet Écran d’un appareil, Connexion en cours, code AirPlay. -->
+<resources>
+    <!-- Onglet Écran -->
+    <string name="castflow_screen_subtitle">Écran · %1$s</string>
+    <string name="castflow_ready">Prête</string>
+    <string name="castflow_full_hd">Full HD</string>
+    <string name="castflow_screen_title">Que montrer sur la TV ?</string>
+    <string name="castflow_screen_body">Choisissez, puis touchez « Dupliquer l’écran ».</string>
+    <string name="castflow_source_whole">Écran entier</string>
+    <string name="castflow_source_whole_desc">Tout ce qui s’affiche, notifications comprises</string>
+    <string name="castflow_source_app">Une seule appli</string>
+    <string name="castflow_source_app_desc">Seule l’appli choisie, le reste reste privé</string>
+    <string name="castflow_source_app_unavailable">Nécessite Android 14 ou plus récent</string>
+    <string name="castflow_dnd_title">Vos notifications seront visibles</string>
+    <string name="castflow_dnd_body">Activez « Ne pas déranger » pour les garder pour vous.</string>
+    <string name="castflow_dnd_dismiss">Masquer ce conseil</string>
+    <string name="castflow_mirror">Dupliquer l’écran</string>
+    <string name="castflow_mirror_footnote">Android vous demandera de confirmer le partage.</string>
+    <string name="castflow_favorite_add">Ajouter aux favoris</string>
+    <string name="castflow_favorite_remove">Retirer des favoris</string>
+
+    <!-- Connexion en cours -->
+    <string name="castflow_connecting_title">Connexion à %1$s…</string>
+    <string name="castflow_connecting_subtitle">%1$s · quelques secondes</string>
+    <string name="castflow_steps">Étapes</string>
+    <string name="castflow_step_found">TV trouvée sur le Wi-Fi</string>
+    <string name="castflow_step_secure">Connexion sécurisée</string>
+    <string name="castflow_step_image">Envoi de l’image</string>
+    <string name="castflow_step_running">%1$s…</string>
+    <string name="castflow_step_done_state">Terminé</string>
+    <string name="castflow_step_running_state">En cours</string>
+    <string name="castflow_step_pending_state">À venir</string>
+    <string name="castflow_cancel">Annuler</string>
+
+    <!-- Nom d’un appareil dans une phrase : « la TV du salon », « l’Apple TV Chambre ». -->
+    <string name="castflow_name_tv">la %1$s</string>
+    <string name="castflow_name_vowel">l’%1$s</string>
+
+    <!-- Code AirPlay -->
+    <string name="castflow_pin_tv_caption">Code %1$s</string>
+    <string name="castflow_pin_title">Saisissez le code affiché sur la TV</string>
+    <string name="castflow_pin_body">Il apparaît sur %1$s. Il ne sera plus demandé ensuite.</string>
+    <string name="castflow_pin_group">Code à 4 chiffres</string>
+    <plurals name="castflow_pin_typed">
+        <item quantity="one">%1$d chiffre saisi sur 4</item>
+        <item quantity="other">%1$d chiffres saisis sur 4</item>
+    </plurals>
+</resources>

@@ -1,0 +1,67 @@
+package com.allcast
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import java.io.File
+import java.util.concurrent.TimeUnit
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+
+/** The cast flow: Écran tab, Connexion en cours, code AirPlay (design/spec/02-cast-flow.md §2–4). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = MOCKUP_FRAME, application = FakeApp::class)
+class CastflowScreenshotTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val screenTab = NavState(selected = "tv-salon", page = Page.Device("tv-salon"))
+
+    @Test fun ecran() = compose.shot("Ecran", nav = screenTab)
+    @Test fun ecranDark() = compose.shot("Ecran-sombre", dark = true, nav = screenTab)
+
+    // The mockup shows the second step in progress: the view model moves on to the third one after 1.4 s.
+    @Test fun connexion() = compose.shot("Connexion", advanceMs = 1000) { it.startMirroring("tv-salon") }
+    @Test fun connexionDark() = compose.shot("Connexion-sombre", dark = true, advanceMs = 1000) { it.startMirroring("tv-salon") }
+
+    // The Apple TV asks for a code; the mockup shows its first two digits typed.
+    @Test fun pin() = pinShot("Connexion-PIN", dark = false)
+    @Test fun pinDark() = pinShot("Connexion-PIN-sombre", dark = true)
+
+    private fun pinShot(name: String, dark: Boolean) {
+        compose.shot(name, dark = dark) { it.startMirroring("appletv-chambre") }
+        "48".forEach { digit ->
+            compose.onNodeWithText(digit.toString()).performClick()
+            compose.advance(400)
+        }
+        compose.advance(1000)
+        compose.save(name)
+    }
+}
+
+private fun ComposeContentTestRule.advance(ms: Long) {
+    var t = 0L
+    while (t < ms) {
+        mainClock.advanceTimeBy(100)
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        t += 100
+    }
+}
+
+/** Saves the screen again as `build/screenshots/<name>.png` (after [shot], once the test has interacted with it). */
+private fun ComposeContentTestRule.save(name: String) {
+    val bitmap = onRoot().captureToImage().asAndroidBitmap()
+    val dir = File(System.getProperty("screenshots.dir") ?: "build/screenshots").apply { mkdirs() }
+    File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+}

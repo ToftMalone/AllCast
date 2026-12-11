@@ -5,12 +5,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.allcast.R
@@ -59,7 +61,15 @@ fun Symbol(
     val sp = with(LocalDensity.current) { size.toSp() }
     Text(
         text = name,
-        modifier = modifier.clearAndSetSemantics { if (description != null) contentDescription = description },
+        modifier = modifier
+            // The font's ascent and descent make its line 1.2 × the size, and a line can't be set shorter: keep the
+            // box at size × size, the glyph centred, as the mockups' SVG icons.
+            .layout { measurable, constraints ->
+                val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                val h = size.roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+                layout(p.width, h) { p.place(0, (h - p.height) / 2) }
+            }
+            .clearAndSetSemantics { if (description != null) contentDescription = description },
         style = TextStyle(
             fontFamily = if (filled) SymbolsFilled else SymbolsOutlined,
             fontSize = sp,

@@ -1,9 +1,326 @@
 package com.allcast.ui.device
 
+import android.app.NotificationManager
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
+import com.allcast.R
 import com.allcast.model.Device
+import com.allcast.model.ScreenSource
+import com.allcast.ui.components.DeviceTopBar
+import com.allcast.ui.components.HeroCard
+import com.allcast.ui.components.InfoChip
+import com.allcast.ui.components.PillButton
+import com.allcast.ui.components.StatusBarSpace
+import com.allcast.ui.components.StatusChip
+import com.allcast.ui.components.Symbol
+import com.allcast.ui.components.TintedBanner
+import com.allcast.ui.components.glyph
+import com.allcast.ui.components.selectionRing
+import com.allcast.ui.theme.AllcastTheme
+import com.allcast.ui.theme.Motion
+import com.allcast.ui.theme.Sym
+import com.allcast.ui.theme.Txt
+import com.allcast.ui.theme.cs
+import com.allcast.util.S
 
-/** Écran tab of a device. Placeholder until built. */
+/** Mirroring one app rather than the whole screen needs Android 14's app picker (MediaProjection). */
+private val singleAppSupported get() = Build.VERSION.SDK_INT >= 34
+
+/**
+ * Écran tab of a device (design/spec/02-cast-flow.md §2): what to mirror (whole screen or one app), the « Ne pas
+ * déranger » tip, then « Dupliquer l’écran ». The dock below is the shell's.
+ */
 @Composable
-fun DeviceScreenTab(vm: MainViewModel, device: Device) {}
+fun DeviceScreenTab(vm: MainViewModel, device: Device) {
+    // The device as it is now (a favourite toggled from the menu).
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val d = devices.firstOrNull { it.id == device.id } ?: device
+    val chosen by vm.source.collectAsStateWithLifecycle()
+    val source = if (chosen == ScreenSource.SingleApp && !singleAppSupported) ScreenSource.WholeScreen else chosen
+    val protocol = vm.mirrorProtocol(d) ?: vm.primaryProtocol(d)
+    val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
+    var tipDismissed by rememberSaveable(d.id) { mutableStateOf(false) }
+    val dndOn = rememberDoNotDisturb()
+
+    Column(Modifier.fillMaxSize()) {
+        StatusBarSpace()
+        ScreenTopBar(
+            title = d.name,
+            subtitle = S(R.string.castflow_screen_subtitle, protocol.label),
+            favorite = d.favorite,
+            onBack = { vm.back() },
+            onToggleFavorite = { vm.toggleFavorite(d.id) },
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                // Clears the shell's dock (64 + 24 above the navigation bar).
+                .padding(bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            HeroCard {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusChip(S(R.string.castflow_ready), AllcastTheme.protocols.success)
+                    InfoChip(protocol.glyph, protocol.label)
+                    InfoChip(Sym.Hd, S(R.string.castflow_full_hd))
+                }
+                Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
+                Text(
+                    S(R.string.castflow_screen_body), Modifier.padding(top = 4.dp),
+                    style = Txt.body, color = accent.onContainer.copy(alpha = 0.85f),
+                )
+            }
+
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SelectableOptionCard(
+                    selected = source == ScreenSource.WholeScreen,
+                    title = S(R.string.castflow_source_whole),
+                    description = S(R.string.castflow_source_whole_desc),
+                    onClick = { haptics.segment(); vm.setSource(ScreenSource.WholeScreen) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                ) { WholeScreenIllustration(it) }
+                SelectableOptionCard(
+                    selected = source == ScreenSource.SingleApp,
+                    title = S(R.string.castflow_source_app),
+                    description = S(if (singleAppSupported) R.string.castflow_source_app_desc else R.string.castflow_source_app_unavailable),
+                    onClick = { haptics.segment(); vm.setSource(ScreenSource.SingleApp) },
+                    enabled = singleAppSupported,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                ) { SingleAppIllustration(it) }
+            }
+
+            // Only the whole screen shows the notifications, and only while « Ne pas déranger » is off.
+            AnimatedVisibility(
+                visible = source == ScreenSource.WholeScreen && !tipDismissed && !dndOn,
+                enter = fadeIn(tween(200, 80)) + expandVertically(tween(300, easing = Motion.Emphasized)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(300, easing = Motion.Emphasized)),
+            ) {
+                TintedBanner(
+                    icon = Sym.NotificationsOff,
+                    title = S(R.string.castflow_dnd_title),
+                    body = S(R.string.castflow_dnd_body),
+                    tint = AllcastTheme.protocols.warning,
+                    onDismiss = { haptics.tick(); tipDismissed = true },
+                    dismissLabel = S(R.string.castflow_dnd_dismiss),
+                )
+            }
+
+            Column {
+                PillButton(
+                    S(R.string.castflow_mirror),
+                    onClick = { vm.startMirroring(d.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Sym.Cast,
+                    bg = accent.accent,
+                    fg = accent.onAccent,
+                )
+                Text(
+                    S(R.string.castflow_mirror_footnote),
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/** The device top bar, its « Plus d’options » opening a small menu (favourite). */
+@Composable
+private fun ScreenTopBar(title: String, subtitle: String, favorite: Boolean, onBack: () -> Unit, onToggleFavorite: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        DeviceTopBar(title = title, subtitle = subtitle, onBack = onBack, onTrailing = { menu = true })
+        // Anchor of the menu: the overflow button's place.
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(48.dp)) {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = cs.surfaceContainer,
+            ) {
+                DropdownMenuItem(
+                    text = { Text(S(if (favorite) R.string.castflow_favorite_remove else R.string.castflow_favorite_add), style = Txt.body) },
+                    leadingIcon = { Symbol(Sym.Star, size = 24.dp, filled = favorite, tint = cs.onSurfaceVariant, description = null) },
+                    onClick = { menu = false; onToggleFavorite() },
+                )
+            }
+        }
+    }
+}
+
+/** True while the phone's « Ne pas déranger » holds notifications back (re-read when the app comes back). */
+@Composable
+private fun rememberDoNotDisturb(): Boolean {
+    val context = LocalContext.current
+    fun read(): Boolean = when (context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+        NotificationManager.INTERRUPTION_FILTER_ALARMS,
+        NotificationManager.INTERRUPTION_FILTER_NONE -> true
+        else -> false
+    }
+    var on by remember { mutableStateOf(read()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { on = read() }
+    return on
+}
+
+/** Colours of an option card's drawing: the phone's body, its screen, the faint bits and the highlighted ones. */
+@Immutable
+private data class IllustrationColors(val body: Color, val screen: Color, val faint: Color, val highlight: Color)
+
+/**
+ * `SelectableOptionCard`: r28, padding 16, gap 12. Selected: protocol container, a 3 dp accent ring 3 dp outside and a
+ * filled `check_circle`. Otherwise `surfaceContainerLow` and an `outline` ring. Title RF 16/22 600, description RF 13/18.
+ */
+@Composable
+private fun SelectableOptionCard(
+    selected: Boolean,
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    illustration: @Composable (IllustrationColors) -> Unit,
+) {
+    val accent = AllcastTheme.accent
+    @Composable fun Color.animated() = animateColorAsState(this, tween(250, easing = Motion.Emphasized), label = "option").value
+    val bg = (if (selected) accent.container else cs.surfaceContainerLow).animated()
+    val fg = (if (selected) accent.onContainer else cs.onSurface).animated()
+    val descColor = (if (selected) accent.onContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant).animated()
+    val ring = (if (selected) accent.accent else accent.accent.copy(alpha = 0f)).animated()
+    val colors = IllustrationColors(
+        body = (if (selected) accent.onContainer else cs.onSurfaceVariant).animated(),
+        screen = cs.surface,
+        faint = (if (selected) accent.onContainer.copy(alpha = 0.22f) else cs.outlineVariant).animated(),
+        highlight = (if (selected) accent.accent else cs.outline).animated(),
+    )
+    Column(
+        modifier
+            .selectionRing(ring, 28.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(bg)
+            .selectable(selected, enabled, role = Role.RadioButton) { if (!selected) onClick() }
+            .padding(16.dp)
+            .alpha(if (enabled) 1f else 0.38f),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            illustration(colors)
+            Symbol(
+                if (selected) Sym.CheckCircle else Sym.RadioButtonUnchecked,
+                size = 24.dp, filled = selected, tint = if (selected) accent.accent else cs.outline, description = null,
+            )
+        }
+        Column {
+            Text(title, style = Txt.listTitle, color = fg)
+            Text(description, Modifier.padding(top = 2.dp), style = Txt.supporting, color = descColor)
+        }
+    }
+}
+
+/** The drawings are 64 × 108 units shown at 52 × 88 dp (SVG `meet`: uniform scale, centred). */
+private fun DrawScope.unitRect(x: Float, y: Float, w: Float, h: Float, r: Float, color: Color, alpha: Float = 1f) {
+    val s = size.width / 64f
+    val oy = (size.height - 108f * s) / 2f
+    drawRoundRect(color, Offset(x * s, oy + y * s), Size(w * s, h * s), CornerRadius(r * s), alpha = alpha)
+}
+
+/** « Écran entier »: a phone whose whole screen (status bits, top bar, app grid, dock) is shared. */
+@Composable
+private fun WholeScreenIllustration(c: IllustrationColors) {
+    Canvas(Modifier.size(52.dp, 88.dp)) {
+        unitRect(2f, 2f, 60f, 104f, 12f, c.body)
+        unitRect(6f, 6f, 52f, 96f, 9f, c.screen)
+        unitRect(12f, 12f, 16f, 3f, 1.5f, c.faint)
+        unitRect(40f, 12f, 12f, 3f, 1.5f, c.faint)
+        unitRect(12f, 19f, 40f, 5f, 2.5f, c.highlight, alpha = 0.55f)
+        for (col in 0..2) for (row in 0..2) {
+            unitRect(13f + 13f * col, 28f + 14f * row, 9f, 9f, 3f, if (col == row) c.highlight else c.faint)
+        }
+        unitRect(12f, 80f, 40f, 14f, 5f, c.faint)
+    }
+}
+
+/** « Une seule appli »: one app window shared, the rest of the phone hatched out. */
+@Composable
+private fun SingleAppIllustration(c: IllustrationColors) {
+    Canvas(Modifier.size(52.dp, 88.dp)) {
+        unitRect(2f, 2f, 60f, 104f, 12f, c.body)
+        unitRect(6f, 6f, 52f, 96f, 9f, c.screen)
+        val s = size.width / 64f
+        val oy = (size.height - 108f * s) / 2f
+        val hatch = listOf(10f to 20f to (18f to 12f), 10f to 32f to (30f to 12f), 10f to 44f to (42f to 12f), 14f to 52f to (52f to 14f), 26f to 52f to (52f to 26f), 38f to 52f to (52f to 38f))
+        hatch.forEach { (a, b) ->
+            drawLine(c.faint, Offset(a.first * s, oy + a.second * s), Offset(b.first * s, oy + b.second * s), strokeWidth = 2f * s, cap = StrokeCap.Round)
+        }
+        unitRect(10f, 40f, 44f, 58f, 7f, c.highlight)
+        unitRect(16f, 48f, 20f, 4f, 2f, c.screen)
+        unitRect(16f, 58f, 32f, 20f, 4f, c.screen, alpha = 0.85f)
+        unitRect(16f, 84f, 24f, 4f, 2f, c.screen)
+    }
+}
