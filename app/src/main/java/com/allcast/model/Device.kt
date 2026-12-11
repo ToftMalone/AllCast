@@ -114,7 +114,7 @@ data class Device(
         /**
          * Mirroring the screen: the live protocols first ([best] takes an endpoint with [Capability.Mirror] before
          * any delayed one, so AirPlay's live screen comes before DLNA), then the delayed streams by their delay. DLNA's live
-         * MPEG-TS (one HTTP body, padded so the TV's byte buffer fills at once) comes before AirPlay's HLS, which can
+         * MPEG-TS (one HTTP body, its clock slowed once the TV plays so the TV catches up) comes before AirPlay's HLS, which can
          * never start before three 4 s segments (RFC 8216 §6.3.3), so 15 to 20 s behind. Miracast is the system's.
          */
         val Mirror = listOf(Protocol.GoogleCast, Protocol.Dlna, Protocol.AirPlay)
