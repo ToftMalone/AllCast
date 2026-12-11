@@ -38,7 +38,7 @@ class FakeDiscovery : Discovery {
 class NoProtocolApp : FakeApp() {
     override val cast by lazy {
         com.allcast.cast.CastController(
-            com.allcast.cast.AndroidCastHost(this, settings, media),
+            com.allcast.cast.AndroidCastHost(this, settings),
             com.allcast.cast.CastRegistry(emptyList()),
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
         )

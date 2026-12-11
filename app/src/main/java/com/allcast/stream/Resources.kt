@@ -1,8 +1,6 @@
 package com.allcast.stream
 
 import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -21,7 +19,7 @@ abstract class ReadOnlyResource : HttpResource {
     protected abstract fun get(exchange: HttpExchange)
 }
 
-/** Fixed bytes (a thumbnail, an HLS segment, a page), with Range support. */
+/** Fixed bytes (an HLS segment, its init section), with Range support. */
 class BytesResource(
     private val bytes: ByteArray,
     private val mimeType: String,
@@ -47,7 +45,7 @@ class DynamicResource(
     }
 }
 
-/** Bytes that can be read from any offset: a file, a MediaStore item ([ContentUriSource]), an array. */
+/** Bytes that can be read from any offset. */
 interface SeekableSource {
     /** Length in bytes, or -1 when unknown (then the resource is served whole, without ranges). */
     val size: Long
@@ -62,41 +60,22 @@ class ByteArraySource(private val bytes: ByteArray) : SeekableSource {
     override fun open(offset: Long): InputStream = ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
 }
 
-/** A file on disk: each request opens it and seeks with the channel (no read from 0 to skip to a range's start). */
-class FileSource(private val file: File) : SeekableSource {
-    override val size: Long get() = if (file.isFile) file.length() else -1
-
-    override fun open(offset: Long): InputStream {
-        val input = FileInputStream(file)
-        try {
-            if (offset > 0) input.channel.position(offset)
-        } catch (e: IOException) {
-            input.close()
-            throw e
-        }
-        return input
-    }
-}
-
 /**
  * A seekable resource served with byte ranges (RFC 9110 §14): `Accept-Ranges: bytes`, 206 with Content-Range for one
  * range, 416 past the end, the whole resource (200) for no range or several ranges. HEAD answers the same headers.
- * [headers] are added to every answer. [logEach]: a media file, each request
- * written in full in the journal (HttpExchange.logEach).
+ * [headers] are added to every answer.
  *
  * Throughput: each request reads its own stream ([SeekableSource.open] at the range's start, no read from 0 to skip
  * to it) through a [COPY_BUFFER] buffer, written straight to the socket (larger than the connection's output buffer,
- * so it is not copied twice) with no flush until the body is over; one thread per connection, so the parallel ranges
- * of a TV (its read of the end of an MP4 for the `moov` box while it reads the start) are served at once.
+ * so it is not copied twice) with no flush until the body is over; one thread per connection, so a TV's parallel
+ * requests are served at once.
  */
 class SeekableResource(
     private val source: SeekableSource,
     private val mimeType: String,
     private val headers: Map<String, String> = emptyMap(),
-    private val logEach: Boolean = false,
 ) : ReadOnlyResource() {
     override fun get(exchange: HttpExchange) {
-        if (logEach) exchange.logEach = true
         val size = source.size
         val base = mapOf("Content-Type" to mimeType) + headers
         if (size < 0) {
@@ -136,54 +115,9 @@ class SeekableResource(
     }
 }
 
-/** MIME types of what Allcast serves, by file extension (the MediaStore type is used first when it has one). */
+/** MIME types of what Allcast serves: the screen's live stream. */
 object MimeTypes {
-    private val byExtension = mapOf(
-        "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp",
-        "gif" to "image/gif", "heic" to "image/heic", "heif" to "image/heif", "bmp" to "image/bmp",
-        "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime", "mkv" to "video/x-matroska",
-        "webm" to "video/webm", "3gp" to "video/3gpp", "ts" to "video/mp2t", "m2ts" to "video/mp2t",
-        "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "aac" to "audio/aac", "flac" to "audio/flac",
-        "ogg" to "audio/ogg", "opus" to "audio/ogg", "wav" to "audio/wav", "amr" to "audio/amr",
-        "m3u8" to "application/vnd.apple.mpegurl", "m4s" to "video/mp4",
-        "html" to "text/html; charset=utf-8", "js" to "text/javascript; charset=utf-8", "css" to "text/css; charset=utf-8",
-        "json" to "application/json", "svg" to "image/svg+xml", "ico" to "image/x-icon", "wasm" to "application/wasm",
-    )
-
     const val HLS_PLAYLIST = "application/vnd.apple.mpegurl"
     const val MPEG_TS = "video/mp2t"
     const val MP4 = "video/mp4"
-
-    fun forName(name: String): String? = byExtension[name.substringAfterLast('.', "").lowercase()]
-
-    /**
-     * The usual file extension of [type] (renderers that guess from the URL get it right), "bin" when unknown. A
-     * renderer's own spelling (`image/jpg`, `audio/x-flac`, `video/x-mkv`…) gives the same extension as the usual one.
-     */
-    fun extension(type: String): String {
-        val raw = type.substringBefore(';').trim().lowercase()
-        val t = normalize(raw) ?: raw
-        return preferred[t] ?: aliases[t] ?: byExtension.entries.firstOrNull { it.value.substringBefore(';') == t }?.key ?: "bin"
-    }
-
-    private val preferred = mapOf("image/jpeg" to "jpg", "video/mp4" to "mp4", "audio/mp4" to "m4a", "audio/mpeg" to "mp3", "video/mp2t" to "ts", "audio/ogg" to "ogg")
-
-    /** Spellings renderers list in their Sink that [normalize] keeps as they are. */
-    private val aliases = mapOf(
-        "video/x-mkv" to "mkv", "video/mkv" to "mkv", "video/mpeg4" to "mp4", "video/x-m4v" to "m4v",
-        "video/mov" to "mov", "video/3gp" to "3gp", "audio/l16" to "wav", "audio/x-mpeg" to "mp3",
-        "application/ogg" to "ogg", "audio/x-ogg" to "ogg", "video/mpeg" to "mpg",
-    )
-
-    /** [type] as receivers expect it (`audio/x-wav` → `audio/wav`, `audio/mp4a-latm` → `audio/mp4`…). */
-    fun normalize(type: String?): String? = when (type?.lowercase()) {
-        null -> null
-        "audio/x-wav", "audio/wave" -> "audio/wav"
-        "audio/mp4a-latm", "audio/x-m4a", "audio/m4a" -> "audio/mp4"
-        "audio/x-flac" -> "audio/flac"
-        "audio/mp3" -> "audio/mpeg"
-        "image/jpg" -> "image/jpeg"
-        "video/mp2ts" -> "video/mp2t"
-        else -> type
-    }
 }

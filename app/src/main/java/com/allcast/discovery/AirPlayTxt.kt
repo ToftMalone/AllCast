@@ -39,9 +39,6 @@ data class AirPlayInfo(
     /** Video by URL: AirPlay 1 `/play` (bit 0), play queue (bit 33) or video v2 (bit 49). */
     val video: Boolean get() = feature(0) || feature(33) || feature(49)
 
-    /** `PUT /photo` (bit 1), legacy receivers only. */
-    val photo: Boolean get() = feature(1)
-
     /** HTTP Live Streaming (bit 4): what Allcast mirrors the screen with, a few seconds late. */
     val hls: Boolean get() = feature(4)
 
@@ -63,11 +60,8 @@ data class AirPlayInfo(
     val kind: DeviceKind get() = AirPlayTxt.kind(model, manufacturer, audio && !video)
 
     fun capabilitySet(): Set<Capability> = buildSet {
-        if (video) add(Capability.Video)
         if (video && hls) add(Capability.MirrorDelayed)
         if (liveScreen && !homeOnly && !passwordRequired) add(Capability.Mirror)
-        if (photo) add(Capability.Photo)
-        if (audio) add(Capability.Audio)
     }
 
     fun toSighting() = Sighting(

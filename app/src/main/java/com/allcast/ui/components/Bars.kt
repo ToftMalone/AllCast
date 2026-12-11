@@ -150,17 +150,16 @@ fun PulseDot(color: Color, size: Dp = 12.dp, live: Boolean = true, periodMs: Int
     }
 }
 
-/** The tabs of a device's dock. */
-enum class DockTab { Screen, Media }
+/** The tabs of a device's dock: Écran (Allcast casts only the screen; a photo goes to the TV by mirroring). */
+enum class DockTab { Screen }
 
 /** What the dock's leading button does. */
 enum class DockLeading { Deselect, AllDevices }
 
 /**
  * Per-device floating dock: h64, padding 8, gap 6, r32 on the protocol container, floating shadow. Leading 48 dp
- * circle (`close` « Désélectionner » or `grid_view` « Tous les appareils »), then the Écran and Médias tabs: the
- * selected one is an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20 600 label), the other a 48 dp icon.
- * Médias is at 38 % and inert when [mediaEnabled] is false.
+ * circle (`close` « Désélectionner » or `grid_view` « Tous les appareils »), then the Écran tab: the selected one is
+ * an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20 600 label), another a 48 dp icon.
  */
 @Composable
 fun FloatingDock(
@@ -170,7 +169,6 @@ fun FloatingDock(
     leading: DockLeading,
     onLeading: () -> Unit,
     modifier: Modifier = Modifier,
-    mediaEnabled: Boolean = true,
 ) {
     val roles = AllcastTheme.protocols[protocol]
     val shape = RoundedCornerShape(32.dp)
@@ -193,7 +191,6 @@ fun FloatingDock(
             label = S(if (leading == DockLeading.Deselect) R.string.dock_deselect else R.string.dock_all_devices),
         )
         DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), selected == DockTab.Screen, true, roles.accent, roles.onAccent, roles.onContainer) { onSelect(DockTab.Screen) }
-        DockTabButton(Sym.PhotoLibrary, S(R.string.dock_tab_media), selected == DockTab.Media, mediaEnabled, roles.accent, roles.onAccent, roles.onContainer) { onSelect(DockTab.Media) }
     }
 }
 

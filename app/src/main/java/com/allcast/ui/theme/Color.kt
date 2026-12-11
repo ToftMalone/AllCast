@@ -102,7 +102,7 @@ data class ProtocolColors(
     val success: Color,
     /** Advice and warnings (Ne pas déranger, contenu protégé). */
     val warning: Color,
-    /** Floating surfaces: dock, selected card, mini-player. */
+    /** Floating surfaces: dock, selected card. */
     val shadow: Color,
     /** "En direct" dot. */
     val live: Color,

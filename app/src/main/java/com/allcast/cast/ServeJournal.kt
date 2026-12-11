@@ -6,7 +6,7 @@ import java.util.Locale
 
 /**
  * What a cast's TV fetches from the phone's HTTP server, in the technical journal (Step.Serve): whether it fetched the
- * playlist, the segments, the file, with which player (User-Agent), and what it got.
+ * playlist and the segments, with which player (User-Agent), and what it got.
  *
  * A live stream asks for a playlist every few seconds and a segment as often: the first request of each kind (method,
  * path with its numbers folded, status) is written in full, the later ones are counted and summed up in one line every
@@ -14,12 +14,9 @@ import java.util.Locale
  * an unreadable request) is a kind per client and status, its path left out. The URLs handed out ([published]) are
  * folded the same way: a live stream publishes a segment every few seconds, only the first of each kind is written.
  *
- * A media file (HttpLog.each: the photo, video or song a TV plays) is the exception: each of its requests is written
- * in full, the first [maxEach] of them, since how the TV reads it is what a slow start comes from (a HEAD, a first GET
- * left early, a Range to the end of an MP4 for its `moov` box, the ranges back to the data). Every full line of a body
- * says how much of what was declared went out (`2.1 MB of 48.0 MB`: the TV left early) and, past [RATE_MIN_BYTES],
- * the average throughput of the request (`9.4 MB/s`, from its first byte read to its last written: a TV that stalls
- * the connection lowers it).
+ * Every full line of a body says how much of what was declared went out (`2.1 MB of 4.0 MB`: the TV left early) and,
+ * past [RATE_MIN_BYTES], the average throughput of the request (`9.4 MB/s`, from its first byte read to its last
+ * written: a TV that stalls the connection lowers it).
  * Local addresses only: nothing here leaves the phone unless the user
  * copies the journal.
  */
@@ -28,7 +25,6 @@ internal class ServeJournal(
     /** elapsedRealtime-like clock, in ms. */
     private val clock: () -> Long,
     private val summaryEveryMs: Long = SUMMARY_EVERY_MS,
-    private val maxEach: Int = MAX_EACH,
 ) {
     private class Tally(var count: Int = 0, var bytes: Long = 0, var lastName: String = "", var maxMs: Long = 0)
 
@@ -36,7 +32,6 @@ internal class ServeJournal(
     private val seenUrls = HashSet<String>()
     private val tallies = LinkedHashMap<String, Tally>()
     private var windowStart = -1L
-    private var eachWritten = 0
 
     fun offer(r: HttpLog) {
         val lines = ArrayList<Pair<CastJournal.Outcome, String>>()
@@ -46,11 +41,7 @@ internal class ServeJournal(
             val kind = kind(r)
             val key = "$kind${if (r.open) " open" else ""}"
             val outcome = if (r.status >= 400 || r.status == 0) CastJournal.Outcome.Failed else CastJournal.Outcome.Ok
-            if (r.each && !r.open && eachWritten < maxEach) {
-                eachWritten++
-                seen.add(key)
-                lines += outcome to full(r)
-            } else if (seen.add(key)) {
+            if (seen.add(key)) {
                 lines += outcome to full(r)
             } else if (!r.open) {
                 val t = tallies.getOrPut(kind) { Tally() }
@@ -110,9 +101,6 @@ internal class ServeJournal(
 
     companion object {
         const val SUMMARY_EVERY_MS = 10_000L
-
-        /** Requests of media files written in full per lease, before they are counted like the others. */
-        const val MAX_EACH = 40
 
         /** Bodies below this have no throughput in their line (their time is mostly latency). */
         const val RATE_MIN_BYTES = 256_000L

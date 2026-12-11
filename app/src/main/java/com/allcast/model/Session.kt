@@ -45,26 +45,3 @@ data class ScreenSession(
 ) {
     fun elapsed(now: Long): Long = (now - startedAt - pausedTotalMs - (pausedSince?.let { now - it } ?: 0)).coerceAtLeast(0)
 }
-
-/**
- * Media playing on a TV (Lecteur and the mini-player), as the protocol reports it: [positionMs] at [positionAt], the
- * position in between estimated from the time passed while it plays (renderers report it every few seconds).
- */
-data class PlayerState(
-    val deviceId: String,
-    val protocol: Protocol,
-    val item: MediaItem,
-    val positionMs: Long,
-    val playing: Boolean,
-    /** 0..1 */
-    val volume: Float,
-    /** elapsedRealtime of [positionMs]. */
-    val positionAt: Long,
-    /** The length the TV reports, else the gallery's (0 unknown: a photo, a live stream). */
-    val durationMs: Long = item.durationMs,
-    /** The TV is loading or buffering. */
-    val buffering: Boolean = false,
-) {
-    fun position(now: Long): Long =
-        if (!playing || buffering) positionMs else (positionMs + (now - positionAt)).coerceAtMost(durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
-}

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
-import com.allcast.model.MediaItem
 import com.allcast.model.ScreenSource
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.flow.StateFlow
@@ -66,10 +65,4 @@ interface CastHost {
      * Never stops another run's capture: a late teardown of an old session leaves the new one alone.
      */
     fun stopCapture(capture: CaptureHandle?)
-
-    /** Publishes [item] (and its artwork) on [lease]: what a protocol's load() takes. */
-    suspend fun serveMedia(lease: HttpLease, item: MediaItem): CastResult<RemoteMedia>
-
-    /** Keeps the process in the foreground while media plays on a TV (the media playback service), or lets it go. */
-    fun setMediaActive(active: Boolean)
 }

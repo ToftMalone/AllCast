@@ -10,8 +10,6 @@ import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
-import com.allcast.model.MediaItem
-import com.allcast.model.MediaType
 import com.allcast.model.Protocol
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStats
@@ -38,14 +36,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The casting core with a fake protocol and a fake Android side: the session's state machine, PIN, retries, media. */
+/** The casting core with a fake protocol and a fake Android side: the session's state machine, PIN, retries, fallback. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CastControllerTest {
     private val tv = Device(
         "tv", "TV du salon", DeviceKind.Tv,
-        listOf(Endpoint(Protocol.GoogleCast, "192.168.1.20", 8009, setOf(Capability.Mirror, Capability.Video, Capability.Audio, Capability.Photo))),
+        listOf(Endpoint(Protocol.GoogleCast, "192.168.1.20", 8009, setOf(Capability.Mirror))),
     )
-    private val song = MediaItem(7, MediaType.Audio, "Chanson", "Artiste", durationMs = 180_000, uri = "content://media/7")
 
     private class FakeCapture : CaptureHandle {
         override val bus = FrameBus()
@@ -92,20 +89,12 @@ class CastControllerTest {
         override suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
             CastResult.Ok(FakeCapture().also { capture = it; captures += it; it.sound = soundOnTv })
         override fun stopCapture(capture: CaptureHandle?) { stopped++; stoppedCaptures += capture; (capture as? FakeCapture)?.close() }
-        var served = 0
-        override suspend fun serveMedia(lease: HttpLease, item: MediaItem): CastResult<RemoteMedia> {
-            served++
-            return CastResult.Ok(RemoteMedia("http://192.168.1.10:8080/t/media/${item.id}.mp3", "audio/mpeg", item.type, item.title))
-        }
-        var mediaOn = false
-        override fun setMediaActive(active: Boolean) { mediaOn = active }
     }
 
     private class FakeConnection(
-        caps: ConnectionCapabilities = ConnectionCapabilities(media = MediaType.entries.toSet(), mirror = true),
+        caps: ConnectionCapabilities = ConnectionCapabilities(),
         override val protocol: Protocol = Protocol.GoogleCast,
-        /** What load() and startMirroring() answer. */
-        var loadResult: CastResult<Unit> = CastResult.Done,
+        /** What startMirroring() answers. */
         val mirrorResult: CastResult<Unit> = CastResult.Done,
         /** close() waits for it (a TV slow to answer the teardown). */
         val closeGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
@@ -114,15 +103,9 @@ class CastControllerTest {
     ) : CastConnection {
         override val capabilities = caps
         override val link = MutableStateFlow<LinkState>(LinkState.Connected)
-        override val status = MutableStateFlow(RemoteStatus())
         override val mirrorStats = MutableStateFlow(MirrorLinkStats())
         val calls = ArrayList<String>()
         var mirroring: MirrorSource? = null
-        override suspend fun load(media: RemoteMedia): CastResult<Unit> { calls += "load ${media.url} ${media.startMs}"; return loadResult }
-        override suspend fun play(): CastResult<Unit> { calls += "play"; return CastResult.Done }
-        override suspend fun pause(): CastResult<Unit> { calls += "pause"; return CastResult.Done }
-        override suspend fun seek(positionMs: Long): CastResult<Unit> { calls += "seek $positionMs"; return CastResult.Done }
-        override suspend fun stop(): CastResult<Unit> { calls += "stop"; return CastResult.Done }
         override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
             val opened = source.open(StreamRequest())
             calls += "mirror"
@@ -142,7 +125,6 @@ class CastControllerTest {
 
     /** A protocol whose connect() runs [behaviour] (default: progress, then a new FakeConnection). */
     private class FakeProtocol(
-        override val jobs: Set<CastJob> = setOf(CastJob.Mirror, CastJob.Media),
         override val protocol: Protocol = Protocol.GoogleCast,
         var behaviour: suspend (CastContext) -> CastResult<CastConnection> = { ctx ->
             ctx.progress(ConnectStep.Secured)
@@ -190,13 +172,8 @@ class CastControllerTest {
         val w = World(this, protocol = null)
         assertFalse(w.cast.canMirror(tv))
         assertFalse(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
-        assertFalse(w.cast.play(song, tv))
         assertNull(w.cast.requests.value)
-        // A protocol that only plays media does not mirror.
-        val media = World(this, FakeProtocol(jobs = setOf(CastJob.Media)))
-        assertFalse(media.cast.startMirroring(tv, ScreenSource.WholeScreen))
-        assertTrue(media.cast.canPlay(tv, MediaType.Video))
-        w.done(); media.done()
+        w.done()
     }
 
     @Test fun mirroringGoesLive() = runTest {
@@ -482,88 +459,14 @@ class CastControllerTest {
         w.done()
     }
 
-    @Test fun mediaPlaysAndFollowsTheTv() = runTest {
-        val w = World(this)
-        // Media needs a lease: give one through a host that has Wi-Fi.
-        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
-        val host = object : CastHost by w.host {
-            override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Ok(server.lease())
-        }
-        val cast = CastController(host, CastRegistry(listOf(w.proto!!)), w.scope)
-        assertTrue(cast.play(song, tv))
-        val p0 = cast.player.value!!
-        assertTrue(p0.buffering)
-        assertFalse(p0.playing)
-        advanceUntilIdle()
-        val conn = w.conn()
-        assertEquals(listOf("load http://192.168.1.10:8080/t/media/7.mp3 0"), conn.calls)
-        assertTrue(w.host.mediaOn)
-        conn.status.value = RemoteStatus(PlaybackState.Playing, positionMs = 5_000, durationMs = 181_000, volume = 0.3f, at = testScheduler.currentTime)
-        runCurrent()
-        val p = cast.player.value!!
-        assertTrue(p.playing)
-        assertFalse(p.buffering)
-        assertEquals(181_000, p.durationMs)
-        assertEquals(0.3f, p.volume)
-        assertEquals(7_000, p.position(testScheduler.currentTime + 2_000))
-        cast.togglePlay()
-        runCurrent()
-        assertFalse(cast.player.value!!.playing)
-        cast.seekTo(60_000)
-        cast.setVolume(0.9f) // no volume capability: unchanged
-        runCurrent()
-        assertEquals(0.3f, cast.player.value!!.volume)
-        assertEquals(listOf("pause", "seek 60000"), conn.calls.drop(1))
-        // Next item: the same connection.
-        cast.play(song.copy(id = 8), tv)
-        advanceUntilIdle()
-        assertEquals(1, w.proto.connects)
-        assertTrue(conn.calls.last().startsWith("load") && conn.calls.last().contains("/8.mp3"))
-        cast.stopPlayback()
-        advanceUntilIdle()
-        assertNull(cast.player.value)
-        assertTrue("stop" in conn.calls && "close" in conn.calls)
-        assertFalse(w.host.mediaOn)
-        server.close()
-        w.done()
-    }
-
-    @Test fun mediaTheTvCannotPlay() = runTest {
-        val w = World(this)
-        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
-        val host = object : CastHost by w.host {
-            override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Ok(server.lease())
-        }
-        val cast = CastController(host, CastRegistry(listOf(w.proto!!)), w.scope)
-        val events = ArrayList<CastController.Event>()
-        w.scope.launch { cast.events.collect { events += it } }
-        cast.play(song, tv)
-        advanceUntilIdle()
-        w.conn().status.value = RemoteStatus(PlaybackState.Idle, error = CastError.MediaNotSupported("codec"))
-        advanceUntilIdle()
-        assertNull(cast.player.value)
-        assertTrue(CastController.Event.Notice(R.string.cast_error_media) in events)
-        server.close()
-        w.done()
-    }
-
-    @Test fun mediaWithoutWifi() = runTest {
-        val w = World(this)
-        w.cast.play(song, tv)
-        advanceUntilIdle()
-        assertNull(w.cast.player.value)
-        assertEquals(w.events.toString(), listOf(R.string.cast_error_no_wifi), w.notices())
-        w.done()
-    }
-
     // Fallback: a device's next protocol when the best one will not work with it (docs/cast-core.md §3).
 
     /** A Philips TV that speaks Google Cast and AirPlay (with a code). */
     private val philips = Device(
         "philips", "Philips TV", DeviceKind.Tv,
         listOf(
-            Endpoint(Protocol.GoogleCast, "192.168.1.30", 8009, setOf(Capability.Mirror, Capability.Video, Capability.Audio, Capability.Photo)),
-            Endpoint(Protocol.AirPlay, "192.168.1.30", 7000, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo), needsPin = true),
+            Endpoint(Protocol.GoogleCast, "192.168.1.30", 8009, setOf(Capability.Mirror)),
+            Endpoint(Protocol.AirPlay, "192.168.1.30", 7000, setOf(Capability.MirrorDelayed), needsPin = true),
         ),
     )
 
@@ -695,7 +598,7 @@ class CastControllerTest {
 
     @Test fun whichErrorsFallBack() {
         val yes = listOf(
-            CastError.Refused(), CastError.NotSupported(), CastError.MediaNotSupported(), CastError.Failed(),
+            CastError.Refused(), CastError.NotSupported(), CastError.StreamNotSupported(), CastError.Failed(),
             CastError.Unreachable(), CastError.Timeout(),
         )
         val no = listOf(
@@ -743,94 +646,6 @@ class CastControllerTest {
         assertNull(w.cast.pin.value)
         assertEquals(Protocol.AirPlay, w.cast.session.value?.protocol)
         assertTrue(w.notices().isEmpty())
-        w.done()
-    }
-
-    /** A controller like [World]'s whose host has Wi-Fi (a lease on a loopback server), for media. */
-    private fun World.withWifi(server: com.allcast.stream.HttpServer): CastController {
-        val wifi = object : CastHost by host {
-            override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Ok(server.lease())
-        }
-        val c = CastController(wifi, cast.registry, scope, journal = journal)
-        scope.launch { c.events.collect { events += it } }
-        return c
-    }
-
-    @Test fun mediaFallsBackToAirPlay() = runTest {
-        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
-        val cast = refusing(Protocol.GoogleCast)
-        val airplay = working(Protocol.AirPlay)
-        val w = World(this, cast, listOf(airplay))
-        val c = w.withWifi(server)
-        assertTrue(c.play(song, philips))
-        assertEquals(Protocol.GoogleCast, c.player.value?.protocol)
-        advanceUntilIdle()
-        // Media ranks Google Cast, then AirPlay.
-        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
-        assertEquals(1, airplay.connections.single().calls.count { it.startsWith("load") })
-        assertTrue(w.notices().isEmpty())
-        // The next item skips Google Cast, which refused this TV: the same AirPlay connection.
-        assertTrue(c.play(song.copy(id = 8), philips))
-        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
-        advanceUntilIdle()
-        assertEquals(1, cast.connects)
-        assertEquals(1, airplay.connects)
-        assertTrue(airplay.connections.single().calls.last().contains("/8.mp3"))
-        c.stopPlayback()
-        advanceUntilIdle()
-        server.close()
-        w.done()
-    }
-
-    @Test fun mediaDoesNotRetryAProtocolThatCouldNotConnect() = runTest {
-        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
-        val cast = refusing(Protocol.GoogleCast, CastError.Timeout("no answer"))
-        val airplay = working(Protocol.AirPlay)
-        val w = World(this, cast, listOf(airplay))
-        val c = w.withWifi(server)
-        c.play(song, philips)
-        advanceUntilIdle()
-        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
-        // AirPlay cannot play the next file: Google Cast is not tried again (it could not connect in this run).
-        airplay.connections.single().loadResult = CastResult.Err(CastError.MediaNotSupported("415"))
-        c.play(song.copy(id = 8), philips)
-        advanceUntilIdle()
-        assertNull(c.player.value)
-        assertEquals(1, cast.connects)
-        assertEquals(1, airplay.connects)
-        assertEquals(listOf(R.string.cast_error_media), w.notices())
-        c.stopPlayback()
-        advanceUntilIdle()
-        server.close()
-        w.done()
-    }
-
-    @Test fun mediaTheBestProtocolCannotPlay() = runTest {
-        val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
-        val cast = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = {
-            CastResult.Ok(FakeConnection(loadResult = CastResult.Err(CastError.MediaNotSupported("LOAD_FAILED"))))
-        })
-        val airplay = working(Protocol.AirPlay)
-        val w = World(this, cast, listOf(airplay))
-        val c = w.withWifi(server)
-        c.play(song, philips)
-        advanceUntilIdle()
-        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
-        assertTrue("close" in cast.connections.single().calls)
-        // A file one protocol could not play does not rule it out for the next file.
-        cast.behaviour = { CastResult.Ok(FakeConnection()) }
-        c.play(song.copy(id = 8), philips)
-        advanceUntilIdle()
-        assertEquals(Protocol.GoogleCast, c.player.value?.protocol)
-        assertEquals(2, cast.connects)
-        // Every protocol refuses the file: one message, the last.
-        cast.connections.last().loadResult = CastResult.Err(CastError.MediaNotSupported())
-        airplay.behaviour = { CastResult.Err(CastError.Refused()) }
-        c.play(song.copy(id = 9), philips)
-        advanceUntilIdle()
-        assertNull(c.player.value)
-        assertEquals(listOf(R.string.cast_error_refused), w.notices())
-        server.close()
         w.done()
     }
 

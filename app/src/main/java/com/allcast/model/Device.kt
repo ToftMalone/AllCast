@@ -1,14 +1,11 @@
 package com.allcast.model
 
-/** What a protocol endpoint of a device can receive. */
+/** What a protocol endpoint of a device can receive: the phone's screen, live or delayed. */
 enum class Capability {
     /** Live mirroring of the phone's screen with low latency (Cast Streaming, AirPlay's screen mirroring, Miracast). */
     Mirror,
     /** Mirroring with several seconds of delay (AirPlay's HLS). */
     MirrorDelayed,
-    Video,
-    Audio,
-    Photo,
 }
 
 /** What the device is, for its glyph. */
@@ -42,12 +39,10 @@ data class Endpoint(
  * protocol it answers to.
  *
  * The user picks a device, never a protocol, and has no order to set: Allcast takes the protocol that does the job
- * best, by a fixed ranking per capability ([Ranking]):
- * - mirroring the screen: the live protocols first (Google Cast's Cast Streaming, then AirPlay's own screen
- *   mirroring on receivers that take it without FairPlay), then the delayed stream: AirPlay's HLS (15 to 20 s
- *   late). A device that only answers to Miracast is handed to the
- *   phone's own cast panel (Smart View, [miracastOnly]); Allcast does not mirror over Miracast itself.
- * - videos, photos and music: Google Cast (its receiver plays the file and reports its state), then AirPlay.
+ * best, by a fixed ranking ([Ranking]): the live protocols first (Google Cast's Cast Streaming, then AirPlay's own
+ * screen mirroring on receivers that take it without FairPlay), then the delayed stream: AirPlay's HLS (15 to 20 s
+ * late). A device that only answers to Miracast is handed to the phone's own cast panel (Smart View, [miracastOnly]);
+ * Allcast does not mirror over Miracast itself. Allcast casts only the screen: a photo goes to the TV by mirroring.
  */
 data class Device(
     val id: String,
@@ -76,7 +71,6 @@ data class Device(
     fun best(need: Capability? = null, among: (Protocol) -> Boolean = { true }): Protocol? {
         val ranking = when (need) {
             Capability.Mirror, Capability.MirrorDelayed -> Ranking.Mirror
-            Capability.Video, Capability.Audio, Capability.Photo -> Ranking.Media
             null -> Ranking.Display
         }
         fun pick(live: Boolean) = ranking.firstOrNull { p ->
@@ -103,7 +97,7 @@ data class Device(
 
     /**
      * Its screen is mirrored only through the system's own cast panel: Miracast, and no other protocol of the device
-     * mirrors (an AirPlay receiver that plays files but not a screen, say).
+     * mirrors (an AirPlay receiver that takes neither its live screen nor HLS, say).
      */
     val mirrorsThroughSystem: Boolean get() = mirrorProtocol == null && Protocol.Miracast in protocols
 
@@ -116,10 +110,7 @@ data class Device(
          */
         val Mirror = listOf(Protocol.GoogleCast, Protocol.AirPlay)
 
-        /** Playing a file (video, photo, music). */
-        val Media = listOf(Protocol.GoogleCast, Protocol.AirPlay)
-
-        /** The protocol a device is shown with: the one it does the most with, Miracast last. */
+            /** The protocol a device is shown with: the one it does the most with, Miracast last. */
         val Display = listOf(Protocol.GoogleCast, Protocol.AirPlay, Protocol.Miracast)
     }
 }

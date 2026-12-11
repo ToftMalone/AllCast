@@ -2,33 +2,22 @@ package com.allcast
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
-import com.allcast.data.MediaAccess
-import com.allcast.data.MediaSource
-import com.allcast.data.Thumbnails
 import com.allcast.discovery.DeviceRanker
 import com.allcast.discovery.DiscoverySnapshot
 import com.allcast.discovery.WifiDirectAccess
-import com.allcast.model.Capability
 import com.allcast.model.Device
-import com.allcast.model.MediaItem
-import com.allcast.model.MediaType
-import com.allcast.model.PlayerState
-import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
-import com.allcast.model.SessionStatus
 import com.allcast.cast.CastController
 import com.allcast.ui.components.DockTab
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +33,7 @@ sealed interface Page {
     /** Accueil, with or without a selected device (NavState.selected). */
     data object Home : Page
     data object Search : Page
-    /** A device's page: the Écran or Médias tab (the Miracast page for a Miracast-only device). */
+    /** A device's page: its Écran tab (the Miracast page for a Miracast-only device). */
     data class Device(val id: String, val tab: DockTab = DockTab.Screen) : Page
     /** Connexion en cours (after « Dupliquer l’écran », once a protocol can mirror). */
     data class Connecting(val id: String) : Page
@@ -52,8 +41,6 @@ sealed interface Page {
     data class Pin(val id: String) : Page
     /** Session active (its « Infos techniques » open or not; lost and protected states included). */
     data object Session : Page
-    /** Lecteur à distance. */
-    data object Player : Page
     data object Settings : Page
     /** Réglages › Journal technique: the casting core's last steps, in memory only. */
     data object Journal : Page
@@ -184,7 +171,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun rank(devices: List<Device>) =
-        DeviceRanker.rank(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
+        DeviceRanker.rank(devices, getApplication<Application>().resources.configuration.locales[0])
 
     /**
      * The device [id]: discovery's, else the one a cast in progress holds (in memory only), so that a cast's pages
@@ -199,7 +186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Nothing is remembered: no last used device, no favourite.
      */
     fun recommended(devices: List<Device>): Device? =
-        DeviceRanker.recommended(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
+        DeviceRanker.recommended(devices, getApplication<Application>().resources.configuration.locales[0])
 
     /** « Relancer la recherche », or a permission was just answered: discovery checks again and searches anew. */
     fun refreshDiscovery() {
@@ -228,10 +215,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is CastController.Event.ShowPin -> if (page != Page.Pin(e.deviceId)) navigate { it.copy(page = Page.Pin(e.deviceId)) }
             CastController.Event.PinDone -> if (page is Page.Pin) pop()
             CastController.Event.ShowSession -> { leaveCastFlow(); open(Page.Session) }
-            CastController.Event.ShowPlayer -> if (page != Page.Player) open(Page.Player)
             CastController.Event.LeaveCastFlow -> leaveCastFlow()
-            // The session and player pages leave by themselves once their state is gone.
-            CastController.Event.SessionEnded, CastController.Event.PlayerEnded -> Unit
+            // The session page leaves by itself once the session is gone.
+            CastController.Event.SessionEnded -> Unit
             is CastController.Event.Notice -> _notices.tryEmit(e.message)
         }
     }
@@ -241,14 +227,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         while (_nav.value.page.let { it is Page.Connecting || it is Page.Pin }) pop()
     }
 
-    /** From the notification: the session or the player when it runs, else the home screen. */
-    fun openCastPage(page: Page) {
-        val running = when (page) {
-            Page.Session -> session.value != null
-            Page.Player -> player.value != null
-            else -> false
-        }
-        if (running) open(page) else home()
+    /** From the notification: the session when it runs, else the home screen. */
+    fun openSession() {
+        if (session.value != null) open(Page.Session) else home()
     }
 
     // Screen mirroring.
@@ -307,71 +288,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cast.setSoundOnTv(on)
     }
 
-    // Media: the phone's own gallery (data/MediaRepository.kt).
-
-    private var mediaSource: MediaSource = g.media
-
-    /** Thumbnails of [media], read off the main thread. */
-    val thumbnails: Thumbnails get() = mediaSource
-
-    private val _media = MutableStateFlow<List<MediaItem>>(emptyList())
-    val media: StateFlow<List<MediaItem>> = _media.asStateFlow()
-
-    private val _mediaAccess = MutableStateFlow(MediaType.entries.associateWith { MediaAccess.None })
-
-    /** What Allcast may read of each kind of media (the Médias tab asks when it first shows). */
-    val mediaAccess: StateFlow<Map<MediaType, MediaAccess>> = _mediaAccess.asStateFlow()
-
-    private var mediaJob: Job? = null
-
-    /** Reads the access and the gallery again (the tab shows, a permission was answered, the app comes back). */
-    fun refreshMedia() {
-        // Only the latest read may land: an older one finishing last would overwrite a newer gallery.
-        mediaJob?.cancel()
-        _mediaAccess.value = MediaType.entries.associateWith { mediaSource.access(it) }
-        if (_mediaAccess.value.values.all { it == MediaAccess.None }) {
-            _media.value = emptyList()
-            return
-        }
-        val locale = getApplication<Application>().resources.configuration.locales[0]
-        mediaJob = viewModelScope.launch { _media.value = mediaSource.load(locale) }
-    }
-
-    val player: StateFlow<PlayerState?> = g.cast.player
-
-    /**
-     * Casts [item] to the device and opens the player. False when no implemented protocol of the device can play it
-     * yet: the caller says so.
-     */
-    fun play(item: MediaItem, deviceId: String): Boolean {
-        val d = device(deviceId) ?: return false
-        return cast.play(item, d)
-    }
-
-    // The player's commands go to the TV (which then reports the new state).
-
-    fun togglePlay() = cast.togglePlay()
-
-    fun seekBy(deltaMs: Long) = cast.seekBy(deltaMs)
-
-    fun seekTo(ms: Long) = cast.seekTo(ms)
-
-    /** The items « précédent » and « suivant » move through: the same kind, in the same gallery section. */
-    fun siblings(item: MediaItem): List<MediaItem> =
-        _media.value.filter { it.type == item.type && it.section == item.section }.ifEmpty { listOf(item) }
-
-    fun skip(direction: Int) {
-        val s = player.value ?: return
-        val list = siblings(s.item)
-        val i = list.indexOfFirst { it.id == s.item.id }
-        val next = list.getOrNull(i + direction) ?: return
-        play(next, s.deviceId)
-    }
-
-    fun setVolume(v: Float) = cast.setVolume(v)
-
-    fun stopPlayback() = cast.stopPlayback()
-
     // Onboarding unit.
 
     /**
@@ -403,7 +319,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // reads, which are declared above.)
     init {
         viewModelScope.launch {
-            combine(connect, session, player) { c, s, p -> c != null || s != null || p != null }
+            combine(connect, session) { c, s -> c != null || s != null }
                 .distinctUntilChanged()
                 .collect { g.discovery.setCasting(it) }
         }
@@ -419,21 +335,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _discovery.value = discovery
     }
 
-    /** Replaces the phone's gallery with [source], then reads it. */
-    @VisibleForTesting
-    internal fun seedMedia(source: MediaSource) {
-        mediaSource = source
-        refreshMedia()
-    }
-
     @VisibleForTesting
     internal fun seedConnection(state: ConnectState?) = cast.seedConnection(state)
 
     @VisibleForTesting
     internal fun seedSession(session: ScreenSession?, preview: Bitmap? = null) = cast.seedSession(session, preview)
-
-    @VisibleForTesting
-    internal fun seedPlayer(state: PlayerState?) = cast.seedPlayer(state)
 
     @VisibleForTesting
     internal fun seedJournal(entries: List<com.allcast.cast.CastJournal.Entry>) = cast.seedJournal(entries)

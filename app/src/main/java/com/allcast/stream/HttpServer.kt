@@ -234,7 +234,6 @@ class HttpServer(
             open = open,
             stray = lease == null,
             length = x.declaredLength,
-            each = x.logEach,
         )
         if (lease != null) tell(lease, log) else leases.values.forEach { tell(it, log) }
     }

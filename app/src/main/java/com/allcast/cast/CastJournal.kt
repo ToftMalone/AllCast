@@ -32,15 +32,13 @@ class CastJournal(
         Connect,
         /** CastConnection.startMirroring. */
         StartMirroring,
-        /** CastConnection.load. */
-        Load,
         /** The screen capture. */
         Capture,
         /** The local HTTP server (a lease, a file served). */
         Serve,
         /** The link of a live connection (lost, closed). */
         Link,
-        /** What the receiver reported about the media. */
+        /** What the receiver reported about what it plays. */
         Status,
         /** The controller moves to the next protocol of the ranking after a failure. */
         Fallback,
@@ -55,7 +53,6 @@ class CastJournal(
         val at: Long,
         val device: String,
         val protocol: Protocol?,
-        val job: CastJob?,
         val step: Step,
         val outcome: Outcome,
         /** The CastError's class (« Refused »), null when none. */
@@ -63,11 +60,10 @@ class CastJournal(
         /** The error's detail, or what the step was about (the endpoints tried). */
         val detail: String? = null,
     ) {
-        /** One line, as copied: `14:03:22.418 TV du salon · GoogleCast · Mirror · Connect · Failed · Refused: …`. */
+        /** One line, as copied: `14:03:22.418 TV du salon · GoogleCast · Connect · Failed · Refused: …`. */
         fun line(): String = buildString {
             append(time(at)).append(' ').append(device)
             protocol?.let { append(" · ").append(it.name) }
-            job?.let { append(" · ").append(it.name) }
             append(" · ").append(step.name).append(" · ").append(outcome.name)
             if (error != null) append(" · ").append(error)
             if (detail != null) append(if (error != null) ": " else " · ").append(detail)
@@ -82,13 +78,12 @@ class CastJournal(
     fun record(
         device: String,
         protocol: Protocol?,
-        job: CastJob?,
         step: Step,
         outcome: Outcome,
         error: CastError? = null,
         detail: String? = null,
     ) {
-        val e = Entry(clock(), device, protocol, job, step, outcome, error?.code, (detail ?: error?.detail)?.take(MAX_DETAIL))
+        val e = Entry(clock(), device, protocol, step, outcome, error?.code, (detail ?: error?.detail)?.take(MAX_DETAIL))
         _entries.update { (listOf(e) + it).take(capacity) }
     }
 
@@ -124,7 +119,7 @@ val CastError.code: String
         CastError.PairingCancelled -> "PairingCancelled"
         is CastError.PairingFailed -> "PairingFailed"
         is CastError.NotSupported -> "NotSupported"
-        is CastError.MediaNotSupported -> "MediaNotSupported"
+        is CastError.StreamNotSupported -> "StreamNotSupported"
         is CastError.Timeout -> "Timeout"
         is CastError.LinkLost -> "LinkLost"
         CastError.LocalNetworkDenied -> "LocalNetworkDenied"

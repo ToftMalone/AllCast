@@ -9,7 +9,6 @@
     <string name="cast_error_refused">The TV refused the connection</string>
     <string name="cast_error_pairing">Pairing with the TV failed</string>
     <string name="cast_error_not_supported">The TV cannot do this</string>
-    <string name="cast_error_media">The TV cannot play this file</string>
     <string name="cast_error_stream">The TV does not accept this stream</string>
     <string name="cast_error_lost">Connection to the TV lost</string>
     <string name="cast_error_local_network">Allcast needs access to the local network</string>
@@ -19,5 +18,4 @@
     <!-- Notification texts (with settings_notif_* in strings_settings.xml). -->
     <string name="cast_notif_connecting">Connecting…</string>
     <string name="cast_notif_lost">Connection to %1$s lost</string>
-    <string name="cast_notif_media_text">On %1$s</string>
 </resources>

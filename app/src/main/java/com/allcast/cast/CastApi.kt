@@ -9,7 +9,6 @@ import com.allcast.data.AppSettings
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.Endpoint
-import com.allcast.model.MediaType
 import com.allcast.model.Protocol
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.CoroutineScope
@@ -50,10 +49,10 @@ sealed class CastError(val retryable: Boolean, open val detail: String? = null) 
     data object PairingCancelled : CastError(false)
     /** The code was wrong too many times, or pairing failed. */
     data class PairingFailed(override val detail: String? = null) : CastError(false, detail)
-    /** The device cannot do what was asked (mirroring on a renderer that only plays files, a volume it does not expose). */
+    /** The device cannot do what was asked (a receiver app it does not have, a stream it does not take). */
     data class NotSupported(override val detail: String? = null) : CastError(false, detail)
-    /** The device cannot play this file (format, codec, size). */
-    data class MediaNotSupported(override val detail: String? = null) : CastError(false, detail)
+    /** The device took the screen's stream but cannot play it (it reported an error: format, codec). */
+    data class StreamNotSupported(override val detail: String? = null) : CastError(false, detail)
     /** No answer in time. */
     data class Timeout(override val detail: String? = null) : CastError(true, detail)
     /** The connection dropped. */
@@ -68,14 +67,6 @@ sealed class CastError(val retryable: Boolean, open val detail: String? = null) 
     data class Failed(override val detail: String? = null) : CastError(false, detail)
 }
 
-/** What a protocol does for Allcast. */
-enum class CastJob {
-    /** Mirroring the phone's screen (CastConnection.startMirroring). */
-    Mirror,
-    /** Playing the phone's photos, videos and music (CastConnection.load). */
-    Media,
-}
-
 /** The steps « Connexion en cours » shows, in order. */
 enum class ConnectStep {
     /** 0 « TV trouvée »: the device answered. */
@@ -86,19 +77,16 @@ enum class ConnectStep {
     Sending,
 }
 
-/** One protocol. Registered in cast/Protocols.kt. */
+/** One protocol, which mirrors the phone's screen. Registered in cast/Protocols.kt. */
 interface CastProtocol {
     val protocol: Protocol
-
-    /** What this implementation does today. A job left out keeps the app's « not available yet » message for it. */
-    val jobs: Set<CastJob>
 
     /** Whether [endpoint] can take [need] through this protocol; by default what discovery read from the device. */
     fun supports(endpoint: Endpoint, need: Capability): Boolean =
         need in endpoint.capabilities || (need == Capability.Mirror && Capability.MirrorDelayed in endpoint.capabilities)
 
     /**
-     * Opens a connection to [device] through [endpoint] (its endpoint for [protocol]), for [CastContext.job]. Calls
+     * Opens a connection to [device] through [endpoint] (its endpoint for [protocol]), to mirror the screen. Calls
      * [CastContext.progress] as it goes, [CastContext.requestPin] when the device shows a code. Cancellable: the user
      * may leave « Connexion en cours » at any time, and then the coroutine is cancelled.
      */
@@ -112,9 +100,6 @@ interface CastContext {
 
     /** Lives as long as the connection: cancelled after [CastConnection.close]. Run the protocol's loops in it. */
     val scope: CoroutineScope
-
-    /** Why the connection is opened. */
-    val job: CastJob
 
     /** The settings now (quality, maximum resolution, sound on the TV). */
     val settings: AppSettings
@@ -154,51 +139,10 @@ sealed interface LinkState {
     data object Closed : LinkState
 }
 
-/** What the connection can do, once connected. */
+/** What the connection does, once connected. */
 data class ConnectionCapabilities(
-    val media: Set<MediaType> = emptySet(),
-    val mirror: Boolean = false,
-    val pause: Boolean = true,
-    val seek: Boolean = true,
-    val volume: Boolean = false,
     /** Mirroring arrives several seconds late (HLS, MPEG-TS over HTTP). */
     val delayedMirror: Boolean = false,
-)
-
-enum class PlaybackState { Idle, Buffering, Playing, Paused, Ended }
-
-/** What the receiver reports about the media it plays. Null fields: not reported. */
-data class RemoteStatus(
-    val state: PlaybackState = PlaybackState.Idle,
-    val positionMs: Long? = null,
-    val durationMs: Long? = null,
-    /** 0..1 */
-    val volume: Float? = null,
-    val muted: Boolean? = null,
-    /** The receiver's error for the current media. */
-    val error: CastError? = null,
-    /** elapsedRealtime of [positionMs]. */
-    val at: Long = 0,
-    /** The URL it plays, when it says (to tell our media from someone else's). */
-    val url: String? = null,
-)
-
-/** A file to play, served by the core on the local HTTP server. */
-data class RemoteMedia(
-    val url: String,
-    val mimeType: String,
-    val type: MediaType,
-    val title: String,
-    val subtitle: String? = null,
-    /** A JPEG of it (a video's frame, an album's cover), served the same way; null when there is none. */
-    val artworkUrl: String? = null,
-    val durationMs: Long? = null,
-    val startMs: Long = 0,
-    val sizeBytes: Long? = null,
-    val autoplay: Boolean = true,
-    /** Picture size as shown (rotation applied), null when unknown. */
-    val width: Int? = null,
-    val height: Int? = null,
 )
 
 /** Figures the protocol measured for a mirroring session (null: not measured). */
@@ -207,21 +151,11 @@ data class MirrorLinkStats(
     val latencyMs: Int? = null,
 )
 
-/** An open connection to one device. Defaults answer NotSupported, so a protocol implements only what it does. */
+/** An open connection to one device, which mirrors the phone's screen. */
 interface CastConnection {
     val protocol: Protocol
     val capabilities: ConnectionCapabilities
     val link: StateFlow<LinkState>
-    val status: StateFlow<RemoteStatus> get() = MutableStateFlow(RemoteStatus())
-
-    suspend fun load(media: RemoteMedia): CastResult<Unit> = CastResult.Err(CastError.NotSupported("load"))
-    suspend fun play(): CastResult<Unit> = CastResult.Err(CastError.NotSupported("play"))
-    suspend fun pause(): CastResult<Unit> = CastResult.Err(CastError.NotSupported("pause"))
-    suspend fun seek(positionMs: Long): CastResult<Unit> = CastResult.Err(CastError.NotSupported("seek"))
-    /** Stops the media (the receiver goes idle); the connection stays open. */
-    suspend fun stop(): CastResult<Unit> = CastResult.Err(CastError.NotSupported("stop"))
-    /** 0..1 */
-    suspend fun setVolume(level: Float): CastResult<Unit> = CastResult.Err(CastError.NotSupported("volume"))
 
     /**
      * Starts mirroring [source]: call [MirrorSource.open] with what the receiver takes, then subscribe to

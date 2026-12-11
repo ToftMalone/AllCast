@@ -59,11 +59,6 @@ class HttpLog(
     val stray: Boolean = false,
     /** The body length the answer declared (Content-Length), -1 when it had none (a live stream, no answer). */
     val length: Long = -1,
-    /**
-     * A media file (HttpExchange.logEach): the journal writes each of its requests in full (the TV's Range, the
-     * throughput), not only the first of its kind.
-     */
-    val each: Boolean = false,
 )
 
 /**
@@ -107,12 +102,6 @@ class HttpExchange internal constructor(
     /** The Content-Length of the answer, -1 when it has none. */
     internal var declaredLength = -1L
         private set
-
-    /**
-     * A media file: the journal writes each request of it in full, with its Range and throughput (HttpLog.each), rather
-     * than folding it with the others of its kind. Set by the resource before it answers.
-     */
-    @Volatile var logEach = false
 
     private fun counted(out: OutputStream): OutputStream = object : OutputStream() {
         override fun write(b: Int) { out.write(b); bodyBytes++ }

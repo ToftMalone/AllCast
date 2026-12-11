@@ -114,7 +114,7 @@ fun JournalScreen(vm: MainViewModel) {
 }
 
 /**
- * One line of the journal: time and device, then protocol · job · step · outcome, then the error and its detail in
+ * One line of the journal: time and device, then protocol · step · outcome, then the error and its detail in
  * monospace (in `error` when the step failed). Technical words, untranslated: they are for the developer.
  */
 @Composable
@@ -123,7 +123,7 @@ private fun JournalRow(index: Int, count: Int, e: CastJournal.Entry) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("${CastJournal.time(e.at)}  ${e.device}", style = Txt.rowTitle, color = cs.onSurface)
             Text(
-                listOfNotNull(e.protocol?.name, e.job?.name, e.step.name, e.outcome.name).joinToString(" · "),
+                listOfNotNull(e.protocol?.name, e.step.name, e.outcome.name).joinToString(" · "),
                 style = Txt.supporting,
                 color = cs.onSurfaceVariant,
             )

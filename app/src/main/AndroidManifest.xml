@@ -25,30 +25,18 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Médias tab: the phone's photos, videos and music, asked when the tab first shows (the storage permission before
-         Android 13; the « selected photos and videos » access of Android 14). -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
     <!-- Casting (docs/cast-core.md): the mirroring service (screen capture, kept alive with the connection to the TV),
-         the media service (the phone serves the file and controls the TV), the phone's sound for the TV (playback
-         capture: RECORD_AUDIO is asked only when « Son sur la TV » is on; the microphone is never recorded), and the
-         screen and Wi-Fi kept awake during a session. -->
+         the phone's sound for the TV (playback capture: RECORD_AUDIO is asked only when « Son sur la TV » is on; the
+         microphone is never recorded), and the screen and Wi-Fi kept awake during a session. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app update: installs the APK of a newer GitHub release once the user confirms. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Plain HTTP stays on the local network: TVs fetch the phone's media and stream over http:// (Google Cast's
-         default receiver, AirPlay). -->
+    <!-- Plain HTTP stays on the local network: TVs fetch the screen's stream over http:// (AirPlay's HLS). -->
     <application
         android:name=".AllcastApplication"
         android:allowBackup="false"
@@ -60,10 +48,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Allcast"
         tools:targetApi="33">
-        <!-- Gallery videos are served as recorded (HEVC, HDR): no transcoding on open (res/xml/media_capabilities.xml). -->
-        <property
-            android:name="android.media.PROPERTY_MEDIA_CAPABILITIES"
-            android:resource="@xml/media_capabilities" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -85,11 +69,6 @@
             android:name=".capture.MirrorService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|connectedDevice" />
-
-        <service
-            android:name=".session.MediaPlaybackService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
 
         <service
             android:name=".session.CastTileService"

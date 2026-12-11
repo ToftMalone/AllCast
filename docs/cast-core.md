@@ -1,26 +1,26 @@
 # Casting core
 
 The shared part of casting that every protocol plugs into: the protocol seam, the controller that runs sessions,
-the local HTTP server, the screen capture and its muxers, the session UX (notification, Quick Settings tile, media
-service). A protocol lives in its own package and touches only that package plus **one line** of
-`cast/Protocols.kt`.
+the local HTTP server, the screen capture and its muxers, the session UX (notification, Quick Settings tile). Allcast
+casts the phone's screen only: there is no media casting (a photo or a video goes to the TV by mirroring). A
+protocol lives in its own package and touches only that package plus **one line** of `cast/Protocols.kt`.
 
 ```
 app/src/main/java/com/allcast/
 ├─ cast/       CastApi.kt (the seam), CastRegistry.kt, Protocols.kt (registration), CastController.kt,
 │              CastHost.kt + AndroidCastHost.kt (the controller's Android side), CastJournal.kt (technical log)
-├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LocalServer.kt, ContentUriSource.kt),
+├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LocalServer.kt),
 │              Bitstream.kt (H.264/AAC), TsMuxer.kt, Fmp4Muxer.kt, Hls.kt
 ├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
 │              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt
-├─ session/    CastNotifications.kt, MediaPlaybackService.kt, CastTileService.kt
+├─ session/    CastNotifications.kt, CastTileService.kt
 └─ protocol/   googlecast/, airplay/   (one package per protocol, not part of the core)
 ```
 
 ## 1. Rules every protocol follows
 
 - The user picks a device, never a protocol. The controller picks the protocol with `Device.best(need)` (the fixed
-  ranking in `model/Device.kt`), among the registered protocols that do the job. A protocol never shows a choice.
+  ranking in `model/Device.kt`), among the registered protocols that support it. A protocol never shows a choice.
   When that protocol fails to connect, the controller tries the device's next one in the same ranking (§3,
   « Fallback »). So return the error that says what happened (`Refused` for a refusal, not `Failed`) and put the
   device's own words in `detail`: the technical log shows it (§7).
@@ -52,12 +52,11 @@ object Protocols {
 ```
 
 To register, replace your own `null` with your protocol's instance, and change nothing else in the file. Each
-protocol has its own line, so protocols can land in parallel without merge conflicts. A slot left `null`, or a
-`CastJob` missing from `jobs`, keeps the app's honest messages (« La duplication de l’écran arrive dans une prochaine
-version », « La diffusion des photos, vidéos et musiques arrive… »). The pages show
-them when `CastController.startMirroring` / `play` return false. Both protocols are registered
-now; the messages remain for a device none of them can serve (tested with an empty registry, `NoProtocolApp`). A
-mirroring stream a TV refuses (`MediaNotSupported` while mirroring) says « La TV n’accepte pas ce flux ».
+protocol has its own line, so protocols can land in parallel without merge conflicts. A slot left `null` keeps the
+app's honest message (« La duplication de l’écran arrive dans une prochaine version »). The pages show it when
+`CastController.startMirroring` returns false. Both protocols are registered now; the message remains for a device
+none of them can serve (tested with an empty registry, `NoProtocolApp`). A mirroring stream a TV takes but cannot
+play (`StreamNotSupported`) says « La TV n’accepte pas ce flux ».
 
 ## 3. The seam (`cast/CastApi.kt`)
 
@@ -74,7 +73,7 @@ sealed class CastError(val retryable: Boolean, open val detail: String?) {
     PairingCancelled           // the user left the code screen (no message is shown)
     PairingFailed(detail)
     NotSupported(detail)       // the device cannot do this
-    MediaNotSupported(detail)  // the device cannot play this file
+    StreamNotSupported(detail) // the device took the screen's stream but cannot play it
     Timeout(detail)            // retryable
     LinkLost(detail)           // retryable: the connection dropped
     LocalNetworkDenied         // Android 17 local network access not granted
@@ -83,12 +82,10 @@ sealed class CastError(val retryable: Boolean, open val detail: String?) {
     Failed(detail)
 }
 
-enum class CastJob { Mirror, Media }
 enum class ConnectStep { Found, Secured, Sending }   // « TV trouvée », « Connexion sécurisée », « Envoi de l’image »
 
 interface CastProtocol {
     val protocol: Protocol
-    val jobs: Set<CastJob>                                    // what this implementation does today
     fun supports(endpoint: Endpoint, need: Capability): Boolean   // default: discovery's capabilities
     suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection>
 }
@@ -96,10 +93,9 @@ interface CastProtocol {
 interface CastContext {
     val android: Context
     val scope: CoroutineScope          // lives as long as the connection; cancelled after close()
-    val job: CastJob                   // why this connection is opened
     val settings: AppSettings          // quality, max resolution, sound on the TV (read at connect time)
     val localAddress: String?          // the phone's Wi-Fi IPv4
-    fun progress(step: ConnectStep)    // moves « Connexion en cours » (mirroring only; ignored otherwise)
+    fun progress(step: ConnectStep)    // moves « Connexion en cours »
     suspend fun requestPin(attempt: Int): String?   // shows the code screen; 4 digits, or null if the user left
     suspend fun http(): CastResult<HttpLease>       // a lease on the shared server (closed with the connection)
 }
@@ -107,22 +103,7 @@ interface CastContext {
 sealed interface LinkState { Connected; Lost(error: CastError); Closed }
 
 data class ConnectionCapabilities(
-    val media: Set<MediaType> = emptySet(), val mirror: Boolean = false, val pause: Boolean = true,
-    val seek: Boolean = true, val volume: Boolean = false, val delayedMirror: Boolean = false,
-)
-
-enum class PlaybackState { Idle, Buffering, Playing, Paused, Ended }
-
-data class RemoteStatus(
-    val state: PlaybackState = Idle, val positionMs: Long? = null, val durationMs: Long? = null,
-    val volume: Float? = null, val muted: Boolean? = null, val error: CastError? = null,
-    val at: Long = 0 /* elapsedRealtime of positionMs */, val url: String? = null,
-)
-
-data class RemoteMedia(
-    val url: String, val mimeType: String, val type: MediaType, val title: String,
-    val subtitle: String? = null, val artworkUrl: String? = null, val durationMs: Long? = null,
-    val startMs: Long = 0, val sizeBytes: Long? = null, val autoplay: Boolean = true,
+    val delayedMirror: Boolean = false,   // the screen reaches the TV late (AirPlay's HLS stream)
 )
 
 data class MirrorLinkStats(val latencyMs: Int? = null)   // only what the protocol measured
@@ -131,20 +112,13 @@ interface CastConnection {
     val protocol: Protocol
     val capabilities: ConnectionCapabilities
     val link: StateFlow<LinkState>
-    val status: StateFlow<RemoteStatus>                   // default: an idle status that never changes
-    suspend fun load(media: RemoteMedia): CastResult<Unit>
-    suspend fun play(): CastResult<Unit>
-    suspend fun pause(): CastResult<Unit>
-    suspend fun seek(positionMs: Long): CastResult<Unit>
-    suspend fun stop(): CastResult<Unit>
-    suspend fun setVolume(level: Float): CastResult<Unit> // 0..1
     suspend fun startMirroring(source: MirrorSource): CastResult<Unit>
     suspend fun setMirrorPaused(paused: Boolean): CastResult<Unit>   // default Done (the capture pauses itself)
     suspend fun stopMirroring()
     val mirrorStats: StateFlow<MirrorLinkStats>
     suspend fun close()                                   // idempotent
 }
-// Every member except protocol, capabilities, link and close() has a default that answers NotSupported (or nothing).
+// Every member except protocol, capabilities, link and close() has a default (NotSupported, Done or nothing).
 
 enum class Canvas { Landscape, Native }
 
@@ -172,7 +146,7 @@ interface MirrorSource {
      `Request.Consent`, `MainActivity` shows RECORD_AUDIO (only when « Son sur la TV » is on) and the system dialog,
      then calls `onConsent(grant)`.
   2. « Connexion en cours » opens at step 0. The capture starts (`MirrorService` → `ScreenCapture`).
-  3. `protocol.connect(device, endpoint, ctx)` runs with `ctx.job == Mirror`. Call `ctx.progress(Secured)` when the
+  3. `protocol.connect(device, endpoint, ctx)` runs. Call `ctx.progress(Secured)` when the
      session is set up (TLS, pairing, the receiver app launched). Call `ctx.requestPin(n)` if the TV shows a code.
   4. The controller moves to step 2 and calls `connection.startMirroring(source)`. It should return once the first
      picture is on its way. Then the session is `Live` and the session page opens.
@@ -188,21 +162,11 @@ interface MirrorSource {
      capture. A new session waits for the previous one's teardown (5 s at most, `RELEASE_WAIT_MS`) before its
      consent: a TV may serve one sender at a time. A stop names its capture, so a late teardown never closes the
      capture of the session that replaced it.
-- **Media** (`CastController.play(item, device)`): the player opens at once with `buffering = true`. Then:
-  1. A connection with `ctx.job == Media` is opened, or the open one is reused when it is the same device and protocol
-     and its link is `Connected`.
-  2. The core serves the file. `RemoteMedia.url` is `http://<wifi-ip>:<port>/<token>/media/<id>.<ext>`. It supports
-     GET and HEAD, Range (206), `Accept-Ranges` and CORS. `artworkUrl` is a 512 px JPEG from the gallery's thumbnail.
-  3. `connection.load(media)` is called. Report the receiver's state through `status`; the player follows it (state,
-     position at `at`, duration, volume).
-  4. Put a receiver error in `status.error`: the player closes with its message. `MediaNotSupported` says « La TV ne
-     peut pas lire ce fichier ».
-  5. When the link is lost, the core reconnects up to 3 times and calls `load(media.copy(startMs = position))`.
 - **Fallback to the next protocol.** A device often speaks several protocols (a Philips TV: Google Cast and
   AirPlay). When the protocol picked fails at connection time, the controller tries the device's next protocol that
-  can do the job, in the same fixed ranking: `CastRegistry.best(device, need, except = tried)` (which checks `jobs`
-  and `supports()`). Each protocol is tried once per cast, so it never loops.
-  - It falls back after `Refused`, `NotSupported`, `MediaNotSupported`, `Failed`, `Unreachable` and `Timeout`
+  can mirror, in the same fixed ranking: `CastRegistry.best(device, need, except = tried)` (which checks
+  `supports()`). Each protocol is tried once per cast, so it never loops.
+  - It falls back after `Refused`, `NotSupported`, `StreamNotSupported`, `Failed`, `Unreachable` and `Timeout`
     (`CastError.fallsBack`): this protocol will not work with this device now, or did not answer on its port while
     another service may. Not after `PairingCancelled` (the user left the code screen), `PairingFailed`, `NoWifi`,
     `LocalNetworkDenied` or `CaptureFailed`, nor after the user cancels.
@@ -212,19 +176,14 @@ interface MirrorSource {
     cancels whichever protocol is being tried. A loss later reconnects through the protocol that worked. A failed
     protocol's teardown never stops the capture; if the capture itself died meanwhile (`ended` set), the cast fails
     with that `CaptureFailed` (a `Capture · Ended` line) instead of starting the next protocol on a dead capture.
-  - Media: a failure of `connect()` or of `load()` moves to the next protocol, with the file already served;
-    `PlayerState.protocol` follows. A protocol that could not connect is skipped for the next items on the same device
-    while the media run lasts (in memory only); one that could not play a file is not (the next file may suit it).
-    Errors reported later in `status` do not fall back.
   - When every protocol failed, only the last error is shown (one snackbar).
 
 ### What each protocol must implement
 
 | | Google Cast | AirPlay |
 |---|---|---|
-| `jobs` | Mirror, Media | Mirror (live on CoreUtils receivers, else delayed), Media |
-| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | pairing (`requestPin`), FairPlay-free; for Mirror on a receiver with `liveScreen`, a screen-mirroring session; `progress(Secured)` |
-| media | `load` → default media receiver LOAD of `RemoteMedia.url`; status from MEDIA_STATUS | `/play` with `Content-Location`, `/scrub` for status |
+| mirroring | live | live on CoreUtils receivers, else delayed (HLS) |
+| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | pairing (`requestPin`), FairPlay-free; on a receiver with `liveScreen`, a screen-mirroring session, else a play-queue or `/play` session; `progress(Secured)` |
 | mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | live: streams 96 and 110, then `MirrorStream` subscribes to `bus` (H.264, ChaCha20-Poly1305 per picture); else `HlsLiveStream(container = Ts)`, `playlistUrl` to the play queue or `/play` |
 | measured stats | latency from RTCP → `mirrorStats` | none (null) |
 
@@ -246,19 +205,13 @@ interface MirrorSource {
   - `publish(name, resource): String` (URL), `unpublish(name)`, `url(name)`.
   - `baseUrl`, `address`, `port`, `onClose { }`, `close()` (removes everything it published).
 - Resources (`fun interface HttpResource { fun serve(exchange: HttpExchange) }`):
-  - `SeekableResource(source: SeekableSource, mime, headers, logEach = false)`: 200, single-range 206 (suffix
-    ranges `bytes=-N` included), 416. Multi-range is answered 200 whole. A size below 0 is streamed. Each request
-    opens its own stream at the range's start and copies it through a 256 KiB buffer straight to the socket, flushed
-    once at the end; one thread per connection, so a TV's parallel ranges (the `moov` at the end of a phone MP4
-    while it reads the start) are answered at once, even while it stalls another connection. `logEach`: a media
-    file, each request of it written in full in the journal.
-  - `ContentUriSource(resolver, uri)` reads a MediaStore item through `openFileDescriptor`, and seeks with the
-    channel. The manifest's `PROPERTY_MEDIA_CAPABILITIES` (`res/xml/media_capabilities.xml`) declares every format
-    (HEVC, HDR, slow motion) supported, so Android 12+ never transcodes a camera video on open before its first byte.
-    `FileSource(file)` does the same for a file on disk (the tests).
+  - `SeekableResource(source: SeekableSource, mime, headers)`: 200, single-range 206 (suffix ranges `bytes=-N`
+    included), 416. Multi-range is answered 200 whole. A size below 0 is streamed. Each request opens its own stream
+    at the range's start and copies it through a 256 KiB buffer straight to the socket, flushed once at the end.
+    `ByteArraySource(bytes)` is its in-memory source.
   - `BytesResource(bytes, mime, headers)`.
   - `DynamicResource(mime, headers) { bytes? }` (404 while null, no-cache).
-  - `MimeTypes.forName(name)`, `normalize(type)`, `extension(type)`.
+  - `MimeTypes.HLS_PLAYLIST`, `MPEG_TS`, `MP4`: the types the screen's streams are served as.
 
 ## 5. Frames, muxers, HLS
 
@@ -360,20 +313,18 @@ interface MirrorSource {
   - `session: StateFlow<ScreenSession?>` (`status` Live, Paused, Lost or Protected, `retry`, `pausedTotalMs`, `stats`
     with each field null until measured, `soundOnTv`);
   - `preview: StateFlow<Bitmap?>`;
-  - `player: StateFlow<PlayerState?>` (`durationMs`, `buffering`);
   - `pin: StateFlow<PinRequest?>`, `requests` (for `MainActivity`), `events` (navigation and
     snackbar notices).
 - Notification (`session/CastNotifications.kt`):
-  - mirroring: « Diffusion de l’écran en cours », « Sur <TV> · mm:ss », with Pause or Reprendre, and Arrêter;
-  - media: the platform MediaStyle (`MediaPlaybackService`, a `mediaPlayback` foreground service with a MediaSession,
-    where the volume keys set the TV's volume when the protocol exposes it).
+  - « Diffusion de l’écran en cours », « Sur <TV> · mm:ss », with Pause or Reprendre, and Arrêter; a tap opens the
+    session page.
 - Quick Settings tile (`session/CastTileService.kt`, « Allcast »):
   - active with the TV's short name during a cast, and a tap stops the cast;
   - inactive otherwise, and a tap opens Allcast on its home screen (there is no « last TV » to resume, since nothing is
     remembered).
 - Technical log (`cast/CastJournal.kt`, `CastController.journal`): the last 150 steps of the core, newest first. Each
-  entry has the wall-clock time, the device's name, the protocol, the job, the step (`Begin` with the device's
-  endpoints, `Connect`, `StartMirroring`, `Load`, `Capture`, `Serve`, `Link`, `Status`, `Fallback`), the outcome
+  entry has the wall-clock time, the device's name, the protocol, the step (`Begin` with the device's
+  endpoints, `Connect`, `StartMirroring`, `Capture`, `Serve`, `Link`, `Status`, `Fallback`), the outcome
   (`Started`, `Ok`, `Failed`, `Cancelled`, `Ended`), the `CastError`'s name (`CastError.code`, written out so R8 does
   not rename it) and its `detail`, cut at 400 characters.
   - In memory only: Allcast is amnesic, the log is never written to disk and is gone when the process dies. It
@@ -382,41 +333,35 @@ interface MirrorSource {
     <TV>`), every URL handed out with its token left out (`url http://<ip>:<port>/…/airplay/index.m3u8`), and what the
     TV fetches: client IP, method, path, Range, status, bytes, duration, HTTP version, User-Agent. The first request
     of each kind (method, path with its numbers folded, status) is written in full; the later ones are counted into
-    one summary line every 10 s and when the lease closes. A media file's requests (`HttpExchange.logEach`) are
-    each written in full, the first 40 per lease: the TV's reading order (HEAD, a GET left early, the Range to the
-    end for the `moov`, the ranges back) with `2.1 MB of 48.0 MB` when it left early and the request's average
-    throughput (`9.4 MB/s`) past 256 kB. A connection refused because all are held is a `503` line. A live body is written when it opens and when it ends
+    one summary line every 10 s and when the lease closes. A body the TV left early says so (`2.1 MB of 4.0 MB`), with
+    the request's average throughput (`3.0 MB/s`) past 256 kB. A connection refused because all are held is a `503` line. A live body is written when it opens and when it ends
     (`HttpLease.requestListener`, `publishListener`).
   - A mirroring teardown writes `Link · Ended · closed by Allcast in N ms`; a new session that waited 5 s for the
     previous one's teardown writes a `Timeout` line.
   - A protocol adds its own lines through `CastContext.journal(step, outcome, detail)` (written under the device's
-    name, the protocol and the job): what only it sees, such as AirPlay's session mode, the receiver's
+    name and the protocol): what only it sees, such as AirPlay's session mode, the receiver's
     `/playback-info` or play-queue reports, the requests the TV makes for the HLS stream and the session's teardown.
     Changes only, never one line per poll; local addresses, never a URL token.
   - Réglages › Application › « Journal technique » opens `Page.Journal` (`ui/settings/JournalScreen.kt`, not in the
     mockups: Réglages' top bar and segmented rows). The lines are technical and untranslated (for the developer);
     the page's own texts are resources (`strings_settings.xml`). « Copier » puts `MainViewModel.journalText()` on the
     clipboard: a line with Allcast's version, Android's version and the phone's model, then one line per entry.
-- Test seams: `MainViewModel.seedConnection`, `seedSession`, `seedPlayer` and `seedJournal` go
+- Test seams: `MainViewModel.seedConnection`, `seedSession` and `seedJournal` go
   to `CastController.seed*` (internal).
 
 ## 8. Tests
 
 - `stream/`:
   - `HttpServerTest`: ranges, HEAD, tokens, CORS, keep-alive, HTTP/1.0, LAN filter, root forbidden;
-  - `MediaServingTest`: a phone video read as a TV reads it (HEAD, a GET left early, a suffix range, ranges on one
-    keep-alive connection, 416), parallel ranges while a connection stalls, what the journal is told, and a 50 MB
-    file's loopback throughput above 60 MB/s;
   - `BitstreamTest`, `TsMuxerTest`, `Fmp4MuxerTest`, `HlsTest` (structure, packet by packet and box by box);
   - `FfprobeValidationTest`: real x264 and AAC streams made by ffmpeg at test time, muxed to TS, fMP4 and HLS (TS and
     fMP4 segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.
 - `capture/`: `FrameBusTest`, `QualityPolicyTest`, `BlackFrameDetectorTest`.
 - `cast/`: `CastControllerTest`. A fake protocol and host drive consent, PIN, cancel, failure, loss and backoff,
-  retry by hand, end by the TV or the system, pause, protected content, stats, sound permission, and media. Fake
+  retry by hand, end by the TV or the system, pause, protected content, stats and sound permission. Fake
   Google Cast and AirPlay on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
   through AirPlay), every protocol fails with one message, no loop after `Unreachable`, `startMirroring` refused,
-  no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol, media
-  falling back to AirPlay, a protocol that could not connect not tried again and a file no protocol can play. The capture survives a
+  no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol. The capture survives a
   fallback, a capture that died is reported rather than fallen back from, an old session's slow (or hanging) teardown
   never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each

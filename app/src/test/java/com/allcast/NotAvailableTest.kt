@@ -2,14 +2,12 @@ package com.allcast
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.ui.AllcastApp
-import com.allcast.ui.components.DockTab
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -24,7 +22,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * Nothing pretends to work: the app starts with no device and no media of its own, and when no protocol can serve a
+ * Nothing pretends to work: the app starts with no device of its own, and when no protocol can serve a
  * device the actions that would cast say they are not available instead of opening a page with invented content
  * (run here with no protocol registered: [NoProtocolApp]).
  */
@@ -64,10 +62,9 @@ class NotAvailableTest {
         assertEquals(page, vm.nav.value.page)
     }
 
-    @Test fun startsWithNoDeviceNorMedia() {
+    @Test fun startsWithNoDevice() {
         val vm = start(seed = {})
         assertTrue(vm.devices.value.isEmpty())
-        assertTrue(vm.media.value.isEmpty())
         compose.onNodeWithText("Recherche sur le Wi-Fi…").assertExists()
     }
 
@@ -91,15 +88,5 @@ class NotAvailableTest {
         advance(300)
         assertEquals(1, app.discovery.refreshes)
         compose.onNodeWithText("Ajouter par adresse IP").assertDoesNotExist()
-    }
-
-    @Test fun castingAPhoto() {
-        val page = Page.Device("tv-salon", DockTab.Media)
-        val vm = start(NavState(selected = "tv-salon", page = page))
-        compose.onAllNodesWithContentDescription("Photo, Aujourd’hui")[0].performClick()
-        advance(600)
-        compose.onNodeWithText("La diffusion des photos, vidéos et musiques arrive dans une prochaine version").assertExists()
-        assertNull(vm.player.value)
-        assertEquals(page, vm.nav.value.page)
     }
 }

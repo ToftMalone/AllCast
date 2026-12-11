@@ -17,18 +17,16 @@ open class AllcastApplication : Application() {
         private set
 
     open val settings by lazy { SettingsRepository(this) }
-    /** The phone's photos, videos and music. */
-    val media by lazy { com.allcast.data.MediaRepository(this) }
     open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
     /** The screens around: searched while the app is in the foreground (MainActivity), forgotten when it leaves. */
     open val discovery: com.allcast.discovery.Discovery by lazy { com.allcast.discovery.DeviceDiscovery(this) }
     /**
-     * The casting core (docs/cast-core.md): connections, the mirroring session, the remote player. Lives with the
+     * The casting core (docs/cast-core.md): connections and the mirroring session. Lives with the
      * process, so that a cast goes on when the activity is gone (notification, tile).
      */
     open val cast: com.allcast.cast.CastController by lazy {
         com.allcast.cast.CastController(
-            com.allcast.cast.AndroidCastHost(this, settings, media),
+            com.allcast.cast.AndroidCastHost(this, settings),
             com.allcast.cast.Protocols.registry(),
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
         )

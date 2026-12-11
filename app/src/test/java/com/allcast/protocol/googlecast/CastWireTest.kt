@@ -1,7 +1,5 @@
 package com.allcast.protocol.googlecast
 
-import com.allcast.cast.RemoteMedia
-import com.allcast.model.MediaType
 import java.io.ByteArrayInputStream
 import java.io.EOFException
 import org.junit.Assert.assertArrayEquals
@@ -13,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** CASTV2 protobuf framing, and the JSON of the receiver and media namespaces. */
+/** CASTV2 protobuf framing, and the JSON of the receiver namespace. */
 class CastWireTest {
     private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
 
@@ -30,11 +28,11 @@ class CastWireTest {
     }
 
     @Test fun roundTripsStringAndBinaryPayloads() {
-        val text = CastMessage("a", "b", Ns.MEDIA, """{"type":"LOAD","é":"ü"}""")
+        val text = CastMessage("a", "b", Ns.RECEIVER, """{"type":"LAUNCH","é":"ü"}""")
         val bin = CastMessage("c", "*", "urn:x-cast:com.google.cast.tp.deviceauth", payloadBinary = ByteArray(300) { it.toByte() })
         val stream = ByteArrayInputStream(CastFraming.frame(text) + CastFraming.frame(bin))
         val r1 = CastFraming.read(stream)!!
-        assertEquals("a", r1.sourceId); assertEquals("b", r1.destinationId); assertEquals(Ns.MEDIA, r1.namespace)
+        assertEquals("a", r1.sourceId); assertEquals("b", r1.destinationId); assertEquals(Ns.RECEIVER, r1.namespace)
         assertEquals(text.payloadUtf8, r1.payloadUtf8)
         assertEquals(CastMessage.PAYLOAD_STRING, r1.payloadType)
         val r2 = CastFraming.read(stream)!!
@@ -75,7 +73,7 @@ class CastWireTest {
         val dmr = st.app("cc1ad845")!!
         assertEquals("web-5", dmr.transportId)
         assertEquals("7E2FF513-CDF6", dmr.sessionId)
-        assertEquals(listOf(Ns.MEDIA), dmr.namespaces)
+        assertEquals(listOf("urn:x-cast:com.google.cast.media"), dmr.namespaces)
         assertEquals(false, st.isStandBy)
         assertEquals(true, st.isActiveInput)
         assertEquals(0.35, st.volumeLevel!!, 1e-9)
@@ -88,71 +86,6 @@ class CastWireTest {
         val idle = ReceiverStatus.parse(parseJsonObject("""{"applications":[{"appId":"E8C28D3C","isIdleScreen":true}]}""")!!)
         assertFalse(idle.toDiscovery().appRunning)
         assertNull(idle.toDiscovery().standBy)
-    }
-
-    @Test fun parsesMediaStatus() {
-        val json = """
-            {"type":"MEDIA_STATUS","status":[{"mediaSessionId":1,"playbackRate":1,"playerState":"BUFFERING",
-             "currentTime":12.5,"supportedMediaCommands":274447,"volume":{"level":1,"muted":false},
-             "media":{"contentId":"http://192.168.1.5:8080/t/media/1.mp4","streamType":"BUFFERED","contentType":"video/mp4",
-             "metadata":{"metadataType":0,"title":"Plage"},"duration":63.4}},
-             {"mediaSessionId":2,"playerState":"IDLE","idleReason":"FINISHED"}],"requestId":0}
-        """.trimIndent()
-        val list = MediaStatus.of(Inbound(CastMessage("web-5", "*", Ns.MEDIA, json), parseJsonObject(json)))!!
-        assertEquals(2, list.size)
-        assertEquals(1L, list[0].mediaSessionId)
-        assertEquals("BUFFERING", list[0].playerState)
-        assertEquals(12.5, list[0].currentTime!!, 1e-9)
-        assertEquals(63.4, list[0].duration!!, 1e-9)
-        assertEquals("http://192.168.1.5:8080/t/media/1.mp4", list[0].contentId)
-        assertEquals("FINISHED", list[1].idleReason)
-        assertNull(list[1].duration)
-        // Not a MEDIA_STATUS.
-        val other = """{"type":"LOAD_FAILED","requestId":4}"""
-        assertNull(MediaStatus.of(Inbound(CastMessage("a", "b", Ns.MEDIA, other), parseJsonObject(other))))
-    }
-
-    @Test fun buildsLoadRequests() {
-        val video = RemoteMedia(
-            url = "http://192.168.1.5:8080/tok/media/42.mp4", mimeType = "video/mp4", type = MediaType.Video,
-            title = "Vacances « été »", subtitle = "2 min", artworkUrl = "http://192.168.1.5:8080/tok/art/42.jpg",
-            durationMs = 120_500, startMs = 15_250, autoplay = true,
-        )
-        val json = JsonOut.write(MediaMessages.load(video))
-        val back = parseJsonObject(json)!!
-        assertEquals("LOAD", back.str("type"))
-        assertEquals(true, back.bool("autoplay"))
-        assertEquals(15.25, back.num("currentTime")!!, 1e-9)
-        val media = back.obj("media")!!
-        assertEquals(video.url, media.str("contentId"))
-        assertEquals("BUFFERED", media.str("streamType"))
-        assertEquals("video/mp4", media.str("contentType"))
-        assertEquals(120.5, media.num("duration")!!, 1e-9)
-        val meta = media.obj("metadata")!!
-        assertEquals(0, meta.int("metadataType"))
-        assertEquals("Vacances « été »", meta.str("title"))
-        assertEquals("2 min", meta.str("subtitle"))
-        assertEquals(video.artworkUrl, meta.objects("images").single().str("url"))
-
-        val song = MediaMessages.load(video.copy(type = MediaType.Audio, mimeType = "audio/mpeg", subtitle = "Artiste"))
-        assertEquals(3, (song["media"] as JsonObject).obj("metadata")!!.int("metadataType"))
-        assertEquals("Artiste", (song["media"] as JsonObject).obj("metadata")!!.str("artist"))
-
-        val photo = MediaMessages.load(video.copy(type = MediaType.Photo, mimeType = "image/jpeg", durationMs = null, startMs = 0))
-        val pm = photo["media"] as JsonObject
-        assertEquals(4, pm.obj("metadata")!!.int("metadataType"))
-        assertEquals("image/jpeg", pm.str("contentType"))
-        assertNull(pm["duration"])
-        assertTrue(JsonOut.write(photo).contains("\"currentTime\":0"))
-    }
-
-    @Test fun namesWhatTheDefaultMediaReceiverCannotPlay() {
-        assertNotNull(MediaMessages.unsupportedReason("image/heic"))
-        assertNotNull(MediaMessages.unsupportedReason("video/x-msvideo"))
-        assertNotNull(MediaMessages.unsupportedReason("audio/amr"))
-        assertNull(MediaMessages.unsupportedReason("video/mp4"))
-        assertNull(MediaMessages.unsupportedReason("image/jpeg"))
-        assertNull(MediaMessages.unsupportedReason("audio/flac")) // The receiver decides.
     }
 
     @Test fun writesJson() {

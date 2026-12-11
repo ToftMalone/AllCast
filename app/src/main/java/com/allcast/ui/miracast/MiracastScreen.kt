@@ -49,8 +49,8 @@ private const val SMART_VIEW = "com.samsung.android.smartmirroring"
 /**
  * Page of a Miracast-only device (spec 03 §5), and Écran tab of a device whose only way to mirror is Miracast
  * ([Device.mirrorsThroughSystem]): Allcast cannot drive Wi-Fi Direct, so the page explains why and opens the system's
- * own tool (Smart View on a Samsung phone, Android's cast settings elsewhere). The shell draws the dock (Médias
- * disabled for a Miracast-only device); the page provides the Miracast accent.
+ * own tool (Smart View on a Samsung phone, Android's cast settings elsewhere). The shell draws the dock; the page
+ * provides the Miracast accent.
  */
 @Composable
 fun MiracastScreen(vm: MainViewModel, device: Device) {

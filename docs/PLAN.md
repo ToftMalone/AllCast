@@ -8,6 +8,13 @@
 > servait pas. Le code, la découverte SSDP/UPnP, la page web, le QR code et leurs textes sont supprimés ; les rapports
 > de `docs/research/` restent, marqués comme tels. Les lignes Navigateur et DLNA ci-dessous restent pour l'historique.
 
+> **Décision du propriétaire (décembre 2026) : la diffusion de médias est retirée de l'appli.** Allcast diffuse
+> l'écran du téléphone, rien d'autre : plus d'onglet Médias, de galerie, de lecteur à distance ni de mini-lecteur, plus
+> d'accès aux photos et vidéos du téléphone (`READ_MEDIA_*`). Une photo ou une vidéo passe sur la TV par la duplication
+> de l'écran. Le code (galerie, `MediaRepository`, lecteur, service de lecture, chargement Default Media Receiver de
+> Google Cast, `/play` de fichiers et photos d'AirPlay) et ses textes sont supprimés ; le flux HLS de l'écran différé
+> d'AirPlay reste. Les colonnes Photos, Vidéos et Musique et l'étape 3 ci-dessous restent pour l'historique.
+
 Sources de ce plan :
 
 - `design/spec/` : spec chiffrée de la maquette (index + 4 familles d'écrans), relue et corrigée (24 corrections listées dans `00-index.md` §5).

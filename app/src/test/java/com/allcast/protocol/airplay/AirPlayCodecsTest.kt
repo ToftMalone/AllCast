@@ -1,7 +1,6 @@
 package com.allcast.protocol.airplay
 
 import com.allcast.cast.CastError
-import com.allcast.cast.PlaybackState
 import com.allcast.protocol.airplay.crypto.hex
 import com.allcast.protocol.airplay.crypto.toHex
 import org.junit.Assert.assertArrayEquals
@@ -279,7 +278,7 @@ class AirPlayCodecsTest {
         )
         assertEquals(PlaybackState.Buffering, stalled.state)
         val err = PlaybackParser.playbackInfo(mapOf("error" to mapOf("code" to -11828L, "domain" to "AVFoundationErrorDomain")), false)
-        assertTrue(err.error is CastError.MediaNotSupported)
+        assertTrue(err.error is CastError.StreamNotSupported)
     }
 
     @Test fun queueMessages() {
@@ -304,7 +303,7 @@ class AirPlayCodecsTest {
         val ended = PlaybackParser.queueMessage(mapOf("type" to "notification", "name" to "itemPlayedToEnd"))
         assertEquals(PlaybackState.Ended, (ended as PlaybackParser.QueueMessage.Report).report.state)
         val failed = PlaybackParser.queueMessage(mapOf("type" to "notification", "name" to "itemFailedToPlayToEnd"))
-        assertTrue((failed as PlaybackParser.QueueMessage.Report).report.error is CastError.MediaNotSupported)
+        assertTrue((failed as PlaybackParser.QueueMessage.Report).report.error is CastError.StreamNotSupported)
         val stopped = PlaybackParser.queueMessage(mapOf("type" to "playbackState", "name" to "stopped"))
         assertTrue((stopped as PlaybackParser.QueueMessage.Report).report.stoppedByReceiver)
         val stoppedAtEnd = PlaybackParser.queueMessage(mapOf("type" to "playbackState", "name" to "stopped", "reason" to "ended"))
@@ -321,26 +320,16 @@ class AirPlayCodecsTest {
     }
 
     @Test fun queueItems() {
-        val file = QueueItems.item("U", "http://10.0.0.2:8080/t/media/1.mp4", 90_000, live = false)
-        assertEquals("file", file["mediaType"])
-        assertEquals(mapOf("flags" to 1, "value" to 90_000_000_000L, "epoch" to 0, "timescale" to 1_000_000_000L), file["Start-Position"])
-        val live = QueueItems.item("U", "http://10.0.0.2:8080/t/airplay/index.m3u8", 0, live = true)
+        val live = QueueItems.item("U", "http://10.0.0.2:8080/t/airplay/index.m3u8")
         assertEquals("streaming", live["mediaType"])
         assertEquals("http://10.0.0.2:8080/t/airplay/index.m3u8", live["HLS-Content-Location"])
         assertEquals(QueueItems.invalidTime, live["timeToPausePlayback"])
         assertFalse(live.containsKey("Start-Position"))
         // The item goes through bplist as-is.
         assertEquals("streaming", (Plist.decode(Plist.encodeBinary(live)) as Map<*, *>)["mediaType"])
-    }
-
-    @Test fun volumeScale() {
-        assertEquals(-144.0, PlaybackParser.volumeToDb(0f), 0.0)
-        assertEquals(-15.0, PlaybackParser.volumeToDb(0.5f), 0.001)
-        assertEquals(0.0, PlaybackParser.volumeToDb(1f), 0.0)
-        assertEquals(0.5f, PlaybackParser.dbToVolume(-15.0), 0.001f)
-        assertEquals(0f, PlaybackParser.dbToVolume(-144.0), 0f)
-        assertEquals(mapOf("volume" to "-11.5"), PlaybackParser.parameters("volume: -11.5\r\n"))
-        assertEquals(14_467L to 83_125L, PlaybackParser.scrub("duration: 83.124794\nposition: 14.467000"))
+        val play = PlayRequest.body("http://10.0.0.2:8080/t/airplay/index.m3u8")
+        assertEquals("streaming", play["mediaType"])
+        assertEquals(1.0, play["rate"])
     }
 
     // ---- errors ----
@@ -350,7 +339,7 @@ class AirPlayCodecsTest {
         assertTrue(AirPlayErrors.forStatus(403, "x") is CastError.PairingFailed)
         assertTrue(AirPlayErrors.forStatus(453, "x") is CastError.Refused)
         assertTrue(AirPlayErrors.forStatus(404, "x") is CastError.NotSupported)
-        assertTrue(AirPlayErrors.forStatus(415, "x") is CastError.MediaNotSupported)
+        assertTrue(AirPlayErrors.forStatus(415, "x") is CastError.StreamNotSupported)
         assertTrue(AirPlayErrors.forStatus(500, "x") is CastError.Failed)
         assertTrue(AirPlayErrors.forIo(SocketTimeoutException(), "x") is CastError.Timeout)
         assertTrue(AirPlayErrors.forIo(ConnectException(), "x") is CastError.Unreachable)

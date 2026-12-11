@@ -5,7 +5,6 @@ import com.allcast.cast.CaptureStats
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
-import com.allcast.cast.CastJob
 import com.allcast.cast.CastJournal
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
@@ -62,7 +61,7 @@ class LiveScreenTest {
         scopes.forEach { it.cancel() }
     }
 
-    private class Ctx(override val scope: CoroutineScope, override val job: CastJob) : CastContext {
+    private class Ctx(override val scope: CoroutineScope) : CastContext {
         val journal = CopyOnWriteArrayList<String>()
         val steps = CopyOnWriteArrayList<ConnectStep>()
         override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) {
@@ -111,7 +110,7 @@ class LiveScreenTest {
 
     private fun receiver() = FakeReceiver(FakeAccessory(pin = "1234")).start().also { receivers += it }
 
-    private fun ctx(job: CastJob = CastJob.Mirror) = Ctx(CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }, job)
+    private fun ctx() = Ctx(CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it })
 
     private fun source() = LiveSource().also { sources += it }
 
@@ -120,7 +119,7 @@ class LiveScreenTest {
             protocol = Protocol.AirPlay,
             host = "127.0.0.1",
             port = r.port,
-            capabilities = setOf(Capability.Video, Capability.Audio, Capability.MirrorDelayed, Capability.Mirror),
+            capabilities = setOf(Capability.MirrorDelayed, Capability.Mirror),
             needsPin = true,
             attributes = mapOf(
                 "features" to "0x" + java.lang.Long.toHexString(AirPlayTxt.parseFeatures(philips)!!),
@@ -129,12 +128,12 @@ class LiveScreenTest {
                 "airplayPort" to r.port.toString(),
             ),
         )
-        val cast = Endpoint(Protocol.GoogleCast, "127.0.0.1", 1, setOf(Capability.Mirror, Capability.Video))
+        val cast = Endpoint(Protocol.GoogleCast, "127.0.0.1", 1, setOf(Capability.Mirror))
         return Device("d-" + UUID.randomUUID(), "TV", DeviceKind.Tv, if (withCast) listOf(e, cast) else listOf(e)) to e
     }
 
     private suspend fun connect(d: Pair<Device, Endpoint>, c: Ctx): CastResult<CastConnection> =
-        AirPlayProtocol(clock = { 1L }).connect(d.first, d.second, c)
+        AirPlayProtocol().connect(d.first, d.second, c)
 
     private suspend fun <T> eventually(what: String, ms: Long = 5000, block: () -> T?): T {
         val end = System.currentTimeMillis() + ms
@@ -315,17 +314,6 @@ class LiveScreenTest {
         // The stream was set up: its TEARDOWN goes out.
         assertTrue(r.bodies.any { it.first.startsWith("TEARDOWN") && it.second.isNotEmpty() })
         assertEquals(LinkState.Connected, conn.link.value)
-        conn.close()
-    }
-
-    /** Media on a receiver that also takes the live screen still uses a play-queue session. */
-    @Test fun mediaJobKeepsThePlayQueue() = runBlocking {
-        val r = receiver()
-        val c = ctx(CastJob.Media)
-        val conn = (connect(device(r), c) as CastResult.Ok).value
-        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session Queue") })
-        assertTrue(r.mirrorSessions.isEmpty())
-        assertTrue(conn.capabilities.delayedMirror)
         conn.close()
     }
 

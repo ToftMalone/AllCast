@@ -43,15 +43,8 @@
     <string name="home_action_enable_wifi">Activer le Wi-Fi</string>
     <string name="home_action_wifi_settings">Paramètres Wi-Fi</string>
 
-    <string name="home_search_hint">Rechercher un appareil ou un média</string>
+    <string name="home_search_hint">Rechercher un appareil</string>
     <string name="home_search_clear">Effacer</string>
-    <string name="home_filter_all">Tout</string>
-    <string name="home_filter_devices">Appareils</string>
-    <string name="home_filter_media">Médias</string>
     <string name="home_section_devices">Appareils</string>
-    <string name="home_section_media">Médias</string>
-    <string name="home_tag_photos">Photos</string>
-    <string name="home_tag_video">Vidéo</string>
-    <string name="home_tag_music">Musique</string>
-    <string name="home_search_none">Aucun appareil ni média ne correspond à « %1$s ».</string>
+    <string name="home_search_none">Aucun appareil ne correspond à « %1$s ».</string>
 </resources>

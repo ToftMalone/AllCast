@@ -1,6 +1,5 @@
 package com.allcast.protocol.airplay
 
-import com.allcast.cast.PlaybackState
 import com.allcast.stream.HlsFetch
 import com.allcast.stream.HlsStats
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -1,7 +1,6 @@
 package com.allcast.protocol.airplay
 
 import com.allcast.cast.CastError
-import com.allcast.cast.PlaybackState
 import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
@@ -10,7 +9,10 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.math.roundToLong
 
-/** What a receiver reported about the item it plays, before it becomes a RemoteStatus. */
+/** Where a receiver's player is with the item it plays (the screen's HLS stream). */
+enum class PlaybackState { Idle, Buffering, Playing, Paused, Ended }
+
+/** What a receiver reported about the item it plays: what proves the delayed screen plays (PlaybackProof). */
 data class PlaybackReport(
     val state: PlaybackState,
     val positionMs: Long? = null,
@@ -46,7 +48,7 @@ object PlaybackParser {
         (info["error"] as? Map<*, *>)?.let { e ->
             val code = (e["code"] as? Number)?.toLong()
             val domain = e["domain"]?.toString()
-            return PlaybackReport(PlaybackState.Idle, error = CastError.MediaNotSupported("playback-info error $code $domain"))
+            return PlaybackReport(PlaybackState.Idle, error = CastError.StreamNotSupported("playback-info error $code $domain"))
         }
         val duration = seconds(info["duration"])?.takeIf { it > 0 }
         val position = seconds(info["position"])
@@ -65,18 +67,6 @@ object PlaybackParser {
         }
         return PlaybackReport(state, ms(position), ms(duration))
     }
-
-    /** `GET /scrub` (AirPlay 1): `duration: 83.124794\nposition: 14.467000`. */
-    fun scrub(text: String): Pair<Long?, Long?> {
-        val m = parameters(text)
-        return ms(m["position"]?.toDoubleOrNull()) to ms(m["duration"]?.toDoubleOrNull()?.takeIf { it > 0 })
-    }
-
-    /** `name: value` lines (text/parameters bodies). */
-    fun parameters(text: String): Map<String, String> = text.lines().mapNotNull { l ->
-        val c = l.indexOf(':')
-        if (c <= 0) null else l.substring(0, c).trim().lowercase() to l.substring(c + 1).trim()
-    }.toMap()
 
     /** A play-queue message the receiver sent (`params.data` of a `POST /command`), decoded. */
     sealed interface QueueMessage {
@@ -118,7 +108,7 @@ object PlaybackParser {
             "notification" -> when (name) {
                 "itemPlayedToEnd" -> QueueMessage.Report(PlaybackReport(PlaybackState.Ended))
                 "itemFailedToPlayToEnd" -> QueueMessage.Report(
-                    PlaybackReport(PlaybackState.Idle, error = CastError.MediaNotSupported("itemFailedToPlayToEnd ${m["params"]}")),
+                    PlaybackReport(PlaybackState.Idle, error = CastError.StreamNotSupported("itemFailedToPlayToEnd ${m["params"]}")),
                 )
                 else -> QueueMessage.Other
             }
@@ -156,11 +146,6 @@ object PlaybackParser {
             stoppedByReceiver = state == PlaybackState.Idle,
         )
     }
-
-    /** Volume `-30..0` dB (`-144` muted) ↔ 0..1 (OwnTone `airplay_volume_from_pct`, linear in dB). */
-    fun volumeToDb(level: Float): Double = if (level <= 0f) -144.0 else -30.0 + 30.0 * level.coerceIn(0f, 1f)
-
-    fun dbToVolume(db: Double): Float = if (db <= -30.0) 0f else ((db + 30.0) / 30.0).toFloat().coerceIn(0f, 1f)
 }
 
 /** What a receiver's answer means for Allcast (docs/research/airplay.md, OwnTone and pyatv's handling). */
@@ -169,7 +154,7 @@ object AirPlayErrors {
         // 470 "Connection Authorization Required", 401/403: pairing needed or refused.
         401, 403, 470 -> CastError.PairingFailed("$what: $status")
         404, 405, 501 -> CastError.NotSupported("$what: $status")
-        415 -> CastError.MediaNotSupported("$what: $status")
+        415 -> CastError.StreamNotSupported("$what: $status")
         // 453 "Not Enough Bandwidth": the receiver is busy with another sender; 503 likewise.
         453, 503 -> CastError.Refused("$what: $status")
         408, 504 -> CastError.Timeout("$what: $status")

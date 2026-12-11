@@ -51,15 +51,8 @@
     <string name="home_action_enable_wifi">Turn on Wi-Fi</string>
     <string name="home_action_wifi_settings">Wi-Fi settings</string>
 
-    <string name="home_search_hint">Search for a device or a media</string>
+    <string name="home_search_hint">Search for a device</string>
     <string name="home_search_clear">Clear</string>
-    <string name="home_filter_all">All</string>
-    <string name="home_filter_devices">Devices</string>
-    <string name="home_filter_media">Media</string>
     <string name="home_section_devices">Devices</string>
-    <string name="home_section_media">Media</string>
-    <string name="home_tag_photos">Photos</string>
-    <string name="home_tag_video">Video</string>
-    <string name="home_tag_music">Music</string>
-    <string name="home_search_none">No device or media matches “%1$s”.</string>
+    <string name="home_search_none">No device matches “%1$s”.</string>
 </resources>

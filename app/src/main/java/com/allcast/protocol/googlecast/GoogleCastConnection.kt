@@ -4,19 +4,14 @@ import com.allcast.capture.AudioCodec
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
-import com.allcast.cast.CastJob
 import com.allcast.cast.CastResult
 import com.allcast.cast.Canvas
 import com.allcast.cast.ConnectionCapabilities
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorLinkStats
 import com.allcast.cast.MirrorSource
-import com.allcast.cast.PlaybackState
-import com.allcast.cast.RemoteMedia
-import com.allcast.cast.RemoteStatus
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
-import com.allcast.model.MediaType
 import com.allcast.model.Protocol
 import com.allcast.stream.Aac
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,31 +19,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * A connection to one Cast receiver with one receiver app running: the Default Media Receiver ([CastJob.Media]) or
- * the mirroring receiver ([CastJob.Mirror]).
+ * A connection to one Cast receiver with Google's mirroring receiver running (Cast Streaming).
  *
  * Link: Lost when the TLS channel drops or the heartbeat stops (or, while mirroring, the receiver's RTCP stops);
  * Closed when the receiver ends the app (its own remote, another sender's app) or closes our virtual connection.
  */
 class GoogleCastConnection internal constructor(
     private val channel: CastChannel,
-    private val job: CastJob,
     private val app: ReceiverApp,
-    initial: ReceiverStatus,
     private val context: CastContext,
     private val host: String,
-    private val clock: () -> Long,
     private val timing: GoogleCastProtocol.Timing,
 ) : CastConnection {
     private val transportId = app.transportId!!
@@ -56,31 +44,17 @@ class GoogleCastConnection internal constructor(
 
     override val protocol: Protocol = Protocol.GoogleCast
 
-    override val capabilities: ConnectionCapabilities = ConnectionCapabilities(
-        media = if (job == CastJob.Media) setOf(MediaType.Photo, MediaType.Video, MediaType.Audio) else emptySet(),
-        mirror = job == CastJob.Mirror,
-        pause = true,
-        seek = job == CastJob.Media,
-        volume = initial.volumeControl != "fixed" && initial.volumeLevel != null,
-        delayedMirror = false,
-    )
+    override val capabilities: ConnectionCapabilities = ConnectionCapabilities(delayedMirror = false)
 
     private val _link = MutableStateFlow<LinkState>(LinkState.Connected)
     override val link: StateFlow<LinkState> = _link.asStateFlow()
-
-    private val _status = MutableStateFlow(RemoteStatus(volume = initial.volumeLevel?.toFloat(), muted = initial.muted))
-    override val status: StateFlow<RemoteStatus> = _status.asStateFlow()
 
     private val _mirrorStats = MutableStateFlow(MirrorLinkStats())
     override val mirrorStats: StateFlow<MirrorLinkStats> = _mirrorStats.asStateFlow()
 
     private val closing = AtomicBoolean(false)
-    @Volatile private var mediaSessionId: Long? = null
-    @Volatile private var loading = false
-    @Volatile private var stoppedByUser = false
     @Volatile private var mirror: MirrorSession? = null
     private var mirrorStatsJob: Job? = null
-    private var pollJob: Job? = null
     private val offerSeq = AtomicInteger(1)
 
     internal fun start() {
@@ -93,7 +67,6 @@ class GoogleCastConnection internal constructor(
                 }
             }
         }
-        if (job == CastJob.Media) pollJob = context.scope.launch(Dispatchers.IO) { pollMedia() }
     }
 
     private fun lose(e: CastError) {
@@ -111,136 +84,14 @@ class GoogleCastConnection internal constructor(
 
     private fun onInbound(m: Inbound) {
         when (m.namespace) {
-            Ns.RECEIVER -> ReceiverStatus.of(m)?.let { st ->
-                _status.update { it.copy(volume = st.volumeLevel?.toFloat() ?: it.volume, muted = st.muted ?: it.muted) }
-                if (st.session(sessionId) == null) endedByReceiver()
-            }
+            Ns.RECEIVER -> ReceiverStatus.of(m)?.let { st -> if (st.session(sessionId) == null) endedByReceiver() }
             Ns.CONNECTION -> if (m.type == "CLOSE" && m.source == transportId) endedByReceiver()
-            Ns.MEDIA -> if (m.source == transportId) MediaStatus.of(m)?.let(::onMediaStatus)
-        }
-    }
-
-    private fun onMediaStatus(list: List<MediaStatus>) {
-        val current = mediaSessionId
-        if (current == null || loading) return
-        if (list.isEmpty()) {
-            // Nothing loaded any more (the receiver unloaded it): idle, unless it ended normally.
-            _status.update { if (it.state == PlaybackState.Ended) it else it.copy(state = PlaybackState.Idle, at = clock()) }
-            return
-        }
-        list.firstOrNull { it.mediaSessionId == current }?.let(::apply)
-    }
-
-    private fun apply(s: MediaStatus) {
-        val error = if (s.playerState == "IDLE" && s.idleReason == "ERROR") {
-            CastError.MediaNotSupported("the receiver stopped with an error while playing")
-        } else null
-        val state = when (s.playerState) {
-            "PLAYING" -> PlaybackState.Playing
-            "PAUSED" -> PlaybackState.Paused
-            "BUFFERING", "LOADING" -> PlaybackState.Buffering
-            else -> if (s.idleReason == "FINISHED") PlaybackState.Ended else PlaybackState.Idle
-        }
-        _status.update {
-            it.copy(
-                state = state,
-                positionMs = s.currentTime?.let { t -> (t * 1000).toLong() } ?: it.positionMs,
-                durationMs = s.duration?.let { d -> (d * 1000).toLong() } ?: it.durationMs,
-                at = clock(),
-                url = s.contentId ?: it.url,
-                error = error,
-            )
-        }
-    }
-
-    private suspend fun pollMedia() {
-        while (context.scope.isActive && !closing.get()) {
-            delay(timing.mediaPollMs)
-            val id = mediaSessionId ?: continue
-            val st = _status.value.state
-            if (st == PlaybackState.Playing || st == PlaybackState.Buffering) {
-                channel.send(transportId, Ns.MEDIA, mapOf("type" to "GET_STATUS", "mediaSessionId" to id, "requestId" to channel.nextRequestId()))
-            }
-        }
-    }
-
-    // Media.
-
-    override suspend fun load(media: RemoteMedia): CastResult<Unit> {
-        if (job != CastJob.Media) return CastResult.Err(CastError.NotSupported("connection opened for mirroring"))
-        MediaMessages.unsupportedReason(media.mimeType)?.let { return CastResult.Err(CastError.MediaNotSupported(it)) }
-        loading = true
-        mediaSessionId = null
-        stoppedByUser = false
-        _status.update { it.copy(state = PlaybackState.Buffering, positionMs = media.startMs, durationMs = media.durationMs, at = clock(), url = media.url, error = null) }
-        try {
-            val reply = channel.request(transportId, Ns.MEDIA, MediaMessages.load(media), timing.loadTimeoutMs)
-            return when (reply) {
-                is CastChannel.Reply.Got -> {
-                    val m = reply.inbound
-                    val statuses = MediaStatus.of(m)
-                    if (statuses != null) {
-                        val s = statuses.firstOrNull { it.contentId == media.url } ?: statuses.firstOrNull()
-                            ?: return CastResult.Err(CastError.MediaNotSupported("LOAD answered with no media"))
-                        mediaSessionId = s.mediaSessionId
-                        loading = false
-                        apply(s)
-                        CastResult.Done
-                    } else {
-                        CastResult.Err(loadError(m))
-                    }
-                }
-                CastChannel.Reply.TimedOut -> CastResult.Err(CastError.Timeout("LOAD"))
-                CastChannel.Reply.Down -> CastResult.Err(CastError.LinkLost("LOAD"))
-            }
-        } finally {
-            loading = false
-        }
-    }
-
-    private suspend fun mediaCommand(type: String, extra: Map<String, Any?> = emptyMap()): CastResult<Unit> {
-        val id = mediaSessionId ?: return CastResult.Err(CastError.Failed("$type: nothing loaded"))
-        val reply = channel.request(transportId, Ns.MEDIA, linkedMapOf<String, Any?>("type" to type, "mediaSessionId" to id) + extra)
-        return when (reply) {
-            is CastChannel.Reply.Got -> if (MediaStatus.of(reply.inbound) != null) CastResult.Done
-            else CastResult.Err(CastError.Failed("$type: ${reply.inbound.type} ${reply.inbound.json?.str("reason").orEmpty()}"))
-            CastChannel.Reply.TimedOut -> CastResult.Err(CastError.Timeout(type))
-            CastChannel.Reply.Down -> CastResult.Err(CastError.LinkLost(type))
-        }
-    }
-
-    override suspend fun play(): CastResult<Unit> = mediaCommand("PLAY")
-    override suspend fun pause(): CastResult<Unit> = mediaCommand("PAUSE")
-    override suspend fun seek(positionMs: Long): CastResult<Unit> =
-        mediaCommand("SEEK", mapOf("currentTime" to positionMs.coerceAtLeast(0) / 1000.0))
-
-    override suspend fun stop(): CastResult<Unit> {
-        if (job != CastJob.Media) return CastResult.Done
-        stoppedByUser = true
-        val r = if (mediaSessionId != null) mediaCommand("STOP") else CastResult.Done
-        _status.update { it.copy(state = PlaybackState.Idle, at = clock()) }
-        return r
-    }
-
-    override suspend fun setVolume(level: Float): CastResult<Unit> {
-        val l = level.coerceIn(0f, 1f).toDouble()
-        val volume = linkedMapOf<String, Any?>("level" to l)
-        val reply = channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "SET_VOLUME", "volume" to volume))
-        if (reply is CastChannel.Reply.Got && _status.value.muted == true && l > 0) {
-            channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "SET_VOLUME", "volume" to mapOf("muted" to false)))
-        }
-        return when (reply) {
-            is CastChannel.Reply.Got -> if (ReceiverStatus.of(reply.inbound) != null) CastResult.Done
-            else CastResult.Err(CastError.Failed("SET_VOLUME: ${reply.inbound.type}"))
-            CastChannel.Reply.TimedOut -> CastResult.Err(CastError.Timeout("SET_VOLUME"))
-            CastChannel.Reply.Down -> CastResult.Err(CastError.LinkLost("SET_VOLUME"))
         }
     }
 
     // Mirroring (Cast Streaming).
 
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
-        if (job != CastJob.Mirror) return CastResult.Err(CastError.NotSupported("connection opened for media"))
         stopMirroring()
         val settings = context.settings
         val (width, height) = if (settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
@@ -354,13 +205,10 @@ class GoogleCastConnection internal constructor(
         if (!closing.compareAndSet(false, true)) return
         withContext(NonCancellable) {
             stopMirroring()
-            pollJob?.cancel()
             if (channel.state.value == CastChannel.State.Open) {
-                // Mirroring: the receiver's mirroring screen goes away. Media: only when the user stopped it.
-                if (job == CastJob.Mirror || stoppedByUser) {
-                    withTimeoutOrNull(2_000) {
-                        channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "STOP", "sessionId" to sessionId), 2_000)
-                    }
+                // The receiver's mirroring screen goes away.
+                withTimeoutOrNull(2_000) {
+                    channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "STOP", "sessionId" to sessionId), 2_000)
                 }
                 channel.send(transportId, Ns.CONNECTION, mapOf("type" to "CLOSE"))
                 channel.send(CastChannel.RECEIVER_0, Ns.CONNECTION, mapOf("type" to "CLOSE"))
@@ -411,19 +259,5 @@ class GoogleCastConnection internal constructor(
         /** Open Screen `kDefaultVideoMaxBitRate`. */
         const val MAX_VIDEO_BITRATE = 10_000_000
         const val MIN_VIDEO_BITRATE = 1_000_000
-
-        /** A LOAD the receiver refused, as an error (CAF `detailedErrorCode` 100-199: media errors). */
-        fun loadError(m: Inbound): CastError {
-            val reason = m.json?.str("reason")
-            val code = m.json?.int("detailedErrorCode")
-            val detail = "${m.type} ${reason.orEmpty()} ${code ?: ""}".trim()
-            return when (m.type) {
-                "LOAD_FAILED" -> if (code == 103) CastError.Failed(detail) else CastError.MediaNotSupported(detail)
-                "LOAD_CANCELLED" -> CastError.Failed(detail)
-                "ERROR", "INVALID_REQUEST", "INVALID_PLAYER_STATE" ->
-                    if (code != null && code in 100..199 && code != 103) CastError.MediaNotSupported(detail) else CastError.Failed(detail)
-                else -> CastError.Failed(detail)
-            }
-        }
     }
 }

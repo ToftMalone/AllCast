@@ -15,7 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -33,8 +33,7 @@ class CastTileService : TileService() {
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = s
         job = s.launch {
-            combine(app.cast.session, app.cast.player) { session, player -> session?.deviceId ?: player?.deviceId }
-                .collect { render(it) }
+            app.cast.session.map { it?.deviceId }.collect { render(it) }
         }
     }
 
@@ -67,7 +66,6 @@ class CastTileService : TileService() {
         val cast = app.cast
         when {
             cast.session.value != null -> cast.stopSession()
-            cast.player.value != null -> cast.stopPlayback()
             else -> unlockAndRun { openApp() }
         }
     }

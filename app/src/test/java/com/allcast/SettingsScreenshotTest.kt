@@ -2,7 +2,6 @@ package com.allcast
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
-import com.allcast.cast.CastJob
 import com.allcast.cast.CastJournal
 import com.allcast.cast.CastJournal.Outcome
 import com.allcast.cast.CastJournal.Step
@@ -64,22 +63,22 @@ class SettingsScreenshotTest {
         val tv = "TV Philips"
         vm.seedJournal(
             listOf(
-                CastJournal.Entry(at(19), tv, Protocol.AirPlay, CastJob.Mirror, Step.StartMirroring, Outcome.Ok),
-                CastJournal.Entry(at(18), tv, Protocol.AirPlay, CastJob.Mirror, Step.Connect, Outcome.Ok),
-                CastJournal.Entry(at(9), tv, Protocol.AirPlay, CastJob.Mirror, Step.Connect, Outcome.Started, detail = "192.168.1.30:7000"),
+                CastJournal.Entry(at(19), tv, Protocol.AirPlay, Step.StartMirroring, Outcome.Ok),
+                CastJournal.Entry(at(18), tv, Protocol.AirPlay, Step.Connect, Outcome.Ok),
+                CastJournal.Entry(at(9), tv, Protocol.AirPlay, Step.Connect, Outcome.Started, detail = "192.168.1.30:7000"),
                 CastJournal.Entry(
-                    at(9), tv, Protocol.AirPlay, CastJob.Mirror, Step.Fallback, Outcome.Started, "Refused",
+                    at(9), tv, Protocol.AirPlay, Step.Fallback, Outcome.Started, "Refused",
                     "after GoogleCast",
                 ),
                 CastJournal.Entry(
-                    at(8), tv, Protocol.GoogleCast, CastJob.Mirror, Step.Connect, Outcome.Failed, "Refused",
+                    at(8), tv, Protocol.GoogleCast, Step.Connect, Outcome.Failed, "Refused",
                     "LAUNCH 0F5096E8: LAUNCH_ERROR reason=NOT_ALLOWED",
                 ),
-                CastJournal.Entry(at(6), tv, Protocol.GoogleCast, CastJob.Mirror, Step.Connect, Outcome.Started, detail = "192.168.1.30:8009"),
+                CastJournal.Entry(at(6), tv, Protocol.GoogleCast, Step.Connect, Outcome.Started, detail = "192.168.1.30:8009"),
                 CastJournal.Entry(
-                    at(6), tv, null, CastJob.Mirror, Step.Begin, Outcome.Started,
-                    detail = "GoogleCast 192.168.1.30:8009 [Audio, Mirror, Photo, Video]; " +
-                        "AirPlay 192.168.1.30:7000 [Audio, MirrorDelayed, Photo, Video] pin",
+                    at(6), tv, null, Step.Begin, Outcome.Started,
+                    detail = "GoogleCast 192.168.1.30:8009 [Mirror]; " +
+                        "AirPlay 192.168.1.30:7000 [MirrorDelayed] pin",
                 ),
             ),
         )

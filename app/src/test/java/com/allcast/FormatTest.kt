@@ -2,7 +2,6 @@ package com.allcast
 
 import com.allcast.util.clock
 import com.allcast.util.fmt
-import com.allcast.util.mediaTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -18,7 +17,5 @@ class FormatTest {
     @Test fun durations() {
         assertEquals("12:47", clock(767_000))
         assertEquals("1:02:03", clock(3_723_000))
-        assertEquals("2:14", mediaTime(134_000))
-        assertEquals("8:31", mediaTime(511_000))
     }
 }

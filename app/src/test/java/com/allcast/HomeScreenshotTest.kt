@@ -25,9 +25,8 @@ class HomeScreenshotTest {
     @Test fun search() = compose.shot("Recherche", nav = NavState(page = Page.Search), setup = searching)
     @Test fun searchDark() = compose.shot("Recherche-sombre", dark = true, nav = NavState(page = Page.Search), setup = searching)
 
-    // Recherche also finds the mockup's album, video and playlist about the living room.
+    // Recherche finds the living-room TV (Allcast casts only the screen: the mockup's media results are gone).
     private val searching: (MainViewModel) -> Unit = {
-        it.seedMedia(MockupMedia(MockupData.gallery + MockupData.searchExtras))
         it.searchQuery.value = "salon"
     }
 

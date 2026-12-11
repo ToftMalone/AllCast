@@ -33,9 +33,6 @@ data class CastInfo(
     /** Video output (bit 0). Assumed when `ca` is absent. */
     val videoOut: Boolean get() = bit(0) ?: true
 
-    /** Audio output (bit 2). Assumed when `ca` is absent. */
-    val audioOut: Boolean get() = bit(2) ?: true
-
     /**
      * A multizone group: `ca` bit 5, model `Google Cast Group`, or a port other than 8009 (pychromecast). A group is
      * never a device: it lives on its leader's address and plays only audio.
@@ -53,8 +50,8 @@ data class CastInfo(
     val kind: DeviceKind get() = CastTxt.kind(model, videoOut)
 
     fun capabilitySet(): Set<Capability> = buildSet {
-        if (videoOut) addAll(listOf(Capability.Mirror, Capability.Video, Capability.Photo))
-        if (audioOut) add(Capability.Audio)
+        // Cast Streaming needs a screen: an audio-only device (a speaker) takes nothing Allcast sends.
+        if (videoOut) add(Capability.Mirror)
     }
 
     /** As a sighting; null for a group (never listed). */

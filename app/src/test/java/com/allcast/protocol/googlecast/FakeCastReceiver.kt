@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A CASTV2 receiver for tests, on a plain loopback socket (or any streams): answers the connection, heartbeat,
- * receiver, media and webrtc namespaces like a Cast device running the Default Media Receiver and the mirroring app.
+ * receiver and webrtc namespaces like a Cast device running the mirroring app.
  */
 class FakeCastReceiver(
     /** Port of the UDP « receiver » the ANSWER points to (0: none). */
@@ -42,10 +42,6 @@ class FakeCastReceiver(
     @Volatile var muted = false
     @Volatile var standBy: Boolean? = false
     @Volatile var otherApp: Pair<String, String>? = null // appId, displayName running before us
-    @Volatile var playerState = "IDLE"
-    @Volatile var currentTime = 0.0
-    @Volatile var mediaSessionId = 0L
-    @Volatile var contentId: String? = null
     @Volatile var offer: JsonObject? = null
     @Volatile var answerResult: (JsonObject) -> JsonObject = { o -> defaultAnswer(o) }
     private val apps = CopyOnWriteArrayList<Map<String, Any?>>()
@@ -118,20 +114,6 @@ class FakeCastReceiver(
         return linkedMapOf("type" to "RECEIVER_STATUS", "requestId" to (requestId ?: 0), "status" to status)
     }
 
-    fun mediaStatus(requestId: Int = 0, idleReason: String? = null): JsonObject {
-        val s = linkedMapOf<String, Any?>(
-            "mediaSessionId" to mediaSessionId,
-            "playbackRate" to 1,
-            "playerState" to playerState,
-            "currentTime" to currentTime,
-            "supportedMediaCommands" to 15,
-            "volume" to mapOf("level" to 1, "muted" to false),
-            "media" to mapOf("contentId" to contentId, "streamType" to "BUFFERED", "contentType" to "video/mp4", "duration" to 120.5),
-        )
-        idleReason?.let { s["idleReason"] = it }
-        return linkedMapOf("type" to "MEDIA_STATUS", "requestId" to requestId, "status" to listOf(s))
-    }
-
     private fun handle(m: CastMessage) {
         val json = parseJsonObject(m.payloadUtf8) ?: return
         val type = json.str("type")
@@ -190,30 +172,6 @@ class FakeCastReceiver(
                     }
                 }
             }
-            Ns.MEDIA -> {
-                if (!answerRequests) return
-                when (type) {
-                    "LOAD" -> {
-                        val media = json.obj("media")!!
-                        if (media.str("contentType") == "video/x-broken") {
-                            send("transport-1", m.sourceId, Ns.MEDIA, mapOf("type" to "LOAD_FAILED", "requestId" to rid))
-                            return
-                        }
-                        // The previous media is interrupted, then the new one plays.
-                        if (mediaSessionId > 0) send("transport-1", "*", Ns.MEDIA, mediaStatus(0, "INTERRUPTED").also { playerState = "IDLE" })
-                        mediaSessionId++
-                        contentId = media.str("contentId")
-                        currentTime = json.num("currentTime") ?: 0.0
-                        playerState = if (json.bool("autoplay") == false) "PAUSED" else "PLAYING"
-                        send("transport-1", m.sourceId, Ns.MEDIA, mediaStatus(rid))
-                    }
-                    "PLAY" -> { playerState = "PLAYING"; send("transport-1", m.sourceId, Ns.MEDIA, mediaStatus(rid)) }
-                    "PAUSE" -> { playerState = "PAUSED"; send("transport-1", m.sourceId, Ns.MEDIA, mediaStatus(rid)) }
-                    "SEEK" -> { currentTime = json.num("currentTime") ?: 0.0; send("transport-1", m.sourceId, Ns.MEDIA, mediaStatus(rid)) }
-                    "STOP" -> { playerState = "IDLE"; send("transport-1", m.sourceId, Ns.MEDIA, mediaStatus(rid, "CANCELLED")) }
-                    "GET_STATUS" -> send("transport-1", m.sourceId, Ns.MEDIA, mediaStatus(rid))
-                }
-            }
             Ns.WEBRTC -> if (type == "OFFER") {
                 offer = json
                 send("transport-1", m.sourceId, Ns.WEBRTC, answerResult(json))
@@ -225,9 +183,9 @@ class FakeCastReceiver(
         otherApp = null
         apps.clear()
         apps += mapOf(
-            "appId" to appId, "displayName" to "Default Media Receiver", "sessionId" to "session-1",
+            "appId" to appId, "displayName" to "Chrome Mirroring", "sessionId" to "session-1",
             "transportId" to "transport-1", "isIdleScreen" to false,
-            "namespaces" to listOf(mapOf("name" to Ns.MEDIA), mapOf("name" to Ns.WEBRTC)),
+            "namespaces" to listOf(mapOf("name" to Ns.WEBRTC)),
         )
     }
 

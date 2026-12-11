@@ -30,7 +30,7 @@ class ProtocolsTest {
 
     @Test fun airPlayMirrorsAnAppleTvThatSaysWhatItDoes() {
         val e = Endpoint(
-            Protocol.AirPlay, "192.168.1.42", 7000, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio),
+            Protocol.AirPlay, "192.168.1.42", 7000, setOf(Capability.MirrorDelayed),
             attributes = mapOf(
                 "features" to "0x" + java.lang.Long.toHexString(AirPlayTxt.parseFeatures("0x4A7FDFD5,0x3C155FDE")!!),
                 "flags" to "0x244",
@@ -39,7 +39,6 @@ class ProtocolsTest {
         )
         val d = Device("appletv", "Apple TV", DeviceKind.SetTopBox, listOf(e))
         assertEquals(Protocol.AirPlay, registry.best(d, Capability.Mirror)?.protocol)
-        assertEquals(Protocol.AirPlay, registry.best(d, Capability.Video)?.protocol)
     }
 
     @Test fun onlyGoogleCastAndAirPlayAreRegistered() {

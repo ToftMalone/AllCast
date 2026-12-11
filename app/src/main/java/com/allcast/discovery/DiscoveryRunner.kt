@@ -271,7 +271,7 @@ class DiscoveryRunner(
             engine.devices() to carried
         }
         val list = if (carry.isEmpty()) fresh else fresh + carry.filter { old -> fresh.none { sameDevice(it, old) } }
-        _devices.value = DeviceRanker.rank(list, DeviceRanker.Action.Mirror, locale())
+        _devices.value = DeviceRanker.rank(list, locale())
     }
 
     /** A device of the new run is one of the previous run's: same id, a MAC in common, or an address in common. */

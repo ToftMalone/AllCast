@@ -3,7 +3,6 @@ package com.allcast.protocol.googlecast
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
-import com.allcast.cast.CastJob
 import com.allcast.cast.CastProtocol
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
@@ -22,21 +21,18 @@ import kotlinx.coroutines.selects.select
 
 /**
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
- * 8009, the Default Media Receiver (`CC1AD845`) for photos, videos and music, and Cast Streaming to Google's
- * mirroring receiver (`0F5096E8`) for the screen. Both are asked for with GET_APP_AVAILABILITY before LAUNCH, as
- * Chrome does. Unlike Chrome, an app called unavailable is still launched once: an Android TV receiver may answer
+ * 8009, and Cast Streaming to Google's mirroring receiver (`0F5096E8`) for the screen. The receiver app is asked for
+ * with GET_APP_AVAILABILITY before LAUNCH, as Chrome does. Unlike Chrome, an app called unavailable is still launched once: an Android TV receiver may answer
  * availability wrongly for a sender that is not Chrome. When that LAUNCH fails too, the answer
  * is NotSupported (both answers and the receiver's own status in the detail), and the core then goes on with the
  * device's next protocol (AirPlay on a Google TV that also does it).
  *
  * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
- * receiver app needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
+ * mirroring receiver needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
  */
 class GoogleCastProtocol(
     /** Opens the byte streams to a receiver (TLS in the app; tests inject plain sockets). Blocking. */
     private val opener: (host: String, port: Int) -> CastStreams = CastTls::open,
-    /** elapsedRealtime (RemoteStatus.at). */
-    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val timing: Timing = Timing(),
     /**
      * What the receiver said about itself (standby, running app) when Allcast connected, for discovery
@@ -59,18 +55,13 @@ class GoogleCastProtocol(
          * USER_PENDING_AUTHORIZATION): Chromium kLaunchMaxTimeout.
          */
         val authorizationTimeoutMs: Long = 120_000,
-        /** The receiver fetches the file before it answers a LOAD. */
-        val loadTimeoutMs: Long = 30_000,
         val answerTimeoutMs: Long = 15_000,
         val firstFrameTimeoutMs: Long = 8_000,
-        /** GET_STATUS while media plays, to keep the position fresh. */
-        val mediaPollMs: Long = 5_000,
         /** No RTCP for this long while mirroring: the receiver is gone. */
         val rtcpTimeoutMs: Long = 15_000,
     )
 
     override val protocol: Protocol = Protocol.GoogleCast
-    override val jobs: Set<CastJob> = setOf(CastJob.Mirror, CastJob.Media)
 
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
         val port = endpoint.port.takeIf { it > 0 } ?: CastTxt.PORT
@@ -95,7 +86,7 @@ class GoogleCastProtocol(
             endpoint.attributes["castId"]?.let { id -> runCatching { onReceiverStatus?.invoke(id, status.toDiscovery()) } }
             context.progress(ConnectStep.Found)
 
-            val app = when (val l = launchFor(channel, context.job, status)) {
+            val app = when (val l = launchFor(channel, status)) {
                 is CastResult.Ok -> l.value
                 is CastResult.Err -> return fail(channel, l.error)
             }
@@ -103,12 +94,9 @@ class GoogleCastProtocol(
             context.progress(ConnectStep.Secured)
             val connection = GoogleCastConnection(
                 channel = channel,
-                job = context.job,
                 app = app,
-                initial = status,
                 context = context,
                 host = endpoint.host,
-                clock = clock,
                 timing = timing,
             )
             connection.start()
@@ -128,16 +116,16 @@ class GoogleCastProtocol(
     }
 
     /**
-     * Launches the first receiver app of [job] the receiver offers ([CastApps.candidates]), asking it first with
+     * Launches the first mirroring receiver app the receiver offers ([CastApps.candidates]), asking it first with
      * GET_APP_AVAILABILITY as Chrome does. An app called APP_UNAVAILABLE is still launched once, with the ordinary
      * [Timing.launchTimeoutMs], since an Android TV receiver may answer availability wrongly for a sender that is not
      * Chrome; if that fails too, the app is NotSupported whatever the receiver said (the core goes on with
-     * the device's next protocol). The detail keeps both answers (`CC1AD845 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR
+     * the device's next protocol). The detail keeps both answers (`0F5096E8 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR
      * NOT_FOUND`) and, on failure, a summary of the receiver's own [status] (standby, input, running apps).
      */
-    internal suspend fun launchFor(channel: CastChannel, job: CastJob, status: ReceiverStatus? = null): CastResult<ReceiverApp> {
+    internal suspend fun launchFor(channel: CastChannel, status: ReceiverStatus? = null): CastResult<ReceiverApp> {
         val notes = ArrayList<String>()
-        for (appId in CastApps.candidates(job)) {
+        for (appId in CastApps.candidates) {
             if (availability(channel, appId) == AppAvailability.Unavailable) {
                 when (val r = launch(channel, appId)) {
                     is CastResult.Ok -> {
@@ -156,7 +144,7 @@ class GoogleCastProtocol(
             }
         }
         // None offered: say what the receiver has of the other known receivers, without launching them.
-        for (probe in CastApps.probes(job)) notes += "$probe ${availability(channel, probe).wire}"
+        for (probe in CastApps.probes) notes += "$probe ${availability(channel, probe).wire}"
         status?.let { notes += it.summary() }
         return CastResult.Err(CastError.NotSupported(notes.joinToString("; ")))
     }

@@ -71,11 +71,10 @@ class MainActivity : ComponentActivity() {
         openFrom(intent)
     }
 
-    /** Opened from the notification or the tile: the session, the player or the home screen. */
+    /** Opened from the notification or the tile: the session or the home screen. */
     private fun openFrom(intent: Intent?) {
         when (intent?.getStringExtra(CastNotifications.EXTRA_OPEN)) {
-            CastNotifications.OPEN_SESSION -> vm.openCastPage(Page.Session)
-            CastNotifications.OPEN_PLAYER -> vm.openCastPage(Page.Player)
+            CastNotifications.OPEN_SESSION -> vm.openSession()
             CastNotifications.OPEN_HOME -> vm.home()
         }
         intent?.removeExtra(CastNotifications.EXTRA_OPEN)

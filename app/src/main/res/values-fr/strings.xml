@@ -23,7 +23,6 @@
     <string name="dock_deselect">Désélectionner</string>
     <string name="dock_all_devices">Tous les appareils</string>
     <string name="dock_tab_screen">Écran</string>
-    <string name="dock_tab_media">Médias</string>
 
     <string name="snackbar_ok">OK</string>
 
@@ -35,5 +34,4 @@
     <!-- Ce qui ne marche pas encore : dit dans un snackbar plutôt que simulé (les protocoles arrivent dans les versions suivantes). -->
     <string name="unavailable_mirroring">La duplication de l’écran arrive dans une prochaine version</string>
     <string name="unavailable_airplay_code">L’appairage AirPlay arrive dans une prochaine version</string>
-    <string name="unavailable_media">La diffusion des photos, vidéos et musiques arrive dans une prochaine version</string>
 </resources>

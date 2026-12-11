@@ -58,7 +58,7 @@ class AirPlayOnCastTvTest {
 
     // TXT records of real third-party TVs.
 
-    @Test fun thirdPartyTvRecordsAreUsableForMirroringAndMedia() {
+    @Test fun thirdPartyTvRecordsAreUsableForMirroring() {
         val ap = AirPlayProtocol()
         for ((txt, maker) in listOf(philipsTxt to "Philips", samsungTxt to "Samsung", lgTxt to "LG Electronics")) {
             val info = AirPlayTxt.parse(service(Mdns.AirPlay, maker, 7000, "192.168.1.50", *txt))!!
@@ -66,16 +66,14 @@ class AirPlayOnCastTvTest {
             assertEquals(DeviceKind.Tv, info.kind)
             // Lower word 0x7F8AD0: bits 4 (HLS), 7 (screen), 9 (audio); not 0 or 1. Upper: 33 (play queue), 38, 46, 48.
             assertTrue(maker, info.video && info.hls && info.audio && info.screen)
-            assertFalse(maker, info.photo)
             assertTrue(maker, info.needsPin) // 0x200: a code on the first connection
             assertFalse(maker, info.passwordRequired || info.homeOnly)
             val s = info.toSighting()
-            assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Mirror, Capability.Audio), s.capabilities)
+            assertEquals(setOf(Capability.MirrorDelayed, Capability.Mirror), s.capabilities)
             val e = DeviceMerger.merge(listOf(s)).single().endpoint(Protocol.AirPlay)!!
             val t = AirPlayTarget.from("x", e)
             assertTrue(maker, t.playQueue && t.hapPairing)
-            for (need in listOf(Capability.Mirror, Capability.Video, Capability.Audio)) assertTrue("$maker $need", ap.supports(e, need))
-            assertFalse(maker, ap.supports(e, Capability.Photo))
+            for (need in listOf(Capability.Mirror, Capability.MirrorDelayed)) assertTrue("$maker $need", ap.supports(e, need))
         }
     }
 
@@ -83,9 +81,9 @@ class AirPlayOnCastTvTest {
         val ap = AirPlayProtocol()
         val pw = AirPlayTxt.parse(service(Mdns.AirPlay, "p", 7000, "192.168.1.50", *philipsTxt.map { if (it.startsWith("flags=")) "flags=0x2C4" else it }.toTypedArray()))!!
         assertTrue(pw.passwordRequired)
-        assertFalse(ap.supports(DeviceMerger.merge(listOf(pw.toSighting())).single().endpoint(Protocol.AirPlay)!!, Capability.Video))
+        assertFalse(ap.supports(DeviceMerger.merge(listOf(pw.toSighting())).single().endpoint(Protocol.AirPlay)!!, Capability.MirrorDelayed))
         val home = AirPlayTxt.parse(service(Mdns.AirPlay, "h", 7000, "192.168.1.50", *philipsTxt.map { if (it == "acl=0") "acl=1" else it }.toTypedArray()))!!
-        assertFalse(ap.supports(DeviceMerger.merge(listOf(home.toSighting())).single().endpoint(Protocol.AirPlay)!!, Capability.Video))
+        assertFalse(ap.supports(DeviceMerger.merge(listOf(home.toSighting())).single().endpoint(Protocol.AirPlay)!!, Capability.MirrorDelayed))
     }
 
     // One card, both protocols, a stable id.

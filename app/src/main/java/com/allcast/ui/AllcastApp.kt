@@ -73,9 +73,6 @@ import com.allcast.ui.device.PinScreen
 import com.allcast.ui.session.SessionScreen
 import com.allcast.ui.home.HomeScreen
 import com.allcast.ui.home.SearchScreen
-import com.allcast.ui.media.DeviceMediaTab
-import com.allcast.ui.media.MiniPlayer
-import com.allcast.ui.media.PlayerScreen
 import com.allcast.ui.miracast.MiracastScreen
 import com.allcast.ui.onboarding.Onboarding
 import com.allcast.ui.settings.JournalScreen
@@ -131,7 +128,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
         val toaster = remember { Toaster() }
         // What the casting core says (a connection failed, the TV stopped the cast…).
         LaunchedEffect(vm) { vm.notices.collect { toaster.show(com.allcast.util.S(it)) } }
-        CompositionLocalProvider(LocalToaster provides toaster, com.allcast.ui.media.LocalThumbnails provides vm.thumbnails) {
+        CompositionLocalProvider(LocalToaster provides toaster) {
             Box(Modifier.fillMaxSize().background(cs.surface).then(if (systemBars != null) Modifier.padding(systemBars) else Modifier)) {
                 if (!settings.onboardingDone) {
                     Onboarding(vm, onDone = { vm.updateSettings { setOnboardingDone(true) } })
@@ -282,7 +279,6 @@ private fun PageHost(vm: MainViewModel, page: Page) {
                 when {
                     d == null -> Box(Modifier.fillMaxSize())
                     d.miracastOnly -> MiracastScreen(vm, d)
-                    p.tab == DockTab.Media -> DeviceMediaTab(vm, d)
                     // Its other protocols cannot mirror: the screen goes through the phone's own cast panel.
                     d.mirrorsThroughSystem -> MiracastScreen(vm, d)
                     else -> DeviceScreenTab(vm, d)
@@ -291,7 +287,6 @@ private fun PageHost(vm: MainViewModel, page: Page) {
             is Page.Connecting -> ConnectingScreen(vm, p.id)
             is Page.Pin -> PinScreen(vm, p.id)
             Page.Session -> SessionScreen(vm)
-            Page.Player -> PlayerScreen(vm)
             Page.Settings -> SettingsScreen(vm)
             Page.Journal -> JournalScreen(vm)
         }
@@ -300,8 +295,7 @@ private fun PageHost(vm: MainViewModel, page: Page) {
 
 /**
  * The selected device's dock: on the home screen once a device is picked (leading « Désélectionner ») and on its
- * pages (leading « Tous les appareils »). It springs in from below over a fading scrim, with the mini-player above it
- * while something plays.
+ * pages (leading « Tous les appareils »). It springs in from below over a fading scrim.
  */
 @Composable
 private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
@@ -334,16 +328,12 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
                     .graphicsLayer { translationY = offset.value },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if ((page as? Page.Device)?.tab == DockTab.Media) {
-                    MiniPlayer(vm, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
-                }
                 FloatingDock(
                     protocol = protocol,
                     selected = (page as? Page.Device)?.tab ?: DockTab.Screen,
                     onSelect = { tab -> vm.openDevice(device.id, tab) },
                     leading = if (onDevicePage) DockLeading.AllDevices else DockLeading.Deselect,
                     onLeading = { haptics.tick(); if (onDevicePage) vm.home() else vm.select(null) },
-                    mediaEnabled = !device.miracastOnly,
                 )
             }
         }

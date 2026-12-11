@@ -11,13 +11,10 @@ import com.allcast.cast.CaptureStats
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
-import com.allcast.cast.CastJob
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
-import com.allcast.cast.PlaybackState
-import com.allcast.cast.RemoteMedia
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
 import com.allcast.data.AppSettings
@@ -26,7 +23,6 @@ import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
-import com.allcast.model.MediaType
 import com.allcast.model.Protocol
 import com.allcast.stream.Aac
 import com.allcast.stream.HttpLease
@@ -50,6 +46,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,20 +56,18 @@ class GoogleCastLoopbackTest {
     private val receiver = FakeCastReceiver()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val statuses = CopyOnWriteArrayList<Pair<String, CastReceiverStatus>>()
-    private var clockMs = 1_000L
     private val fastTiming = GoogleCastProtocol.Timing(
         channel = CastChannel.Timing(pingIntervalMs = 100, lostAfterMs = 600, requestTimeoutMs = 2_000),
-        availabilityTimeoutMs = 300, launchTimeoutMs = 2_000, authorizationTimeoutMs = 6_000, loadTimeoutMs = 2_000, answerTimeoutMs = 2_000, firstFrameTimeoutMs = 3_000,
-        mediaPollMs = 200, rtcpTimeoutMs = 2_000,
+        availabilityTimeoutMs = 300, launchTimeoutMs = 2_000, authorizationTimeoutMs = 6_000, answerTimeoutMs = 2_000, firstFrameTimeoutMs = 3_000,
+        rtcpTimeoutMs = 2_000,
     )
     private val protocol = GoogleCastProtocol(
         opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
-        clock = { clockMs },
         timing = fastTiming,
         onReceiverStatus = { id, st -> statuses += id to st },
     )
 
-    private inner class Ctx(override val job: CastJob) : CastContext {
+    private inner class Ctx : CastContext {
         val steps = CopyOnWriteArrayList<ConnectStep>()
         override val android: Context get() = error("no Android context in JVM tests")
         override val scope: CoroutineScope get() = this@GoogleCastLoopbackTest.scope
@@ -85,10 +80,10 @@ class GoogleCastLoopbackTest {
 
     private fun device(port: Int) = Device(
         id = "cast:abc", name = "Freebox", kind = DeviceKind.SetTopBox,
-        endpoints = listOf(Endpoint(Protocol.GoogleCast, "127.0.0.1", port, setOf(Capability.Mirror, Capability.Video), attributes = mapOf("castId" to "abc"))),
+        endpoints = listOf(Endpoint(Protocol.GoogleCast, "127.0.0.1", port, setOf(Capability.Mirror), attributes = mapOf("castId" to "abc"))),
     )
 
-    private suspend fun connect(job: CastJob, ctx: Ctx = Ctx(job)): CastConnection {
+    private suspend fun connect(ctx: Ctx = Ctx()): CastConnection {
         val d = device(receiver.listen())
         val r = protocol.connect(d, d.endpoints[0], ctx)
         assertTrue("connect: $r", r is CastResult.Ok)
@@ -100,19 +95,12 @@ class GoogleCastLoopbackTest {
         scope.cancel()
     }
 
-    private val media = RemoteMedia(
-        url = "http://127.0.0.1:8080/tok/media/1.mp4", mimeType = "video/mp4", type = MediaType.Video, title = "Plage",
-        durationMs = 120_500, startMs = 3_000,
-    )
-
-    @Test fun connectLaunchLoadControlStop() = runBlocking {
+    @Test fun connectLaunchAndClose() = runBlocking {
         receiver.otherApp = "233637DE" to "YouTube"
-        val ctx = Ctx(CastJob.Media)
-        val c = connect(CastJob.Media, ctx)
+        val ctx = Ctx()
+        val c = connect(ctx)
         assertEquals(listOf(ConnectStep.Found, ConnectStep.Secured), ctx.steps)
         assertEquals(LinkState.Connected, c.link.value)
-        assertTrue(c.capabilities.volume)
-        assertEquals(setOf(MediaType.Photo, MediaType.Video, MediaType.Audio), c.capabilities.media)
         // Discovery heard what ran before Allcast launched its app.
         assertEquals("abc", statuses.single().first)
         assertEquals(CastReceiverStatus(standBy = false, appRunning = true, appName = "YouTube"), statuses.single().second)
@@ -121,90 +109,34 @@ class GoogleCastLoopbackTest {
         assertNotNull(receiver.next { it.namespace == Ns.CONNECTION && it.destinationId == "transport-1" })
         assertEquals(listOf("receiver-0", "transport-1"), receiver.received.filter { it.namespace == Ns.CONNECTION }.map { it.destinationId })
         val launch = receiver.received.first { parseJsonObject(it.payloadUtf8)?.str("type") == "LAUNCH" }
-        assertEquals(CastApps.DEFAULT_MEDIA_RECEIVER, parseJsonObject(launch.payloadUtf8)!!.str("appId"))
+        assertEquals(CastApps.MIRRORING, parseJsonObject(launch.payloadUtf8)!!.str("appId"))
 
-        assertEquals(CastResult.Done, c.load(media))
-        val load = parseJsonObject(receiver.received.first { parseJsonObject(it.payloadUtf8)?.str("type") == "LOAD" }.payloadUtf8)!!
-        assertEquals(3.0, load.num("currentTime")!!, 1e-9)
-        assertEquals("transport-1", receiver.received.first { parseJsonObject(it.payloadUtf8)?.str("type") == "LOAD" }.destinationId)
-        var st = c.status.value
-        assertEquals(PlaybackState.Playing, st.state)
-        assertEquals(3_000L, st.positionMs)
-        assertEquals(120_500L, st.durationMs)
-        assertEquals(clockMs, st.at)
-        assertEquals(media.url, st.url)
-        assertEquals(0.4f, st.volume!!, 1e-6f)
-
-        clockMs = 5_000
-        assertEquals(CastResult.Done, c.pause())
-        assertEquals(PlaybackState.Paused, c.status.value.state)
-        assertEquals(5_000L, c.status.value.at)
-        assertEquals(CastResult.Done, c.seek(60_000))
-        assertEquals(60_000L, c.status.value.positionMs)
-        assertEquals(CastResult.Done, c.play())
-        assertEquals(PlaybackState.Playing, c.status.value.state)
-        assertEquals(CastResult.Done, c.setVolume(0.8f))
-        withTimeout(2_000) { c.status.first { it.volume == 0.8f } }
-
-        // A status the receiver broadcasts on its own: the end of the file.
-        receiver.playerState = "IDLE"
-        receiver.send("transport-1", "*", Ns.MEDIA, receiver.mediaStatus(0, "FINISHED"))
-        withTimeout(2_000) { c.status.first { it.state == PlaybackState.Ended } }
-
-        assertEquals(CastResult.Done, c.stop())
         c.close()
         assertEquals(LinkState.Closed, c.link.value)
-        // Stopped by the user: the receiver app was stopped, then the virtual connections closed.
+        // The mirroring receiver was stopped, then the virtual connections closed.
         assertNotNull(receiver.next { parseJsonObject(it.payloadUtf8)?.str("type") == "STOP" && it.namespace == Ns.RECEIVER })
         assertNotNull(receiver.next { parseJsonObject(it.payloadUtf8)?.str("type") == "CLOSE" })
         c.close() // Idempotent.
     }
 
-    @Test fun ignoresTheInterruptedStatusOfThePreviousMedia() = runBlocking {
-        val c = connect(CastJob.Media)
-        assertEquals(CastResult.Done, c.load(media))
-        assertEquals(CastResult.Done, c.load(media.copy(url = "http://127.0.0.1:8080/tok/media/2.mp4", startMs = 0)))
-        Thread.sleep(200)
-        assertEquals(PlaybackState.Playing, c.status.value.state)
-        assertEquals("http://127.0.0.1:8080/tok/media/2.mp4", c.status.value.url)
-        c.close()
-    }
-
-    @Test fun refusedMediaIsMediaNotSupported() = runBlocking {
-        val c = connect(CastJob.Media)
-        val r = c.load(media.copy(mimeType = "video/x-broken"))
-        assertTrue("$r", (r as CastResult.Err).error is CastError.MediaNotSupported)
-        // Known unplayable types are refused without asking the receiver.
-        val heic = c.load(media.copy(mimeType = "image/heic", type = MediaType.Photo))
-        assertTrue((heic as CastResult.Err).error is CastError.MediaNotSupported)
-        assertEquals(1, receiver.received.count { parseJsonObject(it.payloadUtf8)?.str("type") == "LOAD" })
-        // A receiver error while playing reaches status.error.
-        assertEquals(CastResult.Done, c.load(media))
-        receiver.playerState = "IDLE"
-        receiver.send("transport-1", "*", Ns.MEDIA, receiver.mediaStatus(0, "ERROR"))
-        val st = withTimeout(2_000) { c.status.first { it.error != null } }
-        assertTrue(st.error is CastError.MediaNotSupported)
-        c.close()
-    }
-
     private fun sent(type: String) = receiver.received.mapNotNull { m -> parseJsonObject(m.payloadUtf8)?.takeIf { it.str("type") == type } }
 
-    private suspend fun connectError(job: CastJob): CastError {
+    private suspend fun connectError(): CastError {
         val d = device(receiver.listen())
-        val r = protocol.connect(d, d.endpoints[0], Ctx(job))
+        val r = protocol.connect(d, d.endpoints[0], Ctx())
         assertTrue("$r", r is CastResult.Err)
         return (r as CastResult.Err).error
     }
 
     @Test fun refusedOnTheTvIsRefused() = runBlocking {
         receiver.refuseLaunch = true
-        val e = connectError(CastJob.Media)
+        val e = connectError()
         assertTrue("$e", e is CastError.Refused)
-        assertEquals("LAUNCH_ERROR USER_NOT_ALLOWED CC1AD845", e.detail)
+        assertEquals("LAUNCH_ERROR USER_NOT_ALLOWED 0F5096E8", e.detail)
     }
 
     @Test fun asksAvailabilityThenLaunchesLikeChrome() = runBlocking {
-        val c = connect(CastJob.Mirror)
+        val c = connect()
         val kinds = receiver.received.filter { it.namespace == Ns.RECEIVER }.mapNotNull { parseJsonObject(it.payloadUtf8)?.str("type") }
         assertEquals(listOf("GET_STATUS", "GET_APP_AVAILABILITY", "LAUNCH"), kinds)
         assertEquals(listOf(CastApps.MIRRORING), sent("GET_APP_AVAILABILITY").single()["appId"])
@@ -219,12 +151,10 @@ class GoogleCastLoopbackTest {
 
     @Test fun unavailableAppIsStillLaunchedOnce() = runBlocking {
         // Some Android TV receivers call an app unavailable to a sender that is not Chrome, then launch it.
-        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
-        val c = connect(CastJob.Media)
+        receiver.unavailableApps = setOf(CastApps.MIRRORING)
+        val c = connect()
         assertEquals(LinkState.Connected, c.link.value)
         assertEquals(1, sent("LAUNCH").size)
-        assertEquals(CastResult.Done, c.load(media))
-        assertEquals(PlaybackState.Playing, c.status.value.state)
         c.close()
     }
 
@@ -233,7 +163,7 @@ class GoogleCastLoopbackTest {
         receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "NOT_FOUND")
         receiver.otherApp = "E8C28D3C" to "Backdrop"
         receiver.extraStatus = mapOf("userEq" to emptyMap<String, Any>())
-        val e = connectError(CastJob.Mirror)
+        val e = connectError()
         assertTrue("$e", e is CastError.NotSupported)
         assertEquals(
             "0F5096E8 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR NOT_FOUND; 674A0243 APP_UNAVAILABLE; " +
@@ -246,37 +176,35 @@ class GoogleCastLoopbackTest {
     }
 
     @Test fun unavailableAndRefusedOnTheTvStillFallsBack() = runBlocking {
-        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        receiver.unavailableApps = setOf(CastApps.MIRRORING)
         receiver.refuseLaunch = true
-        val e = connectError(CastJob.Media)
+        val e = connectError()
         assertTrue("$e", e is CastError.NotSupported)
-        assertTrue(e.detail!!, e.detail!!.startsWith("CC1AD845 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR USER_NOT_ALLOWED; receiver "))
+        assertTrue(e.detail!!, e.detail!!.startsWith("0F5096E8 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR USER_NOT_ALLOWED; 674A0243 APP_AVAILABLE; receiver "))
     }
 
     @Test fun unavailableAppColdStartingIsWaitedFor() = runBlocking {
         // A receiver that called the app unavailable but takes a while to start it: the ordinary launch timeout
         // applies, so the late answer is taken, not left to come up over the protocol the core fell back to.
-        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        receiver.unavailableApps = setOf(CastApps.MIRRORING)
         receiver.launchDelayMs = 1_000
-        val c = connect(CastJob.Media)
+        val c = connect()
         assertEquals(LinkState.Connected, c.link.value)
         assertEquals(1, sent("LAUNCH").size)
-        assertEquals(CastResult.Done, c.load(media))
         c.close()
     }
 
     @Test fun unavailableAppNeverAnsweredUsesTheOrdinaryLaunchTimeout() = runBlocking {
-        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        receiver.unavailableApps = setOf(CastApps.MIRRORING)
         receiver.ignoreLaunch = true
         val slow = GoogleCastProtocol(
             opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
-            clock = { clockMs },
             timing = fastTiming.copy(launchTimeoutMs = 500),
         )
         val d = device(receiver.listen())
-        val e = (slow.connect(d, d.endpoints[0], Ctx(CastJob.Media)) as CastResult.Err).error
+        val e = (slow.connect(d, d.endpoints[0], Ctx()) as CastResult.Err).error
         assertTrue("$e", e is CastError.NotSupported)
-        assertTrue(e.detail!!, e.detail!!.startsWith("CC1AD845 APP_UNAVAILABLE; LAUNCH -> no answer in 500 ms; receiver "))
+        assertTrue(e.detail!!, e.detail!!.startsWith("0F5096E8 APP_UNAVAILABLE; LAUNCH -> no answer in 500 ms; 674A0243 "))
         assertEquals(1, sent("LAUNCH").size)
     }
 
@@ -294,7 +222,7 @@ class GoogleCastLoopbackTest {
 
     @Test fun launchNotFoundIsNotSupported() = runBlocking {
         receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "NOT_FOUND")
-        val e = connectError(CastJob.Mirror)
+        val e = connectError()
         assertTrue("$e", e is CastError.NotSupported)
         assertTrue(e.detail!!, e.detail!!.startsWith("LAUNCH_ERROR NOT_FOUND 0F5096E8"))
         assertEquals(1, sent("LAUNCH").size)
@@ -302,28 +230,28 @@ class GoogleCastLoopbackTest {
 
     @Test fun unansweredAvailabilityStillLaunches() = runBlocking {
         receiver.answerAvailability = false
-        val c = connect(CastJob.Media)
+        val c = connect()
         assertEquals(1, sent("LAUNCH").size)
         c.close()
     }
 
     @Test fun cancelledLaunchIsRetriedOnce() = runBlocking {
         receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "CANCELLED")
-        val c = connect(CastJob.Media)
+        val c = connect()
         assertEquals(2, sent("LAUNCH").size)
         c.close()
     }
 
     @Test fun cancelledTwiceFails() = runBlocking {
         repeat(2) { receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "CANCELLED") }
-        val e = connectError(CastJob.Media)
+        val e = connectError()
         assertTrue("$e", e is CastError.Failed)
         assertEquals(2, sent("LAUNCH").size)
     }
 
     @Test fun invalidLaunchIsRetriedInTheBareForm() = runBlocking {
         receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "BAD_PARAMETER")
-        val c = connect(CastJob.Mirror)
+        val c = connect()
         val launches = sent("LAUNCH")
         assertEquals(2, launches.size)
         assertNotNull(launches[0]["supportedAppTypes"])
@@ -334,7 +262,7 @@ class GoogleCastLoopbackTest {
     @Test fun waitsWhileTheTvAsksItsUser() = runBlocking {
         // Approval comes after launchTimeoutMs (2 s) but within authorizationTimeoutMs.
         receiver.approveAfterMs = 2_600
-        val c = connect(CastJob.Mirror)
+        val c = connect()
         assertEquals(LinkState.Connected, c.link.value)
         c.close()
     }
@@ -355,20 +283,20 @@ class GoogleCastLoopbackTest {
 
     @Test fun unreachableReceiver() = runBlocking {
         val closedPort = java.net.ServerSocket(0).use { it.localPort }
-        val d = device(0).copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "127.0.0.1", closedPort, setOf(Capability.Video))))
-        val r = protocol.connect(d, d.endpoints[0], Ctx(CastJob.Media))
+        val d = device(0).copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "127.0.0.1", closedPort, setOf(Capability.Mirror))))
+        val r = protocol.connect(d, d.endpoints[0], Ctx())
         assertTrue("$r", (r as CastResult.Err).error is CastError.Unreachable)
     }
 
     @Test fun silentReceiverTimesOut() = runBlocking {
         receiver.answerRequests = false
         val d = device(receiver.listen())
-        val r = protocol.connect(d, d.endpoints[0], Ctx(CastJob.Media))
+        val r = protocol.connect(d, d.endpoints[0], Ctx())
         assertTrue("$r", (r as CastResult.Err).error is CastError.Timeout)
     }
 
     @Test fun missedPongsLoseTheLink() = runBlocking {
-        val c = connect(CastJob.Media)
+        val c = connect()
         receiver.silent = true
         val st = withTimeout(3_000) { c.link.first { it is LinkState.Lost } }
         assertTrue((st as LinkState.Lost).error is CastError.LinkLost)
@@ -377,14 +305,14 @@ class GoogleCastLoopbackTest {
     }
 
     @Test fun droppedSocketLosesTheLink() = runBlocking {
-        val c = connect(CastJob.Media)
+        val c = connect()
         receiver.dropConnection()
         val st = withTimeout(3_000) { c.link.first { it is LinkState.Lost } }
         assertTrue((st as LinkState.Lost).error is CastError.LinkLost)
     }
 
     @Test fun theReceiverEndingTheAppClosesTheLink() = runBlocking {
-        val c = connect(CastJob.Media)
+        val c = connect()
         // Another sender (or the TV's remote) stops the app: RECEIVER_STATUS without our session.
         receiver.otherApp = "233637DE" to "YouTube"
         receiver.send("receiver-0", "*", Ns.RECEIVER, receiver.receiverStatus(0).let { m ->
@@ -503,9 +431,9 @@ class GoogleCastLoopbackTest {
         receiver.udpPort = udp.socket.localPort
         val source = FakeSource()
         try {
-            val ctx = Ctx(CastJob.Mirror)
-            val c = connect(CastJob.Mirror, ctx)
-            assertTrue(c.capabilities.mirror)
+            val ctx = Ctx()
+            val c = connect(ctx)
+            assertFalse(c.capabilities.delayedMirror)
             val launch = receiver.received.first { parseJsonObject(it.payloadUtf8)?.str("type") == "LAUNCH" }
             assertEquals(CastApps.MIRRORING, parseJsonObject(launch.payloadUtf8)!!.str("appId"))
 
@@ -588,7 +516,7 @@ class GoogleCastLoopbackTest {
         receiver.udpPort = udp.localPort
         val source = FakeSource()
         try {
-            val c = connect(CastJob.Mirror)
+            val c = connect()
             assertEquals(CastResult.Done, c.startMirroring(source))
             val st = withTimeout(5_000) { c.link.first { it is LinkState.Lost } }
             assertTrue((st as LinkState.Lost).error is CastError.LinkLost)
@@ -604,7 +532,7 @@ class GoogleCastLoopbackTest {
             mapOf("type" to "ANSWER", "seqNum" to o.int("seqNum"), "result" to "ok",
                 "answer" to mapOf("udpPort" to 9, "sendIndexes" to listOf(0), "ssrcs" to listOf(1)))
         }
-        val c = connect(CastJob.Mirror)
+        val c = connect()
         val r = c.startMirroring(FakeSource())
         assertTrue("$r", (r as CastResult.Err).error is CastError.NotSupported)
         c.close()
@@ -617,7 +545,7 @@ class GoogleCastLoopbackTest {
             mapOf("type" to "ANSWER", "seqNum" to o.int("seqNum"), "result" to "error",
                 "error" to mapOf("code" to 18, "description" to "Failed to select any streams from OFFER"))
         }
-        val c = connect(CastJob.Mirror)
+        val c = connect()
         val r = c.startMirroring(FakeSource())
         val e = (r as CastResult.Err).error
         assertTrue("$e", e is CastError.NotSupported)
@@ -639,7 +567,7 @@ class GoogleCastLoopbackTest {
         }
         val source = FakeSource()
         try {
-            val c = connect(CastJob.Mirror)
+            val c = connect()
             assertEquals(CastResult.Done, c.startMirroring(source))
             assertEquals(null, source.request!!.audio)
             c.close()

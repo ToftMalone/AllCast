@@ -19,7 +19,6 @@ object Ns {
     const val CONNECTION = "urn:x-cast:com.google.cast.tp.connection"
     const val HEARTBEAT = "urn:x-cast:com.google.cast.tp.heartbeat"
     const val RECEIVER = "urn:x-cast:com.google.cast.receiver"
-    const val MEDIA = "urn:x-cast:com.google.cast.media"
     /** Cast Streaming control (OFFER / ANSWER), Open Screen `kCastWebrtcNamespace`. */
     const val WEBRTC = "urn:x-cast:com.google.cast.webrtc"
 }

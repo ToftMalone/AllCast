@@ -22,13 +22,12 @@ class TxtInterpretersTest {
         assertEquals("5f1e9c4a2b7d4e0f8a6b3c2d1e0f9a8b", c.id)
         assertFalse(c.isGroup)
         assertTrue(c.videoOut) // 201221 = …0101: bits 0 and 2
-        assertTrue(c.audioOut)
         assertEquals(Activity.Idle, c.activity)
         assertEquals(DeviceKind.Dongle, c.kind)
         val s = c.toSighting()!!
         assertEquals("Bureau", s.name)
         assertEquals(Protocol.GoogleCast, s.protocol)
-        assertEquals(setOf(Capability.Mirror, Capability.Video, Capability.Photo, Capability.Audio), s.capabilities)
+        assertEquals(setOf(Capability.Mirror), s.capabilities)
         assertEquals(setOf("192.168.1.31"), s.ipv4)
     }
 
@@ -55,7 +54,8 @@ class TxtInterpretersTest {
         val c = CastTxt.parse(service(Mdns.GoogleCast, "Nest", 8009, "id=n1", "fn=Cuisine", "md=Google Nest Mini", "ca=199172"))!!
         assertFalse(c.videoOut)
         assertEquals(DeviceKind.Speaker, c.kind)
-        assertEquals(setOf(Capability.Audio), c.toSighting()!!.capabilities)
+        // Nothing Allcast casts: no screen to mirror to.
+        assertEquals(emptySet<Capability>(), c.toSighting()!!.capabilities)
     }
 
     @Test fun castWithoutIdOrOfAnotherTypeIsNotOne() {
@@ -92,27 +92,26 @@ class TxtInterpretersTest {
         val a = AirPlayTxt.parse(
             service(Mdns.AirPlay, "Apple TV Chambre", 7000, "deviceid=58:55:CA:1A:2B:3C", "features=0x5A7FFFF7,0xE", "flags=0x244", "model=AppleTV3,2", "srcvers=220.68"),
         )!!
-        assertTrue(a.video); assertTrue(a.photo); assertTrue(a.hls); assertTrue(a.screen); assertTrue(a.audio)
+        assertTrue(a.video); assertTrue(a.hls); assertTrue(a.screen); assertTrue(a.audio)
         assertTrue(a.needsPin) // 0x200 one-time pairing
         assertFalse(a.sessionActive)
         assertEquals(DeviceKind.SetTopBox, a.kind)
         val s = a.toSighting()
         assertEquals(setOf("58:55:CA:1A:2B:3C"), s.macs)
         assertTrue(s.needsPin)
-        assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Photo, Capability.Audio), s.capabilities)
+        assertEquals(setOf(Capability.MirrorDelayed), s.capabilities)
         assertEquals(Activity.Unknown, s.activity)
     }
 
     @Test fun lgTvPlayQueueVideo() {
         val a = AirPlayTxt.parse(service(Mdns.AirPlay, "[LG] webOS TV OLED55C1", 7000, "deviceid=a8:23:fe:11:22:33", "features=0x7F8AD0,0xB8BCF46", "flags=0x4", "manufacturer=LG Electronics", "model=OLED55C1PUB"))!!
         assertFalse(a.feature0()); assertTrue(a.video) // bit 49
-        assertFalse(a.photo)
         assertTrue(a.hls)
         assertFalse(a.needsPin)
         assertEquals(DeviceKind.Tv, a.kind)
         // Bit 7 with CoreUtils pairing and no FairPlay: the live screen.
         assertTrue(a.liveScreen)
-        assertEquals(setOf(Capability.Video, Capability.MirrorDelayed, Capability.Mirror, Capability.Audio), a.capabilitySet())
+        assertEquals(setOf(Capability.MirrorDelayed, Capability.Mirror), a.capabilitySet())
     }
 
     private fun AirPlayInfo.feature0() = features!! and 1L != 0L

@@ -41,7 +41,6 @@ data class AirPlayTarget(
 
     /** AirPlay 1 video (`/play`), bit 0. */
     val playV1: Boolean get() = feature(0)
-    val photo: Boolean get() = feature(1)
     val hls: Boolean get() = feature(4)
 
     /** The live screen without FairPlay ([AirPlayTxt.liveScreen]: bit 7, CoreUtils pairing, no bit 12 or 14). */
@@ -87,7 +86,7 @@ open class AirPlayFailure(val error: CastError) : Exception(error.toString())
 /** The receiver refused the screen-mirroring session itself (its control SETUP): the live screen is not for it. */
 class LiveScreenRefused(error: CastError) : AirPlayFailure(error)
 
-/** How media is sent to this receiver. */
+/** How the screen's HLS stream is handed to this receiver (by URL). */
 enum class AirPlayMode {
     /** Play queue: a remote-control stream (type 130) and `POST /command` (macOS, pyatv PR #2941/#2846). */
     Queue,
@@ -159,7 +158,7 @@ class AirPlaySession private constructor(
     private val log: AirPlayLog,
     /**
      * A screen-mirroring session (`isScreenMirroringSession`, no play queue): the live screen's streams are added by
-     * [LiveScreen]. Its media cannot go by URL.
+     * [LiveScreen]. Its HLS stream cannot go by URL.
      */
     val mirror: Boolean = false,
 ) {
@@ -534,7 +533,7 @@ class AirPlaySession private constructor(
 
         /**
          * Connects, pairs and sets the session up. [onFound] is called once the receiver answered (« TV trouvée »).
-         * [mirror]: a screen-mirroring session for the live screen ([LiveScreen]) instead of one for media by URL.
+         * [mirror]: a screen-mirroring session for the live screen ([LiveScreen]) instead of one for the screen's HLS stream by URL.
          * Throws [AirPlayFailure]; cancellation propagates (sockets are closed).
          */
         suspend fun open(

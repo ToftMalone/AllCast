@@ -58,8 +58,7 @@ fun groupShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 8.dp): Sha
 }
 
 /**
- * The mockups' floating shadow (`0 y blur rgba(70,20,35,.28)` light, `rgba(0,0,0,.6)` dark): dock, selected card,
- * mini-player.
+ * The mockups' floating shadow (`0 y blur rgba(70,20,35,.28)` light, `rgba(0,0,0,.6)` dark): dock, selected card.
  */
 @Composable
 fun Modifier.floatingShadow(shape: Shape, offsetY: Dp, blur: Dp): Modifier {

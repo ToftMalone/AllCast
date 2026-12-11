@@ -30,7 +30,7 @@ class DiscoveryViewModelTest {
     private val discovery get() = app.discovery
     private lateinit var vm: MainViewModel
 
-    private val mirror = setOf(Capability.Mirror, Capability.Video, Capability.Audio, Capability.Photo)
+    private val mirror = setOf(Capability.Mirror)
     private fun cast(id: String, name: String, state: DeviceState) =
         Device(id, name, DeviceKind.Tv, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.$id", 8009, mirror)), state = state)
 

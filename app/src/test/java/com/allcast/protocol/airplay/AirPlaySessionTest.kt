@@ -4,18 +4,14 @@ import android.content.Context
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
-import com.allcast.cast.CastJob
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
 import com.allcast.cast.LinkState
-import com.allcast.cast.PlaybackState
-import com.allcast.cast.RemoteMedia
 import com.allcast.data.AppSettings
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
-import com.allcast.model.MediaType
 import com.allcast.model.Protocol
 import com.allcast.cast.CastJournal
 import com.allcast.cast.CaptureStats
@@ -69,7 +65,6 @@ class AirPlaySessionTest {
             journal += "${step.name} ${outcome.name} $detail"
         }
         override val android: Context get() = throw UnsupportedOperationException()
-        override val job = CastJob.Media
         override val settings = AppSettings()
         override val localAddress: String? = null
         override fun progress(step: ConnectStep) { steps += step }
@@ -94,7 +89,7 @@ class AirPlaySessionTest {
             protocol = Protocol.AirPlay,
             host = "127.0.0.1",
             port = r.port,
-            capabilities = setOf(Capability.Video, Capability.Audio, Capability.MirrorDelayed),
+            capabilities = setOf(Capability.MirrorDelayed),
             attributes = mapOf(
                 "features" to "0x" + java.lang.Long.toHexString(com.allcast.discovery.AirPlayTxt.parseFeatures(features)!!),
                 "flags" to flags,
@@ -102,14 +97,13 @@ class AirPlaySessionTest {
                 "airplayPort" to r.port.toString(),
             ) + extra,
         )
+        // The delayed screen's session (as after a live screen the receiver refused): LiveScreenTest has the live one.
+        LiveScreenMemory.refuse(e.attributes.getValue("deviceId"), "not under test here")
         return Device("d-" + UUID.randomUUID(), "TV", DeviceKind.Tv, listOf(e)) to e
     }
 
     private suspend fun connect(d: Pair<Device, Endpoint>, ctx: Ctx): CastResult<CastConnection> =
-        AirPlayProtocol(clock = { 1L }).connect(d.first, d.second, ctx)
-
-    private fun media(url: String = "http://127.0.0.1:9/t/media/1.mp4") =
-        RemoteMedia(url = url, mimeType = "video/mp4", type = MediaType.Video, title = "clip", durationMs = 120_000)
+        AirPlayProtocol().connect(d.first, d.second, ctx)
 
     private suspend fun <T> eventually(what: String, block: () -> T?): T {
         val end = System.currentTimeMillis() + 5000
@@ -120,7 +114,28 @@ class AirPlaySessionTest {
         throw AssertionError("timed out waiting for $what")
     }
 
-    @Test fun pinPairingThenPlayQueue() = runBlocking {
+    /** Starts the delayed screen on [conn] and waits until [r] reports it plays (its position moves). */
+    private suspend fun mirrored(r: FakeReceiver, conn: AirPlayConnection) = kotlinx.coroutines.coroutineScope {
+        r.fetchOnPlay = true
+        r.queuePosition = 10.0
+        r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 10.0)
+        conn.stallProofMs = conn.playProofMs
+        val mirroring = async { conn.startMirroring(FakeSource()) }
+        // A `/play` receiver fetches the playlist itself; for a play-queue one, fetch it as the TV would.
+        val insert = eventually("the TV's fetch or the queue item") {
+            if (r.fetched.isNotEmpty()) emptyMap() else r.commands.firstOrNull { it["type"] == "insertPlayQueueItem" }
+        }
+        (insert["item"] as? Map<*, *>)?.get("Content-Location")?.let { url ->
+            kotlinx.coroutines.withContext(Dispatchers.IO) { java.net.URL(url.toString()).readBytes() }
+        }
+        kotlinx.coroutines.delay(2500)
+        r.queuePosition = 11.5
+        r.playbackInfo = r.playbackInfo + ("position" to 11.5)
+        val result = withTimeout(10_000) { mirroring.await() }
+        assertTrue(result.toString(), result is CastResult.Ok)
+    }
+
+    @Test fun pinPairingIsRemembered() = runBlocking {
         val r = receiver(FakeAccessory(pin = "1234"))
         val d = device(r, appleTv, "0x244")
         val c = ctx("0000", "1234")
@@ -129,43 +144,11 @@ class AirPlaySessionTest {
         assertEquals(listOf(1, 2), c.asked)
         assertEquals(2, r.acc.pinStarts)
         assertEquals(listOf(ConnectStep.Found, ConnectStep.Secured), c.steps)
-        assertTrue(conn.capabilities.volume)
-        assertEquals(0.5f, conn.status.value.volume!!, 0.001f)
-        for (m in listOf("POST /pair-verify", "RECORD ", "GET_PARAMETER ")) assertTrue(m, r.requests.any { it.startsWith(m) })
+        for (m in listOf("POST /pair-verify", "RECORD ")) assertTrue(m, r.requests.any { it.startsWith(m) })
         assertEquals(2, r.requests.count { it.startsWith("SETUP ") })
 
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        val insert = r.commands.first { it["type"] == "insertPlayQueueItem" }
-        @Suppress("UNCHECKED_CAST")
-        val item = insert["item"] as Map<String, Any?>
-        assertEquals("http://127.0.0.1:9/t/media/1.mp4", item["Content-Location"])
-        assertEquals("file", item["mediaType"])
-        assertEquals(1.0, r.commands.last { it["type"] == "setRate" }["rate"])
-        // The receiver's playbackState events become the status.
-        val playing = withTimeout(5000) { conn.status.first { it.state == PlaybackState.Playing && it.durationMs != null } }
-        assertEquals(120_000L, playing.durationMs)
-        assertTrue(r.eventReplies.all { it == 200 })
-
-        assertTrue(conn.pause() is CastResult.Ok)
-        assertEquals(0.0, r.commands.last { it["type"] == "setRate" }["rate"])
-        assertTrue(conn.seek(30_000) is CastResult.Ok)
-        val seek = r.commands.last { it["type"] == "seek" }
-        assertEquals(30_000_000_000L, (seek["time"] as Map<*, *>)["value"])
-        assertTrue(conn.setVolume(0.5f) is CastResult.Ok)
-        val vol = r.bodies.last { it.first.startsWith("SET_PARAMETER") }.second
-        assertEquals("volume: -15.000000\r\n", String(vol))
-
-        // The status poll asks playbackInfo and reads the answer from the event channel.
-        eventually("playbackInfo") { r.commands.firstOrNull { it["type"] == "playbackInfo" } }
-
-        // A second file: a fresh session, verified from memory, no code asked.
-        assertTrue(conn.load(media("http://127.0.0.1:9/t/media/2.mp4")) is CastResult.Ok)
-        assertEquals(listOf(1, 2), c.asked)
-        assertEquals(2, r.commands.count { it["type"] == "insertPlayQueueItem" })
-        assertTrue(r.requests.any { it.startsWith("TEARDOWN") })
-
         conn.close()
-        eventually("teardown") { r.requests.count { it.startsWith("TEARDOWN") }.takeIf { it >= 2 } }
+        eventually("teardown") { r.requests.firstOrNull { it.startsWith("TEARDOWN") } }
 
         // Same app run, another connection: the pairing in memory is verified, no code.
         val c2 = ctx()
@@ -182,8 +165,6 @@ class AirPlaySessionTest {
         assertTrue(c.asked.isEmpty())
         assertEquals(0, r.acc.pinStarts)
         assertFalse(r.requests.contains("POST /pair-verify"))
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        assertTrue(r.commands.any { it["type"] == "insertPlayQueueItem" })
         conn.close()
     }
 
@@ -215,7 +196,7 @@ class AirPlaySessionTest {
         val result = connect(device(r, appleTv, "0x244", mapOf("homeOnly" to "true")), ctx())
         assertTrue((result as CastResult.Err).error is CastError.Refused)
         assertTrue(r.requests.isEmpty())
-        assertFalse(AirPlayProtocol().supports(device(r, appleTv, "0x244", mapOf("homeOnly" to "true")).second, Capability.Video))
+        assertFalse(AirPlayProtocol().supports(device(r, appleTv, "0x244", mapOf("homeOnly" to "true")).second, Capability.MirrorDelayed))
     }
 
     @Test fun unreachable() = runBlocking {
@@ -230,29 +211,9 @@ class AirPlaySessionTest {
     @Test fun tvHangsUp() = runBlocking {
         val r = receiver()
         val conn = (connect(device(r, lg, "0x4"), ctx()) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
         r.hangUp()
         val end = withTimeout(8000) { conn.link.first { it !is LinkState.Connected } }
         assertEquals(LinkState.Closed, end)
-        conn.close()
-    }
-
-    /** A receiver with `/play` and no play queue (bit 0 and 38 only): POST /play, /rate, /playback-info. */
-    @Test fun playInsideAnEncryptedSession() = runBlocking {
-        val r = receiver()
-        val features = "0x" + java.lang.Long.toHexString((1L shl 0) or (1L shl 4) or (1L shl 9)) + ",0x" + java.lang.Long.toHexString(1L shl (38 - 32))
-        val c = ctx("1234")
-        val conn = (connect(device(r, features, "0x200"), c) as CastResult.Ok).value
-        assertEquals(1, r.requests.count { it.startsWith("SETUP ") })
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<*, *>
-        assertEquals("http://127.0.0.1:9/t/media/1.mp4", play["Content-Location"])
-        assertTrue(r.requests.contains("POST /rate?value=1.000000"))
-        val st = withTimeout(5000) { conn.status.first { it.positionMs == 5000L } }
-        assertEquals(PlaybackState.Playing, st.state)
-        assertEquals(120_000L, st.durationMs)
-        assertTrue(conn.seek(10_000) is CastResult.Ok)
-        assertTrue(r.requests.contains("POST /scrub?position=10.000000"))
         conn.close()
     }
 
@@ -260,9 +221,9 @@ class AirPlaySessionTest {
     @Test fun queueRefusedFallsBackToPlay() = runBlocking {
         val r = receiver()
         r.streamSetupStatus = 501
-        val conn = (connect(device(r, appleTv, "0x244"), ctx("1234")) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        assertTrue(r.requests.contains("POST /play"))
+        val c = ctx("1234")
+        val conn = (connect(device(r, appleTv, "0x244"), c) as CastResult.Ok).value
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session PlayEncrypted") })
         conn.close()
     }
 
@@ -272,8 +233,12 @@ class AirPlaySessionTest {
     /** The `/play` request as pyatv sends it (AirPlayV2.play_url): body, headers, then the properties and the rate. */
     @Test fun playRequestMatchesPyatv() = runBlocking {
         val r = receiver()
-        val conn = (connect(device(r, playOnly, "0x200"), ctx("1234")) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
+        r.playbackInfo = spinning
+        withServer { c ->
+        val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+        val mirroring = async { conn.startMirroring(FakeSource()) }
+        eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+        eventually("the end times") { r.requests.firstOrNull { it == "PUT /setProperty?reverseEndTime" } }
         @Suppress("UNCHECKED_CAST")
         val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
         assertEquals(
@@ -283,10 +248,10 @@ class AirPlaySessionTest {
             ),
             play.keys,
         )
-        assertEquals("http://127.0.0.1:9/t/media/1.mp4", play["Content-Location"])
+        assertTrue(play["Content-Location"].toString(), play["Content-Location"].toString().endsWith("/index.m3u8"))
         assertEquals(0.0, play["Start-Position-Seconds"])
         assertEquals(1L, (play["streamType"] as Number).toLong())
-        assertEquals("file", play["mediaType"])
+        assertEquals("streaming", play["mediaType"])
         assertEquals(1.0, play["rate"])
         assertEquals(3L, (play["referenceRestrictions"] as Number).toLong())
         // Nothing borrowed from an Apple device.
@@ -305,21 +270,24 @@ class AirPlaySessionTest {
             ),
             after,
         )
+        mirroring.cancel()
         conn.close()
+        }
     }
 
     /** The end of a session stops the receiver's player (POST /stop), then TEARDOWN, then closes every socket. */
     @Test fun teardownSendsStopThenTeardown() = runBlocking {
         val r = receiver()
-        val c = ctx("1234")
-        val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
+        withServer { c ->
+        val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+        mirrored(r, conn)
         conn.close()
         val tail = r.requests.filter { it == "POST /stop" || it.startsWith("TEARDOWN") }
         assertEquals(listOf("POST /stop", "TEARDOWN"), tail.map { it.substringBefore(" rtsp") }.map { it.trim() })
         val stop = r.headers.first { it.first == "POST /stop" }.second
         assertTrue(stop["X-Apple-Session-ID"] != null)
         assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Link Ended teardown: stop 200, TEARDOWN 200") })
+        }
         // Nothing played: no /stop, TEARDOWN only.
         val r2 = receiver()
         val conn2 = (connect(device(r2, playOnly, "0x200"), ctx("1234")) as CastResult.Ok).value
@@ -331,25 +299,28 @@ class AirPlaySessionTest {
     /** The play queue's item is stopped with the queue's own `stop` before TEARDOWN. */
     @Test fun queueTeardownStopsTheItem() = runBlocking {
         val r = receiver()
-        val conn = (connect(device(r, lg, "0x4"), ctx()) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        conn.close()
-        assertTrue(r.commands.any { it["type"] == "stop" })
-        assertTrue(r.requests.indexOfFirst { it.startsWith("TEARDOWN") } > r.requests.lastIndexOf("POST /command"))
+        withServer { c ->
+            val conn = (connect(device(r, lg, "0x4"), c) as CastResult.Ok).value as AirPlayConnection
+            mirrored(r, conn)
+            conn.close()
+            assertTrue(r.commands.any { it["type"] == "stop" })
+            assertTrue(r.requests.indexOfFirst { it.startsWith("TEARDOWN") } > r.requests.lastIndexOf("POST /command"))
+        }
     }
 
     /** A receiver that never answers TEARDOWN: the session is closed on time anyway, and the journal says so. */
     @Test fun teardownIsBoundedWhenTheReceiverHangs() = runBlocking {
         val r = receiver()
         r.silentTeardown = true
-        val c = ctx("1234")
-        val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        val t0 = System.nanoTime()
-        conn.close()
-        val ms = (System.nanoTime() - t0) / 1_000_000
-        assertTrue("closed in $ms ms", ms < AirPlaySession.TEARDOWN_STEP_MS * 2 + 1000)
-        assertTrue(c.journal.toString(), c.journal.any { it.contains("teardown: stop 200, TEARDOWN timeout") })
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+            mirrored(r, conn)
+            val t0 = System.nanoTime()
+            conn.close()
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertTrue("closed in $ms ms", ms < AirPlaySession.TEARDOWN_STEP_MS * 2 + 1000)
+            assertTrue(c.journal.toString(), c.journal.any { it.contains("teardown: stop 200, TEARDOWN timeout") })
+        }
     }
 
     /**
@@ -530,7 +501,7 @@ class AirPlaySessionTest {
             val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
             val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
             assertEquals(
-                CastError.MediaNotSupported("AirPlay receiver accepted the stream but never played it: reported playback-info error -12938 CoreMediaErrorDomain"),
+                CastError.StreamNotSupported("AirPlay receiver accepted the stream but never played it: reported playback-info error -12938 CoreMediaErrorDomain"),
                 error,
             )
             assertTrue(r.requests.contains("POST /stop"))
@@ -683,9 +654,6 @@ class AirPlaySessionTest {
             assertTrue(withTimeout(5000) { mirroring.await() } is CastResult.Ok)
             assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started queue playlist not fetched in 1 s -> /play") })
             conn.stopMirroring()
-            // The queue never said unhandledURL: the next file goes to the queue again.
-            assertTrue(conn.load(media()) is CastResult.Ok)
-            assertEquals(2, r.commands.count { it["type"] == "insertPlayQueueItem" })
             assertEquals(1, r.requests.count { it == "POST /play" })
             conn.close()
         }
@@ -772,18 +740,6 @@ class AirPlaySessionTest {
         }
     }
 
-    /** An unhandledURLRequest for a URL that is not the file being played sends nothing by /play. */
-    @Test fun unhandledUrlForAnotherUrlIsIgnored() = runBlocking {
-        val r = receiver()
-        val c = ctx("1234")
-        val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        r.sendEvent(r.unhandledUrlRequest("http://127.0.0.1:9/t/media/other.mp4", id = 7))
-        eventually("journal") { c.journal.firstOrNull { it == "Status Ok unhandledURL for http:…/other.mp4 (Allcast's) ignored: nothing of Allcast's waits for it" } }
-        assertFalse(r.requests.contains("POST /play"))
-        conn.close()
-    }
-
     /** The queue says unhandledURL and the TV has no /play: NotSupported at once. */
     @Test fun unhandledUrlAndNoPlay() = runBlocking {
         val r = receiver()
@@ -802,33 +758,6 @@ class AirPlaySessionTest {
         }
     }
 
-    /** A file the play queue answers with unhandledURL goes by /play; the next file goes by /play straight away. */
-    @Test fun mediaQueueUnhandledUrlGoesOnByPlay() = runBlocking {
-        val r = receiver()
-        r.unhandledOnInsert = true
-        val c = ctx("1234")
-        val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value
-        assertTrue(conn.load(media()) is CastResult.Ok)
-        eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
-        @Suppress("UNCHECKED_CAST")
-        val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
-        assertEquals("http://127.0.0.1:9/t/media/1.mp4", play["Content-Location"])
-        assertEquals("file", play["mediaType"])
-        assertTrue(r.commands.toString(), r.commands.any { it["type"] == "stop" })
-        eventually("journal") { c.journal.firstOrNull { it == "Load Started queue unhandledURL -> /play (asked for http:…/1.mp4 (Allcast's); queue stop: 200)" } }
-        eventually("journal") { c.journal.firstOrNull { it == "Load Ok /play accepted after the queue's unhandledURL" } }
-        // /playback-info now: the receiver's position.
-        val st = withTimeout(5000) { conn.status.first { it.positionMs == 5000L } }
-        assertEquals(PlaybackState.Playing, st.state)
-        assertTrue(conn.pause() is CastResult.Ok)
-        assertTrue(r.requests.contains("POST /rate?value=0.000000"))
-        // The second file: a fresh session, /play at once.
-        assertTrue(conn.load(media("http://127.0.0.1:9/t/media/2.mp4")) is CastResult.Ok)
-        assertEquals(1, r.commands.count { it["type"] == "insertPlayQueueItem" })
-        assertEquals(2, r.requests.count { it == "POST /play" })
-        conn.close()
-    }
-
     /** What a TV that accepted the stream and spins says. */
     private val spinning = mapOf(
         "readyToPlay" to false, "playbackBufferEmpty" to true, "playbackLikelyToKeepUp" to false,
@@ -844,14 +773,5 @@ class AirPlaySessionTest {
         } finally {
             server.close()
         }
-    }
-
-    @Test fun photosOnlyWithThePhotoBit() = runBlocking {
-        val r = receiver()
-        val conn = (connect(device(r, lg, "0x4"), ctx()) as CastResult.Ok).value
-        assertFalse(MediaType.Photo in conn.capabilities.media)
-        val res = conn.load(RemoteMedia("http://127.0.0.1:9/p.jpg", "image/jpeg", MediaType.Photo, "p"))
-        assertTrue((res as CastResult.Err).error is CastError.NotSupported)
-        conn.close()
     }
 }

@@ -11,14 +11,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The protocol Allcast picks for a device: a fixed ranking per job (Device.Ranking), no setting. */
+/** The protocol Allcast picks for a device: a fixed ranking (Device.Ranking), no setting. */
 class ProtocolChoiceTest {
-    private val media = setOf(Capability.Video, Capability.Audio, Capability.Photo)
-
     private fun device(vararg e: Endpoint) = Device("d", "TV", DeviceKind.Tv, e.toList())
 
-    private val cast = Endpoint(Protocol.GoogleCast, "10.0.0.2", 8009, media + Capability.Mirror)
-    private val airplay = Endpoint(Protocol.AirPlay, "10.0.0.2", 7000, media + Capability.MirrorDelayed, needsPin = true)
+    private val cast = Endpoint(Protocol.GoogleCast, "10.0.0.2", 8009, setOf(Capability.Mirror))
+    private val airplay = Endpoint(Protocol.AirPlay, "10.0.0.2", 7000, setOf(Capability.MirrorDelayed), needsPin = true)
     private val miracast = Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror))
 
     @Test fun mirroringPrefersCastThenAirPlay() {
@@ -36,12 +34,6 @@ class ProtocolChoiceTest {
         assertNull(device(live).best(Capability.Mirror) { it != Protocol.AirPlay })
     }
 
-    @Test fun mediaPrefersCastThenAirPlay() {
-        assertEquals(Protocol.GoogleCast, device(airplay, cast).best(Capability.Video))
-        assertEquals(Protocol.AirPlay, device(airplay, cast).best(Capability.Photo) { it != Protocol.GoogleCast })
-        assertEquals(Protocol.AirPlay, device(airplay).best(Capability.Audio))
-    }
-
     @Test fun miracastIsTheSystemsHandOff() {
         // Allcast does not mirror over Miracast itself: a Miracast-only TV goes to the phone's cast panel.
         assertNull(device(miracast).mirrorProtocol)
@@ -53,9 +45,10 @@ class ProtocolChoiceTest {
     }
 
     @Test fun capabilityFiltersProtocols() {
-        val noAudio = cast.copy(capabilities = setOf(Capability.Mirror, Capability.Video))
-        assertEquals(Protocol.AirPlay, device(noAudio, airplay).best(Capability.Audio))
-        assertNull(device(miracast).best(Capability.Audio))
+        // A Cast device with no screen (a speaker) cannot mirror: AirPlay's stream does.
+        val speaker = cast.copy(capabilities = emptySet())
+        assertEquals(Protocol.AirPlay, device(speaker, airplay).best(Capability.Mirror))
+        assertNull(device(speaker).best(Capability.Mirror))
     }
 
     @Test fun primaryProtocol() {

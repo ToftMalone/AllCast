@@ -1,8 +1,6 @@
 package com.allcast.cast
 
-import com.allcast.stream.ByteArraySource
 import com.allcast.stream.BytesResource
-import com.allcast.stream.SeekableResource
 import com.allcast.stream.HttpServer
 import com.allcast.stream.HttpResource
 import java.io.InputStream
@@ -175,39 +173,13 @@ class ServeJournalTest {
         assertTrue(lines[3].second, "127.0.0.1 GET (no path of this cast) 403 ×2" in lines[3].second)
     }
 
-    @Test fun eachRequestOfAMediaFileIsWrittenWithItsRangeAndThroughput() {
-        val file = ByteArray(3_000_000) { (it % 251).toByte() }
-        val j = ServeJournal({ o, d -> lines += o to d }, { now }, maxEach = 4)
-        lease.requestListener = { j.offer(it); served++ }
-        lease.publish("media/42.mp4", SeekableResource(ByteArraySource(file), "video/mp4", logEach = true))
-        val ua = "User-Agent: Philips/DMR\r\nConnection: close\r\n\r\n"
-        assertEquals(200, raw("HEAD /${lease.token}/media/42.mp4 HTTP/1.1\r\n$ua"))
-        assertEquals(206, get("media/42.mp4", range = "bytes=-1000"))
-        assertEquals(206, get("media/42.mp4", range = "bytes=0-"))
-        assertEquals(206, get("media/42.mp4", range = "bytes=1000-1999"))
-        // Every one in full, though they are of one kind: the TV's reading order is the diagnosis.
-        assertEquals(lines.joinToString("\n") { it.second }, 4, lines.size)
-        assertTrue(lines[0].second, lines[0].second.startsWith("127.0.0.1 HEAD media/42.mp4 · 200 · 0 B (3.0 MB declared) · "))
-        assertTrue(lines[0].second, lines[0].second.endsWith(" · Philips/DMR"))
-        assertTrue(lines[1].second, lines[1].second.startsWith("127.0.0.1 GET media/42.mp4 Range bytes=-1000 · 206 · 1.0 kB · "))
-        assertTrue(lines[1].second, "/s" !in lines[1].second)
-        assertTrue(lines[2].second, lines[2].second.startsWith("127.0.0.1 GET media/42.mp4 Range bytes=0- · 206 · 3.0 MB · "))
-        assertTrue(lines[2].second, Regex(" ms · [0-9.]+ (B|kB|MB)/s · HTTP/1.1") in lines[2].second)
-        assertTrue(lines[3].second, lines[3].second.startsWith("127.0.0.1 GET media/42.mp4 Range bytes=1000-1999 · 206 · 1.0 kB"))
-        // Past maxEach they are counted like the others.
-        get("media/42.mp4", range = "bytes=5-9")
-        assertEquals(4, lines.size)
-        j.flush()
-        assertTrue(lines[4].second, "GET media/#.mp# 206 ×1 5 B" in lines[4].second)
-    }
-
     @Test fun aBodyTheClientLeftEarlySaysHowMuchOfItWentOut() {
         val r = com.allcast.stream.HttpLog(
-            InetAddress.getLoopbackAddress(), "GET", "media/1.mp4", null, 200, 2_100_000, 700, "TV", "HTTP/1.1",
-            open = false, length = 48_000_000, each = true,
+            InetAddress.getLoopbackAddress(), "GET", "airplay/seg1.ts", null, 200, 2_100_000, 700, "TV", "HTTP/1.1",
+            open = false, length = 4_000_000,
         )
         journal.offer(r)
-        assertEquals("127.0.0.1 GET media/1.mp4 · 200 · 2.1 MB of 48.0 MB · 700 ms · 3.0 MB/s · HTTP/1.1 · TV", lines.single().second)
+        assertEquals("127.0.0.1 GET airplay/seg1.ts · 200 · 2.1 MB of 4.0 MB · 700 ms · 3.0 MB/s · HTTP/1.1 · TV", lines.single().second)
         assertEquals("1.0 MB/s", ServeJournal.rate(1_000_000, 1_000))
         assertEquals("1.0 MB/s", ServeJournal.rate(1_000, 0))
     }

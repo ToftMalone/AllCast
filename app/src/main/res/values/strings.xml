@@ -30,7 +30,6 @@
     <string name="dock_deselect">Deselect</string>
     <string name="dock_all_devices">All devices</string>
     <string name="dock_tab_screen">Screen</string>
-    <string name="dock_tab_media">Media</string>
 
     <string name="snackbar_ok">OK</string>
 
@@ -42,5 +41,4 @@
     <!-- What does not work yet: said in a snackbar instead of pretending (the protocols land in later versions). -->
     <string name="unavailable_mirroring">Screen mirroring comes in a later version</string>
     <string name="unavailable_airplay_code">AirPlay pairing comes in a later version</string>
-    <string name="unavailable_media">Casting photos, videos and music comes in a later version</string>
 </resources>
