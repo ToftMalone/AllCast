@@ -589,10 +589,11 @@ Other spot checks, all CONFIRMED:
 What the hardware said: the TV answers CASTV2 on port 8009 and RECEIVER_STATUS, but GET_APP_AVAILABILITY calls
 `0F5096E8`, `674A0243` and even the Default Media Receiver `CC1AD845` APP_UNAVAILABLE. Before that check existed, a
 LAUNCH of `0F5096E8` was answered LAUNCH_ERROR. Chrome never launches an app called unavailable; Allcast now still
-tries LAUNCH once with a 5 s timeout (an Android TV receiver may answer availability wrongly for a sender that is not
-Chrome), keeps both answers in the journal (`CC1AD845 APP_UNAVAILABLE; LAUNCH -> …`), and adds a summary of the
+tries LAUNCH once, with the ordinary launch timeout (an Android TV receiver may answer availability wrongly for a
+sender that is not Chrome; a receiver that means it answers LAUNCH_ERROR at once, and one that says nothing may be
+cold-starting the app, which a shorter wait would leave to come up over the fallback), keeps both answers in the journal (`CC1AD845 APP_UNAVAILABLE; LAUNCH -> …`), and adds a summary of the
 receiver's own status (`isStandBy`, `isActiveInput`, volume, running apps, unknown keys such as `userEq`). Either way
-a failure is NotSupported, so the core falls back to AirPlay or DLNA at once.
+a failure is NotSupported, so the core then falls back to AirPlay or DLNA.
 
 What the web says about Google TV / Android TV builds that refuse casts:
 

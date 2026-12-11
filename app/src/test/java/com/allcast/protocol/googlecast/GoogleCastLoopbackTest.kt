@@ -253,23 +253,30 @@ class GoogleCastLoopbackTest {
         assertTrue(e.detail!!, e.detail!!.startsWith("CC1AD845 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR USER_NOT_ALLOWED; receiver "))
     }
 
-    @Test fun unavailableLaunchTimeoutIsBounded() = runBlocking {
+    @Test fun unavailableAppColdStartingIsWaitedFor() = runBlocking {
+        // A receiver that called the app unavailable but takes a while to start it: the ordinary launch timeout
+        // applies, so the late answer is taken, not left to come up over the protocol the core fell back to.
+        receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
+        receiver.launchDelayMs = 1_000
+        val c = connect(CastJob.Media)
+        assertEquals(LinkState.Connected, c.link.value)
+        assertEquals(1, sent("LAUNCH").size)
+        assertEquals(CastResult.Done, c.load(media))
+        c.close()
+    }
+
+    @Test fun unavailableAppNeverAnsweredUsesTheOrdinaryLaunchTimeout() = runBlocking {
         receiver.unavailableApps = setOf(CastApps.DEFAULT_MEDIA_RECEIVER)
         receiver.ignoreLaunch = true
         val slow = GoogleCastProtocol(
             opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
             clock = { clockMs },
-            // A long ordinary launch timeout: the unavailable app's own short one must apply.
-            timing = fastTiming.copy(launchTimeoutMs = 60_000, unavailableLaunchTimeoutMs = 500),
+            timing = fastTiming.copy(launchTimeoutMs = 500),
         )
         val d = device(receiver.listen())
-        val t0 = System.nanoTime()
-        val r = slow.connect(d, d.endpoints[0], Ctx(CastJob.Media))
-        val ms = (System.nanoTime() - t0) / 1_000_000
-        val e = (r as CastResult.Err).error
+        val e = (slow.connect(d, d.endpoints[0], Ctx(CastJob.Media)) as CastResult.Err).error
         assertTrue("$e", e is CastError.NotSupported)
         assertTrue(e.detail!!, e.detail!!.startsWith("CC1AD845 APP_UNAVAILABLE; LAUNCH -> no answer in 500 ms; receiver "))
-        assertTrue("took $ms ms", ms < 3_000)
         assertEquals(1, sent("LAUNCH").size)
     }
 

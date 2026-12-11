@@ -31,6 +31,8 @@ class FakeCastReceiver(
     val launchReplies = java.util.concurrent.ConcurrentLinkedQueue<JsonObject>()
     /** LAUNCH goes unanswered (a receiver that ignores it). */
     @Volatile var ignoreLaunch = false
+    /** LAUNCH is carried out, and answered, only after this many ms (a cold start; null: at once). */
+    @Volatile var launchDelayMs: Long? = null
     /** Extra keys of RECEIVER_STATUS.status (vendor fields such as `userEq`). */
     @Volatile var extraStatus: Map<String, Any> = emptyMap()
     /** LAUNCH_STATUS USER_PENDING_AUTHORIZATION first, then the app launches after this many ms (null: off). */
@@ -163,6 +165,15 @@ class FakeCastReceiver(
                                 startApp(appId)
                                 send("receiver-0", "*", Ns.RECEIVER, receiverStatus(0))
                             }, "fake-approval").apply { isDaemon = true; start() }
+                            return
+                        }
+                        val delay = launchDelayMs
+                        if (delay != null) {
+                            Thread({
+                                Thread.sleep(delay)
+                                startApp(appId)
+                                send("receiver-0", m.sourceId, Ns.RECEIVER, receiverStatus(rid))
+                            }, "fake-cold-start").apply { isDaemon = true; start() }
                             return
                         }
                         startApp(appId)

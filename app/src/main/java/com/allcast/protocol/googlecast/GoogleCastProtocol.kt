@@ -24,8 +24,8 @@ import kotlinx.coroutines.selects.select
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
  * 8009, the Default Media Receiver (`CC1AD845`) for photos, videos and music, and Cast Streaming to Google's
  * mirroring receiver (`0F5096E8`) for the screen. Both are asked for with GET_APP_AVAILABILITY before LAUNCH, as
- * Chrome does. Unlike Chrome, an app called unavailable is still launched once, with a short timeout: an Android TV
- * receiver may answer availability wrongly for a sender that is not Chrome. When that LAUNCH fails too, the answer
+ * Chrome does. Unlike Chrome, an app called unavailable is still launched once: an Android TV receiver may answer
+ * availability wrongly for a sender that is not Chrome. When that LAUNCH fails too, the answer
  * is NotSupported (both answers and the receiver's own status in the detail), and the core then goes on with the
  * device's next protocol (AirPlay on a Google TV that also does it).
  *
@@ -48,12 +48,12 @@ class GoogleCastProtocol(
         val channel: CastChannel.Timing = CastChannel.Timing(),
         /** GET_APP_AVAILABILITY: without an answer, Allcast launches anyway. */
         val availabilityTimeoutMs: Long = 5_000,
-        val launchTimeoutMs: Long = 30_000,
         /**
-         * LAUNCH of an app GET_APP_AVAILABILITY called APP_UNAVAILABLE: tried once anyway, but not waited for long,
-         * so that the core falls back quickly when the receiver meant it.
+         * Also for an app GET_APP_AVAILABILITY called APP_UNAVAILABLE: a receiver that means it answers LAUNCH_ERROR
+         * at once, so the wait only lasts when the receiver says nothing, which is when it may be cold-starting the
+         * app. Giving up sooner would leave that app to come up over the protocol the core fell back to.
          */
-        val unavailableLaunchTimeoutMs: Long = 5_000,
+        val launchTimeoutMs: Long = 30_000,
         /**
          * How long a launch waits once the TV asks its user to allow the sender (LAUNCH_STATUS
          * USER_PENDING_AUTHORIZATION): Chromium kLaunchMaxTimeout.
@@ -129,9 +129,9 @@ class GoogleCastProtocol(
 
     /**
      * Launches the first receiver app of [job] the receiver offers ([CastApps.candidates]), asking it first with
-     * GET_APP_AVAILABILITY as Chrome does. An app called APP_UNAVAILABLE is still launched once, with
-     * [Timing.unavailableLaunchTimeoutMs], since an Android TV receiver may answer availability wrongly for a sender
-     * that is not Chrome; if that fails too, the app is NotSupported whatever the receiver said (the core goes on with
+     * GET_APP_AVAILABILITY as Chrome does. An app called APP_UNAVAILABLE is still launched once, with the ordinary
+     * [Timing.launchTimeoutMs], since an Android TV receiver may answer availability wrongly for a sender that is not
+     * Chrome; if that fails too, the app is NotSupported whatever the receiver said (the core goes on with
      * the device's next protocol). The detail keeps both answers (`CC1AD845 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR
      * NOT_FOUND`) and, on failure, a summary of the receiver's own [status] (standby, input, running apps).
      */
@@ -139,7 +139,7 @@ class GoogleCastProtocol(
         val notes = ArrayList<String>()
         for (appId in CastApps.candidates(job)) {
             if (availability(channel, appId) == AppAvailability.Unavailable) {
-                when (val r = launch(channel, appId, timing.unavailableLaunchTimeoutMs)) {
+                when (val r = launch(channel, appId)) {
                     is CastResult.Ok -> {
                         CastLog.w("$appId APP_UNAVAILABLE; LAUNCH -> ok")
                         return r
@@ -165,7 +165,7 @@ class GoogleCastProtocol(
     private fun unavailableLaunchNote(error: CastError, appId: String): String = when (error) {
         is CastError.Timeout ->
             if (error.detail.orEmpty().endsWith("USER_PENDING_AUTHORIZATION")) "USER_PENDING_AUTHORIZATION, not approved in time"
-            else "no answer in ${timing.unavailableLaunchTimeoutMs} ms"
+            else "no answer in ${timing.launchTimeoutMs} ms"
         is CastError.LinkLost -> "connection lost"
         else -> error.detail.orEmpty().removeSuffix(" $appId").ifBlank { error.toString() }
     }
@@ -185,11 +185,11 @@ class GoogleCastProtocol(
      * receiver cancels the launch (pychromecast does), and once in the bare form (no language, no app types) when
      * it calls the request invalid.
      */
-    private suspend fun launch(channel: CastChannel, appId: String, timeoutMs: Long = timing.launchTimeoutMs): CastResult<ReceiverApp> {
+    private suspend fun launch(channel: CastChannel, appId: String): CastResult<ReceiverApp> {
         var bare = false
         var cancelled = false
         while (true) {
-            val r = launchOnce(channel, appId, bare, timeoutMs)
+            val r = launchOnce(channel, appId, bare)
             if (r !is LaunchReply.Error) return when (r) {
                 is LaunchReply.Launched -> CastResult.Ok(r.app)
                 is LaunchReply.TimedOut -> CastResult.Err(
@@ -213,7 +213,7 @@ class GoogleCastProtocol(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // select onTimeout
-    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean, timeoutMs: Long): LaunchReply {
+    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean): LaunchReply {
         val id = channel.nextRequestId()
         val inbox = Channel<Inbound>(Channel.UNLIMITED)
         val listener: (Inbound) -> Unit = { if (it.namespace == Ns.RECEIVER) inbox.trySend(it) }
@@ -221,7 +221,7 @@ class GoogleCastProtocol(
         try {
             if (!channel.send(CastChannel.RECEIVER_0, Ns.RECEIVER, launchMessage(id, appId, bare))) return LaunchReply.Down
             val start = System.nanoTime() / 1_000_000
-            var deadline = start + timeoutMs
+            var deadline = start + timing.launchTimeoutMs
             var awaitingUser = false
             while (true) {
                 val left = deadline - System.nanoTime() / 1_000_000
