@@ -48,6 +48,8 @@ mockup: `python3 -I scripts/compare.py design/maquette-png/<Screen>.png app/buil
 
 ## Git
 
+- Every commit updates the status table of `README.md` and `README.fr.md` (where the project stands).
+
 - Push to `main` only. No pull requests, no other branches.
 
 ## Release notes

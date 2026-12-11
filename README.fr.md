@@ -20,17 +20,18 @@ Allcast se construit étape par étape ([le plan](docs/PLAN.md)). Chaque étape 
 
 | Étape | Contenu | État |
 | --- | --- | --- |
-| 1 | Squelette, thème et tous les écrans sur les données de démonstration de la maquette | 🛠️ en cours |
-| 2 | Découverte des appareils (mDNS, SSDP, Wi-Fi Direct, par adresse IP) | ⏳ |
-| 3 | Google Cast : photos, vidéos, musique | ⏳ |
-| 4 | Capture d’écran, duplication Google Cast, session, notification, tuile des réglages rapides | ⏳ |
-| 5 | Récepteur navigateur web | ⏳ |
-| 6 | DLNA | ⏳ |
-| 7 | AirPlay | ⏳ |
-| 8 | Miracast (relais vers le panneau de diffusion du système) | ⏳ |
+| 1 | Squelette, thème et tous les écrans de la maquette, en clair et en sombre | ✅ fait |
+| 2 | Découverte : Google Cast, AirPlay, DLNA/UPnP et TV Samsung sur le Wi-Fi, écrans Miracast en Wi-Fi Direct ; une carte par TV ; classement automatique (allumée et libre, puis occupée, puis en veille) | ✅ fait, Freebox Player Pop vérifiée sur du vrai matériel |
+| 3 | Moteur de diffusion : serveur local des médias, capture de l’écran et du son, session, notification, tuile des réglages rapides | 🛠️ en cours |
+| 4 | Google Cast : photos, vidéos, musique, puis duplication de l’écran | ⏳ |
+| 5 | DLNA : médias, puis écran en différé | ⏳ |
+| 6 | AirPlay : appairage par code, médias, puis écran en différé | ⏳ |
+| 7 | Récepteur navigateur web (QR code) | ⏳ |
+| 8 | Miracast : relais vers le panneau de diffusion du système (fait), photos et vidéos sur l’écran connecté | 🛠️ |
 
-Tant que la découverte n’est pas là, l’appli montre les appareils et médias de démonstration de la maquette : rien
-n’est encore envoyé à une TV.
+Aujourd’hui, l’appli trouve les écrans autour d’elle, montre vos vraies photos, vidéos et musiques, et dit clairement
+que la diffusion arrive dans la prochaine version. Elle ne garde aucun appareil en mémoire : pas d’appareils
+enregistrés, pas d’historique, pas de priorité à régler.
 
 ---
 
