@@ -72,7 +72,7 @@ import com.allcast.ui.components.FloatingDock
 import com.allcast.ui.device.ConnectingScreen
 import com.allcast.ui.device.DeviceScreenTab
 import com.allcast.ui.device.PinScreen
-import com.allcast.ui.device.SessionScreen
+import com.allcast.ui.session.SessionScreen
 import com.allcast.ui.home.HomeScreen
 import com.allcast.ui.home.SearchScreen
 import com.allcast.ui.media.DeviceMediaTab
