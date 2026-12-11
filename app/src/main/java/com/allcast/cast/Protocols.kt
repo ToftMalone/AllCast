@@ -12,7 +12,7 @@ object Protocols {
             // Google Cast (com.allcast.protocol.googlecast)
             null,
             // DLNA / UPnP AV (com.allcast.protocol.dlna)
-            null,
+            com.allcast.protocol.dlna.DlnaProtocol(),
             // AirPlay (com.allcast.protocol.airplay)
             null,
             // Browser mode (com.allcast.protocol.browser)

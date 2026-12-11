@@ -1,0 +1,467 @@
+package com.allcast.protocol.dlna
+
+import android.content.Context
+import com.allcast.capture.FrameBus
+import com.allcast.capture.Track
+import com.allcast.cast.CaptureStats
+import com.allcast.cast.CastConnection
+import com.allcast.cast.CastContext
+import com.allcast.cast.CastError
+import com.allcast.cast.CastJob
+import com.allcast.cast.CastResult
+import com.allcast.cast.ConnectStep
+import com.allcast.cast.LinkState
+import com.allcast.cast.MirrorSource
+import com.allcast.cast.PlaybackState
+import com.allcast.cast.RemoteMedia
+import com.allcast.cast.StreamFormat
+import com.allcast.cast.StreamRequest
+import com.allcast.cast.errorOrNull
+import com.allcast.data.AppSettings
+import com.allcast.discovery.MiniXml
+import com.allcast.model.Capability
+import com.allcast.model.Device
+import com.allcast.model.DeviceKind
+import com.allcast.model.Endpoint
+import com.allcast.model.MediaType
+import com.allcast.model.Protocol
+import com.allcast.stream.ByteArraySource
+import com.allcast.stream.BytesResource
+import com.allcast.stream.HttpLease
+import com.allcast.stream.HttpServer
+import com.allcast.stream.MuxFixtures
+import com.allcast.stream.SeekableResource
+import java.io.BufferedInputStream
+import java.net.InetAddress
+import java.net.Socket
+import kotlin.concurrent.thread
+import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * The DLNA protocol against [FakeRenderer] over loopback: connect, load → play → position → pause → seek → stop,
+ * volume, Sink filtering, refusals, takeover, loss, and the live screen (accepted and refused).
+ */
+class DlnaConnectionTest {
+    private lateinit var tv: FakeRenderer
+    private lateinit var phone: HttpServer
+    private lateinit var core: HttpLease
+    private lateinit var scope: CoroutineScope
+    private val video = Random(11).nextBytes(300_000)
+    private val photo = Random(12).nextBytes(40_000)
+    private val timing = DlnaTiming(
+        pollMs = 50, idlePollMs = 50, slowEvery = 3, failuresBeforeLost = 3, stoppedPollsBeforeRefused = 4,
+        liveProbeMs = 4000, liveConfirmMs = 300, liveProbePollMs = 50, livePollMs = 50,
+    )
+
+    @Before fun setUp() {
+        tv = FakeRenderer()
+        phone = HttpServer(InetAddress.getLoopbackAddress())
+        assertTrue(phone.start())
+        core = phone.lease()
+        core.publish("media/7.mp4", SeekableResource(ByteArraySource(video), "video/mp4"))
+        core.publish("media/8.jpg", BytesResource(photo, "image/jpeg"))
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
+
+    @After fun tearDown() {
+        scope.cancel()
+        tv.close()
+        phone.close()
+    }
+
+    private inner class Ctx(override val job: CastJob) : CastContext {
+        val steps = mutableListOf<ConnectStep>()
+        override val android: Context get() = error("no Android here")
+        override val scope: CoroutineScope get() = this@DlnaConnectionTest.scope
+        override val settings = AppSettings()
+        override val localAddress: String = "127.0.0.1"
+        override fun progress(step: ConnectStep) { steps += step }
+        override suspend fun requestPin(attempt: Int): String? = null
+        override suspend fun http(): CastResult<HttpLease> = CastResult.Ok(phone.lease())
+    }
+
+    private fun protocol() = DlnaProtocol(socketFactory = { Socket() }, clock = { System.nanoTime() / 1_000_000 }, timing = timing, screenTitle = { "Écran du téléphone" })
+
+    private fun device() = Device(
+        "tv", "Samsung Q60", DeviceKind.Tv,
+        listOf(Endpoint(Protocol.Dlna, "127.0.0.1", tv.server.port, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo), attributes = tv.attributes())),
+    )
+
+    private fun connect(job: CastJob = CastJob.Media, ctx: Ctx = Ctx(job)): CastResult<CastConnection> = runBlocking {
+        val d = device()
+        protocol().connect(d, d.endpoints.first(), ctx)
+    }
+
+    private fun connected(job: CastJob = CastJob.Media): DlnaConnection =
+        (connect(job) as CastResult.Ok).value as DlnaConnection
+
+    private fun await(what: String, timeoutMs: Long = 5000, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (cond()) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("timed out waiting for $what")
+    }
+
+    private fun media(type: MediaType = MediaType.Video, name: String = "media/7.mp4", mime: String = "video/mp4") = RemoteMedia(
+        url = core.url(name), mimeType = mime, type = type, title = "Vacances & plage",
+        artworkUrl = core.url("art/7.jpg"), durationMs = 100_000, sizeBytes = if (type == MediaType.Photo) photo.size.toLong() else video.size.toLong(),
+    )
+
+    private fun didlOf(call: FakeRenderer.Call) = MiniXml.parse(call.args.getValue("CurrentURIMetaData"))!!
+
+    @Test fun connectsAndReadsWhatTheRendererCanDo() {
+        val ctx = Ctx(CastJob.Media)
+        val c = (connect(ctx = ctx) as CastResult.Ok).value
+        assertEquals(listOf(ConnectStep.Secured), ctx.steps)
+        assertEquals(LinkState.Connected, c.link.value)
+        assertTrue(c.capabilities.pause)
+        assertTrue(c.capabilities.seek)
+        assertTrue(c.capabilities.volume)
+        assertTrue(c.capabilities.delayedMirror)
+        assertTrue(c.capabilities.mirror)
+        assertEquals(MediaType.entries.toSet(), c.capabilities.media)
+        assertEquals("REL_TIME", (c as DlnaConnection).seekUnit)
+        assertEquals(listOf("GetTransportInfo", "GetProtocolInfo"), tv.actions())
+        // Exact SOAPACTION and Content-Type on the wire.
+        assertEquals("\"${FakeRenderer.AV}#GetTransportInfo\"", tv.calls[0].soapAction)
+        assertEquals("\"${FakeRenderer.CM}#GetProtocolInfo\"", tv.calls[1].soapAction)
+        assertEquals("text/xml; charset=\"utf-8\"", tv.calls[0].contentType)
+        runBlocking { c.close() }
+    }
+
+    @Test fun playsAVideoFromLoadToStop() = runBlocking {
+        val c = connected()
+        assertEquals(CastResult.Done, c.load(media()))
+        val set = tv.calls.first { it.action == "SetAVTransportURI" }
+        val url = set.args.getValue("CurrentURI")
+        assertTrue("served under the connection's own lease: $url", url.contains("/m/") && !url.contains(core.token))
+        val didl = didlOf(set)
+        assertEquals("Vacances & plage", didl.descendants().first { it.name == "title" }.text)
+        assertEquals("object.item.videoItem", didl.descendants().first { it.name == "class" }.text)
+        assertEquals(core.url("art/7.jpg"), didl.descendants().first { it.name == "albumArtURI" }.text)
+        val res = didl.descendants().first { it.name == "res" }
+        assertEquals("http-get:*:video/mp4:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", res.attributes["protocolInfo"])
+        assertEquals(video.size.toString(), res.attributes["size"])
+        assertEquals("0:01:40.000", res.attributes["duration"])
+        assertEquals(url, res.text.trim())
+        assertEquals("Play", tv.actions()[tv.actions().indexOf("SetAVTransportURI") + 1])
+        assertEquals("1", tv.calls.first { it.action == "Play" }.args["Speed"])
+
+        // The TV fetched the file through the DLNA headers, whole.
+        await("the TV's GET") { tv.fetches.any { it.method == "GET" && it.bytes == video.size.toLong() } }
+        val head = tv.fetches.first { it.method == "HEAD" }
+        assertEquals(video.size.toString(), head.headers["content-length"])
+        val get = tv.fetches.first { it.method == "GET" }
+        assertEquals(200, get.status)
+        assertEquals("video/mp4", get.headers["content-type"])
+        assertEquals("Streaming", get.headers["transfermode.dlna.org"])
+        assertEquals("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", get.headers["contentfeatures.dlna.org"])
+        assertEquals("bytes", get.headers["accept-ranges"])
+        assertArrayEquals(video.copyOf(4096), get.firstBytes)
+
+        await("playing") { c.status.value.state == PlaybackState.Playing }
+        tv.positionMs = 83_000
+        await("position") { c.status.value.positionMs == 83_000L }
+        assertEquals(100_000L, c.status.value.durationMs)
+        assertEquals(core.url("media/7.mp4"), c.status.value.url)
+
+        assertEquals(CastResult.Done, c.pause())
+        await("paused") { c.status.value.state == PlaybackState.Paused }
+
+        assertEquals(CastResult.Done, c.seek(30_500))
+        val seek = tv.calls.last { it.action == "Seek" }
+        assertEquals("REL_TIME", seek.args["Unit"])
+        assertEquals("00:00:30", seek.args["Target"])
+        assertEquals("0", seek.args["InstanceID"])
+        await("seek position") { c.status.value.positionMs == 30_000L }
+
+        assertEquals(CastResult.Done, c.play())
+        await("playing again") { tv.state == "PLAYING" && c.status.value.state == PlaybackState.Playing }
+
+        assertEquals(CastResult.Done, c.stop())
+        assertEquals("STOPPED", tv.state)
+        assertNull(c.status.value.error)
+        c.close()
+    }
+
+    @Test fun volumeOnTheRenderersScale() = runBlocking {
+        val c = connected()
+        c.load(media())
+        // GetVolume 20 of 0..40, muted.
+        await("volume read") { c.status.value.volume == 0.5f && c.status.value.muted == true }
+        assertEquals(CastResult.Done, c.setVolume(0.75f))
+        val set = tv.calls.last { it.action == "SetVolume" }
+        assertEquals(mapOf("InstanceID" to "0", "Channel" to "Master", "DesiredVolume" to "30"), set.args)
+        // Raising the volume of a muted TV unmutes it.
+        assertEquals(mapOf("InstanceID" to "0", "Channel" to "Master", "DesiredMute" to "0"), tv.calls.last { it.action == "SetMute" }.args)
+        assertEquals(30, tv.volume)
+        assertFalse(tv.muted)
+        await("volume shown") { c.status.value.volume == 0.75f && c.status.value.muted == false }
+        c.close()
+    }
+
+    @Test fun aPhotoIsInteractiveAndStaysShownWhenTheTvSaysStopped() = runBlocking {
+        val c = connected()
+        c.load(media(MediaType.Photo, "media/8.jpg", "image/jpeg"))
+        val res = didlOf(tv.calls.first { it.action == "SetAVTransportURI" }).descendants().first { it.name == "res" }
+        assertEquals("http-get:*:image/jpeg:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00f00000000000000000000000000000", res.attributes["protocolInfo"])
+        assertEquals("object.item.imageItem.photo", didlOf(tv.calls.first { it.action == "SetAVTransportURI" }).descendants().first { it.name == "class" }.text)
+        await("photo fetched") { tv.fetches.any { it.method == "GET" && it.bytes == photo.size.toLong() } }
+        tv.state = "STOPPED"
+        Thread.sleep(400)
+        assertEquals(PlaybackState.Playing, c.status.value.state)
+        assertNull(c.status.value.error)
+        // No position polling for a picture.
+        assertFalse(tv.actions().contains("GetPositionInfo"))
+        c.close()
+    }
+
+    @Test fun theProxyAnswersRangesAndHeadWithDlnaHeaders() {
+        val lease = phone.lease()
+        val r = DlnaMediaResource(core.url("media/8.jpg"), "image/jpeg", DlnaFeatures.forFile("image/jpeg", MediaType.Photo), "Interactive", UpnpHttp())
+        val url = java.net.URI(lease.publish("p.jpg", r))
+        fun ask(method: String, extra: String): Pair<String, ByteArray> = Socket("127.0.0.1", url.port).use { s ->
+            s.getOutputStream().write("$method ${url.rawPath} HTTP/1.1\r\nHost: x\r\n${extra}Connection: close\r\n\r\n".toByteArray())
+            val bytes = s.getInputStream().readBytes()
+            val split = String(bytes, Charsets.ISO_8859_1).indexOf("\r\n\r\n") + 4
+            String(bytes, 0, split, Charsets.ISO_8859_1) to bytes.copyOfRange(split, bytes.size)
+        }
+        val (head, body) = ask("GET", "Range: bytes=10-19\r\n")
+        assertTrue(head, head.startsWith("HTTP/1.1 206"))
+        assertTrue(head, head.contains("Content-Range: bytes 10-19/${photo.size}\r\n"))
+        assertTrue(head, head.contains("Content-Length: 10\r\n"))
+        assertTrue(head, head.contains("transferMode.dlna.org: Interactive\r\n"))
+        assertTrue(head, head.contains("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00f00000000000000000000000000000\r\n"))
+        assertArrayEquals(photo.copyOfRange(10, 20), body)
+        val (h2, b2) = ask("HEAD", "transferMode.dlna.org: background\r\n")
+        assertTrue(h2, h2.startsWith("HTTP/1.1 200"))
+        assertTrue(h2, h2.contains("Content-Length: ${photo.size}\r\n"))
+        assertTrue(h2, h2.contains("transferMode.dlna.org: Background\r\n"))
+        assertEquals(0, b2.size)
+        val (h3, _) = ask("GET", "Range: bytes=999999-\r\n")
+        assertTrue(h3, h3.startsWith("HTTP/1.1 416"))
+        val (h4, _) = ask("POST", "")
+        assertTrue(h4, h4.startsWith("HTTP/1.1 405"))
+    }
+
+    @Test fun theSinkListDecidesWhatIsSent() = runBlocking {
+        tv.sink = "http-get:*:audio/mpeg:DLNA.ORG_PN=MP3,http-get:*:audio/x-m4a:*"
+        val c = connected()
+        assertEquals(setOf(MediaType.Audio), c.capabilities.media)
+        assertFalse(c.capabilities.mirror)
+        val refused = c.load(media())
+        assertTrue(refused.errorOrNull() is CastError.MediaNotSupported)
+        assertFalse(tv.actions().contains("SetAVTransportURI"))
+        // audio/mp4 goes in the renderer's own spelling, in the DIDL and in Content-Type.
+        core.publish("media/9.m4a", BytesResource(video.copyOf(5000), "audio/mp4"))
+        assertEquals(CastResult.Done, c.load(media(MediaType.Audio, "media/9.m4a", "audio/mp4").copy(subtitle = "Artiste")))
+        val didl = didlOf(tv.calls.first { it.action == "SetAVTransportURI" })
+        assertTrue(didl.descendants().first { it.name == "res" }.attributes["protocolInfo"]!!.startsWith("http-get:*:audio/x-m4a:DLNA.ORG_OP=01"))
+        assertEquals("Artiste", didl.descendants().first { it.name == "artist" }.text)
+        assertEquals("object.item.audioItem.musicTrack", didl.descendants().first { it.name == "class" }.text)
+        await("m4a fetched") { tv.fetches.any { it.method == "GET" && it.bytes == 5000L } }
+        assertEquals("audio/x-m4a", tv.fetches.first { it.method == "GET" }.headers["content-type"])
+        c.close()
+    }
+
+    @Test fun aRefusedDlnaFieldIsRetriedWithAWildcard() = runBlocking {
+        tv.refuseDlnaFields = true
+        val c = connected()
+        assertEquals(CastResult.Done, c.load(media()))
+        val sets = tv.calls.filter { it.action == "SetAVTransportURI" }
+        assertEquals(2, sets.size)
+        assertTrue(didlOf(sets[1]).descendants().first { it.name == "res" }.attributes["protocolInfo"]!!.endsWith("video/mp4:*"))
+        c.close()
+    }
+
+    @Test fun aFileTheTvCannotPlayEndsInAnError() = runBlocking {
+        tv.failToPlay = true
+        val c = connected()
+        assertEquals(CastResult.Done, c.load(media()))
+        await("refusal") { c.status.value.error is CastError.MediaNotSupported }
+        c.close()
+    }
+
+    @Test fun errorOccurredIsAnError() = runBlocking {
+        val c = connected()
+        c.load(media())
+        await("playing") { c.status.value.state == PlaybackState.Playing }
+        tv.state = "STOPPED"
+        tv.status = "ERROR_OCCURRED"
+        await("error") { c.status.value.error is CastError.MediaNotSupported }
+        c.close()
+    }
+
+    @Test fun theEndOfAFileIsEnded() = runBlocking {
+        val c = connected()
+        c.load(media())
+        await("playing") { c.status.value.state == PlaybackState.Playing }
+        tv.state = "STOPPED"
+        await("ended") { c.status.value.state == PlaybackState.Ended }
+        assertEquals(100_000L, c.status.value.positionMs)
+        assertEquals(LinkState.Connected, c.link.value)
+        c.close()
+    }
+
+    @Test fun anotherControllerTakingTheTvClosesTheSession() = runBlocking {
+        val c = connected()
+        c.load(media())
+        await("playing") { c.status.value.state == PlaybackState.Playing }
+        tv.uri = "http://192.168.1.77:9000/other.mp4"
+        await("closed") { c.link.value == LinkState.Closed }
+        c.close()
+    }
+
+    @Test fun aTvThatStopsAnsweringIsLost() = runBlocking {
+        val c = connected()
+        c.load(media())
+        await("playing") { c.status.value.state == PlaybackState.Playing }
+        tv.close()
+        await("lost") { c.link.value is LinkState.Lost }
+        val e = (c.link.value as LinkState.Lost).error
+        assertTrue(e.toString(), e.retryable)
+        c.close()
+    }
+
+    @Test fun aTvThatIsOffIsUnreachable() {
+        tv.close()
+        val r = connect()
+        assertTrue(r.errorOrNull().toString(), r.errorOrNull()?.retryable == true)
+    }
+
+    @Test fun withoutPauseOrRelTime() = runBlocking {
+        tv.close()
+        tv = FakeRenderer(withPause = false, seekModes = listOf("ABS_TIME"))
+        val c = connected()
+        assertFalse(c.capabilities.pause)
+        assertEquals("ABS_TIME", c.seekUnit)
+        assertTrue(c.pause().errorOrNull() is CastError.NotSupported)
+        assertFalse(tv.actions().contains("Pause"))
+        c.load(media())
+        c.seek(5000)
+        assertEquals("ABS_TIME", tv.calls.last { it.action == "Seek" }.args["Unit"])
+        c.close()
+    }
+
+    @Test fun aRendererWithoutRelTimeOrAbsTimeCannotSeek() = runBlocking {
+        tv.close()
+        tv = FakeRenderer(seekModes = listOf("TRACK_NR"))
+        val c = connected()
+        assertFalse(c.capabilities.seek)
+        assertTrue(c.seek(1000).errorOrNull() is CastError.NotSupported)
+        c.close()
+    }
+
+    // The screen, a few seconds late.
+
+    private class FakeSource : MirrorSource {
+        override val bus = FrameBus()
+        @Volatile var running = true
+        var request: StreamRequest? = null
+        override val stats: StateFlow<CaptureStats> = MutableStateFlow(CaptureStats())
+        override fun requestKeyFrame() {}
+        override fun setBitrate(bitsPerSecond: Int) {}
+
+        override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
+            this.request = request
+            bus.setVideoFormat(MuxFixtures.video)
+            bus.setAudioFormat(MuxFixtures.audio)
+            thread(isDaemon = true) {
+                var base = 1_000_000_000L
+                while (running) {
+                    for (f in MuxFixtures.frames(1.0, startUs = base)) {
+                        if (!running) break
+                        bus.publish(f)
+                        if (f.track == Track.Video) Thread.sleep(5)
+                    }
+                    base += 1_000_000
+                }
+            }
+            return CastResult.Ok(StreamFormat(MuxFixtures.video, MuxFixtures.audio))
+        }
+    }
+
+    @Test fun theScreenGoesAsALiveMpegTs() = runBlocking {
+        val ctx = Ctx(CastJob.Mirror)
+        val c = (connect(CastJob.Mirror, ctx) as CastResult.Ok).value
+        val source = FakeSource()
+        try {
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            val req = source.request!!
+            assertEquals(1, req.keyFrameIntervalS)
+            assertEquals(1080, req.maxHeight)
+            assertEquals(com.allcast.capture.AudioCodec.Aac, req.audio)
+            val set = tv.calls.first { it.action == "SetAVTransportURI" }
+            val didl = didlOf(set)
+            assertEquals("Écran du téléphone", didl.descendants().first { it.name == "title" }.text)
+            val res = didl.descendants().first { it.name == "res" }
+            assertEquals("http-get:*:video/mpeg:DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000", res.attributes["protocolInfo"])
+            assertNull(res.attributes["size"])
+            assertNull(res.attributes["duration"])
+            val get = tv.fetches.first { it.method == "GET" }
+            assertEquals("video/mpeg", get.headers["content-type"])
+            assertEquals("Streaming", get.headers["transfermode.dlna.org"])
+            assertEquals(DlnaFeatures.LIVE, get.headers["contentfeatures.dlna.org"])
+            assertEquals("DLNA.ORG_TLAG=*", get.headers["realtimeinfo.dlna.org"])
+            // First attempt: no length, no chunks, the body ends when the connection closes.
+            assertNull(get.headers["content-length"])
+            assertNull(get.headers["transfer-encoding"])
+            assertEquals("close", get.headers["connection"])
+            await("TS bytes") { tv.fetches.first { it.method == "GET" }.bytes > 188 * 50 }
+            val first = tv.fetches.first { it.method == "GET" }.firstBytes
+            assertEquals(0x47, first[0].toInt() and 0xFF)
+            assertEquals(0x47, first[188].toInt() and 0xFF)
+            assertNull(c.mirrorStats.value.latencyMs)
+            assertEquals(CastResult.Done, c.setMirrorPaused(true))
+
+            // The TV's remote stops it: the session ends.
+            tv.state = "STOPPED"
+            await("closed by the TV") { c.link.value == LinkState.Closed }
+            c.stopMirroring()
+            assertEquals("Stop", tv.actions().last())
+        } finally {
+            source.running = false
+            c.close()
+        }
+    }
+
+    @Test fun aTvThatDoesNotPlayTheStreamIsToldHonestly() = runBlocking {
+        tv.fetchOnPlay = false
+        val c = (connect(CastJob.Mirror) as CastResult.Ok).value
+        val source = FakeSource()
+        try {
+            val r = c.startMirroring(source)
+            assertTrue(r.toString(), r.errorOrNull() is CastError.MediaNotSupported)
+            // Both framings were tried, each on its own URL, and the TV was stopped after each.
+            val uris = tv.calls.filter { it.action == "SetAVTransportURI" }.map { it.args["CurrentURI"] }
+            assertEquals(2, uris.toSet().size)
+            assertEquals(2, tv.calls.count { it.action == "Stop" })
+        } finally {
+            source.running = false
+            c.close()
+        }
+    }
+
+    @Test fun aTvWithoutMpegTsIsRefusedForTheScreen() {
+        tv.sink = "http-get:*:video/mp4:*,http-get:*:image/jpeg:*"
+        val r = connect(CastJob.Mirror)
+        assertTrue(r.errorOrNull() is CastError.MediaNotSupported)
+    }
+}
