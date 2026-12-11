@@ -29,6 +29,8 @@ import com.allcast.stream.MuxFixtures
 import com.allcast.stream.PlaylistRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -413,41 +415,119 @@ class AirPlaySessionTest {
     /**
      * The delayed screen on a `/play` TV that is not an Apple TV: 4-second segments, the URL sent only once the
      * playlist has a legal live start point (what the TV then fetches follows RFC 8216), the TV's requests and its
-     * `/playback-info` reports in the journal, then `/stop` and TEARDOWN.
+     * `/playback-info` reports in the journal, Ok only once the TV reports it plays, then `/stop` and TEARDOWN.
      */
     @Test fun delayedScreenOnAPlayTv() = runBlocking {
         val r = receiver()
         r.fetchOnPlay = true
-        r.playbackInfo = mapOf(
-            "readyToPlay" to false, "playbackBufferEmpty" to true, "playbackLikelyToKeepUp" to false,
-            "loadedTimeRanges" to emptyList<Any>(),
-        )
-        val server = HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
-        try {
-            val c = ctx("1234")
-            c.server = server
+        r.playbackInfo = spinning
+        withServer { c ->
             val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
             assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session PlayEncrypted · features 0x") })
             val source = FakeSource()
-            val result = conn.startMirroring(source)
-            assertTrue(result.toString(), result is CastResult.Ok)
-            assertEquals(AirPlayConnection.SEGMENT_S, source.request!!.keyFrameIntervalS)
-            @Suppress("UNCHECKED_CAST")
-            val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
-            assertEquals("streaming", play["mediaType"])
+            val mirroring = async { conn.startMirroring(source) }
             val playlist = eventually("the TV's fetch") { r.fetched.firstOrNull() }
             assertEquals(emptyList<String>(), PlaylistRules.liveStartViolations(playlist))
             assertTrue(playlist, playlist.contains("#EXT-X-TARGETDURATION:4\n"))
             eventually("journal") { c.journal.firstOrNull { it.startsWith("Serve Ok GET index.m3u8 from 127.0.0.1") } }
             eventually("status") { c.journal.firstOrNull { it.startsWith("Status Started playback-info: ready=false empty=true") } }
+            // Still on « Connexion en cours » while the TV only buffers.
+            assertFalse(mirroring.isCompleted)
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true)
+            val result = withTimeout(5000) { mirroring.await() }
+            assertTrue(result.toString(), result is CastResult.Ok)
+            assertTrue(c.journal.toString(), c.journal.any { it == "Status Ok receiver plays: playback-info readyToPlay, rate 1.0" })
+            assertEquals(AirPlayConnection.SEGMENT_S, source.request!!.keyFrameIntervalS)
+            @Suppress("UNCHECKED_CAST")
+            val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
+            assertEquals("streaming", play["mediaType"])
             val started = c.journal.first { it.startsWith("StartMirroring Started HLS 127.0.0.1:") }
             assertTrue(started, started.contains("PlayEncrypted · target 4 s") && started.contains("audio yes"))
             assertFalse(started, started.contains("airplay/"))
+            assertFalse(r.requests.contains("POST /stop"))
             conn.stopMirroring()
             assertTrue(r.requests.contains("POST /stop"))
             conn.close()
             assertEquals(1, r.requests.count { it == "POST /stop" })
             assertTrue(r.requests.any { it.startsWith("TEARDOWN") })
+        }
+    }
+
+    /**
+     * A TV that accepts the delayed screen and spins (the Philips 55OLED760): past the deadline the item is stopped on
+     * the TV and the answer is NotSupported, which the core takes to the next protocol on the same capture.
+     */
+    @Test fun delayedScreenNeverPlayedFallsBack() = runBlocking {
+        val r = receiver()
+        r.fetchOnPlay = true
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.playProofMs = 2500
+            val t0 = System.nanoTime()
+            val result = conn.startMirroring(FakeSource())
+            val error = (result as CastResult.Err).error
+            assertTrue(error.toString(), error is CastError.NotSupported)
+            assertTrue(error.detail!!, error.detail!!.startsWith("AirPlay receiver accepted the stream but never played it: no sign of playback in 2 s; playback-info ready=false"))
+            assertTrue(error.detail!!, error.detail!!.contains("fetched playlist x1, segments x0"))
+            assertFalse(error.detail!!, error.detail!!.contains("airplay/"))
+            val playAt = r.requests.indexOf("POST /play")
+            val stopAt = r.requests.indexOf("POST /stop")
+            assertTrue(r.requests.toString(), playAt >= 0 && stopAt > playAt)
+            assertTrue((System.nanoTime() - t0) / 1_000_000 >= 2500)
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed receiver accepted the stream but never played it") && it.contains("stop: 200") })
+            // What the core does next: stopMirroring() then close(); the item is not stopped twice.
+            conn.stopMirroring()
+            conn.close()
+            assertEquals(1, r.requests.count { it == "POST /stop" })
+        }
+    }
+
+    /** Leaving « Connexion en cours » while the TV has not played yet: the item is stopped and the stream closed. */
+    @Test fun cancelWhileWaitingForPlayback() = runBlocking {
+        val r = receiver()
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
+            val mirroring = launch(Dispatchers.IO) { conn.startMirroring(FakeSource()) }
+            eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+            eventually("a report") { c.journal.firstOrNull { it.startsWith("Status Started playback-info:") } }
+            withTimeout(3000) { mirroring.cancelAndJoin() }
+            assertTrue(r.requests.toString(), r.requests.contains("POST /stop"))
+            assertTrue(c.journal.toString(), c.journal.any { it == "StartMirroring Cancelled cancelled while waiting for playback; stop: 200" })
+            conn.close()
+            assertEquals(1, r.requests.count { it == "POST /stop" })
+        }
+    }
+
+    /** stopMirroring() during the wait ends it at once (no deadline to sit out). */
+    @Test fun stopWhileWaitingForPlayback() = runBlocking {
+        val r = receiver()
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value
+            val mirroring = async(Dispatchers.IO) { conn.startMirroring(FakeSource()) }
+            eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+            conn.stopMirroring()
+            val result = withTimeout(3000) { mirroring.await() }
+            assertEquals(CastResult.Err(CastError.Failed("stopped before playback")), result)
+            assertEquals(1, r.requests.count { it == "POST /stop" })
+            conn.close()
+        }
+    }
+
+    /** What a TV that accepted the stream and spins says. */
+    private val spinning = mapOf(
+        "readyToPlay" to false, "playbackBufferEmpty" to true, "playbackLikelyToKeepUp" to false,
+        "loadedTimeRanges" to emptyList<Any>(),
+    )
+
+    private suspend fun withServer(block: suspend (Ctx) -> Unit) {
+        val server = HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
+        try {
+            val c = ctx("1234")
+            c.server = server
+            block(c)
         } finally {
             server.close()
         }

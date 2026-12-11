@@ -86,6 +86,11 @@ class AirPlayConnection internal constructor(
     private var poll: Job? = null
     private var hls: HlsLiveStream? = null
     @Volatile private var diag: PlaybackDiagnostics? = null
+    /** While startMirroring() waits for the receiver to play (PlaybackProof). */
+    @Volatile private var proof: PlaybackProof? = null
+
+    /** How long the receiver has to show it plays the delayed screen ([PlaybackProof.DEADLINE_MS]; tests shorten it). */
+    internal var playProofMs: Long = PlaybackProof.DEADLINE_MS
     private var mirroring = false
     @Volatile private var closing = false
 
@@ -98,6 +103,7 @@ class AirPlayConnection internal constructor(
             override fun onCommand(command: Map<String, Any?>) {
                 if (session !== s) return
                 diag?.queueMessage(command)
+                proof?.queueMessage(command)
                 when (val m = PlaybackParser.queueMessage(command)) {
                     is PlaybackParser.QueueMessage.Report -> report(m.report)
                     is PlaybackParser.QueueMessage.Response -> m.report?.let { report(it) }
@@ -236,6 +242,7 @@ class AirPlayConnection internal constructor(
                 @Suppress("UNCHECKED_CAST")
                 val info = r.plist() as? Map<String, Any?>
                 diag?.playbackInfo(r.status, info)
+                if (r.ok && info != null) proof?.playbackInfo(info)
                 if (r.ok && info != null) report(PlaybackParser.playbackInfo(info, started))
             }
         }
@@ -329,6 +336,8 @@ class AirPlayConnection internal constructor(
      * The screen as a live HLS stream (docs/research/airplay.md §4.2). The playlist is handed over only once it has a
      * legal live start point (three target durations of media, [com.allcast.stream.HlsLiveStart]), with the audio
      * track in it from the first segment; then the receiver's requests and reports go to the technical journal.
+     * Done only once the receiver shows it plays ([PlaybackProof]) within [playProofMs]; otherwise the item is stopped
+     * on the receiver and the answer is NotSupported, so the core goes on with the next protocol on the same capture.
      */
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
         val segS = segmentSeconds(target)
@@ -345,29 +354,94 @@ class AirPlayConnection internal constructor(
             withContext(NonCancellable) { lock.withLock { dropStream(stream) } }
             throw e
         }
-        return lock.withLock {
-            guard("mirror") {
-                // Stopped or closed during the wait: no /play for a stream that is gone.
-                if (closing || hls !== stream) {
-                    dropStream(stream)
-                    return@guard CastResult.Err(CastError.Failed("stopped before the live start"))
-                }
-                if (!legal && !stream.ready) {
-                    dropStream(stream)
-                    return@guard CastResult.Err(CastError.CaptureFailed("no HLS segment"))
-                }
-                val s = freshSession()
+        val watch = when (val r = lock.withLock { handOff(stream, legal) }) {
+            is CastResult.Ok -> r.value
+            is CastResult.Err -> return r
+        }
+        // Accepted is not playing: a receiver may answer /play with 200 and spin forever. « Connexion en cours »
+        // stays (the core is still in this call, at « Envoi de l’image ») until the receiver shows it plays, with
+        // neither the lock nor a thread held, so stopMirroring()/close() and cancellation end the wait at once.
+        val verdict = try {
+            withTimeoutOrNull(playProofMs) { watch.verdict.first { it != null } }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) { lock.withLock { abandon(stream, watch, "cancelled while waiting for playback") } }
+            throw e
+        }
+        return lock.withLock { judge(stream, watch, verdict) }
+    }
+
+    /** Hands the playlist to the receiver once the stream has its live start (under [lock]); the proof to wait for. */
+    private suspend fun handOff(stream: HlsLiveStream, legal: Boolean): CastResult<PlaybackProof> = guard("mirror") {
+        // Stopped or closed during the wait: no /play for a stream that is gone.
+        if (closing || hls !== stream) {
+            dropStream(stream)
+            return@guard CastResult.Err(CastError.Failed("stopped before the live start"))
+        }
+        if (!legal && !stream.ready) {
+            dropStream(stream)
+            return@guard CastResult.Err(CastError.CaptureFailed("no HLS segment"))
+        }
+        val s = freshSession()
+        val st = stream.stats()
+        log.line(
+            CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
+            "HLS ${hostPort(stream.playlistUrl)} · ${s.mode} · ${st.describe()}${if (legal) "" else " · no live start point yet"}",
+        )
+        mirroring = true
+        item = stream.playlistUrl
+        // Watching from before /play: the receiver may fetch while /play is still answered.
+        val watch = PlaybackProof(stream.targetDurationS, st.mediaSequence + st.segments - 1)
+        proof = watch
+        val r = playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
+        if (r is CastResult.Ok) {
+            startPolling(s)
+            CastResult.Ok(watch)
+        } else {
+            proof = null
+            dropStream(stream)
+            mirroring = false
+            r as CastResult.Err
+        }
+    }
+
+    /** What the wait for playback ended with ([verdict] null: the deadline passed), under [lock]. */
+    private suspend fun judge(stream: HlsLiveStream, watch: PlaybackProof, verdict: PlaybackProof.Verdict?): CastResult<Unit> {
+        if (proof === watch) proof = null
+        return when {
+            verdict is PlaybackProof.Verdict.Playing -> {
+                log.line(CastJournal.Step.Status, CastJournal.Outcome.Ok, "receiver plays: ${verdict.why}")
+                CastResult.Done
+            }
+            // Stopped or closed during the wait: stopMirroring()/close() already ended the item and the stream.
+            verdict == PlaybackProof.Verdict.Aborted || closing || hls !== stream ->
+                CastResult.Err(CastError.Failed("stopped before playback"))
+            else -> {
+                val seen = watch.describe(stream.stats())
+                val why = if (verdict is PlaybackProof.Verdict.Failed) "reported ${verdict.why}"
+                else "no sign of playback in ${playProofMs / 1000} s"
+                val stop = abandon(stream, watch, null)
                 log.line(
-                    CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
-                    "HLS ${hostPort(stream.playlistUrl)} · ${s.mode} · ${stream.stats().describe()}${if (legal) "" else " · no live start point yet"}",
+                    CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed,
+                    "receiver accepted the stream but never played it ($why): $seen; stop: ${stop ?: "not sent"}; next protocol",
                 )
-                mirroring = true
-                item = stream.playlistUrl
-                val r = playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
-                if (r is CastResult.Ok) startPolling(s) else { dropStream(stream); mirroring = false }
-                r
+                CastResult.Err(CastError.NotSupported("AirPlay receiver accepted the stream but never played it: $why; $seen"))
             }
         }
+    }
+
+    /**
+     * Gives up on the delayed screen [stream] (under [lock]): the polling, the item on the receiver (`POST /stop`, or
+     * the play queue's `stop`), then the stream. The answer to the stop, if one was sent.
+     */
+    private suspend fun abandon(stream: HlsLiveStream, watch: PlaybackProof, why: String?): String? {
+        if (proof === watch) proof = null
+        if (hls !== stream) return null
+        poll?.cancel()
+        mirroring = false
+        val stop = withContext(NonCancellable) { runCatching { session.stopPlayback() }.getOrNull() }
+        if (why != null) log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Cancelled, "$why; stop: ${stop ?: "not sent"}")
+        dropStream(stream)
+        return stop
     }
 
     /** Opens the capture for HLS and starts the live stream (under [lock]). */
@@ -391,7 +465,7 @@ class AirPlayConnection internal constructor(
         hls?.close()
         val stream = HlsLiveStream(
             l, source.bus, prefix = "airplay", container = HlsContainer.Ts, targetDurationS = segS,
-            onFetch = { f -> diag?.fetch(f) },
+            onFetch = { f -> diag?.fetch(f); proof?.fetch(f) },
         )
         diag = PlaybackDiagnostics(log, stats = { stream.stats() })
         hls = stream.start()
@@ -405,6 +479,7 @@ class AirPlayConnection internal constructor(
     }
 
     override suspend fun stopMirroring() {
+        proof?.abort()
         lock.withLock {
             mirroring = false
             poll?.cancel()
@@ -419,6 +494,7 @@ class AirPlayConnection internal constructor(
     override suspend fun close() {
         if (closing) return
         closing = true
+        proof?.abort()
         withContext(NonCancellable) {
             poll?.cancel()
             runCatching { session.close() }
