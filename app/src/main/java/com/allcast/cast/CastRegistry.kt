@@ -16,11 +16,13 @@ class CastRegistry(protocols: List<CastProtocol>) {
 
     /**
      * The protocol that does [need] best on [device] (Device.Ranking) among those implemented for the job, or null:
-     * then the app says it is not available yet.
+     * then the app says it is not available yet. [except]: protocols already tried and failed for this cast; the next
+     * one in the same ranking comes back (the controller's fallback, docs/cast-core.md §3).
      */
-    fun best(device: Device, need: Capability): CastProtocol? {
+    fun best(device: Device, need: Capability, except: Set<Protocol> = emptySet()): CastProtocol? {
         val job = if (need == Capability.Mirror || need == Capability.MirrorDelayed) CastJob.Mirror else CastJob.Media
         val p = device.best(need) { candidate ->
+            if (candidate in except) return@best false
             val impl = byProtocol[candidate]
             val e = device.endpoint(candidate)
             impl != null && e != null && job in impl.jobs && impl.supports(e, need)

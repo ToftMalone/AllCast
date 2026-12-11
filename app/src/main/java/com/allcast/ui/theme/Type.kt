@@ -113,6 +113,13 @@ object Txt {
     val caption = rf(12, 16, 400)
     val tag = rf(11, 14, 600)
     val micro = rf(11, 14, 500)
+    /** Technical text (the journal's lines): the platform's monospace, 12/16. Not in the mockups. */
+    val mono = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        lineHeightStyle = CssLineHeight,
+    )
 }
 
 /**

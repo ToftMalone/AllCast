@@ -8,7 +8,7 @@ service). A protocol lives in its own package and touches only that package plus
 ```
 app/src/main/java/com/allcast/
 ├─ cast/       CastApi.kt (the seam), CastRegistry.kt, Protocols.kt (registration), CastController.kt,
-│              CastHost.kt + AndroidCastHost.kt (the controller's Android side)
+│              CastHost.kt + AndroidCastHost.kt (the controller's Android side), CastJournal.kt (technical log)
 ├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LiveResource.kt, WebSocket.kt, LocalServer.kt,
 │              ContentUriSource.kt), Bitstream.kt (H.264/AAC), TsMuxer.kt, Fmp4Muxer.kt, Hls.kt, LiveOutputs.kt
 ├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
@@ -21,6 +21,9 @@ app/src/main/java/com/allcast/
 
 - The user picks a device, never a protocol. The controller picks the protocol with `Device.best(need)` (the fixed
   ranking in `model/Device.kt`), among the registered protocols that do the job. A protocol never shows a choice.
+  When that protocol fails to connect, the controller tries the device's next one in the same ranking (§3,
+  « Fallback »). So return the error that says what happened (`Refused` for a refusal, not `Failed`) and put the
+  device's own words in `detail`: the technical log shows it (§7).
 - Nothing leaves the local network except what the protocol itself requires. The HTTP server only answers LAN
   clients. Allcast has no analytics and no Google Play services.
 - Allcast remembers no device. A protocol keeps nothing between sessions except what its pairing strictly needs, and
@@ -195,6 +198,24 @@ interface MirrorSource {
   4. Put a receiver error in `status.error`: the player closes with its message. `MediaNotSupported` says « La TV ne
      peut pas lire ce fichier ».
   5. When the link is lost, the core reconnects up to 3 times and calls `load(media.copy(startMs = position))`.
+- **Fallback to the next protocol.** A device often speaks several protocols (a Philips TV: Google Cast and
+  AirPlay). When the protocol picked fails at connection time, the controller tries the device's next protocol that
+  can do the job, in the same fixed ranking: `CastRegistry.best(device, need, except = tried)` (which checks `jobs`
+  and `supports()`). Each protocol is tried once per cast, so it never loops.
+  - It falls back after `Refused`, `NotSupported`, `MediaNotSupported`, `Failed`, `Unreachable` and `Timeout`
+    (`CastError.fallsBack`): this protocol will not work with this device now, or did not answer on its port while
+    another service may. Not after `PairingCancelled` (the user left the code screen), `PairingFailed`, `NoWifi`,
+    `LocalNetworkDenied` or `CaptureFailed`, nor after the user cancels.
+  - Mirroring: a failure of `connect()` or of `startMirroring()` (the connection is then stopped and closed) moves to
+    the next protocol with the **same** capture. « Connexion en cours » stays up; `ConnectState.protocol` names the
+    protocol tried now, its step back at 0. A code screen of the next protocol (AirPlay) shows as usual. « Annuler »
+    cancels whichever protocol is being tried. A loss later reconnects through the protocol that worked.
+  - Media: a failure of `connect()` or of `load()` moves to the next protocol, with the file already served;
+    `PlayerState.protocol` follows. A protocol that could not connect is skipped for the next items on the same device
+    while the media run lasts (in memory only); one that could not play a file is not (the next file may suit it).
+    Errors reported later in `status` do not fall back.
+  - When every protocol failed, only the last error is shown (one snackbar). The browser mode has one protocol and
+    does not fall back.
 - **Browser mode** (`openBrowser()`): the consent is asked first. The device is a pseudo-device
   (`CastController.BROWSER_DEVICE_ID`). The connection's `viewerAddress` shows on the browser page. Its `link` starts
   `Waiting` and becomes `Connected` when a browser opens the page. Then `startMirroring()` is called and the session
@@ -357,8 +378,19 @@ interface MirrorSource {
   - active with the TV's short name during a cast, and a tap stops the cast;
   - inactive otherwise, and a tap opens Allcast on its home screen (there is no « last TV » to resume, since nothing is
     remembered).
-- Test seams: `MainViewModel.seedConnection`, `seedSession`, `seedPlayer` and `seedBrowserAddress` go to
-  `CastController.seed*` (internal).
+- Technical log (`cast/CastJournal.kt`, `CastController.journal`): the last 50 steps of the core, newest first. Each
+  entry has the wall-clock time, the device's name, the protocol, the job, the step (`Begin` with the device's
+  endpoints, `Connect`, `StartMirroring`, `Load`, `Capture`, `Serve`, `Link`, `Status`, `Fallback`), the outcome
+  (`Started`, `Ok`, `Failed`, `Cancelled`, `Ended`), the `CastError`'s name (`CastError.code`, written out so R8 does
+  not rename it) and its `detail`, cut at 400 characters.
+  - In memory only: Allcast is amnesic, the log is never written to disk and is gone when the process dies. It
+    leaves the phone only when the user copies it.
+  - Réglages › Application › « Journal technique » opens `Page.Journal` (`ui/settings/JournalScreen.kt`, not in the
+    mockups: Réglages' top bar and segmented rows). The lines are technical and untranslated (for the developer);
+    the page's own texts are resources (`strings_settings.xml`). « Copier » puts `MainViewModel.journalText()` on the
+    clipboard: a line with Allcast's version, Android's version and the phone's model, then one line per entry.
+- Test seams: `MainViewModel.seedConnection`, `seedSession`, `seedPlayer`, `seedBrowserAddress` and `seedJournal` go
+  to `CastController.seed*` (internal).
 
 ## 8. Tests
 
@@ -369,4 +401,10 @@ interface MirrorSource {
     fMP4 segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.
 - `capture/`: `FrameBusTest`, `QualityPolicyTest`, `BlackFrameDetectorTest`.
 - `cast/`: `CastControllerTest`. A fake protocol and host drive consent, PIN, cancel, failure, loss and backoff,
-  retry by hand, end by the TV or the system, pause, protected content, stats, sound permission, and media.
+  retry by hand, end by the TV or the system, pause, protected content, stats, sound permission, and media. Fake
+  Google Cast, AirPlay and DLNA on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
+  through AirPlay), every protocol fails with one message, no loop after `Unreachable`, `startMirroring` refused,
+  no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol, media
+  falling back to DLNA (Cast skipped for the next item) and a file no protocol can play. `CastJournalTest`: bounded,
+  newest first, error names and details, the copied text.
+- Screenshots: `SettingsScreenshotTest` adds the « Journal technique » page (seeded, light and dark, and empty).

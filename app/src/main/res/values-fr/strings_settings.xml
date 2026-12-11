@@ -33,12 +33,24 @@
     <string name="settings_haptics_sub">Vibrations sur les actions importantes</string>
     <string name="settings_changelog">Journal des nouveautés</string>
     <string name="settings_about">À propos</string>
+    <string name="settings_journal">Journal technique</string>
+    <string name="settings_journal_sub">Pour signaler un appareil qui ne reçoit pas</string>
     <string name="settings_footer">Allcast %1$s · Rien ne quitte votre réseau local.</string>
 
     <string name="settings_help_title">Aide</string>
-    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Il cherche les TV et box de votre Wi-Fi (Google Cast, AirPlay, DLNA, TV Samsung) et les écrans Miracast à proximité, que le panneau de diffusion d’Android se charge de connecter. Quand un appareil parle plusieurs protocoles, Allcast prend celui qui fait le mieux le travail : Google Cast d’abord.\n\nEn tête de liste, l’appareil qui convient le mieux : d’abord ceux qui sont prêts, puis ceux dont l’état est inconnu, puis ceux qui diffusent déjà quelque chose, puis ceux en veille. À égalité, celui qui duplique l’écran avec le moins de retard, puis l’ordre alphabétique.\n\nAllcast ne retient aucun appareil : la liste est refaite à chaque ouverture. Rien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
+    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Il cherche les TV et box de votre Wi-Fi (Google Cast, AirPlay, DLNA, TV Samsung) et les écrans Miracast à proximité, que le panneau de diffusion d’Android se charge de connecter. Quand un appareil parle plusieurs protocoles, Allcast prend celui qui fait le mieux le travail : Google Cast d’abord. S’il refuse, Allcast essaie le suivant.\n\nEn tête de liste, l’appareil qui convient le mieux : d’abord ceux qui sont prêts, puis ceux dont l’état est inconnu, puis ceux qui diffusent déjà quelque chose, puis ceux en veille. À égalité, celui qui duplique l’écran avec le moins de retard, puis l’ordre alphabétique.\n\nAllcast ne retient aucun appareil : la liste est refaite à chaque ouverture. Rien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
     <string name="settings_help_replay">Revoir la présentation</string>
     <string name="settings_ok">OK</string>
+
+    <string name="settings_journal_intro">Les dernières étapes des connexions à vos appareils, avec la raison technique quand l’une échoue. Gardées en mémoire seulement : elles disparaissent quand Allcast se ferme. Copiez-les pour les envoyer au développeur.</string>
+    <string name="settings_journal_copy">Copier</string>
+    <string name="settings_journal_copied">Journal copié</string>
+    <plurals name="settings_journal_count">
+        <item quantity="one">%d événement</item>
+        <item quantity="other">%d événements</item>
+    </plurals>
+    <string name="settings_journal_empty_title">Rien pour l’instant</string>
+    <string name="settings_journal_empty_body">Diffusez vers un appareil : chaque étape de la connexion s’affichera ici.</string>
 
     <string name="settings_changelog_loading">Lecture des notes de chaque version…</string>
     <string name="settings_changelog_failed">Lecture des notes impossible : %1$s</string>

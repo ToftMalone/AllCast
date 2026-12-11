@@ -1,0 +1,132 @@
+package com.allcast.cast
+
+import com.allcast.model.Device
+import com.allcast.model.Endpoint
+import com.allcast.model.Protocol
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/**
+ * The technical journal (docs/cast-core.md §7): the last [capacity] steps of the casting core, with the protocol's
+ * error and its detail, so that the owner of a TV that does not cast can copy them to the developer (Réglages,
+ * « Journal technique »).
+ *
+ * In memory only: Allcast is amnesic, the journal is never written anywhere and is gone when the process dies. It
+ * leaves the phone only when the user copies it.
+ */
+class CastJournal(
+    private val capacity: Int = 50,
+    /** Wall clock, in ms since the epoch (the time shown on each line). */
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    /** Where in the cast a line was written. */
+    enum class Step {
+        /** A cast begins: the device's endpoints, as discovery found them. */
+        Begin,
+        /** CastProtocol.connect (TLS, pairing, the receiver app). */
+        Connect,
+        /** CastConnection.startMirroring. */
+        StartMirroring,
+        /** CastConnection.load. */
+        Load,
+        /** The screen capture. */
+        Capture,
+        /** The local HTTP server (a lease, a file served). */
+        Serve,
+        /** The link of a live connection (lost, closed). */
+        Link,
+        /** What the receiver reported about the media. */
+        Status,
+        /** The controller moves to the next protocol of the ranking after a failure. */
+        Fallback,
+    }
+
+    enum class Outcome { Started, Ok, Failed, Cancelled, Ended }
+
+    data class Entry(
+        /** ms since the epoch. */
+        val at: Long,
+        val device: String,
+        val protocol: Protocol?,
+        val job: CastJob?,
+        val step: Step,
+        val outcome: Outcome,
+        /** The CastError's class (« Refused »), null when none. */
+        val error: String? = null,
+        /** The error's detail, or what the step was about (the endpoints tried). */
+        val detail: String? = null,
+    ) {
+        /** One line, as copied: `14:03:22.418 TV du salon · GoogleCast · Mirror · Connect · Failed · Refused: …`. */
+        fun line(): String = buildString {
+            append(time(at)).append(' ').append(device)
+            protocol?.let { append(" · ").append(it.name) }
+            job?.let { append(" · ").append(it.name) }
+            append(" · ").append(step.name).append(" · ").append(outcome.name)
+            if (error != null) append(" · ").append(error)
+            if (detail != null) append(if (error != null) ": " else " · ").append(detail)
+        }
+    }
+
+    private val _entries = MutableStateFlow<List<Entry>>(emptyList())
+
+    /** Newest first. */
+    val entries: StateFlow<List<Entry>> = _entries.asStateFlow()
+
+    fun record(
+        device: String,
+        protocol: Protocol?,
+        job: CastJob?,
+        step: Step,
+        outcome: Outcome,
+        error: CastError? = null,
+        detail: String? = null,
+    ) {
+        val e = Entry(clock(), device, protocol, job, step, outcome, error?.code, (detail ?: error?.detail)?.take(MAX_DETAIL))
+        _entries.update { (listOf(e) + it).take(capacity) }
+    }
+
+    fun clear() { _entries.value = emptyList() }
+
+    /** The whole journal as text, newest first, under [header] (the app's version, the phone). */
+    fun text(header: String? = null): String = buildString {
+        if (header != null) append(header).append('\n')
+        _entries.value.forEach { append(it.line()).append('\n') }
+    }.trimEnd()
+
+    /** Test seam: the screenshot tests put the journal in a fixed state. No screen calls it. */
+    internal fun seed(entries: List<Entry>) { _entries.value = entries.take(capacity) }
+
+    companion object {
+        const val MAX_DETAIL = 400
+
+        fun time(at: Long): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT).format(Date(at))
+
+        /** What a connection attempt is about: the device's endpoints, as discovery found them. */
+        fun endpoints(device: Device): String = device.endpoints.joinToString("; ") { it.describe() }
+
+        private fun Endpoint.describe(): String =
+            "${protocol.name} $host${if (port > 0) ":$port" else ""} ${capabilities.map { it.name }.sorted()}${if (needsPin) " pin" else ""}"
+    }
+}
+
+/** The error's name in the journal (written out: R8 may rename the classes). */
+val CastError.code: String
+    get() = when (this) {
+        is CastError.Unreachable -> "Unreachable"
+        is CastError.Refused -> "Refused"
+        CastError.PairingCancelled -> "PairingCancelled"
+        is CastError.PairingFailed -> "PairingFailed"
+        is CastError.NotSupported -> "NotSupported"
+        is CastError.MediaNotSupported -> "MediaNotSupported"
+        is CastError.Timeout -> "Timeout"
+        is CastError.LinkLost -> "LinkLost"
+        CastError.LocalNetworkDenied -> "LocalNetworkDenied"
+        CastError.NoWifi -> "NoWifi"
+        is CastError.CaptureFailed -> "CaptureFailed"
+        is CastError.Failed -> "Failed"
+    }

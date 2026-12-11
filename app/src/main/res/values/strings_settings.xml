@@ -37,10 +37,12 @@
     <string name="settings_haptics_sub">Vibrations on important actions</string>
     <string name="settings_changelog">What’s new</string>
     <string name="settings_about">About</string>
+    <string name="settings_journal">Technical log</string>
+    <string name="settings_journal_sub">To report a device that does not cast</string>
     <string name="settings_footer">Allcast %1$s · Nothing leaves your local network.</string>
 
     <string name="settings_help_title">Help</string>
-    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. It looks for the TVs and boxes on your Wi-Fi (Google Cast, AirPlay, DLNA, Samsung TVs) and for Miracast screens nearby, which Android’s cast panel connects. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first.\n\nThe device that suits best comes first: the ready ones, then those whose state is unknown, then those already casting something, then those on standby. Among equals, the one that mirrors the screen with the least delay, then alphabetical order.\n\nAllcast remembers no device: the list is made anew each time you open it. Nothing leaves your local network: the phone talks to your screens directly.</string>
+    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. It looks for the TVs and boxes on your Wi-Fi (Google Cast, AirPlay, DLNA, Samsung TVs) and for Miracast screens nearby, which Android’s cast panel connects. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first. If that one refuses, Allcast tries the next.\n\nThe device that suits best comes first: the ready ones, then those whose state is unknown, then those already casting something, then those on standby. Among equals, the one that mirrors the screen with the least delay, then alphabetical order.\n\nAllcast remembers no device: the list is made anew each time you open it. Nothing leaves your local network: the phone talks to your screens directly.</string>
     <string name="settings_help_replay">Replay the introduction</string>
     <string name="settings_ok">OK</string>
 
@@ -58,6 +60,18 @@
     <string name="settings_about_checking">Checking…</string>
     <string name="settings_about_up_to_date">Allcast is up to date.</string>
     <string name="settings_about_available">Version %1$s is available.</string>
+
+    <!-- Technical log (Réglages › Technical log). Its lines are technical and untranslated (protocol, step, error),
+         for the developer. -->
+    <string name="settings_journal_intro">The last steps of the connections to your devices, with the technical reason when one fails. Kept in memory only: they are gone when Allcast closes. Copy them to send them to the developer.</string>
+    <string name="settings_journal_copy">Copy</string>
+    <string name="settings_journal_copied">Log copied</string>
+    <plurals name="settings_journal_count">
+        <item quantity="one">%d event</item>
+        <item quantity="other">%d events</item>
+    </plurals>
+    <string name="settings_journal_empty_title">Nothing yet</string>
+    <string name="settings_journal_empty_body">Cast to a device: each step of the connection will show here.</string>
 
     <!-- Cast notification (foreground service) and Quick Settings tile. -->
     <string name="settings_notif_channel">Cast in progress</string>

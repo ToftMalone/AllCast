@@ -57,6 +57,8 @@ sealed interface Page {
     /** Mode navigateur. */
     data object Browser : Page
     data object Settings : Page
+    /** Réglages › Journal technique: the casting core's last steps, in memory only. */
+    data object Journal : Page
 }
 
 data class NavState(
@@ -397,6 +399,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** « Un autre écran ? »: false when no browser implementation is registered (the caller says so). */
     fun openBrowser(): Boolean = cast.openBrowser()
 
+    /** Réglages › Journal technique: the last steps of the casting core, newest first (in memory only). */
+    val journal: StateFlow<List<com.allcast.cast.CastJournal.Entry>> get() = g.cast.journal.entries
+
+    /** The journal as text, for the clipboard, under a line naming the app's version and the phone. */
+    fun journalText(): String = g.cast.journal.text(
+        "Allcast ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · " +
+            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+    )
+
     /** Leaving the browser page while no browser has connected: the waiting stops. */
     fun leaveBrowser() {
         back()
@@ -440,4 +451,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     @VisibleForTesting
     internal fun seedBrowserAddress(address: String?) = cast.seedBrowserAddress(address)
+
+    @VisibleForTesting
+    internal fun seedJournal(entries: List<com.allcast.cast.CastJournal.Entry>) = cast.seedJournal(entries)
 }

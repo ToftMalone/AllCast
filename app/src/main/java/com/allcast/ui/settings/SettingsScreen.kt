@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.allcast.BuildConfig
 import com.allcast.MainViewModel
+import com.allcast.Page
 import com.allcast.R
 import com.allcast.data.MaxResolution
 import com.allcast.data.Quality
@@ -65,9 +66,9 @@ private enum class SettingsDialog { Help, Changelog, About }
 
 /**
  * Réglages (design/spec/04 §4): one long page under a pinned top bar, in three sections (Apparence, Diffusion,
- * Application) and a footer. The mockup's « Protocoles » (a priority order) and « Mes appareils » (saved devices,
- * favourites) are not there: Allcast picks the protocol by a fixed ranking (model/Device.kt) and keeps no list of
- * devices.
+ * Application, with « Journal technique » added after « À propos ») and a footer. The mockup's « Protocoles » (a
+ * priority order) and « Mes appareils » (saved devices, favourites) are not there: Allcast picks the protocol by a
+ * fixed ranking (model/Device.kt) and keeps no list of devices.
  */
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -168,11 +169,13 @@ fun SettingsScreen(vm: MainViewModel) {
             // Application.
             SettingsSectionHeader(S(R.string.settings_section_app))
             SettingsGroup {
-                SwitchRow(0, 3, Sym.MobileVibrate, S(R.string.settings_haptics), S(R.string.settings_haptics_sub), settings.haptics) { v ->
+                SwitchRow(0, 4, Sym.MobileVibrate, S(R.string.settings_haptics), S(R.string.settings_haptics_sub), settings.haptics) { v ->
                     vm.updateSettings { setHaptics(v) }
                 }
-                LinkRow(1, 3, Sym.ReleaseAlert, S(R.string.settings_changelog)) { dialog = SettingsDialog.Changelog }
-                LinkRow(2, 3, Sym.Info, S(R.string.settings_about)) { dialog = SettingsDialog.About }
+                LinkRow(1, 4, Sym.ReleaseAlert, S(R.string.settings_changelog)) { dialog = SettingsDialog.Changelog }
+                LinkRow(2, 4, Sym.Info, S(R.string.settings_about)) { dialog = SettingsDialog.About }
+                // Not in the mockup: the casting core's steps, for the owner of a device that does not cast.
+                LinkRow(3, 4, Sym.BugReport, S(R.string.settings_journal), S(R.string.settings_journal_sub)) { vm.open(Page.Journal) }
             }
 
             Text(

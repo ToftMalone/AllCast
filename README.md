@@ -22,7 +22,7 @@ Allcast is being built step by step ([the plan](docs/PLAN.md)). Each step only s
 | --- | --- | --- |
 | 1 | Skeleton, theme and every screen of the mockup, light and dark | ✅ done |
 | 2 | Device discovery: Google Cast, AirPlay, DLNA/UPnP and Samsung TVs on the Wi-Fi, Miracast screens over Wi-Fi Direct; one card per TV, listing every protocol it answers to; AirPlay asked directly on a Cast or DLNA TV (unicast mDNS, `/info`); automatic ranking (on and free, then busy, then standby) | ✅ done, Freebox Player Pop checked on real hardware; AirPlay on the Philips Google TV to check again |
-| 3 | Casting core: local media server, screen and sound capture, session, notification, Quick Settings tile | ✅ done |
+| 3 | Casting core: local media server, screen and sound capture, session, notification, Quick Settings tile; when a device refuses its best protocol, its next one is tried; a technical log in Settings (in memory only) to copy for the developer | ✅ done |
 | 4 | Google Cast: photos, videos, music, then screen mirroring | ✅ built and tested on the computer against a simulated receiver; to check on the Freebox Player Pop |
 | 5 | DLNA: media, then delayed screen | ✅ built and tested on the computer against a simulated renderer; to check on a real TV |
 | 6 | AirPlay: code pairing, media, then delayed screen | ✅ built and tested on the computer against a simulated receiver; to check on the Philips TV |

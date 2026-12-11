@@ -79,6 +79,7 @@ import com.allcast.ui.media.MiniPlayer
 import com.allcast.ui.media.PlayerScreen
 import com.allcast.ui.miracast.MiracastScreen
 import com.allcast.ui.onboarding.Onboarding
+import com.allcast.ui.settings.JournalScreen
 import com.allcast.ui.settings.SettingsScreen
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
@@ -292,6 +293,7 @@ private fun PageHost(vm: MainViewModel, page: Page) {
             Page.Player -> PlayerScreen(vm)
             Page.Browser -> BrowserScreen(vm)
             Page.Settings -> SettingsScreen(vm)
+            Page.Journal -> JournalScreen(vm)
         }
     }
 }

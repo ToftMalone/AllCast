@@ -58,6 +58,8 @@ class CastController(
     private val backoffMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000),
     /** Media: attempts to get a lost renderer back before giving up. */
     private val mediaRetries: Int = 3,
+    /** The technical journal (Réglages, « Journal technique »): in memory only. */
+    val journal: CastJournal = CastJournal(),
 ) {
     /** One-off things the pages do (navigation, a snackbar). */
     sealed interface Event {
@@ -182,14 +184,29 @@ class CastController(
 
     private var pinAnswer: CompletableDeferred<String?>? = null
 
+    /** Writes a line of the technical journal about [device]. */
+    private fun log(
+        device: Device,
+        protocol: Protocol?,
+        job: CastJob?,
+        step: CastJournal.Step,
+        outcome: CastJournal.Outcome,
+        error: CastError? = null,
+        detail: String? = null,
+    ) = journal.record(device.name, protocol, job, step, outcome, error, detail)
+
     /** Opens a connection to [device] through [impl]; its scope is a child of [parent]. */
     private suspend fun open(device: Device, impl: CastProtocol, job: CastJob, parent: CoroutineScope, showProgress: Boolean): CastResult<Link> {
-        val endpoint = device.endpoint(impl.protocol) ?: return CastResult.Err(CastError.NotSupported("no endpoint"))
+        val p = impl.protocol
+        val endpoint = device.endpoint(p) ?: return CastResult.Err(CastError.NotSupported("no endpoint"))
+            .also { log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Failed, it.error) }
+        log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}")
         val connScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-        val ctx = Ctx(job, host.settings(), connScope, device.id, impl.protocol, showProgress)
+        val ctx = Ctx(job, host.settings(), connScope, device.id, p, showProgress)
         val r = try {
             impl.connect(device, endpoint, ctx)
         } catch (c: CancellationException) {
+            log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Cancelled)
             connScope.cancel()
             withContext(NonCancellable) { ctx.leases.forEach { runCatching { it.close() } } }
             throw c
@@ -197,8 +214,12 @@ class CastController(
             CastResult.Err(CastError.Failed(t.toString()))
         }
         return when (r) {
-            is CastResult.Ok -> CastResult.Ok(Link(r.value, connScope, synchronized(ctx.leases) { ctx.leases.toList() }))
+            is CastResult.Ok -> {
+                log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Ok)
+                CastResult.Ok(Link(r.value, connScope, synchronized(ctx.leases) { ctx.leases.toList() }))
+            }
             is CastResult.Err -> {
+                log(device, p, job, CastJournal.Step.Connect, CastJournal.Outcome.Failed, r.error)
                 connScope.cancel()
                 ctx.leases.forEach { runCatching { it.close() } }
                 r
@@ -206,9 +227,21 @@ class CastController(
         }
     }
 
+    /**
+     * The next protocol to try on [device] for [need] after [error] with the protocols in [tried], or null: then the
+     * error is final. The same fixed ranking (Device.Ranking), each protocol once per cast (docs/cast-core.md §3).
+     */
+    private fun fallback(device: Device, need: Capability, error: CastError, tried: Set<Protocol>, job: CastJob): CastProtocol? {
+        if (!error.fallsBack) return null
+        val next = registry.best(device, need, tried) ?: return null
+        log(device, next.protocol, job, CastJournal.Step.Fallback, CastJournal.Outcome.Started, error, "after ${tried.joinToString { it.name }}")
+        return next
+    }
+
     // Mirroring.
 
-    private inner class MirrorRun(val device: Device, val impl: CastProtocol, val source: ScreenSource, val browser: Boolean) {
+    /** [impl]: the protocol tried now, then the one that mirrors (it changes when a protocol fails to connect). */
+    private inner class MirrorRun(val device: Device, var impl: CastProtocol, val source: ScreenSource, val browser: Boolean) {
         val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
         var capture: CaptureHandle? = null
         val links = MutableStateFlow<Link?>(null)
@@ -278,40 +311,68 @@ class CastController(
 
     private suspend fun runMirror(run: MirrorRun, grant: ProjectionGrant, audioGranted: Boolean) {
         val id = run.device.id
-        run {
-            val settings = host.settings()
-            val sound = settings.soundOnTv && audioGranted
-            if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
-            if (!run.browser) {
-                _connect.value = ConnectState(id, run.impl.protocol, 0)
-                emit(Event.ShowConnecting(id))
+        val settings = host.settings()
+        val sound = settings.soundOnTv && audioGranted
+        if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
+        log(run.device, null, CastJob.Mirror, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(run.device))
+        if (!run.browser) {
+            _connect.value = ConnectState(id, run.impl.protocol, 0)
+            emit(Event.ShowConnecting(id))
+        }
+        val capture = when (val r = host.startCapture(grant, run.source, sound, settings.quality)) {
+            is CastResult.Ok -> r.value
+            is CastResult.Err -> {
+                log(run.device, null, CastJob.Mirror, CastJournal.Step.Capture, CastJournal.Outcome.Failed, r.error)
+                return failMirror(run, r.error)
             }
-            val capture = when (val r = host.startCapture(grant, run.source, sound, settings.quality)) {
-                is CastResult.Ok -> r.value
-                is CastResult.Err -> return failMirror(run, r.error)
+        }
+        run.capture = capture
+        // The device's protocols in the fixed ranking, each once, until one mirrors: « Connexion en cours » stays up
+        // and names the protocol being tried. Only the last failure is shown.
+        val tried = HashSet<Protocol>()
+        while (true) {
+            val error = attemptMirror(run, capture) ?: break
+            tried += run.impl.protocol
+            val next = if (run.browser) null else fallback(run.device, Capability.Mirror, error, tried, CastJob.Mirror)
+            if (next == null || mirror !== run) return failMirror(run, error)
+            run.impl = next
+            _connect.value = ConnectState(id, next.protocol, 0)
+        }
+        _connect.update { c -> c?.copy(step = 3) }
+        _connect.value = null
+        _session.value = ScreenSession(id, run.impl.protocol, run.source, host.now(), soundOnTv = sound)
+        emit(Event.ShowSession)
+        watch(run, capture)
+    }
+
+    /** Connects through [MirrorRun.impl] and starts mirroring: null once the picture is on its way, else why not. */
+    private suspend fun attemptMirror(run: MirrorRun, capture: CaptureHandle): CastError? {
+        val link = when (val r = open(run.device, run.impl, CastJob.Mirror, run.scope, showProgress = !run.browser)) {
+            is CastResult.Ok -> r.value
+            is CastResult.Err -> return r.error
+        }
+        run.link = link
+        if (run.browser) {
+            _browserAddress.value = link.connection.viewerAddress
+            emit(Event.ShowBrowser)
+            val s = link.connection.link.first { it != LinkState.Waiting }
+            if (s != LinkState.Connected) return (s as? LinkState.Lost)?.error ?: CastError.LinkLost()
+        }
+        _connect.update { c -> c?.copy(step = maxOf(c.step, ConnectStep.Sending.ordinal)) }
+        return when (val r = link.connection.startMirroring(capture)) {
+            is CastResult.Ok -> {
+                log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok)
+                null
             }
-            run.capture = capture
-            val link = when (val r = open(run.device, run.impl, CastJob.Mirror, run.scope, showProgress = !run.browser)) {
-                is CastResult.Ok -> r.value
-                is CastResult.Err -> return failMirror(run, r.error)
+            is CastResult.Err -> {
+                log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, r.error)
+                run.link = null
+                withContext(NonCancellable) {
+                    runCatching { link.connection.stopMirroring() }
+                    link.close()
+                }
+                r.error
             }
-            run.link = link
-            if (run.browser) {
-                _browserAddress.value = link.connection.viewerAddress
-                emit(Event.ShowBrowser)
-                val s = link.connection.link.first { it != LinkState.Waiting }
-                if (s != LinkState.Connected) return failMirror(run, (s as? LinkState.Lost)?.error ?: CastError.LinkLost())
-            }
-            _connect.update { c -> c?.copy(step = maxOf(c.step, ConnectStep.Sending.ordinal)) }
-            when (val r = link.connection.startMirroring(capture)) {
-                is CastResult.Ok -> Unit
-                is CastResult.Err -> return failMirror(run, r.error)
-            }
-            _connect.update { c -> c?.copy(step = 3) }
-            _connect.value = null
-            _session.value = ScreenSession(id, run.impl.protocol, run.source, host.now(), soundOnTv = sound)
-            emit(Event.ShowSession)
-            watch(run, capture)
         }
     }
 
@@ -355,7 +416,8 @@ class CastController(
             }
         }
         run.scope.launch {
-            capture.ended.first { it != null }
+            val e = capture.ended.first { it != null }
+            log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Capture, CastJournal.Outcome.Ended, e)
             end(run, R.string.cast_capture_stopped)
         }
         run.scope.launch {
@@ -377,7 +439,9 @@ class CastController(
         while (true) {
             if (!retry) {
                 val link = run.link ?: return
-                when (val st = link.connection.link.first { it is LinkState.Lost || it is LinkState.Closed }) {
+                val st = link.connection.link.first { it is LinkState.Lost || it is LinkState.Closed }
+                log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Link, CastJournal.Outcome.Ended, (st as? LinkState.Lost)?.error)
+                when (st) {
                     LinkState.Closed -> { end(run, R.string.cast_ended_by_tv); return }
                     is LinkState.Lost -> {
                         _session.update { it?.copy(status = SessionStatus.Lost, retry = 0) }
@@ -526,7 +590,10 @@ class CastController(
 
     // Media.
 
-    private inner class MediaRun(val device: Device, val impl: CastProtocol) {
+    /** [impl]: the protocol tried now, then the one that plays (it changes when a protocol fails). */
+    private inner class MediaRun(val device: Device, var impl: CastProtocol) {
+        /** Protocols that failed to connect to [device] in this run: the next items skip them. */
+        val skipped = HashSet<Protocol>()
         val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
         var link: Link? = null
         var lease: HttpLease? = null
@@ -543,7 +610,8 @@ class CastController(
      * the caller says it is not available yet.
      */
     fun play(item: MediaItem, device: Device): Boolean {
-        val impl = registry.best(device, item.type.need) ?: return false
+        val skipped = media?.takeIf { it.device.id == device.id }?.skipped.orEmpty()
+        val impl = registry.best(device, item.type.need, skipped) ?: registry.best(device, item.type.need) ?: return false
         mediaJob?.cancel()
         val volume = _player.value?.takeIf { it.deviceId == device.id }?.volume ?: DEFAULT_VOLUME
         _player.value = PlayerState(device.id, impl.protocol, item, 0, playing = false, volume, host.now(), buffering = true)
@@ -558,37 +626,77 @@ class CastController(
             current.link?.connection?.link?.value == LinkState.Connected
         ) current else {
             current?.let { closeMedia(it, stop = false) }
-            MediaRun(device, impl).also { media = it }
-        }
-        run.item = item
-        if (run.link == null) {
-            run.link = when (val r = open(device, impl, CastJob.Media, run.scope, showProgress = false)) {
-                is CastResult.Ok -> r.value
-                is CastResult.Err -> return failMedia(run, r.error)
+            MediaRun(device, impl).also { r ->
+                media = r
+                if (current?.device?.id == device.id) r.skipped += current.skipped
             }
         }
+        run.item = item
+        log(device, null, CastJob.Media, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "${item.type.name} · ${CastJournal.endpoints(device)}")
         val lease = run.lease ?: when (val r = host.lease()) {
             is CastResult.Ok -> r.value.also { run.lease = it }
-            is CastResult.Err -> return failMedia(run, r.error)
+            is CastResult.Err -> {
+                log(device, null, CastJob.Media, CastJournal.Step.Serve, CastJournal.Outcome.Failed, r.error)
+                return failMedia(run, r.error)
+            }
         }
         val remote = when (val r = host.serveMedia(lease, item)) {
             is CastResult.Ok -> r.value
-            is CastResult.Err -> return failMedia(run, r.error)
+            is CastResult.Err -> {
+                log(device, null, CastJob.Media, CastJournal.Step.Serve, CastJournal.Outcome.Failed, r.error)
+                return failMedia(run, r.error)
+            }
         }
         run.lastRemote = remote
-        val conn = run.link!!.connection
-        when (val r = conn.load(remote)) {
-            is CastResult.Ok -> Unit
-            is CastResult.Err -> return failMedia(run, r.error)
+        // The device's protocols in the fixed ranking, each once, until one plays the file. Only the last failure is
+        // shown. A protocol that could not connect is skipped for the next items; one that could not play this file
+        // is not (the next file may suit it).
+        val tried = HashSet<Protocol>()
+        while (true) {
+            val (error, connected) = attemptMedia(run, remote) ?: break
+            tried += run.impl.protocol
+            if (!connected) run.skipped += run.impl.protocol
+            val next = fallback(device, item.type.need, error, tried, CastJob.Media)
+            if (next == null || media !== run) return failMedia(run, error)
+            run.impl = next
+            _player.update { p -> if (p != null && p.deviceId == device.id) p.copy(protocol = next.protocol) else p }
         }
         host.setMediaActive(true)
         if (run.statusJob?.isActive != true) run.statusJob = run.scope.launch { followMedia(run) }
     }
 
+    /**
+     * Connects through [MediaRun.impl] when not connected yet, then loads [remote]: null once loaded, else the error
+     * and whether the connection was up (the file was refused) or not.
+     */
+    private suspend fun attemptMedia(run: MediaRun, remote: RemoteMedia): Pair<CastError, Boolean>? {
+        val link = run.link ?: when (val r = open(run.device, run.impl, CastJob.Media, run.scope, showProgress = false)) {
+            is CastResult.Ok -> r.value.also { run.link = it }
+            is CastResult.Err -> return r.error to false
+        }
+        return when (val r = link.connection.load(remote)) {
+            is CastResult.Ok -> {
+                log(run.device, run.impl.protocol, CastJob.Media, CastJournal.Step.Load, CastJournal.Outcome.Ok)
+                null
+            }
+            is CastResult.Err -> {
+                log(run.device, run.impl.protocol, CastJob.Media, CastJournal.Step.Load, CastJournal.Outcome.Failed, r.error)
+                // No longer the run's connection: stop following it (its close must not end the run).
+                run.statusJob?.cancel()
+                run.statusJob = null
+                run.link = null
+                link.close()
+                r.error to true
+            }
+        }
+    }
+
     private suspend fun followMedia(run: MediaRun) {
         while (true) {
             val link = run.link ?: return
-            when (val outcome = followStatus(run, link.connection)) {
+            val outcome = followStatus(run, link.connection)
+            log(run.device, run.impl.protocol, CastJob.Media, CastJournal.Step.Link, CastJournal.Outcome.Ended, (outcome as? LinkState.Lost)?.error)
+            when (outcome) {
                 LinkState.Closed -> return endMedia(run, R.string.cast_ended_by_tv)
                 is LinkState.Lost -> if (!outcome.error.retryable || !retryMedia(run)) return failMedia(run, outcome.error)
                 else -> return
@@ -622,15 +730,18 @@ class CastController(
             conn.status.collect { st ->
                 val err = st.error
                 if (err != null) {
+                    log(run.device, run.impl.protocol, CastJob.Media, CastJournal.Step.Status, CastJournal.Outcome.Failed, err)
                     failMedia(run, err)
                     return@collect
                 }
                 _player.update { p -> if (p == null || media !== run) p else p.merge(st) }
             }
         }
-        val end = conn.link.first { it is LinkState.Lost || it is LinkState.Closed }
-        statusJob.cancel()
-        return end
+        try {
+            return conn.link.first { it is LinkState.Lost || it is LinkState.Closed }
+        } finally {
+            statusJob.cancel()
+        }
     }
 
     private fun PlayerState.merge(st: RemoteStatus): PlayerState {
@@ -733,6 +844,8 @@ class CastController(
 
     internal fun seedBrowserAddress(address: String?) { _browserAddress.value = address }
 
+    internal fun seedJournal(entries: List<CastJournal.Entry>) = journal.seed(entries)
+
     companion object {
         const val BROWSER_DEVICE_ID = "browser"
         const val DEFAULT_VOLUME = 0.5f
@@ -745,6 +858,19 @@ val MediaType.need: Capability
         MediaType.Photo -> Capability.Photo
         MediaType.Video -> Capability.Video
         MediaType.Audio -> Capability.Audio
+    }
+
+/**
+ * Whether the controller tries the device's next protocol after this error at connection time: this protocol will
+ * not work with this device now (it refused, cannot do it, failed, or did not answer on its port). Not for what the
+ * user did (a code screen closed), nor for what no protocol can get past (no Wi-Fi, no local network access, the
+ * capture).
+ */
+val CastError.fallsBack: Boolean
+    get() = when (this) {
+        is CastError.Refused, is CastError.NotSupported, is CastError.MediaNotSupported, is CastError.Failed,
+        is CastError.Unreachable, is CastError.Timeout -> true
+        else -> false
     }
 
 /** What the snackbar says for an error. */
