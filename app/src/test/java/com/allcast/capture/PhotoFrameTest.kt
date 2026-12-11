@@ -136,6 +136,46 @@ class PhotoFrameTest {
         assertNull(t.offer(null, 1_500))
     }
 
+    @Test fun aDarkSceneKeepsTheCropWhileItsBarsHold() {
+        // A video fades to black: nothing is found any more, but the bars stay dark.
+        val f = Frame(108, 240).apply { photo(0, 80, 108, 160); statusBar(7); gestureHandle() }
+        val t = CropTracker()
+        val first = detector.detect(f.rgba, f.w, f.h)!!
+        t.offer(first, 0); t.offer(first, 300)
+        val crop = t.crop!!
+        val black = Frame(108, 240).apply { statusBar(7); gestureHandle() }
+        assertNull(detector.detect(black.rgba, black.w, black.h))
+        assertTrue(detector.barsHold(black.rgba, black.w, black.h, crop))
+        var now = 300L
+        while (now < 2_300) {
+            now += 250
+            assertEquals(crop, t.offer(detector.detect(black.rgba, black.w, black.h), now, detector.barsHold(black.rgba, black.w, black.h, crop)))
+        }
+        // The light comes back: the same crop, no move.
+        assertEquals(crop, t.offer(detector.detect(f.rgba, f.w, f.h), now + 250, true))
+        // A dark night shot between its bars holds too, though it would not be found anew.
+        val night = Frame(108, 240).apply { photo(0, 150, 108, 160); statusBar(7) }
+        assertTrue(detector.barsHold(night.rgba, night.w, night.h, crop))
+    }
+
+    @Test fun lightOutsideTheCropEndsItAndBarsHoldOnlySoLong() {
+        val t = CropTracker()
+        t.offer(photo, 0); t.offer(photo, 300)
+        // The gallery's grid comes back: light above and below the crop.
+        val grid = Frame(108, 240).apply { photo(0, 10, 108, 230) }
+        assertTrue(!detector.barsHold(grid.rgba, grid.w, grid.h, photo))
+        val toolbars = Frame(108, 240).apply { photo(0, 80, 108, 160); textLines(8, 20, 4, 30); textLines(222, 234, 10, 98) }
+        assertTrue(detector.barsHold(toolbars.rgba, toolbars.w, toolbars.h, photo))
+        assertEquals(photo, t.offer(null, 500, false))
+        assertNull(t.offer(null, 1_000, false))
+        // Bars that hold, but no picture for ten seconds: the crop goes all the same.
+        val v = CropTracker()
+        v.offer(photo, 0); v.offer(photo, 300)
+        assertEquals(photo, v.offer(null, 500, true))
+        assertEquals(photo, v.offer(null, 10_000, true))
+        assertNull(v.offer(null, 10_500, true))
+    }
+
     @Test fun theNextPhotoReplacesTheCrop() {
         val t = CropTracker()
         t.offer(photo, 0); t.offer(photo, 300)

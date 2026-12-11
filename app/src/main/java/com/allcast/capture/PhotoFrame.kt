@@ -41,9 +41,12 @@ data class NormRect(val left: Float, val top: Float, val right: Float, val botto
  * The picture is what lies between the first and the last remaining light row (and column, within those rows): a dark
  * stripe inside a photo stays in it. It counts only with bars on two opposite sides, each at least [minBar] and about as
  * thick as the other (within [maxSkew]: galleries centre the picture), and at least [minWidth] × [minHeight] of the
- * screen. A picture is mostly light: at most [maxDarkRows] of its rows dark and [maxDarkPixels] of its pixels (a dark
- * photo stays one). A dark-mode screen whose content reaches the edges, sits to one side, or is text on black, is no
- * picture.
+ * screen. A picture found anew is mostly light: at most [maxDarkRows] of its rows dark and [maxDarkPixels] of its
+ * pixels (a dark photo stays one). A dark-mode screen whose content reaches the edges, sits to one side, or is text on
+ * black, is no picture.
+ *
+ * Once a picture is the crop, [barsHold] keeps it on the bars alone: a fade to black or a dark scene in a video, or a
+ * night shot, leaves its bars dark, so the crop stays though the picture itself is not found.
  */
 class BarDetector(
     private val darkLuma: Int = 24,
@@ -55,31 +58,14 @@ class BarDetector(
     private val minWidth: Float = 0.3f,
     private val minHeight: Float = 0.15f,
     private val maxDarkRows: Float = 0.35f,
-    private val maxDarkPixels: Float = 0.6f,
+    private val maxDarkPixels: Float = 0.75f,
 ) {
     /** The picture's rectangle in [rgba] ([width] × [height], 4 bytes a pixel), or null when there is none. */
     fun detect(rgba: ByteArray, width: Int, height: Int): NormRect? {
         if (width < 8 || height < 8 || rgba.size < width * height * 4) return null
-        val dark = BooleanArray(width * height)
-        for (i in 0 until width * height) {
-            val o = i * 4
-            val r = rgba[o].toInt() and 0xFF
-            val g = rgba[o + 1].toInt() and 0xFF
-            val b = rgba[o + 2].toInt() and 0xFF
-            dark[i] = (r * 77 + g * 150 + b * 29) shr 8 <= darkLuma
-        }
-        val rowDark = BooleanArray(height) { y ->
-            var n = 0
-            for (x in 0 until width) if (dark[y * width + x]) n++
-            n >= darkShare * width
-        }
-        val rows = span(rowDark) ?: return null
-        val colDark = BooleanArray(width) { x ->
-            var n = 0
-            for (y in rows) if (dark[y * width + x]) n++
-            n >= darkShare * (rows.last - rows.first + 1)
-        }
-        val cols = span(colDark) ?: return null
+        val dark = darkMap(rgba, width, height)
+        val rows = span(rowDark(dark, width, height)) ?: return null
+        val cols = span(colDark(dark, width, rows)) ?: return null
         val rect = NormRect(
             cols.first.toFloat() / width, rows.first.toFloat() / height,
             (cols.last + 1).toFloat() / width, (rows.last + 1).toFloat() / height,
@@ -109,6 +95,55 @@ class BarDetector(
         return rect
     }
 
+    /**
+     * Whether [crop]'s bars are still there in [rgba]: every row above and below it, and every column beside it (within
+     * its rows), dark by the same test as [detect]'s bars, the thin UI bands near the edges left out. What lies inside
+     * the crop does not count: it may be as dark as the bars.
+     */
+    fun barsHold(rgba: ByteArray, width: Int, height: Int, crop: NormRect): Boolean {
+        if (width < 8 || height < 8 || rgba.size < width * height * 4) return false
+        val dark = darkMap(rgba, width, height)
+        val top = (crop.top * height).roundToInt().coerceIn(0, height)
+        val bottom = (crop.bottom * height).roundToInt().coerceIn(top, height)
+        val left = (crop.left * width).roundToInt().coerceIn(0, width)
+        val right = (crop.right * width).roundToInt().coerceIn(left, width)
+        // The crop's edges, give or take the tracker's tolerance, belong to it.
+        val my = maxOf(1, (EDGE_MARGIN * height).toInt())
+        val mx = maxOf(1, (EDGE_MARGIN * width).toInt())
+        val rows = rowDark(dark, width, height)
+        for (y in maxOf(0, top - my) until minOf(height, bottom + my)) rows[y] = true
+        if (span(rows) != null) return false
+        if (bottom <= top) return true
+        val cols = colDark(dark, width, top until bottom)
+        for (x in maxOf(0, left - mx) until minOf(width, right + mx)) cols[x] = true
+        return span(cols) == null
+    }
+
+    /** Each pixel's luma at most [darkLuma]. */
+    private fun darkMap(rgba: ByteArray, width: Int, height: Int): BooleanArray {
+        val dark = BooleanArray(width * height)
+        for (i in 0 until width * height) {
+            val o = i * 4
+            val r = rgba[o].toInt() and 0xFF
+            val g = rgba[o + 1].toInt() and 0xFF
+            val b = rgba[o + 2].toInt() and 0xFF
+            dark[i] = (r * 77 + g * 150 + b * 29) shr 8 <= darkLuma
+        }
+        return dark
+    }
+
+    private fun rowDark(dark: BooleanArray, width: Int, height: Int) = BooleanArray(height) { y ->
+        var n = 0
+        for (x in 0 until width) if (dark[y * width + x]) n++
+        n >= darkShare * width
+    }
+
+    private fun colDark(dark: BooleanArray, width: Int, rows: IntRange) = BooleanArray(width) { x ->
+        var n = 0
+        for (y in rows) if (dark[y * width + x]) n++
+        n >= darkShare * (rows.last - rows.first + 1)
+    }
+
     /** The range from the first to the last light line, thin bands near the ends left out; null when all is dark. */
     private fun span(dark: BooleanArray): IntRange? {
         val n = dark.size
@@ -128,17 +163,23 @@ class BarDetector(
         if (kept.isEmpty()) return null
         return kept.first().first..kept.last().last
     }
+
+    private companion object {
+        const val EDGE_MARGIN = 0.02f
+    }
 }
 
 /**
  * Hysteresis on [BarDetector]'s findings, one per readback: a picture becomes the crop once found at the same place
- * (within [tolerance]) for [enterMs]; another place replaces it the same way (the next photo); the crop goes after
- * [leaveMs] without a picture, or after [driftMs] of pictures elsewhere that never settle.
+ * (within [tolerance]) for [enterMs]; another place replaces it the same way (the next photo). Without a picture, the
+ * crop holds while its bars do ([BarDetector.barsHold]: a dark scene, a fade to black), for at most [holdMs]; it goes
+ * after [leaveMs] of light outside it, or after [driftMs] of pictures elsewhere that never settle.
  */
 class CropTracker(
     private val enterMs: Long = 300,
     private val leaveMs: Long = 500,
     private val driftMs: Long = 1_500,
+    private val holdMs: Long = 10_000,
     private val tolerance: Float = 0.02f,
 ) {
     /** The crop now; null for the full screen. */
@@ -148,20 +189,32 @@ class CropTracker(
     private var candidate: NormRect? = null
     private var candidateSince = 0L
     private var offSince = -1L
+    private var lightSince = -1L
 
-    /** One finding ([rect], null for none) at [now] (ms); returns [crop]. */
-    fun offer(rect: NormRect?, now: Long): NormRect? {
+    /**
+     * One finding ([rect], null for none) at [now] (ms); [barsHeld]: the crop's bars are still dark in the same readback
+     * ([BarDetector.barsHold], only asked while there is a crop). Returns [crop].
+     */
+    fun offer(rect: NormRect?, now: Long, barsHeld: Boolean = false): NormRect? {
         val current = crop
         if (current != null && rect != null && rect.near(current, tolerance)) {
             candidate = null
             offSince = -1
+            lightSince = -1
             return current
         }
         if (current != null) {
             if (offSince < 0) offSince = now
-            if (now - offSince >= if (rect == null) leaveMs else driftMs) {
+            if (rect == null && !barsHeld) { if (lightSince < 0) lightSince = now } else lightSince = -1
+            val gone = when {
+                rect != null -> now - offSince >= driftMs
+                barsHeld -> now - offSince >= holdMs
+                else -> now - lightSince >= leaveMs
+            }
+            if (gone) {
                 crop = null
                 offSince = -1
+                lightSince = -1
             }
         }
         if (rect == null) {
@@ -176,6 +229,7 @@ class CropTracker(
             crop = rect
             candidate = null
             offSince = -1
+            lightSince = -1
         }
         return crop
     }
@@ -184,6 +238,7 @@ class CropTracker(
         crop = null
         candidate = null
         offSince = -1
+        lightSince = -1
     }
 }
 

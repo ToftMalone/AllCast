@@ -461,7 +461,7 @@ class CastController(
     private fun watch(run: MirrorRun, capture: CaptureHandle) {
         run.scope.launch { capture.preview.collect { _preview.value = it } }
         run.scope.launch {
-            capture.notes.collect { log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Capture, CastJournal.Outcome.Ok, detail = it) }
+            capture.notes.collect { log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ok, detail = it) }
         }
         run.scope.launch {
             capture.protectedContent.collect { prot ->

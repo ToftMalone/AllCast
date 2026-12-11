@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The phone's screen and sound for a session (docs/cast-core.md §6), from one MediaProjection:
@@ -53,7 +54,8 @@ import java.io.Closeable
  * « Photos en plein écran sur la TV » ([photoSetting]): while a gallery app is in front ([GalleryFocus], asked every
  * half second), each readback is searched for a photo between black bars ([BarDetector], [CropTracker]); once it holds
  * still, the relay shows only the photo, as large as the TV frame allows, until the bars or the gallery go. The
- * changes go to the technical journal ([notes]), one line each.
+ * technical journal ([notes]) gets a line when a gallery comes in front, one for its first photo fullscreen, and one
+ * when it leaves with the count of photos shown fullscreen, so browsing never pushes the session's steps out.
  */
 class ScreenCapture(
     private val context: Context,
@@ -103,6 +105,7 @@ class ScreenCapture(
     private val bars = BarDetector()
     private val cropTracker = CropTracker()
     private var crop: NormRect? = null
+    private val cropsThisVisit = AtomicInteger(0)
     private val focusTick = object : Runnable {
         override fun run() {
             if (closed || !photoMode) return
@@ -238,7 +241,10 @@ class ScreenCapture(
     private fun onReadback(relay: GlRelay, rgba: ByteArray, w: Int, h: Int, now: Long) {
         val prot = detector.offer(rgba, now)
         if (prot != _protected.value) _protected.value = prot
-        val found = if (gallery != null && !paused && !prot) cropTracker.offer(bars.detect(rgba, w, h), now) else null
+        val found = if (gallery != null && !paused && !prot) {
+            val held = cropTracker.crop?.let { bars.barsHold(rgba, w, h, it) } ?: false
+            cropTracker.offer(bars.detect(rgba, w, h), now, held)
+        } else null
         if (found == null && gallery == null) cropTracker.reset()
         applyCrop(relay, found)
         // A small picture (the readback's 240 px), made here on the GL thread, at most once a second: the page only
@@ -248,12 +254,17 @@ class ScreenCapture(
         }
     }
 
-    /** Shows [target] of the screen on the TV (null: all of it), and says so in the journal (the GL thread). */
+    /**
+     * Shows [target] of the screen on the TV (null: all of it) (the GL thread). The journal keeps room for the session's
+     * steps: only a gallery visit's first crop gets a line, the others are counted into the « Gallery left » line.
+     */
     private fun applyCrop(relay: GlRelay, target: NormRect?) {
         if (target == crop) return
         crop = target
         relay.setCrop(target)
-        note(if (target == null) "Photo fullscreen off" else "Photo fullscreen on: ${target.describe(screenW, screenH)}")
+        if (target != null && cropsThisVisit.incrementAndGet() == 1) {
+            note("Photo fullscreen on: ${target.describe(screenW, screenH)}")
+        }
     }
 
     /** « Photos en plein écran sur la TV » turned on or off (the capture's thread). */
@@ -269,7 +280,13 @@ class ScreenCapture(
         if (pkg == gallery) return
         val before = gallery
         gallery = pkg
-        note(if (pkg != null) "Gallery in front: $pkg" else "Gallery left: $before")
+        if (pkg != null) {
+            cropsThisVisit.set(0)
+            note("Gallery in front: $pkg")
+        } else {
+            val n = cropsThisVisit.getAndSet(0)
+            note("Gallery left: $before" + if (n > 0) " (photo fullscreen $n ${if (n == 1) "time" else "times"})" else "")
+        }
         val r = relay ?: return
         r.steadyReadback = pkg != null
         if (pkg == null) r.post {
