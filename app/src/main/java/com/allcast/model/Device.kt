@@ -105,8 +105,12 @@ data class Device(
 
     /** The fixed rankings of the protocols, best first, per job. */
     object Ranking {
-        /** Mirroring the screen: live Cast Streaming first, then the delayed streams. Miracast is the system's. */
-        val Mirror = listOf(Protocol.GoogleCast, Protocol.AirPlay, Protocol.Dlna)
+        /**
+         * Mirroring the screen: live Cast Streaming first, then the delayed streams by their delay. DLNA's live
+         * MPEG-TS (one HTTP body, padded so the TV's byte buffer fills at once) comes before AirPlay's HLS, which can
+         * never start before three 4 s segments (RFC 8216 §6.3.3), so 15 to 20 s behind. Miracast is the system's.
+         */
+        val Mirror = listOf(Protocol.GoogleCast, Protocol.Dlna, Protocol.AirPlay)
 
         /** Playing a file (video, photo, music). */
         val Media = listOf(Protocol.GoogleCast, Protocol.Dlna, Protocol.AirPlay)

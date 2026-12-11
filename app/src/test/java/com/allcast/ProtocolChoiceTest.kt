@@ -24,7 +24,7 @@ class ProtocolChoiceTest {
 
     @Test fun mirroringPrefersCastThenAirPlayThenDlna() {
         assertEquals(Protocol.GoogleCast, device(dlna, airplay, cast).mirrorProtocol)
-        assertEquals(Protocol.AirPlay, device(dlna, airplay).mirrorProtocol)
+        assertEquals(Protocol.Dlna, device(dlna, airplay).mirrorProtocol) // the live TS before the HLS
         assertEquals(Protocol.Dlna, device(dlna).mirrorProtocol)
     }
 

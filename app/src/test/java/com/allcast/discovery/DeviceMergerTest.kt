@@ -61,7 +61,7 @@ class DeviceMergerTest {
         assertEquals("7000", airplay.attributes["airplayPort"])
         assertEquals("7000", airplay.attributes["raopPort"])
         assertEquals(samsungIp, d.address)
-        assertEquals(Protocol.AirPlay, d.mirrorProtocol)
+        assertEquals(Protocol.Dlna, d.mirrorProtocol) // the live TS before AirPlay's HLS; the watchdog falls back
     }
 
     @Test fun samsungWiredWithAnotherAirPlayMacStillMergesByAddress() {
