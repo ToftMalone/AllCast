@@ -13,8 +13,9 @@ or media to a TV or a browser. It shares the design system and conventions of Al
   - `ui/theme/`: palettes (Rose, Neutral, dynamic), protocol colours, `Txt` text styles, `Sym` icon names, motion.
   - `ui/components/`: shared composables (one per spec component). Reuse them before writing a new one.
   - `ui/<family>/`: screens. `ui/AllcastApp.kt`: the shell (page host, container transform, dock, snackbar).
-  - `MainViewModel.kt`: navigation (`Page`, `NavState`) and app state. `demo/DemoData.kt`: the mockup's demo content,
-    replaced step by step by the real discovery and protocols.
+  - `MainViewModel.kt`: navigation (`Page`, `NavState`) and app state.
+- `app/src/test/java/com/allcast/MockupData.kt`: the mockup's content, for the screenshot tests only, seeded through
+  `MainViewModel.seed*` (test seams no screen calls).
   - `model/`, `data/`, `util/`.
 
 ## Conventions
@@ -27,9 +28,12 @@ or media to a TV or a browser. It shares the design system and conventions of Al
   Rounded font ligatures; add a glyph to `scripts/fetch_fonts.py`'s list and run it with `--icons`).
 - Colours: `cs` (MaterialTheme.colorScheme) for app roles, `AllcastTheme.protocols[protocol]` /
   `AllcastTheme.accent` for protocol accents. Never hard-code a theme colour in a screen.
-- The user picks a device, never a protocol: protocols show as information only.
+- The user picks a device, never a protocol: protocols show as information only. Allcast ranks devices and picks the
+  protocol itself, by fixed logic (state, capability); there is no user-set priority.
+- Allcast is amnesic: it keeps no device (no saved, favourite, renamed, recently used or typed-IP device). Only the
+  app's own preferences (theme, colours…) are stored.
 - Nothing leaves the local network except what a protocol itself requires. No analytics, no Google Play services.
-- Never simulate a feature as if it worked: demo content is only the mockup's, and it is named as such.
+- Never simulate a feature as if it worked: the app has no demo content. A feature that is not built yet says so.
 
 ## Checking a screen
 

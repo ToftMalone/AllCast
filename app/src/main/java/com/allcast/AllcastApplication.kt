@@ -15,5 +15,7 @@ open class AllcastApplication : Application() {
         private set
 
     open val settings by lazy { SettingsRepository(this) }
+    /** The phone's photos, videos and music. */
+    val media by lazy { com.allcast.data.MediaRepository(this) }
     open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
 }

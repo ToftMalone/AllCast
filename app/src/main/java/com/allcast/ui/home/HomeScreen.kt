@@ -50,8 +50,8 @@ import com.allcast.DiscoveryState
 import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
+import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
-import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.DiscoveryStatusRow
 import com.allcast.ui.components.EmptyState
 import com.allcast.ui.components.HomeHeader
@@ -82,6 +82,8 @@ fun HomeScreen(vm: MainViewModel) {
         devices.isEmpty() && !discovery.live -> HomeMode.NoDevice
         else -> HomeMode.Devices
     }
+    val toaster = LocalToaster.current
+    val unavailableAddIp = S(R.string.unavailable_add_ip)
     val onSearch = { vm.open(Page.Search) }
     val onSettings = { vm.open(Page.Settings) }
     AnimatedContent(
@@ -93,12 +95,9 @@ fun HomeScreen(vm: MainViewModel) {
             HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings)
             HomeMode.NoDevice -> NoDeviceHome(
                 discovery.ssid, onSearch, onSettings,
-                onRescan = {
-                    vm.refreshDiscovery()
-                    // Demo: the search finds the mockup's devices again (until discovery lands).
-                    vm.demoDiscovery(vm.discovery.value.copy(live = true), empty = false)
-                },
-                onAddIp = { vm.open(Page.AddIp) },
+                onRescan = { vm.refreshDiscovery() },
+                // Adding by address needs probing, which comes with the protocols.
+                onAddIp = { toaster.show(unavailableAddIp) },
             )
             HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
         }
@@ -115,8 +114,11 @@ private fun DevicesHome(
     onSettings: () -> Unit,
 ) {
     val selected = selectedId?.takeIf { id -> devices.any { it.id == id } }
-    // The recommended device is the one used last; the others are tiles, two per row.
-    val hero = devices.filter { it.lastUsedAt != null }.maxByOrNull { it.lastUsedAt!! }
+    // The recommended device (MainViewModel.recommended); the others are tiles, two per row.
+    val hero = vm.recommended(devices)
+    val toaster = LocalToaster.current
+    val unavailableMirroring = S(R.string.unavailable_mirroring)
+    val unavailableBrowser = S(R.string.unavailable_browser)
     val tiles = devices.filter { it !== hero }
     val locale = LocalConfiguration.current.locales[0]
     val now = remember(devices) { System.currentTimeMillis() }
@@ -131,7 +133,7 @@ private fun DevicesHome(
 
     @Composable
     fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
-        val protocol = vm.primaryProtocol(d)
+        val protocol = d.primary
         DeviceCard(
             device = d,
             protocol = protocol,
@@ -142,7 +144,8 @@ private fun DevicesHome(
             onOpen = { vm.openDevice(d.id) },
             onExpress = {
                 // A Miracast-only TV is reached through the phone's own cast panel: its page explains how.
-                if (d.miracastOnly || vm.mirrorProtocol(d) == null) vm.openDevice(d.id) else vm.startMirroring(d.id)
+                if (d.miracastOnly || d.mirrorProtocol == null) vm.openDevice(d.id)
+                else if (!vm.startMirroring(d.id)) toaster.show(unavailableMirroring)
             },
             modifier = modifier,
         )
@@ -158,7 +161,6 @@ private fun DevicesHome(
                 .padding(bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            DemoNote(S(R.string.demo_home))
             val ssid = discovery.ssid
             DiscoveryStatusRow(
                 label = when {
@@ -185,7 +187,8 @@ private fun DevicesHome(
             }
             BrowserCard(
                 if (selected != null) CardState.Dimmed else CardState.Normal,
-                onClick = { vm.open(Page.Browser) },
+                // The page served to browsers comes in a later version.
+                onClick = { toaster.show(unavailableBrowser) },
             )
         }
     }

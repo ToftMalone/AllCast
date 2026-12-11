@@ -77,7 +77,8 @@ fun SessionTechInfo(session: ScreenSession, device: Device, expanded: Boolean, o
                 exit = fadeOut(tween(120)) + shrinkHorizontally(tween(300, easing = Motion.Emphasized), Alignment.Start),
             ) {
                 Text(
-                    S(R.string.session_info_summary, session.protocol.label, stats.resolutionLines, stats.fps),
+                    if (stats != null) S(R.string.session_info_summary, session.protocol.label, stats.resolutionLines, stats.fps)
+                    else session.protocol.label,
                     style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -98,15 +99,17 @@ fun SessionTechInfo(session: ScreenSession, device: Device, expanded: Boolean, o
 
 @Composable
 private fun MetricGrid(session: ScreenSession) {
+    // Until the protocol has measured them, the figures read « — ».
     val s = session.stats
+    val none = S(R.string.session_metric_unknown)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(S(R.string.session_metric_resolution), s.resolutionLines.toString(), Modifier.weight(1f), S(R.string.session_unit_resolution), Sym.AspectRatio)
-            MetricTile(S(R.string.session_metric_fps), fmt(s.fps), Modifier.weight(1f), S(R.string.session_unit_fps), Sym.Movie)
+            MetricTile(S(R.string.session_metric_resolution), s?.resolutionLines?.toString() ?: none, Modifier.weight(1f), S(R.string.session_unit_resolution), Sym.AspectRatio)
+            MetricTile(S(R.string.session_metric_fps), s?.let { fmt(it.fps) } ?: none, Modifier.weight(1f), S(R.string.session_unit_fps), Sym.Movie)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(S(R.string.session_metric_bitrate), fmt(s.bitrateMbps, 1), Modifier.weight(1f), S(R.string.session_unit_bitrate), Sym.Speed)
-            MetricTile(S(R.string.session_metric_latency), fmt(s.latencyMs), Modifier.weight(1f), S(R.string.session_unit_latency), Sym.Timer)
+            MetricTile(S(R.string.session_metric_bitrate), s?.let { fmt(it.bitrateMbps, 1) } ?: none, Modifier.weight(1f), S(R.string.session_unit_bitrate), Sym.Speed)
+            MetricTile(S(R.string.session_metric_latency), s?.let { fmt(it.latencyMs) } ?: none, Modifier.weight(1f), S(R.string.session_unit_latency), Sym.Timer)
         }
     }
 }

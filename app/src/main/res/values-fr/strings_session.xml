@@ -48,10 +48,10 @@
     <string name="session_protocol_note">Choisi seul par Allcast : c’est le plus fluide pour cette TV.</string>
 
     <string name="session_lost_title">Connexion perdue</string>
-    <!-- %1$s : le nom court de l’appareil (« TV du salon »). La variante « vowel » sert devant une voyelle (élision). -->
-    <!-- %1$s : le nom avec son article, majuscule en tête (« La TV du salon », « L’Apple TV Chambre »). -->
+    <!-- %1$s : le nom court de l’appareil (« TV du salon »). La variante « vowel » sert devant une voyelle (élision). -->
+    <!-- %1$s : le nom avec son article, majuscule en tête (« La TV du salon », « L’Apple TV Chambre »). -->
     <string name="session_lost_body">%1$s ne répond plus. Elle s’est peut-être mise en veille ou a quitté le Wi-Fi.</string>
-    <!-- Pour un nom qui n’est pas une TV (« Chromecast Bureau ») : le genre n’est pas connu. -->
+    <!-- Pour un nom qui n’est pas une TV (« Chromecast Bureau ») : le genre n’est pas connu. -->
     <string name="session_lost_body_device">%1$s ne répond plus. L’appareil s’est peut-être mis en veille ou a quitté le Wi-Fi.</string>
     <string name="session_lost_retrying">Nouvelle tentative…</string>
     <string name="session_reconnect">Se reconnecter</string>

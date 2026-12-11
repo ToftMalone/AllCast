@@ -29,23 +29,8 @@
     <string name="settings_awake">Screen always on</string>
     <string name="settings_awake_sub">While casting</string>
 
-    <string name="settings_section_protocols">Protocols</string>
-    <string name="settings_priority">Priority order</string>
-    <string name="settings_priority_sub">When a device speaks several, Allcast takes the first one in the list</string>
-    <string name="settings_move">Move %1$s</string>
-    <string name="settings_move_up">Move up</string>
-    <string name="settings_move_down">Move down</string>
 
-    <string name="settings_section_devices">My devices</string>
-    <string name="settings_device_subtitle" translatable="false">%1$s · %2$s</string>
-    <string name="settings_favorite_remove">Remove from favorites</string>
-    <string name="settings_favorite_add">Add to favorites</string>
-    <string name="settings_rename">Rename</string>
-    <string name="settings_add_ip">Add by IP address</string>
 
-    <string name="settings_rename_title">Rename the device</string>
-    <string name="settings_rename_label">Name</string>
-    <string name="settings_rename_confirm">Rename</string>
 
     <string name="settings_section_app">App</string>
     <string name="settings_haptics">Haptic feedback</string>
@@ -55,7 +40,7 @@
     <string name="settings_footer">Allcast %1$s · Nothing leaves your local network.</string>
 
     <string name="settings_help_title">Help</string>
-    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. When a device speaks several protocols, the priority order decides which one is used.\n\nA device that is not found on its own can be added by its IP address.\n\nNothing leaves your local network: the phone talks to your screens directly.</string>
+    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first.\n\nA device that is not found on its own will be added by its IP address in a later version.\n\nNothing leaves your local network: the phone talks to your screens directly.</string>
     <string name="settings_help_replay">Replay the introduction</string>
     <string name="settings_ok">OK</string>
 
@@ -73,15 +58,6 @@
     <string name="settings_about_checking">Checking…</string>
     <string name="settings_about_up_to_date">Allcast is up to date.</string>
     <string name="settings_about_available">Version %1$s is available.</string>
-
-    <!-- Debug builds only: shows the home screen's empty and error states with the demo content. -->
-    <string name="settings_demo">Demo</string>
-    <string name="settings_demo_no_device">No device found</string>
-    <string name="settings_demo_no_device_sub">Home screen without any device</string>
-    <string name="settings_demo_wifi_off">Wi-Fi off</string>
-    <string name="settings_demo_wifi_off_sub">Home screen without Wi-Fi</string>
-    <string name="settings_demo_normal">Back to normal</string>
-    <string name="settings_demo_normal_sub">The mockup’s devices</string>
 
     <!-- Cast notification (foreground service) and Quick Settings tile. -->
     <string name="settings_notif_channel">Cast in progress</string>

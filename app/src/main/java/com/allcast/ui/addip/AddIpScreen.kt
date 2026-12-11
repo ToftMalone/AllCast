@@ -57,8 +57,10 @@ import com.allcast.util.S
 
 /**
  * Ajout par adresse IP (spec 03 §6): the TV's address (validated as it is typed, with recent addresses as chips), the
- * device found there, its name and room. An app-level form, so it keeps the app's primary colours. Probing arrives
- * with discovery (step 2): the « Appareil trouvé » card shows only when [probe] answers for the typed address.
+ * device found there and its name. An app-level form, so it keeps the app's primary colours. Probing arrives with the
+ * protocols: the « Appareil trouvé » card shows only when [probe] answers for the typed address, and until then the
+ * home screen does not open this page (« Ajouter » says it is not available yet). No room: Allcast keeps no list of
+ * devices of its own.
  */
 @Composable
 fun AddIpScreen(
@@ -68,19 +70,10 @@ fun AddIpScreen(
     val toaster = LocalToaster.current
     val history by vm.addressHistory.collectAsStateWithLifecycle()
     val draft = remember { vm.addIpDraft }
-    val presets = listOf(
-        S(R.string.other_addip_room_living),
-        S(R.string.other_addip_room_bedroom),
-        S(R.string.other_addip_room_office),
-        S(R.string.other_addip_room_kitchen),
-    )
+    val unavailable = S(R.string.unavailable_add_ip)
 
     var ip by rememberSaveable { mutableStateOf(draft?.ip.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(draft?.name.orEmpty()) }
-    var room by rememberSaveable { mutableStateOf(draft?.room) }
-    var customRooms by rememberSaveable { mutableStateOf(listOfNotNull(draft?.room?.takeIf { it !in presets })) }
-    var customOpen by rememberSaveable { mutableStateOf(false) }
-    var customText by rememberSaveable { mutableStateOf("") }
     // An incomplete address only shows as an error once the user says they are done typing.
     var submitted by rememberSaveable { mutableStateOf(false) }
     var autoFocused by rememberSaveable { mutableStateOf(false) }
@@ -90,7 +83,6 @@ fun AddIpScreen(
     val found = probe?.takeIf { state == Ipv4.Valid && it.host == ip }
     val ipFocus = remember { FocusRequester() }
     val nameFocus = remember { FocusRequester() }
-    val customFocus = remember { FocusRequester() }
     val haptics = AllcastTheme.haptics
 
     // The address is what the user came to type.
@@ -100,24 +92,11 @@ fun AddIpScreen(
             runCatching { ipFocus.requestFocus() }
         }
     }
-    LaunchedEffect(customOpen) { if (customOpen) runCatching { customFocus.requestFocus() } }
-
-    fun commitCustomRoom() {
-        val r = customText.trim()
-        if (r.isNotEmpty()) {
-            if (r !in presets && r !in customRooms) customRooms = customRooms + r
-            room = r
-        }
-        customText = ""
-        customOpen = false
-    }
-
     fun add() {
         if (state != Ipv4.Valid) { submitted = true; return }
-        val finalName = name.trim().ifEmpty { found?.name ?: ip }
-        vm.addManualDevice(finalName, room, ip)
-        toaster.show(S(R.string.other_addip_added, finalName))
-        vm.home()
+        // Reaching a device by its address needs the protocols (later versions): say so rather than add a device
+        // Allcast cannot cast to.
+        toaster.show(unavailable)
     }
 
     Column(
@@ -187,43 +166,6 @@ fun AddIpScreen(
                 clearable = false,
             )
 
-            Column {
-                Text(
-                    S(R.string.other_addip_rooms),
-                    Modifier.padding(horizontal = 4.dp).semantics { heading() },
-                    style = Txt.sectionHeader.css,
-                    color = cs.primary,
-                )
-                // Chips are 32 dp tall in a 44 dp touch target: rows 40 apart, 12 below the header.
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy((-4).dp),
-                ) {
-                    (presets + customRooms).forEach { r ->
-                        AllcastFilterChip(r, selected = room == r, onClick = { room = if (room == r) null else r })
-                    }
-                    AllcastFilterChip(
-                        S(R.string.other_addip_room_other),
-                        selected = false,
-                        onClick = { if (customOpen) commitCustomRoom() else customOpen = true },
-                        leadingIcon = Sym.Add,
-                    )
-                }
-                if (customOpen) {
-                    AllcastTextField(
-                        value = customText,
-                        onValueChange = { customText = it },
-                        label = S(R.string.other_addip_room_custom_label),
-                        modifier = Modifier.padding(top = 8.dp),
-                        leadingIcon = Sym.Add,
-                        onDone = { commitCustomRoom() },
-                        focusRequester = customFocus,
-                        clearLabel = S(R.string.other_addip_clear),
-                    )
-                }
-            }
-
             PillButton(
                 S(R.string.other_addip_add),
                 onClick = { add() },
@@ -242,7 +184,7 @@ fun AddIpScreen(
  */
 @Composable
 private fun FoundDeviceCard(probe: MainViewModel.ProbeResult) {
-    val order = AllcastTheme.settings.protocolOrder
+    val order = com.allcast.model.Device.Ranking.Display
     val protocols = probe.protocols.distinct().sortedBy { p -> order.indexOf(p).let { if (it < 0) Int.MAX_VALUE else it } }
     val primary = protocols.firstOrNull() ?: Protocol.Browser
     val success = AllcastTheme.protocols.success

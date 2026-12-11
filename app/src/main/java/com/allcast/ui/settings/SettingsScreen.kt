@@ -39,9 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.allcast.BuildConfig
-import com.allcast.DiscoveryState
 import com.allcast.MainViewModel
-import com.allcast.Page
 import com.allcast.R
 import com.allcast.data.MaxResolution
 import com.allcast.data.Quality
@@ -66,18 +64,16 @@ import kotlinx.coroutines.launch
 private enum class SettingsDialog { Help, Changelog, About }
 
 /**
- * Réglages (design/spec/04 §4): one long page under a pinned top bar, in five sections (Apparence, Diffusion,
- * Protocoles, Mes appareils, Application) and a footer. [showDemo] adds a « Démo » section to show the home screen's
- * empty and error states (debug builds).
+ * Réglages (design/spec/04 §4): one long page under a pinned top bar, in three sections (Apparence, Diffusion,
+ * Application) and a footer. The mockup's « Protocoles » (a priority order) and « Mes appareils » (saved devices,
+ * favourites) are not there: Allcast picks the protocol by a fixed ranking (model/Device.kt) and keeps no list of
+ * devices.
  */
 @Composable
-fun SettingsScreen(vm: MainViewModel, showDemo: Boolean = vm.settingsDemoTools) {
+fun SettingsScreen(vm: MainViewModel) {
     val settings = vm.settings.collectAsStateWithLifecycle().value ?: return
-    val devices by vm.devices.collectAsStateWithLifecycle()
-    val haptics = AllcastTheme.haptics
     val scroll = rememberScrollState()
     var dialog by rememberSaveable { mutableStateOf<SettingsDialog?>(null) }
-    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     val version = S(R.string.settings_version, BuildConfig.VERSION_NAME)
 
     Column(Modifier.fillMaxSize()) {
@@ -169,27 +165,6 @@ fun SettingsScreen(vm: MainViewModel, showDemo: Boolean = vm.settingsDemoTools) 
                 }
             }
 
-            // Protocoles.
-            SettingsSectionHeader(S(R.string.settings_section_protocols))
-            ProtocolPriorityGroup(settings.protocolOrder) { order -> vm.updateSettings { setProtocolOrder(order) } }
-
-            // Mes appareils: the screens Allcast reaches itself (a Miracast-only one goes through the system's panel).
-            SettingsSectionHeader(S(R.string.settings_section_devices))
-            val saved = devices.filter { !it.miracastOnly }
-            SettingsGroup {
-                saved.forEachIndexed { i, d ->
-                    SavedDeviceRow(
-                        device = d,
-                        protocol = vm.primaryProtocol(d),
-                        index = i,
-                        count = saved.size + 1,
-                        onToggleFavorite = { haptics.tick(); vm.toggleFavorite(d.id) },
-                        onRename = { renaming = d.id },
-                    )
-                }
-                LinkRow(saved.size, saved.size + 1, Sym.Add, S(R.string.settings_add_ip)) { vm.open(Page.AddIp) }
-            }
-
             // Application.
             SettingsSectionHeader(S(R.string.settings_section_app))
             SettingsGroup {
@@ -199,8 +174,6 @@ fun SettingsScreen(vm: MainViewModel, showDemo: Boolean = vm.settingsDemoTools) 
                 LinkRow(1, 3, Sym.ReleaseAlert, S(R.string.settings_changelog)) { dialog = SettingsDialog.Changelog }
                 LinkRow(2, 3, Sym.Info, S(R.string.settings_about)) { dialog = SettingsDialog.About }
             }
-
-            if (showDemo) DemoSection(vm)
 
             Text(
                 S(R.string.settings_footer, BuildConfig.VERSION_NAME),
@@ -229,36 +202,6 @@ fun SettingsScreen(vm: MainViewModel, showDemo: Boolean = vm.settingsDemoTools) 
             onDismiss = { dialog = null },
         )
         null -> Unit
-    }
-    renaming?.let(vm::device)?.let { d ->
-        RenameDialog(
-            name = d.name,
-            onConfirm = { name -> vm.renameDevice(d.id, name); renaming = null },
-            onDismiss = { renaming = null },
-        )
-    }
-}
-
-/**
- * « Démo » (debug builds, not in the mockup): puts the demo discovery in the home screen's empty or error state, or
- * back to the mockup's devices, then shows the home screen.
- */
-@Composable
-private fun DemoSection(vm: MainViewModel) {
-    SettingsSectionHeader(S(R.string.settings_demo))
-    SettingsGroup {
-        LinkRow(0, 3, Sym.WifiFind, S(R.string.settings_demo_no_device), S(R.string.settings_demo_no_device_sub)) {
-            vm.demoDiscovery(DiscoveryState(live = false), empty = true)
-            vm.home()
-        }
-        LinkRow(1, 3, Sym.WifiOff, S(R.string.settings_demo_wifi_off), S(R.string.settings_demo_wifi_off_sub)) {
-            vm.demoDiscovery(DiscoveryState(wifiOn = false, live = false), empty = false)
-            vm.home()
-        }
-        LinkRow(2, 3, Sym.Refresh, S(R.string.settings_demo_normal), S(R.string.settings_demo_normal_sub)) {
-            vm.demoDiscovery(DiscoveryState(), empty = false)
-            vm.home()
-        }
     }
 }
 

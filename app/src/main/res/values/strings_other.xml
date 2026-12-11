@@ -52,15 +52,7 @@
     <string name="other_addip_found">Device found</string>
     <string name="other_addip_found_also">%1$s · also %2$s</string>
     <string name="other_addip_name_label">Name</string>
-    <string name="other_addip_rooms">Room</string>
-    <string name="other_addip_room_living">Living room</string>
-    <string name="other_addip_room_bedroom">Bedroom</string>
-    <string name="other_addip_room_office">Office</string>
-    <string name="other_addip_room_kitchen">Kitchen</string>
-    <string name="other_addip_room_other">Other…</string>
-    <string name="other_addip_room_custom_label">Room name</string>
     <string name="other_addip_add">Add the device</string>
-    <string name="other_addip_added">Device added: %1$s</string>
 
     <string name="other_help_ok">Got it</string>
 </resources>

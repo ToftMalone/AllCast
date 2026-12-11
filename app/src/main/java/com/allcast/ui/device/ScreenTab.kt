@@ -33,8 +33,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -62,9 +60,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
 import com.allcast.R
+import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
 import com.allcast.model.ScreenSource
 import com.allcast.ui.components.DeviceTopBar
+import com.allcast.ui.home.deviceReadyLine
 import com.allcast.ui.components.HeroCard
 import com.allcast.ui.components.InfoChip
 import com.allcast.ui.components.PillButton
@@ -90,12 +90,14 @@ private val singleAppSupported get() = Build.VERSION.SDK_INT >= 34
  */
 @Composable
 fun DeviceScreenTab(vm: MainViewModel, device: Device) {
-    // The device as it is now (a favourite toggled from the menu).
+    // The device as discovery sees it now.
     val devices by vm.devices.collectAsStateWithLifecycle()
     val d = devices.firstOrNull { it.id == device.id } ?: device
+    val toaster = LocalToaster.current
+    val unavailable = S(R.string.unavailable_mirroring)
     val chosen by vm.source.collectAsStateWithLifecycle()
     val source = if (chosen == ScreenSource.SingleApp && !singleAppSupported) ScreenSource.WholeScreen else chosen
-    val protocol = vm.mirrorProtocol(d) ?: vm.primaryProtocol(d)
+    val protocol = d.mirrorProtocol ?: d.primary
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     var tipDismissed by rememberSaveable(d.id) { mutableStateOf(false) }
@@ -103,12 +105,11 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
 
     Column(Modifier.fillMaxSize()) {
         StatusBarSpace()
-        ScreenTopBar(
+        DeviceTopBar(
             title = d.name,
             subtitle = S(R.string.castflow_screen_subtitle, protocol.label),
-            favorite = d.favorite,
             onBack = { vm.back() },
-            onToggleFavorite = { vm.toggleFavorite(d.id) },
+            trailingIcon = null,
         )
         Column(
             Modifier
@@ -123,9 +124,9 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
         ) {
             HeroCard {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusChip(S(R.string.castflow_ready), AllcastTheme.protocols.success)
+                    // Only what discovery knows: the receiver's resolution comes once a protocol reports it.
+                    StatusChip(deviceReadyLine(d), AllcastTheme.protocols.success)
                     InfoChip(protocol.glyph, protocol.label)
-                    InfoChip(Sym.Hd, S(R.string.castflow_full_hd))
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(
@@ -172,42 +173,23 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
             }
 
             Column {
+                // None of the device's protocols receives a screen (a renderer that only plays files): no button to
+                // promise it.
+                val canMirror = d.mirrorProtocol != null
                 PillButton(
                     S(R.string.castflow_mirror),
-                    onClick = { vm.startMirroring(d.id) },
+                    // Its protocol does not mirror yet (it lands in a later version): say so rather than pretend.
+                    onClick = { if (!vm.startMirroring(d.id)) toaster.show(unavailable) },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Sym.Cast,
                     bg = accent.accent,
                     fg = accent.onAccent,
+                    enabled = canMirror,
                 )
                 Text(
-                    S(R.string.castflow_mirror_footnote),
+                    S(if (canMirror) R.string.castflow_mirror_footnote else R.string.castflow_mirror_not_supported),
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
-
-/** The device top bar, its « Plus d’options » opening a small menu (favourite). */
-@Composable
-private fun ScreenTopBar(title: String, subtitle: String, favorite: Boolean, onBack: () -> Unit, onToggleFavorite: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        DeviceTopBar(title = title, subtitle = subtitle, onBack = onBack, onTrailing = { menu = true })
-        // Anchor of the menu: the overflow button's place.
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(48.dp)) {
-            DropdownMenu(
-                expanded = menu,
-                onDismissRequest = { menu = false },
-                shape = RoundedCornerShape(16.dp),
-                containerColor = cs.surfaceContainer,
-            ) {
-                DropdownMenuItem(
-                    text = { Text(S(if (favorite) R.string.castflow_favorite_remove else R.string.castflow_favorite_add), style = Txt.body) },
-                    leadingIcon = { Symbol(Sym.Star, size = 24.dp, filled = favorite, tint = cs.onSurfaceVariant, description = null) },
-                    onClick = { menu = false; onToggleFavorite() },
                 )
             }
         }

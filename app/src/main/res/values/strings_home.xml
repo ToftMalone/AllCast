@@ -57,7 +57,7 @@
     <string name="home_filter_media">Media</string>
     <string name="home_section_devices">Devices</string>
     <string name="home_section_media">Media</string>
-    <!-- State of a device in the results (« Living room · ready »): _f / _m as for home_used_f. -->
+    <!-- State of a device in the results (« Ready »): _f / _m as for home_used_f. -->
     <string name="home_ready_f">ready</string>
     <string name="home_ready_m">ready</string>
     <string name="home_tag_photos">Photos</string>

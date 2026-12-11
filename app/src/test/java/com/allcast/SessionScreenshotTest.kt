@@ -26,7 +26,7 @@ class SessionScreenshotTest {
     private fun session(name: String, dark: Boolean, status: SessionStatus = SessionStatus.Live, shown: Long = 767_000, expanded: Boolean = false) =
         compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
             vm.sessionInfoExpanded.value = expanded
-            vm.demoStartSession("tv-salon", elapsedMs = shown - ADVANCE - FIRST_FRAME + 500, status = status)
+            vm.seedMockupSession("tv-salon", elapsedMs = shown - ADVANCE - FIRST_FRAME + 500, status = status)
         }
 
     @Test fun session() = session("Session", dark = false)

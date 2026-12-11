@@ -81,7 +81,7 @@ fun MiniPlayer(vm: MainViewModel, modifier: Modifier = Modifier) {
     ) {
         val s = last ?: return@AnimatedVisibility
         val device = vm.device(s.deviceId)
-        if (device != null) ProvideAccent(vm.primaryProtocol(device)) { MiniPlayerCard(vm, s) } else MiniPlayerCard(vm, s)
+        if (device != null) ProvideAccent(device.primary) { MiniPlayerCard(vm, s) } else MiniPlayerCard(vm, s)
     }
 }
 

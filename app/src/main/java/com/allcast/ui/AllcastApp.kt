@@ -130,7 +130,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
             }
         }
         val toaster = remember { Toaster() }
-        CompositionLocalProvider(LocalToaster provides toaster, com.allcast.ui.components.LocalDemo provides vm.demoContent) {
+        CompositionLocalProvider(LocalToaster provides toaster, com.allcast.ui.media.LocalThumbnails provides vm.thumbnails) {
             Box(Modifier.fillMaxSize().background(cs.surface).then(if (systemBars != null) Modifier.padding(systemBars) else Modifier)) {
                 if (!settings.onboardingDone) {
                     Onboarding(vm, onDone = { vm.updateSettings { setOnboardingDone(true) } })
@@ -218,7 +218,7 @@ private fun MainShell(vm: MainViewModel) {
             if (s != null) {
                 val deviceId = (s.page as? Page.Device)?.id
                 val device = vm.device(s.selected ?: deviceId)
-                val protocol = device?.let { vm.primaryProtocol(it) }
+                val protocol = device?.primary
                 val full = Rect(0f, 0f, rootSize.width.toFloat(), rootSize.height.toFloat())
                 val origin = deviceId?.let { cardBounds[it] }?.takeIf { it != Rect.Zero }
                 val p = progress.value
@@ -280,6 +280,8 @@ private fun PageHost(vm: MainViewModel, page: Page) {
                     d == null -> Box(Modifier.fillMaxSize())
                     d.miracastOnly -> MiracastScreen(vm, d)
                     p.tab == DockTab.Media -> DeviceMediaTab(vm, d)
+                    // Its other protocols cannot mirror: the screen goes through the phone's own cast panel.
+                    d.mirrorsThroughSystem -> MiracastScreen(vm, d)
                     else -> DeviceScreenTab(vm, d)
                 }
             }
@@ -308,7 +310,7 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     var lastId by remember { mutableStateOf(id) }
     if (id != null) lastId = id
     val device = vm.device(lastId) ?: return
-    val protocol = vm.primaryProtocol(device)
+    val protocol = device.primary
     val density = LocalDensity.current
     val hidden = with(density) { 200.dp.toPx() }
     val offset = remember { Animatable(hidden) }

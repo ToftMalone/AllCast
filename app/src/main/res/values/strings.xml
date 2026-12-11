@@ -41,12 +41,10 @@
         <item quantity="other">%d devices</item>
     </plurals>
 
-    <!-- Demo content notice: shown while the app still runs on the mockup's demo content. -->
-    <string name="demo_title">Demo preview</string>
-    <string name="demo_home">These devices and media come from the design mockup. Allcast does not search your network yet, and nothing is cast.</string>
-    <string name="demo_connecting">This connection is simulated: nothing is sent to the device yet.</string>
-    <string name="demo_pin">The code is not checked: AirPlay pairing comes in a later version.</string>
-    <string name="demo_session">Simulated session: the picture and the figures come from the mockup, nothing is cast.</string>
-    <string name="demo_player">Simulated playback: nothing is sent to the TV yet.</string>
-    <string name="demo_browser">Nothing answers at this address yet: browser mode comes in a later version.</string>
+    <!-- What does not work yet: said in a snackbar instead of pretending (the protocols land in later versions). -->
+    <string name="unavailable_mirroring">Screen mirroring comes in a later version</string>
+    <string name="unavailable_airplay_code">AirPlay pairing comes in a later version</string>
+    <string name="unavailable_media">Casting photos, videos and music comes in a later version</string>
+    <string name="unavailable_browser">Browser mode comes in a later version</string>
+    <string name="unavailable_add_ip">Adding a device by its IP address comes in a later version</string>
 </resources>

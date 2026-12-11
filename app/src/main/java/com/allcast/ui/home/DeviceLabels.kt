@@ -36,22 +36,18 @@ private val Device.feminine: Boolean
 
 private val separator: String get() = S(R.string.home_separator)
 
-/** « Salon · Google Cast », then « · utilisée hier soir » when [withLastUse] and the device was used. */
+/** « Google Cast », then « · utilisée hier soir » when [withLastUse] and the device was used. */
 fun deviceSubtitle(device: Device, protocol: Protocol, withLastUse: Boolean, now: Long, locale: Locale): String {
     val parts = listOfNotNull(
-        device.room?.takeIf { it.isNotBlank() },
         protocol.label,
         device.lastUsedAt?.takeIf { withLastUse }?.let { lastUse(device, it, now, locale) },
     )
     return parts.joinToString(separator)
 }
 
-/** « Salon · prête »: the room and the state of a device in the search results. */
-fun deviceReadyLine(device: Device): String {
-    val ready = S(if (device.feminine) R.string.home_ready_f else R.string.home_ready_m)
-    val room = device.room?.takeIf { it.isNotBlank() } ?: return ready.replaceFirstChar { it.titlecase() }
-    return room + separator + ready
-}
+/** « Prête »: the state of a device in the search results. */
+fun deviceReadyLine(device: Device): String =
+    S(if (device.feminine) R.string.home_ready_f else R.string.home_ready_m).replaceFirstChar { it.titlecase() }
 
 /** « utilisée hier soir ». */
 private fun lastUse(device: Device, at: Long, now: Long, locale: Locale): String =

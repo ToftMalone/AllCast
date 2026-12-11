@@ -19,8 +19,8 @@ class OtherScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
-    /** Robolectric has no Wi-Fi: the mockup's address stands in for the phone's. */
-    private val browser: (MainViewModel) -> Unit = { it.demoBrowserAddress = "192.168.1.24:8080" }
+    /** The address the page server would publish (it comes in a later step): the mockup's. */
+    private val browser: (MainViewModel) -> Unit = { it.seedBrowserAddress("192.168.1.24:8080") }
 
     @Test fun navigateur() = compose.shot("Navigateur", nav = NavState(page = Page.Browser), setup = browser)
     @Test fun navigateurDark() = compose.shot("Navigateur-sombre", dark = true, nav = NavState(page = Page.Browser), setup = browser)
@@ -31,10 +31,10 @@ class OtherScreenshotTest {
     @Test fun miracast() = compose.shot("Miracast", nav = miracast, setup = { ShadowBuild.setManufacturer("samsung") })
     @Test fun miracastDark() = compose.shot("Miracast-sombre", dark = true, nav = miracast, setup = { ShadowBuild.setManufacturer("samsung") })
 
-    /** The mockup's form: an address typed, the device found there, a name and a room of the user's own. */
+    /** The mockup's form: an address typed, the device found there and a name of the user's own (no room any more). */
     private val addIp: (MainViewModel) -> Unit = {
-        it.demoAddIp(
-            MainViewModel.AddIpDraft(ip = "192.168.1.47", name = "TV de la chambre d’amis", room = "Chambre d’amis"),
+        it.seedAddIp(
+            MainViewModel.AddIpDraft(ip = "192.168.1.47", name = "TV de la chambre d’amis"),
             MainViewModel.ProbeResult("192.168.1.47", "Sony Bravia KD-55X85J", DeviceKind.Tv, listOf(Protocol.GoogleCast, Protocol.Dlna)),
             history = listOf("192.168.1.31", "192.168.1.12"),
         )

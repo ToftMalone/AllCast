@@ -2,18 +2,19 @@ package com.allcast.model
 
 enum class MediaType { Photo, Video, Audio }
 
-/** A photo, video or song of the phone. */
+/** A photo, video or song of the phone (data/MediaRepository.kt reads them from MediaStore). */
 data class MediaItem(
     val id: Long,
     val type: MediaType,
+    /** File name of a photo or video, title of a song. */
     val title: String,
-    /** Album, artist or date line. */
+    /** Date line of a photo or video, artist and album of a song. */
     val subtitle: String,
     val durationMs: Long = 0,
-    /** content:// URI, or null for the demo items drawn from [palette]. */
+    /** content:// URI in MediaStore. */
     val uri: String? = null,
-    /** Two colours of the demo thumbnail. */
-    val palette: Pair<Long, Long> = 0xFF8EA7C9 to 0xFF5B6F9A,
-    /** Section of the gallery (« Aujourd’hui », « Cette semaine »…). */
+    /** When it was taken or added (epoch ms). */
+    val dateMs: Long = 0,
+    /** Section of the gallery it is grouped under (« Aujourd’hui », « Samedi 5 décembre », « Juillet 2026 »…). */
     val section: String = "",
 )

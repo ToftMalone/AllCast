@@ -1,6 +1,10 @@
 package com.allcast.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
 import com.allcast.R
@@ -34,6 +39,7 @@ import com.allcast.model.Device
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaType
 import com.allcast.ui.components.AllcastFilterChip
+import com.allcast.ui.media.MediaThumb
 import com.allcast.ui.components.ProtocolIconTile
 import com.allcast.ui.components.SearchBar
 import com.allcast.ui.components.SectionHeader
@@ -66,12 +72,18 @@ fun SearchScreen(vm: MainViewModel) {
     val q = remember(query) { fold(query.trim()) }
     val deviceHits = remember(q, filter, devices) {
         if (filter == SearchFilter.Media) emptyList()
-        else devices.filter { d -> q.isEmpty() || (listOf(d.name, d.room.orEmpty()) + d.protocols.map { it.label }).any { fold(it).contains(q) } }
+        else devices.filter { d -> q.isEmpty() || (listOf(d.name) + d.protocols.map { it.label }).any { fold(it).contains(q) } }
     }
-    val mediaHits = remember(q, filter) {
+    val media by vm.media.collectAsStateWithLifecycle()
+    // The gallery is read here too, not only by the Médias tab (which asks for the access): Recherche may open first.
+    LifecycleResumeEffect(Unit) {
+        vm.refreshMedia()
+        onPauseOrDispose { }
+    }
+    val mediaHits = remember(q, filter, media) {
         // Media only once something is typed: the whole library is no search result.
         if (filter == SearchFilter.Devices || q.isEmpty()) emptyList()
-        else vm.searchableMedia.filter { fold(it.title).contains(q) || fold(it.subtitle).contains(q) }
+        else media.filter { fold(it.title).contains(q) || fold(it.subtitle).contains(q) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -134,7 +146,7 @@ private val RowPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
 
 @Composable
 private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, modifier: Modifier) {
-    val protocol = vm.primaryProtocol(d)
+    val protocol = d.primary
     SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.openDevice(d.id) }) {
         ProtocolIconTile(protocol, deviceGlyph(d, protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
         ResultTexts(d.name, deviceReadyLine(d))
@@ -145,7 +157,7 @@ private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, m
 @Composable
 private fun MediaResult(m: MediaItem, index: Int, count: Int, modifier: Modifier) {
     SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding) {
-        MediaThumb(m)
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))) { MediaThumb(m, glyphSize = 22.dp) }
         ResultTexts(m.title, m.subtitle)
         Tag(
             S(

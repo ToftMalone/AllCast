@@ -450,7 +450,7 @@ private fun notificationsAllowed(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= 33) context.has(Manifest.permission.POST_NOTIFICATIONS)
     else androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-private fun Context.openAppSettings() {
+internal fun Context.openAppSettings() {
     runCatching {
         startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
@@ -516,7 +516,7 @@ private fun DeviceChips(vm: MainViewModel, devices: List<Device>, modifier: Modi
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         shown.forEach { d ->
-            val p = vm.primaryProtocol(d)
+            val p = d.primary
             ProtocolIconTile(p, deviceGlyph(d, p), size = 48.dp, radius = 16.dp, glyphSize = 22.dp)
         }
         if (devices.size > MAX_CHIPS) {

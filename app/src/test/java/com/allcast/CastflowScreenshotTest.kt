@@ -31,16 +31,21 @@ class CastflowScreenshotTest {
     @Test fun ecran() = compose.shot("Ecran", nav = screenTab)
     @Test fun ecranDark() = compose.shot("Ecran-sombre", dark = true, nav = screenTab)
 
-    // The mockup shows the second step in progress: the view model moves on to the third one after 1.4 s.
-    @Test fun connexion() = compose.shot("Connexion", advanceMs = 1000) { it.startMirroring("tv-salon") }
-    @Test fun connexionDark() = compose.shot("Connexion-sombre", dark = true, advanceMs = 1000) { it.startMirroring("tv-salon") }
+    // The mockup shows the second step in progress, as the protocol would report it.
+    private val connecting: (MainViewModel) -> Unit = { vm ->
+        vm.seedConnection(ConnectState("tv-salon", com.allcast.model.Protocol.GoogleCast, step = 1))
+        vm.navigate { NavState(selected = "tv-salon", page = Page.Connecting("tv-salon")) }
+    }
+
+    @Test fun connexion() = compose.shot("Connexion", advanceMs = 1000, setup = connecting)
+    @Test fun connexionDark() = compose.shot("Connexion-sombre", dark = true, advanceMs = 1000, setup = connecting)
 
     // The Apple TV asks for a code; the mockup shows its first two digits typed.
     @Test fun pin() = pinShot("Connexion-PIN", dark = false)
     @Test fun pinDark() = pinShot("Connexion-PIN-sombre", dark = true)
 
     private fun pinShot(name: String, dark: Boolean) {
-        compose.shot(name, dark = dark) { it.startMirroring("appletv-chambre") }
+        compose.shot(name, dark = dark) { it.navigate { NavState(selected = "appletv-chambre", page = Page.Pin("appletv-chambre")) } }
         "48".forEach { digit ->
             compose.onNodeWithText(digit.toString()).performClick()
             compose.advance(400)

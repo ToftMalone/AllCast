@@ -3,8 +3,6 @@
 <resources>
     <!-- Screen tab -->
     <string name="castflow_screen_subtitle">Screen · %1$s</string>
-    <string name="castflow_ready">Ready</string>
-    <string name="castflow_full_hd">Full HD</string>
     <string name="castflow_screen_title">What should the TV show?</string>
     <string name="castflow_screen_body">Choose, then tap “Mirror screen”.</string>
     <string name="castflow_source_whole">Whole screen</string>
@@ -17,8 +15,7 @@
     <string name="castflow_dnd_dismiss">Hide this tip</string>
     <string name="castflow_mirror">Mirror screen</string>
     <string name="castflow_mirror_footnote">Android will ask you to confirm the sharing.</string>
-    <string name="castflow_favorite_add">Add to favourites</string>
-    <string name="castflow_favorite_remove">Remove from favourites</string>
+    <string name="castflow_mirror_not_supported">This device does not receive screen mirroring.</string>
 
     <!-- Connecting -->
     <string name="castflow_connecting_title">Connecting to %1$s…</string>

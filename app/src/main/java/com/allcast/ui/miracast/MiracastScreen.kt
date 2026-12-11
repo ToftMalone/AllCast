@@ -28,6 +28,7 @@ import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
+import com.allcast.model.Protocol
 import com.allcast.ui.LocalToaster
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.HeroCard
@@ -37,6 +38,7 @@ import com.allcast.ui.components.ProtocolShape
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.TintedBanner
 import com.allcast.ui.theme.AllcastTheme
+import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.util.S
@@ -45,16 +47,23 @@ import com.allcast.util.S
 private const val SMART_VIEW = "com.samsung.android.smartmirroring"
 
 /**
- * Page of a Miracast-only device (spec 03 §5): Allcast cannot drive Wi-Fi Direct, so the page explains why and opens
- * the system's own tool (Smart View on a Samsung phone, Android's cast settings elsewhere). The shell draws the dock
- * (Médias disabled) and provides the Miracast accent.
+ * Page of a Miracast-only device (spec 03 §5), and Écran tab of a device whose only way to mirror is Miracast
+ * ([Device.mirrorsThroughSystem]): Allcast cannot drive Wi-Fi Direct, so the page explains why and opens the system's
+ * own tool (Smart View on a Samsung phone, Android's cast settings elsewhere). The shell draws the dock (Médias
+ * disabled for a Miracast-only device); the page provides the Miracast accent.
  */
 @Composable
 fun MiracastScreen(vm: MainViewModel, device: Device) {
+    // The device may also play files over another protocol: this page is about its Miracast side only.
+    ProvideAccent(Protocol.Miracast) { MiracastPage(vm, device) }
+}
+
+@Composable
+private fun MiracastPage(vm: MainViewModel, device: Device) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val accent = AllcastTheme.accent
-    val protocol = vm.primaryProtocol(device)
+    val protocol = Protocol.Miracast
     // Samsung phones mirror to Miracast TVs with Smart View; elsewhere the tool, if any, is in the cast settings.
     val smartView = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
     val action = S(if (smartView) R.string.other_miracast_open_smart_view else R.string.other_miracast_open_cast)

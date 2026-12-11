@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Premier lancement : bienvenue, autorisations, c’est prêt. -->
+<!-- Premier lancement : bienvenue, autorisations, c’est prêt. -->
 <resources>
     <string name="onboarding_skip">Passer</string>
 

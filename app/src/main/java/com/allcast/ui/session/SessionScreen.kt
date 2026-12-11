@@ -49,7 +49,6 @@ import com.allcast.model.Device
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
-import com.allcast.ui.components.DemoNote
 import com.allcast.ui.device.nameInSentence
 import com.allcast.ui.device.shortName
 import com.allcast.ui.components.AllcastSwitch
@@ -169,7 +168,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PreviewCard(session, settings.soundOnTv)
+        PreviewCard(session, settings.soundOnTv, vm.sessionPreview.collectAsStateWithLifecycle().value)
         if (protected) {
             TintedBanner(
                 Sym.ShieldLock,
@@ -200,13 +199,12 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             CastSettingsCard(settings.quality, settings.soundOnTv, vm::setQuality, vm::setSoundOnTv)
         }
         SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
-        DemoNote(S(R.string.demo_session))
     }
 }
 
 /** The hero card: live chip and « Ce que voit la TV », the picture, and what is sent (source, sound). */
 @Composable
-private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean) {
+private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: android.graphics.Bitmap?) {
     val elapsed = rememberElapsed(session)
     val paused = session.status == SessionStatus.Paused
     HeroCard {
@@ -230,7 +228,7 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean) {
         }
         Spacer(Modifier.height(14.dp))
         if (session.status == SessionStatus.Protected) ProtectedPreview()
-        else LivePreview { DemoScreenPicture() }
+        else LivePreview { ScreenPicture(picture) }
         Spacer(Modifier.height(14.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InfoChip(

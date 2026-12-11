@@ -1,5 +1,10 @@
 package com.allcast.ui.media
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,6 +15,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +59,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
+import com.allcast.data.MediaAccess
+import com.allcast.data.MediaRepository
+import com.allcast.ui.LocalToaster
+import com.allcast.ui.components.EmptyState
+import com.allcast.ui.components.PillButton
+import com.allcast.ui.components.SmallTextButton
+import com.allcast.ui.onboarding.openAppSettings
 import com.allcast.model.Device
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaType
@@ -69,12 +88,46 @@ import com.allcast.util.mediaTime
 /**
  * Médias tab of a device (design/spec/03-media-other.md §2): the phone's photos, videos and music grouped by date, to
  * cast one on the device. The dock, its scrim and the mini-player are drawn by the shell over the bottom of the list.
+ * Access to the media is asked the first time the tab shows; without it, each kind says how to allow it.
  */
 @Composable
 fun DeviceMediaTab(vm: MainViewModel, device: Device) {
     val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
     val player by vm.player.collectAsStateWithLifecycle()
+    val media by vm.media.collectAsStateWithLifecycle()
+    val access by vm.mediaAccess.collectAsStateWithLifecycle()
     var type by rememberSaveable { mutableStateOf(MediaType.Photo) }
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val toaster = LocalToaster.current
+    val unavailable = S(R.string.unavailable_media)
+    val asked = AllcastTheme.settings.askedPermissions
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refreshMedia() }
+    fun request() {
+        vm.updateSettings { markAsked(ASKED_MEDIA) }
+        launcher.launch(MediaRepository.permissions())
+    }
+    // After a second refusal Android no longer shows its dialog: from then on the button opens the app's settings.
+    fun blocked(t: MediaType) = ASKED_MEDIA in asked && activity != null &&
+        !activity.shouldShowRequestPermissionRationale(permissionOf(t))
+
+    // The access and the gallery are read again each time the app comes back (Android's settings may have changed).
+    LifecycleResumeEffect(Unit) {
+        vm.refreshMedia()
+        onPauseOrDispose { }
+    }
+    // The first time the tab shows, Android's dialog asks for the media. Saved across a recreated activity (rotation,
+    // dark mode) so a second dialog is not stacked on the pending one before « asked » is stored.
+    var autoRequested by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        vm.refreshMedia()
+        if (!autoRequested && ASKED_MEDIA !in asked && vm.mediaAccess.value.values.all { it == MediaAccess.None }) {
+            autoRequested = true
+            request()
+        }
+    }
     // Clears the dock (64 + 24 + 16) and, while something plays, the mini-player above it (64 + 12).
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (player != null) 200.dp else 124.dp
 
@@ -108,21 +161,86 @@ fun DeviceMediaTab(vm: MainViewModel, device: Device) {
             },
             label = "mediaType",
         ) { t ->
-            MediaList(
-                items = vm.media.filter { it.type == t },
-                type = t,
-                bottom = bottom,
-                onPlay = { vm.play(it, device.id) },
-            )
+            val items = media.filter { it.type == t }
+            val a = access[t] ?: MediaAccess.None
+            when {
+                a == MediaAccess.None -> MediaStateBox(bottom) {
+                    val isBlocked = blocked(t)
+                    EmptyState(
+                        icon = Sym.PhotoLibrary,
+                        title = S(R.string.media_access_title),
+                        body = S(
+                            when {
+                                !isBlocked -> R.string.media_access_body
+                                // Before Android 13 the one permission is « Fichiers et contenus multimédias ».
+                                Build.VERSION.SDK_INT < 33 -> R.string.media_access_denied_body_storage
+                                else -> R.string.media_access_denied_body
+                            },
+                        ),
+                        primary = {
+                            PillButton(
+                                S(if (isBlocked) R.string.media_access_open_settings else R.string.media_access_allow),
+                                { if (isBlocked) context.openAppSettings() else request() },
+                                icon = if (isBlocked) Sym.Settings else Sym.PhotoLibrary,
+                            )
+                        },
+                    )
+                }
+                items.isEmpty() -> MediaStateBox(bottom) {
+                    EmptyState(
+                        icon = t.glyph,
+                        title = S(
+                            when (t) {
+                                MediaType.Photo -> R.string.media_empty_title_photos
+                                MediaType.Video -> R.string.media_empty_title_videos
+                                MediaType.Audio -> R.string.media_empty_title_music
+                            },
+                        ),
+                        body = S(R.string.media_empty_body),
+                    )
+                }
+                else -> MediaList(
+                    items = items,
+                    type = t,
+                    bottom = bottom,
+                    partial = a == MediaAccess.Partial,
+                    onChangeSelection = { request() },
+                    onPlay = {
+                        // Casting a file needs the protocols (later versions): say so rather than pretend.
+                        if (vm.play(it, device.id)) haptics.confirm() else toaster.show(unavailable)
+                    },
+                )
+            }
         }
     }
 }
 
-/** One scrolling grid: a header per section, then 3 square tiles per row (photos, videos) or one row per song. */
+/** A state of the tab (no access, nothing of this kind), centred above the dock and scrolling on small screens. */
 @Composable
-private fun MediaList(items: List<MediaItem>, type: MediaType, bottom: Dp, onPlay: (MediaItem) -> Unit) {
-    val haptics = AllcastTheme.haptics
-    val play = { item: MediaItem -> haptics.confirm(); onPlay(item) }
+private fun MediaStateBox(bottom: Dp, content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val min = maxHeight
+        Box(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = min).padding(top = 16.dp, bottom = bottom),
+            contentAlignment = Alignment.Center,
+        ) { content() }
+    }
+}
+
+/**
+ * One scrolling grid: a header per section, then 3 square tiles per row (photos, videos) or one row per song. With
+ * [partial] access (Android 14), a line on top says only the picked items show, with a way to change them.
+ */
+@Composable
+private fun MediaList(
+    items: List<MediaItem>,
+    type: MediaType,
+    bottom: Dp,
+    partial: Boolean,
+    onChangeSelection: () -> Unit,
+    onPlay: (MediaItem) -> Unit,
+) {
+    val play = onPlay
     val sections = items.groupBy { it.section }
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
@@ -131,12 +249,12 @@ private fun MediaList(items: List<MediaItem>, type: MediaType, bottom: Dp, onPla
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (items.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    S(R.string.media_empty), Modifier.fillMaxWidth().padding(top = 32.dp),
-                    style = Txt.body, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-                )
+        if (partial && type != MediaType.Audio) {
+            item(key = "partial:$type", span = { GridItemSpan(maxLineSpan) }, contentType = "partial") {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(S(R.string.media_access_partial), Modifier.weight(1f).padding(start = 4.dp), style = Txt.supporting, color = cs.onSurfaceVariant)
+                    SmallTextButton(S(R.string.media_access_partial_change), onChangeSelection, color = AllcastTheme.accent.accent)
+                }
             }
         }
         var first = true
@@ -158,6 +276,24 @@ private fun MediaList(items: List<MediaItem>, type: MediaType, bottom: Dp, onPla
         }
     }
 }
+
+/** Permission group recorded in AppSettings.askedPermissions once the media were requested. */
+private const val ASKED_MEDIA = "media"
+
+/** The permission that backs [type] (one for all before Android 13). */
+private fun permissionOf(type: MediaType): String = when {
+    Build.VERSION.SDK_INT < 33 -> Manifest.permission.READ_EXTERNAL_STORAGE
+    type == MediaType.Photo -> Manifest.permission.READ_MEDIA_IMAGES
+    type == MediaType.Video -> Manifest.permission.READ_MEDIA_VIDEO
+    else -> Manifest.permission.READ_MEDIA_AUDIO
+}
+
+private val MediaType.glyph: String
+    get() = when (this) {
+        MediaType.Photo -> Sym.Image
+        MediaType.Video -> Sym.Movie
+        MediaType.Audio -> Sym.MusicNote
+    }
 
 private fun countLabel(type: MediaType, n: Int): String = when (type) {
     MediaType.Photo -> P(R.plurals.media_count_photos, n, n)

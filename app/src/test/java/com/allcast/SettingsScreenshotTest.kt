@@ -23,14 +23,12 @@ class SettingsScreenshotTest {
     private val settings = NavState(page = Page.Settings)
 
     /**
-     * The mockup's state: the default settings (the store outlives a test in the same JVM, so they are set again), the
-     * theme following the system (« Système » selected; the dark artboard comes from a night configuration), Apple TV
-     * Chambre a favourite and Freebox Player not, and no « Démo » section.
+     * The mockup's state: the default settings (the store outlives a test in the same JVM, so they are set again) and
+     * the theme following the system (« Système » selected; the dark artboard comes from a night configuration). The
+     * mockup's « Protocoles » and « Mes appareils » sections are gone: the page is shorter than the artboard.
      */
+    @Suppress("UNUSED_PARAMETER")
     private fun mockup(vm: MainViewModel) {
-        vm.settingsDemoTools = false
-        vm.toggleFavorite("appletv-chambre")
-        vm.toggleFavorite("freebox")
         val d = AppSettings()
         runBlocking {
             ApplicationProvider.getApplicationContext<FakeApp>().settings.apply {
@@ -40,7 +38,6 @@ class SettingsScreenshotTest {
                 setMaxResolution(d.maxResolution)
                 setSoundOnTv(d.soundOnTv)
                 setKeepScreenOn(d.keepScreenOn)
-                setProtocolOrder(d.protocolOrder)
                 setHaptics(d.haptics)
             }
         }

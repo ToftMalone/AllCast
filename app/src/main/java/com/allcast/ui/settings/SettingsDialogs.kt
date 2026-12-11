@@ -47,32 +47,6 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
-/** Renames a device of « Mes appareils » (not designed in the mockup: an M3 dialog with the app's text field). */
-@Composable
-internal fun RenameDialog(name: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf(name) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val haptics = AllcastTheme.haptics
-    val valid = text.isNotBlank()
-    val confirm = { if (valid) { haptics.confirm(); onConfirm(text.trim()) } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Symbol(Sym.Edit, size = 24.dp, tint = cs.primary, description = null) },
-        title = { Text(S(R.string.settings_rename_title)) },
-        text = {
-            AllcastTextField(
-                text, { text = it },
-                label = S(R.string.settings_rename_label),
-                onDone = confirm,
-                focusRequester = focus,
-            )
-        },
-        confirmButton = { TextButton(confirm, enabled = valid) { Text(S(R.string.settings_rename_confirm)) } },
-        dismissButton = { TextButton(onDismiss) { Text(S(R.string.a11y_cancel)) } },
-    )
-}
-
 /** « Aide »: what the settings change, and a way to see the introduction again. */
 @Composable
 internal fun HelpDialog(onReplayIntro: () -> Unit, onDismiss: () -> Unit) {

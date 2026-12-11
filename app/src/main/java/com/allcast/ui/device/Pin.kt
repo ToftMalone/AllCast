@@ -52,8 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.allcast.MainViewModel
 import com.allcast.R
+import com.allcast.ui.LocalToaster
 import com.allcast.model.Protocol
-import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.CloseBar
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
@@ -83,21 +83,27 @@ private val TvGlyph = Color(0xFFCBBEFF)
 
 /**
  * Code AirPlay (design/spec/02-cast-flow.md §4): the code shown on the TV, typed on the keypad. The fourth digit sends
- * it ([MainViewModel.submitPin]), which goes on to the connection.
+ * it to the protocol ([MainViewModel.submitPin]), which goes on to the connection.
  */
 @Composable
 fun PinScreen(vm: MainViewModel, id: String) {
     val device = vm.device(id)
-    val protocol = device?.let { vm.mirrorProtocol(it) ?: vm.primaryProtocol(it) } ?: Protocol.AirPlay
+    val protocol = device?.let { it.mirrorProtocol ?: it.primary } ?: Protocol.AirPlay
     val haptics = AllcastTheme.haptics
     var code by rememberSaveable(id) { mutableStateOf("") }
+    val toaster = LocalToaster.current
+    val unavailable = S(R.string.unavailable_airplay_code)
 
     LaunchedEffect(code) {
         if (code.length == PIN_LENGTH) {
             // Lets the fourth digit show before the connection screen.
             delay(250)
-            haptics.confirm()
-            vm.submitPin(id, code)
+            if (vm.submitPin(id, code)) haptics.confirm()
+            else {
+                // Pairing comes with the AirPlay protocol: no code is accepted until then.
+                toaster.show(unavailable)
+                code = ""
+            }
         }
     }
 
@@ -121,7 +127,6 @@ fun PinScreen(vm: MainViewModel, id: String) {
                 )
             }
             PinBoxes(code, Modifier.padding(top = 24.dp, bottom = 16.dp))
-            DemoNote(S(R.string.demo_pin), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
         }
         NumericKeypad(
             onDigit = { d -> if (code.length < PIN_LENGTH) { haptics.tick(); code += d } },

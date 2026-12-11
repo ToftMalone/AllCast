@@ -34,12 +34,10 @@
         <item quantity="other">%d appareils</item>
     </plurals>
 
-    <!-- Avertissement de démo : affiché tant que l’app tourne sur le contenu de démonstration de la maquette. -->
-    <string name="demo_title">Aperçu de démonstration</string>
-    <string name="demo_home">Ces appareils et ces médias viennent de la maquette. Allcast ne cherche pas encore sur votre réseau et ne diffuse rien.</string>
-    <string name="demo_connecting">Cette connexion est simulée : rien n’est encore envoyé à l’appareil.</string>
-    <string name="demo_pin">Le code n’est pas vérifié : l’appairage AirPlay arrive dans une prochaine version.</string>
-    <string name="demo_session">Session simulée : l’image et les chiffres viennent de la maquette, rien n’est diffusé.</string>
-    <string name="demo_player">Lecture simulée : rien n’est encore envoyé à la TV.</string>
-    <string name="demo_browser">Rien ne répond encore à cette adresse : le mode navigateur arrive dans une prochaine version.</string>
+    <!-- Ce qui ne marche pas encore : dit dans un snackbar plutôt que simulé (les protocoles arrivent dans les versions suivantes). -->
+    <string name="unavailable_mirroring">La duplication de l’écran arrive dans une prochaine version</string>
+    <string name="unavailable_airplay_code">L’appairage AirPlay arrive dans une prochaine version</string>
+    <string name="unavailable_media">La diffusion des photos, vidéos et musiques arrive dans une prochaine version</string>
+    <string name="unavailable_browser">Le mode navigateur arrive dans une prochaine version</string>
+    <string name="unavailable_add_ip">L’ajout d’un appareil par son adresse IP arrive dans une prochaine version</string>
 </resources>

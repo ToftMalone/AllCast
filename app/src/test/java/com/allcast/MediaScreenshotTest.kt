@@ -1,7 +1,6 @@
 package com.allcast
 
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.allcast.demo.DemoData
 import com.allcast.ui.components.DockTab
 import org.junit.Rule
 import org.junit.Test
@@ -21,10 +20,9 @@ class MediaScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
-    /** Plays the video and opens [page]. It keeps playing during the shot's 3 s, so it starts 3 s before 2:14. */
+    /** The video playing, and [page] open. It keeps playing during the shot's 3 s, so it starts 3 s before 2:14. */
     private fun playing(page: Page): (MainViewModel) -> Unit = { vm ->
-        vm.play(DemoData.media.first { it.id == 100L }, "tv-salon")
-        vm.seekTo(134_000 - 2_500)
+        vm.seedMockupPlayer(MockupData.item(100), "tv-salon", 134_000 - 2_500)
         vm.navigate { NavState(selected = "tv-salon", page = Page.Device("tv-salon", DockTab.Media)) }
         if (page == Page.Player) vm.open(Page.Player)
     }

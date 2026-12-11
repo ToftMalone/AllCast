@@ -40,6 +40,8 @@
     <string name="session_metric_bitrate">Bitrate</string>
     <string name="session_unit_bitrate">Mb/s</string>
     <string name="session_metric_latency">Latency</string>
+    <!-- A figure the protocol has not measured yet. -->
+    <string name="session_metric_unknown" translatable="false">—</string>
     <string name="session_unit_latency">ms</string>
     <string name="session_connection">Connection</string>
     <string name="session_protocol">Protocol</string>

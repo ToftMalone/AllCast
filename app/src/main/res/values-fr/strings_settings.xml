@@ -25,22 +25,8 @@
     <string name="settings_awake">Écran toujours allumé</string>
     <string name="settings_awake_sub">Pendant une diffusion</string>
 
-    <string name="settings_section_protocols">Protocoles</string>
-    <string name="settings_priority">Ordre de priorité</string>
-    <string name="settings_priority_sub">Quand un appareil en parle plusieurs, Allcast prend le premier de la liste</string>
-    <string name="settings_move">Déplacer %1$s</string>
-    <string name="settings_move_up">Monter</string>
-    <string name="settings_move_down">Descendre</string>
 
-    <string name="settings_section_devices">Mes appareils</string>
-    <string name="settings_favorite_remove">Retirer des favoris</string>
-    <string name="settings_favorite_add">Ajouter aux favoris</string>
-    <string name="settings_rename">Renommer</string>
-    <string name="settings_add_ip">Ajouter par adresse IP</string>
 
-    <string name="settings_rename_title">Renommer l’appareil</string>
-    <string name="settings_rename_label">Nom</string>
-    <string name="settings_rename_confirm">Renommer</string>
 
     <string name="settings_section_app">Application</string>
     <string name="settings_haptics">Retour haptique</string>
@@ -50,7 +36,7 @@
     <string name="settings_footer">Allcast %1$s · Rien ne quitte votre réseau local.</string>
 
     <string name="settings_help_title">Aide</string>
-    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Quand un appareil parle plusieurs protocoles, l’ordre de priorité décide lequel est utilisé.\n\nUn appareil qui n’est pas trouvé tout seul peut être ajouté par son adresse IP.\n\nRien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
+    <string name="settings_help_body">Choisissez un appareil sur l’accueil : Allcast trouve comment le joindre. Quand un appareil parle plusieurs protocoles, Allcast prend celui qui fait le mieux le travail : Google Cast d’abord.\n\nUn appareil qui n’est pas trouvé tout seul pourra être ajouté par son adresse IP dans une prochaine version.\n\nRien ne quitte votre réseau local : le téléphone parle directement à vos écrans.</string>
     <string name="settings_help_replay">Revoir la présentation</string>
     <string name="settings_ok">OK</string>
 
@@ -68,15 +54,6 @@
     <string name="settings_about_checking">Recherche…</string>
     <string name="settings_about_up_to_date">Allcast est à jour.</string>
     <string name="settings_about_available">La version %1$s est disponible.</string>
-
-    <!-- Versions de débogage seulement : montre les états vides et d’erreur de l’accueil avec le contenu de démo. -->
-    <string name="settings_demo">Démo</string>
-    <string name="settings_demo_no_device">Aucun appareil trouvé</string>
-    <string name="settings_demo_no_device_sub">L’accueil sans aucun appareil</string>
-    <string name="settings_demo_wifi_off">Wi-Fi désactivé</string>
-    <string name="settings_demo_wifi_off_sub">L’accueil sans Wi-Fi</string>
-    <string name="settings_demo_normal">Retour à la normale</string>
-    <string name="settings_demo_normal_sub">Les appareils de la maquette</string>
 
     <!-- Notification de diffusion (service au premier plan) et tuile des Réglages rapides. -->
     <string name="settings_notif_channel">Diffusion en cours</string>

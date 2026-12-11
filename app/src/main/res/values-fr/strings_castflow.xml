@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Parcours de diffusion : onglet Écran d’un appareil, Connexion en cours, code AirPlay. -->
+<!-- Parcours de diffusion : onglet Écran d’un appareil, Connexion en cours, code AirPlay. -->
 <resources>
     <!-- Onglet Écran -->
     <string name="castflow_screen_subtitle">Écran · %1$s</string>
-    <string name="castflow_ready">Prête</string>
-    <string name="castflow_full_hd">Full HD</string>
     <string name="castflow_screen_title">Que montrer sur la TV ?</string>
     <string name="castflow_screen_body">Choisissez, puis touchez « Dupliquer l’écran ».</string>
     <string name="castflow_source_whole">Écran entier</string>
@@ -17,8 +15,7 @@
     <string name="castflow_dnd_dismiss">Masquer ce conseil</string>
     <string name="castflow_mirror">Dupliquer l’écran</string>
     <string name="castflow_mirror_footnote">Android vous demandera de confirmer le partage.</string>
-    <string name="castflow_favorite_add">Ajouter aux favoris</string>
-    <string name="castflow_favorite_remove">Retirer des favoris</string>
+    <string name="castflow_mirror_not_supported">Cet appareil ne reçoit pas la duplication de l’écran.</string>
 
     <!-- Connexion en cours -->
     <string name="castflow_connecting_title">Connexion à %1$s…</string>
@@ -33,7 +30,7 @@
     <string name="castflow_step_pending_state">À venir</string>
     <string name="castflow_cancel">Annuler</string>
 
-    <!-- Nom d’un appareil dans une phrase : « la TV du salon », « l’Apple TV Chambre ». -->
+    <!-- Nom d’un appareil dans une phrase : « la TV du salon », « l’Apple TV Chambre ». -->
     <string name="castflow_name_tv">la %1$s</string>
     <string name="castflow_name_vowel">l’%1$s</string>
 

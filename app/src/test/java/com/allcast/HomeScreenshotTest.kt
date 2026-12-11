@@ -22,12 +22,20 @@ class HomeScreenshotTest {
     @Test fun selection() = compose.shot("Accueil-selection", nav = NavState(selected = "tv-salon"))
     @Test fun selectionDark() = compose.shot("Accueil-selection-sombre", dark = true, nav = NavState(selected = "tv-salon"))
 
-    @Test fun search() = compose.shot("Recherche", nav = NavState(page = Page.Search)) { it.searchQuery.value = "salon" }
-    @Test fun searchDark() = compose.shot("Recherche-sombre", dark = true, nav = NavState(page = Page.Search)) { it.searchQuery.value = "salon" }
+    @Test fun search() = compose.shot("Recherche", nav = NavState(page = Page.Search), setup = searching)
+    @Test fun searchDark() = compose.shot("Recherche-sombre", dark = true, nav = NavState(page = Page.Search), setup = searching)
 
-    @Test fun noDevice() = compose.shot("Etat-aucun-appareil") { it.demoDiscovery(DiscoveryState(live = false), empty = true) }
-    @Test fun noDeviceDark() = compose.shot("Etat-aucun-appareil-sombre", dark = true) { it.demoDiscovery(DiscoveryState(live = false), empty = true) }
+    // Recherche also finds the mockup's album, video and playlist about the living room.
+    private val searching: (MainViewModel) -> Unit = {
+        it.seedMedia(MockupMedia(MockupData.gallery + MockupData.searchExtras))
+        it.searchQuery.value = "salon"
+    }
 
-    @Test fun wifiOff() = compose.shot("Etat-wifi") { it.demoDiscovery(DiscoveryState(wifiOn = false, live = false), empty = true) }
-    @Test fun wifiOffDark() = compose.shot("Etat-wifi-sombre", dark = true) { it.demoDiscovery(DiscoveryState(wifiOn = false, live = false), empty = true) }
+    private val nothingFound = DiscoveryState(ssid = MockupData.SSID, live = false)
+
+    @Test fun noDevice() = compose.shot("Etat-aucun-appareil") { it.seedDevices(emptyList(), nothingFound) }
+    @Test fun noDeviceDark() = compose.shot("Etat-aucun-appareil-sombre", dark = true) { it.seedDevices(emptyList(), nothingFound) }
+
+    @Test fun wifiOff() = compose.shot("Etat-wifi") { it.seedDevices(emptyList(), nothingFound.copy(wifiOn = false)) }
+    @Test fun wifiOffDark() = compose.shot("Etat-wifi-sombre", dark = true) { it.seedDevices(emptyList(), nothingFound.copy(wifiOn = false)) }
 }

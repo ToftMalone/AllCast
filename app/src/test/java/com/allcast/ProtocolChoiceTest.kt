@@ -11,47 +11,50 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The protocol Allcast picks for a device, following the priority order of the settings. */
+/** The protocol Allcast picks for a device: a fixed ranking per job (Device.Ranking), no setting. */
 class ProtocolChoiceTest {
     private val media = setOf(Capability.Video, Capability.Audio, Capability.Photo)
 
-    private fun device(vararg e: Endpoint) = Device("d", "TV", null, DeviceKind.Tv, e.toList())
+    private fun device(vararg e: Endpoint) = Device("d", "TV", DeviceKind.Tv, e.toList())
 
     private val cast = Endpoint(Protocol.GoogleCast, "10.0.0.2", 8009, media + Capability.Mirror)
     private val dlna = Endpoint(Protocol.Dlna, "10.0.0.2", 49152, media + Capability.MirrorDelayed)
     private val airplay = Endpoint(Protocol.AirPlay, "10.0.0.2", 7000, media + Capability.MirrorDelayed, needsPin = true)
     private val miracast = Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror))
 
-    @Test fun firstProtocolOfTheOrderWins() {
-        val d = device(dlna, cast)
-        assertEquals(Protocol.GoogleCast, d.best(Protocol.DefaultOrder, Capability.Video))
-        assertEquals(Protocol.Dlna, d.best(listOf(Protocol.Dlna, Protocol.GoogleCast), Capability.Video))
+    @Test fun mirroringPrefersCastThenAirPlayThenDlna() {
+        assertEquals(Protocol.GoogleCast, device(dlna, airplay, cast).mirrorProtocol)
+        assertEquals(Protocol.AirPlay, device(dlna, airplay).mirrorProtocol)
+        assertEquals(Protocol.Dlna, device(dlna).mirrorProtocol)
+    }
+
+    @Test fun mediaPrefersCastThenDlnaThenAirPlay() {
+        assertEquals(Protocol.GoogleCast, device(airplay, dlna, cast).best(Capability.Video))
+        assertEquals(Protocol.Dlna, device(airplay, dlna).best(Capability.Photo))
+        assertEquals(Protocol.AirPlay, device(airplay).best(Capability.Audio))
+    }
+
+    @Test fun miracastIsTheSystemsHandOff() {
+        // Allcast does not mirror over Miracast itself: a Miracast-only TV goes to the phone's cast panel.
+        assertNull(device(miracast).mirrorProtocol)
+        assertTrue(device(miracast).miracastOnly)
+        // With another protocol, that one mirrors (delayed DLNA rather than nothing).
+        assertEquals(Protocol.Dlna, device(miracast, dlna).mirrorProtocol)
+        assertFalse(device(miracast, dlna).miracastOnly)
     }
 
     @Test fun capabilityFiltersProtocols() {
-        val d = device(miracast, dlna)
-        // Miracast cannot play a video file: DLNA does, though it comes later in the order.
-        assertEquals(Protocol.Dlna, d.best(listOf(Protocol.Miracast, Protocol.Dlna), Capability.Video))
-        // Mirroring: live Miracast first, else DLNA's delayed stream counts.
-        assertEquals(Protocol.Miracast, d.best(listOf(Protocol.Miracast, Protocol.Dlna), Capability.Mirror))
-        assertEquals(Protocol.Dlna, device(dlna).best(Protocol.DefaultOrder, Capability.Mirror))
+        val noAudio = cast.copy(capabilities = setOf(Capability.Mirror, Capability.Video))
+        assertEquals(Protocol.Dlna, device(noAudio, dlna).best(Capability.Audio))
+        assertNull(device(miracast).best(Capability.Audio))
     }
 
-    @Test fun noProtocolCanDoIt() {
-        assertNull(device(miracast).best(Protocol.DefaultOrder, Capability.Audio))
-    }
-
-    @Test fun incompleteOrderFallsBackToDefault() {
-        // A stored order missing a protocol (older version) still finds it.
-        assertEquals(Protocol.AirPlay, device(airplay).best(listOf(Protocol.GoogleCast), Capability.Photo))
-    }
-
-    @Test fun primaryAndMiracastOnly() {
-        assertEquals(Protocol.GoogleCast, device(dlna, cast).primary(Protocol.DefaultOrder))
-        assertTrue(device(miracast).miracastOnly)
-        assertFalse(device(miracast, dlna).miracastOnly)
+    @Test fun primaryProtocol() {
+        assertEquals(Protocol.GoogleCast, device(dlna, cast).primary)
+        assertEquals(Protocol.AirPlay, device(dlna, airplay).primary)
+        assertEquals(Protocol.Miracast, device(miracast).primary)
         // No endpoint known yet (added by hand): shown with the browser's colours.
-        assertEquals(Protocol.Browser, device().primary(Protocol.DefaultOrder))
+        assertEquals(Protocol.Browser, device().primary)
     }
 
     @Test fun protocolsAreListedOnce() {

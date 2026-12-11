@@ -16,7 +16,8 @@ import kotlinx.coroutines.runBlocking
 /**
  * Renders the whole app on a given page and saves it as `build/screenshots/<name>.png`, in the mockups' Rose palette
  * and frame (390 × 844 dp at 2×, French, a 32 dp status bar and a 20 dp navigation bar), so it can be compared with
- * design/maquette-png/ (scripts/compare.py). [setup] runs on the view model before the first frame; [dark] picks the
+ * design/maquette-png/ (scripts/compare.py). The view model holds the mockups' devices and gallery (MockupData);
+ * [setup] runs on it before the first frame, to put it in the shot's state through its test seam; [dark] picks the
  * dark theme. The clock is advanced 3 s in 100 ms steps, so entrances end and the loops are at a fixed point.
  */
 fun ComposeContentTestRule.shot(
@@ -33,7 +34,7 @@ fun ComposeContentTestRule.shot(
         app.settings.setTheme(if (dark) ThemeMode.Dark else ThemeMode.Light)
     }
     val vm = MainViewModel(app)
-    vm.demoContent = false // The mockups have no demo notice.
+    vm.seedMockup()
     vm.navigate { nav }
     setup(vm)
     mainClock.autoAdvance = false

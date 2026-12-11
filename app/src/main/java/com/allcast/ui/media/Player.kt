@@ -70,7 +70,6 @@ import com.allcast.Page
 import com.allcast.R
 import com.allcast.model.MediaType
 import com.allcast.model.PlayerState
-import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.CookieShape
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.DockTab
@@ -107,7 +106,7 @@ fun PlayerScreen(vm: MainViewModel) {
     }
     val s = last ?: return
     val device = vm.device(s.deviceId)
-    if (device != null) ProvideAccent(vm.primaryProtocol(device)) { PlayerContent(vm, s, device.name) } else PlayerContent(vm, s, null)
+    if (device != null) ProvideAccent(device.primary) { PlayerContent(vm, s, device.name) } else PlayerContent(vm, s, null)
 }
 
 @Composable
@@ -118,7 +117,8 @@ private fun PlayerContent(vm: MainViewModel, s: PlayerState, deviceName: String?
     val position = s.position(now)
     val item = s.item
     val timed = item.type != MediaType.Photo && item.durationMs > 0
-    val siblings = vm.media.filter { it.type == item.type }
+    val media by vm.media.collectAsStateWithLifecycle()
+    val siblings = media.filter { it.type == item.type }
     val index = siblings.indexOfFirst { it.id == item.id }
     val hasNext = index >= 0 && index < siblings.lastIndex
     var menu by rememberSaveable { mutableStateOf(false) }
@@ -180,7 +180,6 @@ private fun PlayerContent(vm: MainViewModel, s: PlayerState, deviceName: String?
                 fg = accent.accent,
                 size = PillSize.Medium,
             )
-            DemoNote(S(R.string.demo_player))
         }
     }
 }

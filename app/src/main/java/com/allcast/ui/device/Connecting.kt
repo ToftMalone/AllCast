@@ -46,7 +46,6 @@ import com.allcast.ConnectState
 import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Protocol
-import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.CircularSpinner
 import com.allcast.ui.components.CloseBar
 import com.allcast.ui.components.OutlinedPillButton
@@ -64,7 +63,7 @@ import com.allcast.util.S
 
 /**
  * Connexion en cours (design/spec/02-cast-flow.md §3): the device's shape spinning inside pulse rings, then the steps
- * of [MainViewModel.connect]. « Annuler » (and the system back) stops the connection.
+ * the protocol reports ([MainViewModel.connect]). « Annuler » (and the system back) stops the connection.
  */
 @Composable
 fun ConnectingScreen(vm: MainViewModel, id: String) {
@@ -74,8 +73,8 @@ fun ConnectingScreen(vm: MainViewModel, id: String) {
     val last = remember { arrayOfNulls<ConnectState>(1) }
     if (live != null && live.deviceId == id) last[0] = live
     val state = last[0]
-    val primary = device?.let { vm.primaryProtocol(it) } ?: state?.protocol ?: Protocol.GoogleCast
-    val protocol = state?.protocol ?: device?.let { vm.mirrorProtocol(it) } ?: primary
+    val primary = device?.let { it.primary } ?: state?.protocol ?: Protocol.GoogleCast
+    val protocol = state?.protocol ?: device?.let { it.mirrorProtocol } ?: primary
     val step = state?.step ?: 1
 
     BackHandler { vm.cancelConnect() }
@@ -109,7 +108,6 @@ fun ConnectingScreen(vm: MainViewModel, id: String) {
                 },
                 Modifier.padding(start = 16.dp, top = 24.dp, end = 16.dp),
             )
-            DemoNote(S(R.string.demo_connecting), Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp))
         }
         Box(
             Modifier

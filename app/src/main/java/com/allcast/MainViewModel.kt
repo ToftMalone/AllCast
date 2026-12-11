@@ -1,12 +1,16 @@
 package com.allcast
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
-import com.allcast.demo.DemoData
+import com.allcast.data.MediaAccess
+import com.allcast.data.MediaSource
+import com.allcast.data.Thumbnails
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.MediaItem
@@ -18,7 +22,6 @@ import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
 import com.allcast.ui.components.DockTab
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +37,7 @@ sealed interface Page {
     data object Search : Page
     /** A device's page: the Écran or Médias tab (the Miracast page for a Miracast-only device). */
     data class Device(val id: String, val tab: DockTab = DockTab.Screen) : Page
-    /** Connexion en cours (after « Dupliquer l’écran »). */
+    /** Connexion en cours (after « Dupliquer l’écran », once a protocol can mirror). */
     data class Connecting(val id: String) : Page
     /** Code AirPlay. */
     data class Pin(val id: String) : Page
@@ -55,15 +58,20 @@ data class NavState(
     val page: Page = Page.Home,
 )
 
-/** Where device discovery is. */
+/**
+ * Where device discovery is. Discovery (the next step of the plan) fills [MainViewModel.devices] from every way the
+ * phone can see a screen: the local network (mDNS, SSDP), Wi-Fi Direct (Miracast sinks) and Bluetooth. Until it runs,
+ * the home screen shows a search with no result.
+ */
 data class DiscoveryState(
     val wifiOn: Boolean = true,
-    val ssid: String? = DemoData.SSID,
+    /** Name of the Wi-Fi network searched, when known. */
+    val ssid: String? = null,
     /** Still looking. */
     val live: Boolean = true,
 )
 
-/** Progress of a connection (Connexion en cours). */
+/** Progress of a connection (Connexion en cours), as the protocol reports it. */
 data class ConnectState(
     val deviceId: String,
     val protocol: Protocol,
@@ -89,8 +97,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             g.updater.forgetFailedCheck()
         }
     }
-
-    private val order: List<Protocol> get() = settings.value?.protocolOrder ?: Protocol.DefaultOrder
 
     // Navigation.
 
@@ -134,9 +140,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun home() = navigate { NavState(selected = null, page = Page.Home) }
 
-    // Devices (demo content until discovery lands).
+    // Devices: filled by discovery (next step). None until then.
 
-    private val _devices = MutableStateFlow(DemoData.devices(System.currentTimeMillis()))
+    private val _devices = MutableStateFlow<List<Device>>(emptyList())
     val devices: StateFlow<List<Device>> = _devices.asStateFlow()
 
     private val _discovery = MutableStateFlow(DiscoveryState())
@@ -144,24 +150,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun device(id: String?): Device? = _devices.value.firstOrNull { it.id == id }
 
-    fun primaryProtocol(d: Device): Protocol = d.primary(order)
+    /**
+     * The device of the home screen's « Recommandé » card, null for none: for now the one Allcast cast to last.
+     * Discovery adds what it learns (how near a device is, whether it is idle) here, in this one place.
+     */
+    fun recommended(devices: List<Device>): Device? =
+        devices.filter { it.lastUsedAt != null }.maxByOrNull { it.lastUsedAt!! }
 
-    /** The protocol used to mirror the screen on [d]. */
-    fun mirrorProtocol(d: Device): Protocol? = d.best(order, Capability.Mirror)
-
+    /** « Relancer la recherche »: discovery searches again (it lands in the next step). */
     fun refreshDiscovery() {
         _discovery.update { it.copy(live = true) }
     }
 
-    fun renameDevice(id: String, name: String) = _devices.update { list -> list.map { if (it.id == id) it.copy(name = name) else it } }
+    // Casting. The protocols land in later steps of the plan; until one can do a job, the actions that would cast say
+    // so (they return false) rather than pretend.
 
-    fun toggleFavorite(id: String) = _devices.update { list -> list.map { if (it.id == id) it.copy(favorite = !it.favorite) else it } }
+    /** The protocols Allcast can mirror the screen with. None yet: Google Cast, AirPlay and DLNA come in later steps. */
+    private val mirroringProtocols: Set<Protocol> = emptySet()
 
-    /** Demo of the empty and error states of the home screen (debug builds). */
-    fun demoDiscovery(state: DiscoveryState, empty: Boolean) {
-        _discovery.value = state
-        _devices.value = if (empty) emptyList() else DemoData.devices(System.currentTimeMillis())
-    }
+    /** The protocols Allcast can play a photo, video or song with. None yet. */
+    private val mediaProtocols: Set<Protocol> = emptySet()
 
     // Screen mirroring.
 
@@ -175,55 +183,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _session = MutableStateFlow<ScreenSession?>(null)
     val session: StateFlow<ScreenSession?> = _session.asStateFlow()
 
-    private var connectJob: Job? = null
+    /** The latest picture sent to the TV, shown small on the session page; null until the protocol sends one. */
+    private val _sessionPreview = MutableStateFlow<Bitmap?>(null)
+    val sessionPreview: StateFlow<Bitmap?> = _sessionPreview.asStateFlow()
 
-    /** « Dupliquer l’écran »: the code screen first when the device asks for one, then the connection. */
-    fun startMirroring(id: String) {
-        val d = device(id) ?: return
-        val p = mirrorProtocol(d) ?: return
-        if (d.endpoint(p)?.needsPin == true && !paired.contains(id)) {
+    /**
+     * « Dupliquer l’écran »: the code screen first when the device asks for one, then the connection. False when
+     * Allcast cannot mirror to [id] yet (its mirroring protocol is not implemented): the caller says so. Not for a
+     * device that never mirrors ([Device.mirrorProtocol] null): its page offers the system's panel or no button.
+     */
+    fun startMirroring(id: String): Boolean {
+        val d = device(id) ?: return false
+        val p = d.mirrorProtocol?.takeIf { it in mirroringProtocols } ?: return false
+        if (d.endpoint(p)?.needsPin == true) {
             navigate { it.copy(selected = id, page = Page.Pin(id)) }
-            return
+            return true
         }
         connect(id, p)
-    }
-
-    private val paired = mutableSetOf<String>()
-
-    /**
-     * The devices, media, connections, sessions and playback are still the mockup's demo: discovery and the protocols
-     * land in the next steps. While true, the screens that would look like they work say so (ui/components/Demo.kt).
-     * The screenshot tests turn it off, as the mockups have no such notice.
-     */
-    var demoContent: Boolean = true
-
-    /**
-     * Code typed on the AirPlay screen. Demo: the code is not checked yet, so the device is not remembered as paired
-     * (AirPlay pairing comes with the protocol).
-     */
-    fun submitPin(id: String, code: String): Boolean {
-        if (code.length != 4) return false
-        device(id)?.let { d -> mirrorProtocol(d)?.let { connect(id, it) } }
         return true
     }
 
+    /**
+     * The code typed on the AirPlay screen, for the protocol to check (pairing comes with AirPlay). False while no
+     * protocol can check it: the code screen says so.
+     */
+    fun submitPin(id: String, code: String): Boolean {
+        val p = device(id)?.mirrorProtocol ?: return false
+        if (code.length != 4 || p !in mirroringProtocols) return false
+        connect(id, p)
+        return true
+    }
+
+    /** Opens Connexion en cours; the protocol moves [connect] through its steps, then opens the session. */
     private fun connect(id: String, p: Protocol) {
-        connectJob?.cancel()
-        _connect.value = ConnectState(id, p, 1)
+        _connect.value = ConnectState(id, p, 0)
         navigate { it.copy(selected = id, page = Page.Connecting(id)) }
-        connectJob = viewModelScope.launch {
-            delay(1400)
-            _connect.update { it?.copy(step = 2) }
-            delay(1100)
-            _connect.update { it?.copy(step = 3) }
-            _session.value = ScreenSession(id, p, _source.value, SystemClock.elapsedRealtime())
-            _connect.value = null
-            navigate { it.copy(page = Page.Session) }
-        }
     }
 
     fun cancelConnect() {
-        connectJob?.cancel()
         _connect.value = null
         back()
     }
@@ -236,40 +233,69 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopSession() {
         _session.value = null
+        _sessionPreview.value = null
         home()
     }
 
     fun reconnect() {
         val s = _session.value ?: return
         _session.value = null
+        _sessionPreview.value = null
         connect(s.deviceId, s.protocol)
     }
-
-    /** Demo of the lost and protected states (debug builds). */
-    fun demoSessionStatus(status: SessionStatus) = _session.update { it?.copy(status = status, retry = if (status == SessionStatus.Lost) 2 else 0) }
 
     fun setQuality(q: Quality) = updateSettings { setQuality(q) }
 
     fun setSoundOnTv(on: Boolean) = updateSettings { setSoundOnTv(on) }
 
-    // Media.
+    // Media: the phone's own gallery (data/MediaRepository.kt).
 
-    val media: List<MediaItem> get() = DemoData.media
+    private var mediaSource: MediaSource = g.media
+
+    /** Thumbnails of [media], read off the main thread. */
+    val thumbnails: Thumbnails get() = mediaSource
+
+    private val _media = MutableStateFlow<List<MediaItem>>(emptyList())
+    val media: StateFlow<List<MediaItem>> = _media.asStateFlow()
+
+    private val _mediaAccess = MutableStateFlow(MediaType.entries.associateWith { MediaAccess.None })
+
+    /** What Allcast may read of each kind of media (the Médias tab asks when it first shows). */
+    val mediaAccess: StateFlow<Map<MediaType, MediaAccess>> = _mediaAccess.asStateFlow()
+
+    private var mediaJob: Job? = null
+
+    /** Reads the access and the gallery again (the tab shows, a permission was answered, the app comes back). */
+    fun refreshMedia() {
+        // Only the latest read may land: an older one finishing last would overwrite a newer gallery.
+        mediaJob?.cancel()
+        _mediaAccess.value = MediaType.entries.associateWith { mediaSource.access(it) }
+        if (_mediaAccess.value.values.all { it == MediaAccess.None }) {
+            _media.value = emptyList()
+            return
+        }
+        val locale = getApplication<Application>().resources.configuration.locales[0]
+        mediaJob = viewModelScope.launch { _media.value = mediaSource.load(locale) }
+    }
 
     private val _player = MutableStateFlow<PlayerState?>(null)
     val player: StateFlow<PlayerState?> = _player.asStateFlow()
 
-    fun play(item: MediaItem, deviceId: String) {
-        val d = device(deviceId) ?: return
+    /** Casts [item] to the device. False when no protocol of the device can play it yet: the caller says so. */
+    fun play(item: MediaItem, deviceId: String): Boolean {
+        val d = device(deviceId) ?: return false
         val need = when (item.type) {
             MediaType.Photo -> Capability.Photo
             MediaType.Video -> Capability.Video
             MediaType.Audio -> Capability.Audio
         }
-        val p = d.best(order, need) ?: return
+        val p = d.best(need)?.takeIf { it in mediaProtocols } ?: return false
         _player.value = PlayerState(deviceId, p, item, 0, item.type != MediaType.Photo, _player.value?.volume ?: 0.6f, SystemClock.elapsedRealtime())
         if (item.type != MediaType.Photo) open(Page.Player)
+        return true
     }
+
+    // The player's commands, for the protocol to send to the TV (which then reports the new state).
 
     fun togglePlay() = _player.update { s ->
         if (s == null) null
@@ -291,7 +317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun skip(direction: Int) {
         val s = _player.value ?: return
-        val list = media.filter { it.type == s.item.type }
+        val list = _media.value.filter { it.type == s.item.type }
         val i = list.indexOfFirst { it.id == s.item.id }
         val next = list.getOrNull(i + direction) ?: return
         _player.value = s.copy(item = next, positionMs = 0, positionAt = SystemClock.elapsedRealtime())
@@ -311,58 +337,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     var onboardingStartPage: Int = 0
 
-    // Settings unit (Réglages).
-
-    /**
-     * Shows the « Démo » section at the bottom of Réglages (empty and error states of the home screen). Debug builds
-     * only; the screenshot tests turn it off, as the mockup has no such section.
-     */
-    var settingsDemoTools: Boolean = BuildConfig.DEBUG
-
     // Home unit (Recherche).
 
     /** The text typed in Recherche, kept while the app runs (and set by the screenshot tests). */
     val searchQuery = MutableStateFlow("")
 
-    /** What Recherche looks through: the gallery, plus the mockup's album, video and playlist (demo). */
-    val searchableMedia: List<MediaItem> get() = media + DemoData.searchMedia
-
-    // Session unit: the « Infos techniques » state and a demo entry point.
+    // Session unit.
 
     /** « Infos techniques » open on the session page (kept from one session to the next). */
     val sessionInfoExpanded = MutableStateFlow(false)
-
-    /**
-     * Demo (screenshots, debug builds): opens the session page on [id] as if mirroring had been running for
-     * [elapsedMs], directly in [status], without the connection steps.
-     */
-    fun demoStartSession(id: String, elapsedMs: Long = 0, status: SessionStatus = SessionStatus.Live) {
-        val d = device(id) ?: return
-        val p = mirrorProtocol(d) ?: return
-        connectJob?.cancel()
-        _connect.value = null
-        val now = SystemClock.elapsedRealtime()
-        _session.value = ScreenSession(
-            id, p, _source.value, now - elapsedMs,
-            status = status,
-            pausedSince = if (status == SessionStatus.Paused) now else null,
-            retry = if (status == SessionStatus.Lost) 2 else 0,
-        )
-        navigate { it.copy(selected = id, page = Page.Session) }
-    }
 
     // Other ways to cast (unit "other": Navigateur, Ajout-IP).
 
     /** What answered at an address typed on Ajout-IP: its name, kind and protocols (any order). */
     data class ProbeResult(val host: String, val name: String, val kind: com.allcast.model.DeviceKind, val protocols: List<Protocol>)
 
-    /** Values the Ajout-IP form starts with (screenshot tests: the mockup's typed address, name and room). */
-    data class AddIpDraft(val ip: String = "", val name: String = "", val room: String? = null)
+    /** Values the Ajout-IP form starts with. */
+    data class AddIpDraft(val ip: String = "", val name: String = "")
 
-    /**
-     * Result of probing the address typed on Ajout-IP. Probing comes with discovery (step 2): until then only
-     * [demoAddIp] sets it.
-     */
+    /** Result of probing the address typed on Ajout-IP. Probing comes with discovery: null until then. */
     private val _probe = MutableStateFlow<ProbeResult?>(null)
     val probe: StateFlow<ProbeResult?> = _probe.asStateFlow()
 
@@ -375,28 +368,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /**
-     * Address shown by the browser mode instead of the phone's Wi-Fi one, null to use the phone's. Screenshot tests
-     * only (Robolectric has no Wi-Fi).
+     * Where the browser mode's page is served (« ip:port »): set by the page server once it runs (a later step), null
+     * until then.
      */
-    var demoBrowserAddress: String? = null
+    private val _browserAddress = MutableStateFlow<String?>(null)
+    val browserAddress: StateFlow<String?> = _browserAddress.asStateFlow()
 
-    /**
-     * Adds a device typed by IP address. Its protocols are unknown until probing exists (step 2), so it has no endpoint
-     * yet (it shows with the browser colours, Device.primary) and its address is kept in its id, « ip:<host> ».
-     */
-    fun addManualDevice(name: String, room: String?, host: String) {
-        val id = "ip:$host"
-        val kind = _probe.value?.takeIf { it.host == host }?.kind ?: com.allcast.model.DeviceKind.Unknown
-        val device = Device(id, name, room, kind, endpoints = emptyList(), lastUsedAt = null, manual = true)
-        _devices.update { list -> list.filterNot { it.id == id } + device }
-        _addressHistory.update { (listOf(host) + it).distinct().take(5) }
-        addIpDraft = null
+    // Test seam: the screenshot tests put the view model in the mockups' states with these. No screen calls them.
+
+    @VisibleForTesting
+    internal fun seedDevices(devices: List<Device>, discovery: DiscoveryState = _discovery.value) {
+        _devices.value = devices
+        _discovery.value = discovery
     }
 
-    /** The Ajout-IP form as the mockup draws it (screenshot tests and debug demos). */
-    fun demoAddIp(draft: AddIpDraft?, probe: ProbeResult?, history: List<String>) {
+    /** Replaces the phone's gallery with [source], then reads it. */
+    @VisibleForTesting
+    internal fun seedMedia(source: MediaSource) {
+        mediaSource = source
+        refreshMedia()
+    }
+
+    @VisibleForTesting
+    internal fun seedConnection(state: ConnectState?) {
+        _connect.value = state
+    }
+
+    @VisibleForTesting
+    internal fun seedSession(session: ScreenSession?, preview: Bitmap? = null) {
+        _session.value = session
+        _sessionPreview.value = preview
+    }
+
+    @VisibleForTesting
+    internal fun seedPlayer(state: PlayerState?) {
+        _player.value = state
+    }
+
+    @VisibleForTesting
+    internal fun seedAddIp(draft: AddIpDraft?, probe: ProbeResult?, history: List<String>) {
         addIpDraft = draft
         _probe.value = probe
         _addressHistory.value = history
+    }
+
+    @VisibleForTesting
+    internal fun seedBrowserAddress(address: String?) {
+        _browserAddress.value = address
     }
 }

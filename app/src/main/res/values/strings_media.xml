@@ -17,8 +17,29 @@
         <item quantity="one">%d track</item>
         <item quantity="other">%d tracks</item>
     </plurals>
-    <string name="media_empty">Nothing of this kind on the phone.</string>
     <string name="media_photo_title">Photo</string>
+    <!-- Gallery sections: today, yesterday, then one per day for a month, then one per month (java.time patterns). -->
+    <string name="media_section_today">Today</string>
+    <string name="media_section_yesterday">Yesterday</string>
+    <string name="media_section_day_pattern">EEEE, MMMM d</string>
+    <string name="media_section_month_pattern">MMMM yyyy</string>
+    <!-- A video's line: its date, then its length. -->
+    <string name="media_video_line" translatable="false">%1$s · %2$s</string>
+    <string name="media_separator" translatable="false">" · "</string>
+    <string name="media_unknown_artist">Unknown artist</string>
+    <string name="media_empty_title_photos">No photos</string>
+    <string name="media_empty_title_videos">No videos</string>
+    <string name="media_empty_title_music">No music</string>
+    <string name="media_empty_body">The photos, videos and music saved on this phone show up here.</string>
+    <!-- Access to the phone's media, asked when the tab first shows. -->
+    <string name="media_access_title">Allow access to your media</string>
+    <string name="media_access_body">Allcast needs to see the photos, videos and music of this phone to cast them. They stay on the phone until you send one to a screen.</string>
+    <string name="media_access_allow">Allow access</string>
+    <string name="media_access_denied_body">Android no longer asks: allow “Photos and videos” and “Music and audio” for Allcast in the app’s settings.</string>
+    <string name="media_access_denied_body_storage">Android no longer asks: allow “Files and media” for Allcast in the app’s settings.</string>
+    <string name="media_access_open_settings">Open settings</string>
+    <string name="media_access_partial">Allcast only sees the photos and videos you picked.</string>
+    <string name="media_access_partial_change">Change</string>
     <string name="media_cast_action">Cast to the TV</string>
 
     <string name="media_mini_semantics">Playing on the TV</string>

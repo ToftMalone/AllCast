@@ -66,7 +66,6 @@ import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Protocol
 import com.allcast.ui.LocalToaster
-import com.allcast.ui.components.DemoNote
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.HeroCard
 import com.allcast.ui.components.OutlinedPillButton
@@ -91,13 +90,13 @@ const val BROWSER_PORT = 8080
 
 /**
  * Mode navigateur: another screen opens Allcast's page in its browser, by the QR code or the address. Waiting state
- * (spec 03 §4): the page is served in a later step, so nothing here claims a connection. [address] is « ip:port » on the
- * phone's Wi-Fi, null without Wi-Fi (« Wi-Fi requis »).
+ * (spec 03 §4). [address] is where the page is served (« ip:port », MainViewModel.browserAddress): the page server comes
+ * in a later step, so until then the home screen does not open this page. Without Wi-Fi, « Wi-Fi requis ».
  */
 @Composable
 fun BrowserScreen(
     vm: MainViewModel,
-    address: String? = vm.demoBrowserAddress ?: rememberWifiIpv4()?.let { "$it:$BROWSER_PORT" },
+    address: String? = vm.browserAddress.collectAsStateWithLifecycle().value,
 ) {
     val discovery by vm.discovery.collectAsStateWithLifecycle()
     var help by rememberSaveable { mutableStateOf(false) }
@@ -123,8 +122,7 @@ fun BrowserScreen(
                 if (address != null) {
                     AddressHero(address)
                     WaitingCard()
-                    DemoNote(S(R.string.demo_browser))
-                } else {
+                } else if (rememberWifiIpv4() == null) {
                     NoWifiHero()
                 }
                 // The network's name only while the phone is on it.
