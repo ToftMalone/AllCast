@@ -16,9 +16,10 @@ enum class LiveFraming { Chunked, CloseDelimited }
  * data is due, [filler] (one whole packet that every demuxer drops, an MPEG-TS null packet) is sent so that the reader
  * takes at least [floorBytesPerSecond]; and right after the reader's first chunk, [burstBytes] of it at once.
  *
- * Why: a GStreamer renderer (playbin's queue2) waits for a fixed number of BYTES before it plays and keeps them
- * queued; at a still screen's 220 kB/s that is ~10 s of latency, at the floor about 1 s, and the burst fills most of it
- * at once. Filler carries no media and no time: the demuxer drops it at once, so it adds no latency itself.
+ * For a renderer that would wait for a fixed number of BYTES before it plays: filler carries no media and no time, the
+ * demuxer drops it at once, so it would shorten that wait without adding latency itself. No renderer uses it now: the
+ * Philips 55OLED760 (GStreamer 1.18 playbin3) buffers by time, and on the bench padding changed nothing there and a
+ * burst made it worse (docs/research/dlna-browser.md §2.7); DLNA's live screen catches up by its media clock instead.
  *
  * Filler only goes between chunks (a chunk is whole packets: one frame), never inside one, and a chunk that is ready
  * is always sent before filler: the media's packets, and so its PCRs, leave when they would have without padding,
@@ -64,6 +65,13 @@ class LiveReaderStats internal constructor(val startedAtNs: Long) {
 
     /** The filler of the burst (part of [paddingBytes]). */
     @Volatile var burstBytes: Long = 0L
+        internal set
+
+    /**
+     * The writer's position of the chunk this reader started on (see [LiveResource.write]: a TS output's media time),
+     * null before it started or when the writer gave none. A reader that fell behind and skipped keeps its first one.
+     */
+    @Volatile var startPosition: Long? = null
         internal set
 
     /** When the first chunk went out (null before). */
@@ -129,7 +137,7 @@ class LiveResource(
     private val padding: LivePadding? = null,
     private val freshStartMs: Long? = null,
 ) : ReadOnlyResource(), Closeable {
-    private class Chunk(val seq: Long, val data: ByteArray, val start: Boolean, val atNs: Long)
+    private class Chunk(val seq: Long, val data: ByteArray, val start: Boolean, val atNs: Long, val position: Long?)
 
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -152,12 +160,15 @@ class LiveResource(
     @Volatile var lastReader: LiveReaderStats? = null
         private set
 
-    /** Appends [data]; [startPoint] when a reader may begin here. */
-    fun write(data: ByteArray, startPoint: Boolean = false) {
+    /**
+     * Appends [data]; [startPoint] when a reader may begin here; [position]: the writer's own mark for it (a TS output's
+     * media time), told to the reader that starts on it ([LiveReaderStats.startPosition]).
+     */
+    fun write(data: ByteArray, startPoint: Boolean = false, position: Long? = null) {
         if (data.isEmpty()) return
         lock.withLock {
             if (closed) return
-            chunks.addLast(Chunk(nextSeq++, data, startPoint, System.nanoTime()))
+            chunks.addLast(Chunk(nextSeq++, data, startPoint, System.nanoTime(), position))
             bytes += data.size
             written.addAndGet(data.size.toLong())
             while (bytes > bufferBytes && chunks.size > 1) bytes -= chunks.removeFirst().data.size
@@ -241,6 +252,7 @@ class LiveResource(
                             stats.media.addAndGet(n)
                             cursor = next.seq + 1
                             if (stats.firstChunkAtNs == null) {
+                                stats.startPosition = next.position
                                 stats.firstChunkAtNs = System.nanoTime()
                                 if (padding != null) {
                                     // The burst: right after the first start point, so the stream still begins with

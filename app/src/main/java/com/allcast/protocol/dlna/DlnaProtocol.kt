@@ -9,6 +9,7 @@ import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
 import com.allcast.cast.CastJob
+import com.allcast.cast.CastJournal
 import com.allcast.cast.CastProtocol
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
@@ -68,12 +69,14 @@ class DlnaProtocol(
         // The renderer answers at all (off, asleep, another network: no connection).
         val transport = renderer.transportInfo()
         if (transport is CastResult.Err && transport.error.retryable) return transport
-        val (sink, avInfo, rcInfo) = coroutineScope {
-            val sink = async { renderer.sinkProtocols().valueOrNull() }
+        val (sinkResult, avInfo, rcInfo) = coroutineScope {
+            val sink = async { renderer.sinkProtocols() }
             val avInfo = async { scpd(http, avRef.scpdUrl) }
             val rcInfo = async { scpd(http, rc?.scpdUrl) }
             Triple(sink.await(), avInfo.await(), rcInfo.await())
         }
+        val sink = sinkResult.valueOrNull()
+        context.journal(CastJournal.Step.Connect, CastJournal.Outcome.Ok, sinkJournal(sinkResult))
         context.progress(ConnectStep.Secured)
         if (context.job == CastJob.Mirror && sink != null && sink.firstAccepted(DlnaConnection.LIVE_MIMES) == null) {
             return CastResult.Err(CastError.MediaNotSupported("no MPEG-TS in the renderer's Sink"))
@@ -111,6 +114,30 @@ class DlnaProtocol(
         const val ATTR_AV_TYPE = "avTransportType"
         const val ATTR_RC_URL = "renderingControlUrl"
         const val ATTR_RC_TYPE = "renderingControlType"
+
+        /**
+         * For the technical journal, once per connection: the renderer's whole Sink list (which transports, `http-get`,
+         * `rtsp-rtp-udp`…, and which containers it says it takes), and the DLNA fields Allcast sends it.
+         */
+        fun sinkJournal(sink: CastResult<SinkProtocols>): String = buildString {
+            when (sink) {
+                is CastResult.Ok -> {
+                    val e = sink.value.entries
+                    append("renderer's Sink (GetProtocolInfo), ").append(e.size).append(" entries")
+                    if (e.isNotEmpty()) {
+                        append(" (")
+                        append(e.groupingBy { it.protocol.lowercase(java.util.Locale.ROOT) }.eachCount().entries.joinToString(", ") { "${it.key} ×${it.value}" })
+                        append("): ")
+                        append(e.joinToString(",") { "${it.protocol}:${it.network}:${it.contentFormat}:${it.additionalInfo}" })
+                    }
+                }
+                is CastResult.Err -> append("no Sink: GetProtocolInfo failed (").append(sink.error.detail ?: sink.error::class.simpleName).append(')')
+            }
+            append("; Allcast sends: live screen ").append(DlnaFeatures.LIVE)
+            append(" with ").append(DlnaConnection.LIVE_HEADERS.entries.joinToString(", ") { "${it.key}: ${it.value}" })
+            append("; files ").append(DlnaFeatures.forFile("video/mp4", com.allcast.model.MediaType.Video))
+            append("; photos ").append(DlnaFeatures.forFile("image/jpeg", com.allcast.model.MediaType.Photo))
+        }
 
         /** The renderer discovery saw: same UDN, else same AVTransport control URL, else the first renderer. */
         fun pick(d: UpnpDescription, udn: String?, avUrl: String?): UpnpDevice? {

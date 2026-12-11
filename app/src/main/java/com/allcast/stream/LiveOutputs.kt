@@ -16,6 +16,10 @@ import java.io.Closeable
  * added to the answer (DLNA's `transferMode.dlna.org`, `contentFeatures.dlna.org`). [padding]: a floor under each
  * reader's byte rate made of MPEG-TS null packets ([TsMuxer.nullPacket], see [LivePadding]); [freshStartMs]: how old
  * the IDR a reader starts on may be (see [LiveResource]).
+ *
+ * Each start point carries its media time ([LiveReaderStats.startPosition], µs), and the output remembers when each
+ * video frame of the last [HISTORY] was captured ([capturedAtUs]): a renderer's playback position (its RelTime, counted
+ * from the frame it started on) then gives its latency. [drain] slows the media clock down ([TsMuxer.drain]).
  */
 class TsLiveOutput(
     lease: HttpLease,
@@ -35,6 +39,8 @@ class TsLiveOutput(
     private var muxer = TsMuxer(bus.video.value, bus.audio.value)
     private var generation = bus.video.value?.generation ?: 0
     private var subscription: FrameSubscription? = null
+    /** (media time, capture time) of the recent video frames, in µs, oldest first. */
+    private val history = ArrayDeque<LongArray>()
 
     fun start(): TsLiveOutput {
         val sub = bus.subscribe("ts-live", maxLatencyMs = 2000)
@@ -50,8 +56,30 @@ class TsLiveOutput(
             muxer.reset(bus.video.value, bus.audio.value)
         }
         val bytes = muxer.write(frame)
-        resource.write(bytes, startPoint = frame.track == Track.Video && frame.key)
+        val media = if (frame.track == Track.Video) muxer.lastVideoMediaUs else null
+        if (media != null && bytes.isNotEmpty()) {
+            history.addLast(longArrayOf(media, frame.ptsUs))
+            while (history.size > HISTORY) history.removeFirst()
+        }
+        resource.write(bytes, startPoint = frame.track == Track.Video && frame.key, position = media)
     }
+
+    /** When the video frame at media time [mediaUs] (the last one at or before it) was captured, µs on nanoTime's base. */
+    @Synchronized
+    fun capturedAtUs(mediaUs: Long): Long? = history.lastOrNull { it[0] <= mediaUs }?.get(1)
+
+    /** The media clock runs at [rate] × real time until [maxUs] are gained, or [stopDrain] (see [TsMuxer.drain]). */
+    @Synchronized
+    fun drain(rate: Double, maxUs: Long) = muxer.drain(rate, maxUs)
+
+    @Synchronized
+    fun stopDrain() = muxer.stopDrain()
+
+    /** Media time gained on real time so far, µs. */
+    val drainedUs: Long @Synchronized get() = muxer.drainedUs
+
+    /** Whether the media clock runs slow now. */
+    val draining: Boolean @Synchronized get() = muxer.draining
 
     override fun close() {
         subscription?.close()
@@ -62,6 +90,9 @@ class TsLiveOutput(
         /** A floor of [floorBitsPerSecond] made of MPEG-TS null packets, and a burst of [burstBytes] at the start. */
         fun nullPadding(floorBitsPerSecond: Long, burstBytes: Int): LivePadding =
             LivePadding(floorBitsPerSecond / 8, burstBytes, TsMuxer.nullPacket())
+
+        /** Video frames remembered for [capturedAtUs]: 30 s at 30 fps. */
+        const val HISTORY = 900
     }
 }
 

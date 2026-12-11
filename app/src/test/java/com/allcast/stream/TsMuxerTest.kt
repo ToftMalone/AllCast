@@ -217,4 +217,68 @@ class TsMuxerTest {
         // No PCR on a null packet: the PCR PID's packets carry them all.
         assertTrue(packets(padded.toByteArray()).filter { it.pid == TsMuxer.NULL_PID }.none { it.pcr != null })
     }
+
+    // The drain: the media clock slowed down (DlnaConnection's catch-up).
+
+    /** (pid, PTS, PCR of the same packet or null) of each PES start, in stream order. */
+    private fun timestamps(ts: ByteArray): List<Triple<Int, Long, Long?>> =
+        packets(ts).filter { it.start && (it.pid == TsMuxer.VIDEO_PID || it.pid == TsMuxer.AUDIO_PID) }
+            .map { Triple(it.pid, ts90k(it.payload, 9), it.pcr) }
+
+    @Test fun aDrainSlowsPtsAndPcrTogetherAndMutesTheSound() {
+        val m = TsMuxer(MuxFixtures.video, MuxFixtures.audio)
+        val frames = MuxFixtures.frames(12.0, startUs = 0)
+        val out = ByteArrayOutputStream()
+        for (f in frames) {
+            // From 3 s of capture: 0.5×, at most 2 s gained (reached at 3 + 4 = 7 s).
+            if (f.track == Track.Video && f.ptsUs >= 3_000_000 && !m.draining && m.drainedUs == 0L) m.drain(0.5, 2_000_000)
+            out.write(m.write(f))
+        }
+        assertEquals(2_000_000, m.drainedUs)
+        assertTrue(!m.draining)
+        val ts = timestamps(out.toByteArray())
+        val video = ts.filter { it.first == TsMuxer.VIDEO_PID }
+        // Every video frame has a PCR; PTS − PCR stays the 200 ms delay; both strictly increase.
+        video.forEach { (_, pts, pcr) -> assertEquals(200L * 90, pts - pcr!!) }
+        video.zipWithNext().forEach { (a, b) -> assertTrue(b.second > a.second) }
+        // Frame steps: 33 ms before, ~16.7 ms while draining, 33 ms after; never backwards, never a jump.
+        val steps = video.zipWithNext { a, b -> b.second - a.second }
+        assertTrue(steps.first() in 2999L..3000L)
+        assertTrue(steps.last() in 2999L..3000L)
+        assertTrue(steps.count { it in 1400L..1600L } >= 115)
+        assertTrue(steps.all { it in 1400L..3100L })
+        // The last frame (11.967 s of capture) is 2 s earlier in media time.
+        assertTrue(kotlin.math.abs((11_966_666L - 2_000_000) * 9 / 100 + 200L * 90 - video.last().second) <= 2)
+        // No sound while the clock ran slow (3 s to 7 s of capture), then it resumes on the drained timeline.
+        val audio = ts.filter { it.first == TsMuxer.AUDIO_PID }.map { it.second - 200L * 90 }
+        val heard = frames.filter { it.track == Track.Audio && (it.ptsUs < 3_000_000 || it.ptsUs >= 7_000_000) }.size
+        assertEquals(heard, audio.size)
+        audio.zipWithNext().forEach { (a, b) -> assertTrue(b > a) }
+        assertTrue(audio.none { it in 3_000_000L * 9 / 100 until 5_000_000L * 9 / 100 })
+        assertTrue(audio.any { it >= 5_000_000L * 9 / 100 })
+    }
+
+    @Test fun aStoppedDrainKeepsWhatItGainedAndTheSoundComesBack() {
+        val m = TsMuxer(MuxFixtures.video, MuxFixtures.audio)
+        val frames = MuxFixtures.frames(8.0, startUs = 0)
+        val out = ByteArrayOutputStream()
+        var stoppedAt = 0L
+        var started = false
+        for (f in frames) {
+            if (f.track == Track.Video && f.ptsUs >= 2_000_000 && !started) { m.drain(0.5, 5_000_000); started = true }
+            if (f.track == Track.Video && f.ptsUs >= 4_000_000 && m.draining && stoppedAt == 0L) { m.stopDrain(); stoppedAt = f.ptsUs }
+            out.write(m.write(f))
+        }
+        // 2 s at 0.5×: 1 s gained, kept.
+        assertEquals(1_000_000.0, m.drainedUs.toDouble(), 20_000.0)
+        assertTrue(!m.draining)
+        val ts = timestamps(out.toByteArray())
+        val video = ts.filter { it.first == TsMuxer.VIDEO_PID }.map { it.second }
+        video.zipWithNext().forEach { (a, b) -> assertTrue(b > a) }
+        val audio = ts.filter { it.first == TsMuxer.AUDIO_PID }.map { it.second }
+        audio.zipWithNext().forEach { (a, b) -> assertTrue(b > a) }
+        val after = frames.count { it.track == Track.Audio && it.ptsUs >= stoppedAt }
+        val before = frames.count { it.track == Track.Audio && it.ptsUs < 2_000_000 }
+        assertEquals(before + after, audio.size)
+    }
 }

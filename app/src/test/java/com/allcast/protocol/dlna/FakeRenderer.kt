@@ -52,6 +52,10 @@ class FakeRenderer(
     @Volatile var livePlays = true
     /** Moves its RelTime while it plays (many TVs leave it at 0:00:00 for a stream without a length). */
     @Volatile var liveAdvances = false
+    /** How long it reads before it says PLAYING (a GStreamer playbin3 TV: ~7 s), from its first byte. */
+    @Volatile var livePrerollMs = 0L
+    /** Its RelTime stops moving while PLAYING (a rebuffer that the TV does not report). */
+    @Volatile var liveFrozen = false
     @Volatile var liveReading = false
     @Volatile private var reader: Thread? = null
     @Volatile private var readerSocket: Socket? = null
@@ -173,15 +177,18 @@ class FakeRenderer(
                     var total = 0L
                     val first = java.io.ByteArrayOutputStream()
                     var playingAt = 0L
+                    var firstAt = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
+                        if (firstAt == 0L) firstAt = System.nanoTime()
                         if (first.size() < 4096) first.write(buf, 0, minOf(n, 4096 - first.size()))
                         total += n
-                        if (total >= 188 * 20 && state == "TRANSITIONING" && livePlays) {
+                        val prerolled = System.nanoTime() - firstAt >= livePrerollMs * 1_000_000
+                        if (total >= 188 * 20 && state == "TRANSITIONING" && livePlays && prerolled) {
                             liveReading = true; state = "PLAYING"; playingAt = System.nanoTime()
                         }
-                        if (liveAdvances && state == "PLAYING") positionMs = (System.nanoTime() - playingAt) / 1_000_000
+                        if (liveAdvances && state == "PLAYING" && !liveFrozen) positionMs = (System.nanoTime() - playingAt) / 1_000_000
                         onFirst(total, first.toByteArray())
                     }
                     if (total > 0 && state == "TRANSITIONING" && livePlays) state = "PLAYING"

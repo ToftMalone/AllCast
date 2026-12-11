@@ -21,7 +21,6 @@ import com.allcast.model.MediaType
 import com.allcast.model.Protocol
 import com.allcast.stream.HttpLease
 import com.allcast.stream.LiveFraming
-import com.allcast.stream.LivePadding
 import com.allcast.stream.LiveReaderStats
 import com.allcast.stream.MimeTypes
 import com.allcast.stream.TsLiveOutput
@@ -56,23 +55,59 @@ data class DlnaTiming(
     val stoppedPollsBeforeRefused: Int = 8,
     /**
      * The live screen's watchdog: how long after Play the renderer has to prove it plays (per framing). The Philips
-     * 55OLED760 took about 7 s from its GET to PLAYING without padding (6.8–7.3 s: the journal's Ok at +9.3 s, less
-     * the old 2 s confirmation and a 0.5 s poll; dlna-browser.md §2.7); padding should bring that near 1 s, but a
-     * renderer that buffers by time rather than bytes gets nothing from it, so the deadline still covers the unpadded
-     * ~7 s with room, plus [liveConfirmMs] and the polls: 15 s.
+     * 55OLED760 takes 7.3 s from its GET to PLAYING (GStreamer 1.18 playbin3's buffering, dlna-browser.md §2.7), so
+     * the deadline covers that with room, plus [liveConfirmMs] and the polls: 15 s.
      */
     val liveProbeMs: Long = 15_000,
     /**
      * How long the renderer must stay PLAYING, with its RelTime moving or reading the stream steadily, before the
-     * stream counts as accepted. Steady reading is counted on one reader, after its burst, and must hold over the whole
-     * window and over its last [DlnaConnection.RECENT_MS] on its own: buffers filled once (the phone's capped send
-     * buffer, the TV's socket and queue2) cannot pass for it.
+     * stream counts as accepted. Steady reading is counted on one reader and must hold over the whole window and over
+     * its last [DlnaConnection.RECENT_MS] on its own: buffers filled once (the phone's send buffer, the TV's socket
+     * and queue2) cannot pass for it.
      */
     val liveConfirmMs: Long = 3_000,
     val liveProbePollMs: Long = 500,
     /** Status poll during the live screen. */
     val livePollMs: Long = 2000,
+    /** The live screen's catch-up once it plays: [DlnaConnection.LIVE_CATCH_UP], null for none (the tests' own). */
+    val liveCatchUp: LiveCatchUp? = DlnaConnection.LIVE_CATCH_UP,
 )
+
+/**
+ * The live screen's catch-up (dlna-browser.md §2.7, measured on a bench running GStreamer 1.18.3's playbin3, the
+ * Philips 55OLED760's player): once the renderer plays, the media clock of the stream runs at [rate] × real time
+ * ([com.allcast.stream.TsMuxer.drain]) while the renderer plays its backlog at 1×, until its latency is down to
+ * [targetMs]. Closed loop on the renderer's RelTime: latency = now − capture time of the frame at the start frame's
+ * media time + RelTime, checked once per second; the drain stops at once, for the rest of the connection, if RelTime
+ * stalls for [stallMs] or the renderer leaves PLAYING (a rebuffer: playbin3 would then hold 5 s more).
+ *
+ * Only on a renderer whose GET → PLAYING is at least [minPrerollMs] (playbin3's 5 s queue2 + ~2.2 s of decodebin3):
+ * a renderer with a short buffer overshoots at once on the bench (1.18 playbin, 1.24 playbin3). The drain never
+ * exceeds GET → PLAYING − [prerollMarginMs] nor [maxMs] (bench: 6.5 s of 7.3 s was safe, 7 s rebuffered). When RelTime
+ * is missing, does not move, or disagrees with GET → PLAYING by more than [agreementMs], an open loop drains
+ * GET → PLAYING − [openLoopMarginMs], at most [openLoopMaxMs], and stops if the renderer leaves PLAYING.
+ */
+data class LiveCatchUp(
+    val rate: Double = 0.5,
+    val minPrerollMs: Long = 5_000,
+    val startAboveMs: Long = 3_000,
+    val targetMs: Long = 1_500,
+    val prerollMarginMs: Long = 1_500,
+    val maxMs: Long = 6_000,
+    val openLoopMarginMs: Long = 2_500,
+    val openLoopMaxMs: Long = 5_000,
+    val stallMs: Long = 2_000,
+    val agreementMs: Long = 1_500,
+    /** How long after the proof a usable RelTime is waited for before the open loop. */
+    val estimateWaitMs: Long = 4_000,
+    val pollMs: Long = 500,
+) {
+    /** For the journal: which variant runs. */
+    val label: String get() = "catch-up: media clock at ${fmt(rate)}× after PLAYING, closed loop on RelTime, " +
+        "if GET → PLAYING ≥ ${secs(minPrerollMs)}"
+
+    private fun fmt(d: Double) = String.format(Locale.ROOT, "%.2f", d).trimEnd('0').trimEnd('.')
+}
 
 /** Lines for the technical journal (CastContext.journal), from the connection's own observations. */
 fun interface DlnaLog {
@@ -89,9 +124,9 @@ fun interface DlnaLog {
  *   `SetAVTransportURI` with a DIDL-Lite and `Play`; the status comes from polling GetTransportInfo and
  *   GetPositionInfo every second while playing;
  * - the screen, a few seconds late: the capture muxed to an endless MPEG-TS ([TsLiveOutput]) that the renderer
- *   fetches like a file, padded with null packets to a floor byte rate (GStreamer TVs buffer a fixed number of
- *   bytes before they play, dlna-browser.md §2.7), if it accepts it: a watchdog wants proof that it plays (PLAYING,
- *   and its RelTime moving or the stream read steadily), else the cast goes on with the next protocol.
+ *   fetches like a file, if it accepts it: a watchdog wants proof that it plays (PLAYING, and its RelTime moving or
+ *   the stream read steadily), else the cast goes on with the next protocol. Once it plays, a renderer that buffered
+ *   for long (GStreamer playbin3: ~7 s) is caught up by slowing the stream's media clock ([LiveCatchUp]).
  *
  * [sink] is the renderer's Sink list (null when it did not say); [avInfo] and [rcInfo] its service descriptions.
  */
@@ -410,7 +445,7 @@ class DlnaConnection(
         var last: Verdict.NotPlaying? = null
         for (framing in listOf(LiveFraming.CloseDelimited, LiveFraming.Chunked)) {
             val name = "live/${seq.incrementAndGet()}.ts"
-            val out = TsLiveOutput(lease, source.bus, name, framing, LIVE_HEADERS, mime, LIVE_PADDING, LIVE_FRESH_START_MS)
+            val out = TsLiveOutput(lease, source.bus, name, framing, LIVE_HEADERS, mime, freshStartMs = LIVE_FRESH_START_MS)
             out.start()
             live = out
             liveName = name
@@ -432,13 +467,14 @@ class DlnaConnection(
                 CastJournal.Step.Status, CastJournal.Outcome.Started,
                 "Play sent (${framing.label}): proof of playback wanted within ${secs(timing.liveProbeMs)} " +
                     "(PLAYING, and RelTime moving or the stream read steadily for ${secs(timing.liveConfirmMs)}); " +
-                    "padding to ${LIVE_FLOOR_BITS_PER_SECOND / 1_000_000} Mbit/s, burst ${ServeJournal.size(LIVE_BURST_BYTES.toLong())}",
+                    "no padding; ${timing.liveCatchUp?.label ?: "catch-up: off"}",
             )
             when (val v = watchdog(out, playAt)) {
                 is Verdict.Playing -> {
                     log.line(CastJournal.Step.Status, CastJournal.Outcome.Ok, v.detail)
                     accepted = out
                     watchLive(out)
+                    startCatchUp(out, v.prerollMs)
                     return CastResult.Done
                 }
                 Verdict.Lost -> {
@@ -461,7 +497,8 @@ class DlnaConnection(
 
     /** What the watchdog concluded about one attempt. */
     internal sealed interface Verdict {
-        data class Playing(val detail: String) : Verdict
+        /** [prerollMs]: from the TV's GET to the first poll that found it PLAYING. */
+        data class Playing(val detail: String, val prerollMs: Long) : Verdict
         /** No proof by the deadline (or the renderer said ERROR_OCCURRED); [fetched]: it sent a GET for the stream. */
         data class NotPlaying(val detail: String, val fetched: Boolean) : Verdict
         data object Lost : Verdict
@@ -471,8 +508,8 @@ class DlnaConnection(
      * The live screen's watchdog (like AirPlay's): after Play, polls GetTransportInfo and GetPositionInfo until the
      * renderer proves it plays, by [DlnaTiming.liveProbeMs] after Play ([playAtNs]). Proof: it fetched the stream
      * (a GET, not a HEAD) and has said PLAYING for [DlnaTiming.liveConfirmMs], with its RelTime moving or the stream
-     * read steadily all that time (at least [STEADY_SHARE] of what was offered: the padded floor, or the stream's own
-     * bytes without padding, and no skip for falling behind). A PLAYING alone is not proof: a TV can say it and sit
+     * read steadily all that time (at least [STEADY_SHARE] of what was offered: the stream's own bytes, or a padded
+     * floor, and no skip for falling behind). A PLAYING alone is not proof: a TV can say it and sit
      * on a spinner. Never assumed from a successful Play.
      */
     internal suspend fun watchdog(out: TsLiveOutput, playAtNs: Long): Verdict {
@@ -528,13 +565,12 @@ class DlnaConnection(
                         "${ServeJournal.rate(sample.taken - recent.taken, (sample.atNs - recent.atNs) / 1_000_000)} " +
                         "over the last ${secs((sample.atNs - recent.atNs) / 1_000_000)}"
                 }
-                val floor = reader.floorBytesPerSecond
-                val lowered = LIVE_PADDING?.let { floor < it.floorBytesPerSecond } == true
+                val preroll = (firstPlaying!! - reader.startedAtNs) / 1_000_000
                 return Verdict.Playing(
-                    "playing: TV's GET → PLAYING ${secs((firstPlaying!! - reader.startedAtNs) / 1_000_000)}, " +
+                    "playing: TV's GET → PLAYING ${secs(preroll)}, " +
                         "Play → PLAYING ${secs((firstPlaying - playAtNs) / 1_000_000)} (±${timing.liveProbePollMs} ms); " +
-                        "proof: $proof; ${rates(reader)}" +
-                        (if (lowered) "; floor lowered to ${ServeJournal.rate(floor, 1000)} (the link could not carry it)" else ""),
+                        "proof: $proof; ${rates(reader)}",
+                    preroll,
                 )
             }
         }
@@ -601,7 +637,164 @@ class DlnaConnection(
         }
     }
 
+    // The catch-up (LiveCatchUp).
+
+    @Volatile private var catchUpJob: Job? = null
+
+    /** A drain stopped by a stall or a rebuffer: never again on this connection. */
+    @Volatile private var catchUpBanned = false
+
+    private fun startCatchUp(out: TsLiveOutput, prerollMs: Long) {
+        val cfg = timing.liveCatchUp ?: return
+        catchUpJob?.cancel()
+        catchUpJob = scope.launch {
+            try {
+                catchUp(out, prerollMs, cfg)
+            } finally {
+                out.stopDrain()
+            }
+        }
+    }
+
+    private fun drainLine(outcome: CastJournal.Outcome, detail: String) = log.line(CastJournal.Step.Status, outcome, detail)
+
+    /** See [LiveCatchUp]. Runs once per accepted live stream, beside [watchLive]. */
+    internal suspend fun catchUp(out: TsLiveOutput, prerollMs: Long, cfg: LiveCatchUp) {
+        if (catchUpBanned) {
+            drainLine(CastJournal.Outcome.Ended, "no catch-up: a drain was stopped by a rebuffer earlier on this connection")
+            return
+        }
+        if (prerollMs < cfg.minPrerollMs) {
+            drainLine(
+                CastJournal.Outcome.Ended,
+                "no catch-up: TV's GET → PLAYING ${secs(prerollMs)}, under ${secs(cfg.minPrerollMs)} (not playbin3's long buffer)",
+            )
+            return
+        }
+        val reader = out.resource.lastReader ?: return
+        val startMedia = reader.startPosition
+        val estimator = startMedia?.let { RelTimeLatency(it, cfg.stallMs, out::capturedAtUs) }
+        val k = cfg.rate
+        val began = System.nanoTime()
+        var drainAt: Long? = null // nanoTime when the drain began
+        var closedLoop = false
+        var amountMs = 0L
+        var lastLatency: Long? = null
+        var lastProgress = 0L
+        var gainedAt: Long? = null
+        var failed = 0
+        fun drained() = secs(out.drainedUs / 1000)
+        while (live === out && _link.value == LinkState.Connected) {
+            delay(cfg.pollMs)
+            if (out.resource.lastReader !== reader) {
+                if (drainAt != null) drainLine(CastJournal.Outcome.Failed, "drain stopped: the TV opened another GET, at ${drained()} drained")
+                return
+            }
+            val ti = when (val r = renderer.transportInfo()) {
+                is CastResult.Ok -> r.value.also { failed = 0 }
+                is CastResult.Err -> {
+                    if (++failed >= timing.failuresBeforeLost) {
+                        if (drainAt != null) drainLine(CastJournal.Outcome.Failed, "drain stopped: the TV stopped answering, at ${drained()} drained")
+                        return
+                    }
+                    continue
+                }
+            }
+            if (ti.state != TransportState.Playing) {
+                if (drainAt != null) {
+                    out.stopDrain()
+                    catchUpBanned = true
+                    drainLine(CastJournal.Outcome.Failed, "drain stopped: state ${ti.state?.let(::upnpName) ?: "?"} (rebuffer?) at ${drained()} drained")
+                }
+                return
+            }
+            val rel = renderer.positionInfo().valueOrNull()?.let { it.relTimeMs ?: it.absTimeMs }
+            val nowUs = System.nanoTime() / 1000
+            val latency = estimator?.poll(nowUs, rel)
+            if (latency != null) lastLatency = latency
+            if (drainAt == null) {
+                if (latency != null && kotlin.math.abs(latency - prerollMs) <= cfg.agreementMs) {
+                    if (latency <= cfg.startAboveMs) {
+                        drainLine(CastJournal.Outcome.Ended, "no catch-up: latency ≈ ${secs(latency)} (RelTime ${UpnpTime.duration(rel!!)}), not over ${secs(cfg.startAboveMs)}")
+                        return
+                    }
+                    amountMs = minOf(latency - cfg.targetMs, prerollMs - cfg.prerollMarginMs, cfg.maxMs)
+                    if (amountMs <= 0) {
+                        drainLine(CastJournal.Outcome.Ended, "no catch-up: latency ≈ ${secs(latency)}, GET → PLAYING ${secs(prerollMs)}: nothing to drain")
+                        return
+                    }
+                    closedLoop = true
+                    out.drain(k, amountMs * 1000)
+                    drainAt = System.nanoTime()
+                    lastProgress = drainAt
+                    drainLine(
+                        CastJournal.Outcome.Started,
+                        "drain started: latency ≈ ${secs(latency)} (RelTime ${UpnpTime.duration(rel!!)}, start frame's media time " +
+                            "${secs(startMedia!! / 1000)}), target ${secs(cfg.targetMs)}, at most ${secs(amountMs)}, rate ${k}×",
+                    )
+                } else if (System.nanoTime() - began >= cfg.estimateWaitMs * 1_000_000 || latency != null) {
+                    // RelTime missing, still, or counted from something else than the start frame: open loop.
+                    amountMs = minOf(prerollMs - cfg.openLoopMarginMs, cfg.openLoopMaxMs)
+                    val why = when {
+                        latency != null -> "RelTime gives latency ≈ ${secs(latency)}, too far from GET → PLAYING ${secs(prerollMs)}"
+                        rel == null -> "no RelTime"
+                        startMedia == null -> "no media time for the start frame"
+                        else -> "RelTime ${UpnpTime.duration(rel)} not moving"
+                    }
+                    if (amountMs <= 0) {
+                        drainLine(CastJournal.Outcome.Ended, "no catch-up: $why, and GET → PLAYING ${secs(prerollMs)} leaves nothing to drain")
+                        return
+                    }
+                    out.drain(k, amountMs * 1000)
+                    drainAt = System.nanoTime()
+                    lastProgress = drainAt
+                    drainLine(
+                        CastJournal.Outcome.Started,
+                        "drain started, open loop ($why): ${secs(amountMs)} (GET → PLAYING ${secs(prerollMs)} less " +
+                            "${secs(cfg.openLoopMarginMs)}), rate ${k}×",
+                    )
+                }
+                continue
+            }
+            // Draining, or done gaining while the renderer plays the backlog off: a rebuffer can come until then.
+            if (estimator != null && (closedLoop || estimator.moved) && (estimator.stalled(nowUs) || estimator.wentBack)) {
+                out.stopDrain()
+                catchUpBanned = true
+                drainLine(
+                    CastJournal.Outcome.Failed,
+                    "drain stopped: RelTime ${if (estimator.wentBack) "went back" else "stalled"} (rebuffer?) at ${drained()} drained" +
+                        (rel?.let { ", RelTime ${UpnpTime.duration(it)}" } ?: ""),
+                )
+                return
+            }
+            val now = System.nanoTime()
+            if (closedLoop && latency != null) {
+                if (latency <= cfg.targetMs && out.draining) {
+                    out.stopDrain()
+                    drainLine(CastJournal.Outcome.Ok, "target reached: latency ≈ ${secs(latency)} at ${drained()} drained")
+                } else if (now - lastProgress >= 1_000_000_000L) {
+                    lastProgress = now
+                    drainLine(CastJournal.Outcome.Ok, "latency ≈ ${secs(latency)}, drained ${drained()}")
+                }
+            }
+            if (!out.draining) {
+                if (gainedAt == null) gainedAt = now
+                // The renderer shows the last drained frames about one latency later: watched until then.
+                if (now - gainedAt >= ((lastLatency ?: prerollMs) + SETTLE_MS) * 1_000_000) {
+                    drainLine(
+                        CastJournal.Outcome.Ok,
+                        "drain done: ${drained()} drained" +
+                            if (closedLoop) lastLatency?.let { ", latency ≈ ${secs(it)}" }.orEmpty() else " (open loop: latency not measured)",
+                    )
+                    return
+                }
+            }
+        }
+    }
+
     private suspend fun stopLive(tellRenderer: Boolean) {
+        catchUpJob?.cancel()
+        catchUpJob = null
         liveJob?.cancel()
         liveJob = null
         val out = live
@@ -628,6 +821,7 @@ class DlnaConnection(
         closed = true
         pollJob?.cancel()
         liveJob?.cancel()
+        catchUpJob?.cancel()
         live?.close()
         live = null
         current = null
@@ -639,29 +833,18 @@ class DlnaConnection(
         val LIVE_MIMES = listOf("video/mpeg", "video/mp2t")
 
         /**
-         * The floor under the live stream's byte rate, in bits per second, made of null packets: the one place it is
-         * set. A GStreamer renderer (the Philips 55OLED760) seems to hold back a fixed number of bytes before it plays:
-         * it took ~7 s at a still screen's 220 kB/s, ~1.5–1.6 MB (queue2's byte limit is the LIKELY cause, its size not
-         * confirmed: dlna-browser.md §2.7), so the latency it adds is that byte count over the byte rate: about 1–1.4 s
-         * at 12 Mbit/s (1.5 MB/s). 12 Mbit/s is 1.5× the encoder's 8 Mbit/s ceiling (a busy screen needs little
-         * filler), and a small share of a phone's 5 GHz Wi-Fi uplink (100+ Mbit/s). On a link that cannot carry it,
-         * each reader's floor is lowered (LiveResource), so filler never queues ahead of the media.
+         * The live screen's catch-up, the one place it is chosen: null for none. No null-packet padding and no burst:
+         * on the bench (GStreamer 1.18.3 playbin3, as on the Philips 55OLED760) the player's buffer is counted in
+         * time (queue2's rate estimate), so padding to 12 Mbit/s left GET → PLAYING at 7.0–7.3 s, a 1 MB burst made
+         * it 11 s, and bursts that fill the byte limit rebuffered endlessly (dlna-browser.md §2.7).
          */
-        const val LIVE_FLOOR_BITS_PER_SECOND = 12_000_000L
-
-        /**
-         * Filler sent at once after the stream's first IDR: most of the TV's fill in a fraction of a second. It
-         * vanishes in the demuxer, so only the media behind it stays queued: with the ~1.5–1.6 MB observed, ~0.4 s at
-         * the floor; with 2 MB, ~0.7 s. Kept well under the smallest estimate on purpose: a burst at the threshold
-         * would leave the TV's buffer nearly empty once the filler is gone, under queue2's 1 % low watermark at the
-         * slightest hiccup, and the TV would pause to buffer it all again.
-         */
-        const val LIVE_BURST_BYTES = 1_000_000
-
-        val LIVE_PADDING: LivePadding? = TsLiveOutput.nullPadding(LIVE_FLOOR_BITS_PER_SECOND, LIVE_BURST_BYTES)
+        val LIVE_CATCH_UP: LiveCatchUp? = LiveCatchUp()
 
         /** A TV starts on an IDR at most this old (else the next one, asked for when it connects): old video is latency. */
         const val LIVE_FRESH_START_MS = 300L
+
+        /** After a drain: watched for a rebuffer this long past one latency. */
+        private const val SETTLE_MS = 2_000L
 
         /** Share of the offered bytes a renderer must take to count as reading steadily. */
         const val STEADY_SHARE = 0.75
@@ -710,12 +893,13 @@ private fun upnpName(s: TransportState): String = s.name.replace(Regex("(?<=[a-z
 internal fun secs(ms: Long): String = String.format(Locale.ROOT, "%.1f s", ms / 1000.0)
 
 /**
- * The byte rate a live reader got since its first chunk, with the padding (the burst apart) and without it: what the
- * TV's buffer filled at, and what the stream itself weighs.
+ * The byte rate a live reader got since its first chunk; with padding, with it (the burst apart) and without it: what
+ * the TV's buffer filled at, and what the stream itself weighs.
  */
 internal fun rates(r: LiveReaderStats, now: Long = System.nanoTime()): String {
     val from = r.firstChunkAtNs ?: return "nothing sent yet"
     val ms = (((r.endedAtNs ?: now) - from) / 1_000_000).coerceAtLeast(1)
+    if (r.paddingBytes == 0L) return "stream ${ServeJournal.rate(r.mediaBytes, ms)} over ${secs(ms)}"
     val withPadding = r.totalBytes - r.burstBytes
     return buildString {
         append("stream ").append(ServeJournal.rate(withPadding, ms)).append(" with padding")
@@ -732,4 +916,56 @@ internal fun <T> CastResult<T>.unit(): CastResult<Unit> = when (this) {
 internal inline fun <T> CastResult<T>.mapError(f: (CastError) -> CastError): CastResult<T> = when (this) {
     is CastResult.Ok -> this
     is CastResult.Err -> CastResult.Err(f(error))
+}
+
+/**
+ * A renderer's latency from its RelTime (see [LiveCatchUp]): the frame it shows is the one at [startMediaUs] (the media
+ * time of the frame its GET started on) + RelTime, and [capturedAtUs] tells when that frame was captured. Many
+ * renderers give RelTime in whole seconds (`0:00:03.000`): then only the polls where it changes count, the change being
+ * placed halfway between this poll and the last (±half a poll); a RelTime with milliseconds counts at every poll.
+ * Times in µs on [System.nanoTime]'s base, as the capture's.
+ */
+internal class RelTimeLatency(
+    private val startMediaUs: Long,
+    private val stallMs: Long,
+    private val capturedAtUs: (Long) -> Long?,
+) {
+    private var lastRel: Long? = null
+    private var lastPollUs = 0L
+    private var lastChangeUs = 0L
+
+    /** RelTime moved forward at some poll. */
+    var moved = false
+        private set
+
+    /** RelTime went backwards at some poll. */
+    var wentBack = false
+        private set
+
+    /** One poll at [nowUs] that read [relMs]: the latency in ms when this poll can tell it, else null. */
+    fun poll(nowUs: Long, relMs: Long?): Long? {
+        if (relMs == null) return null
+        val prev = lastRel
+        val prevPoll = lastPollUs
+        lastRel = relMs
+        lastPollUs = nowUs
+        val precise = relMs % 1000 != 0L
+        if (prev == null) {
+            lastChangeUs = nowUs
+            return if (precise) latencyAt(nowUs, relMs) else null
+        }
+        if (relMs < prev) { wentBack = true; lastChangeUs = nowUs; return null }
+        if (relMs == prev) return null
+        lastChangeUs = nowUs
+        moved = true
+        return latencyAt(if (precise) nowUs else (prevPoll + nowUs) / 2, relMs)
+    }
+
+    /** RelTime has not moved for more than [stallMs] (once it was seen). */
+    fun stalled(nowUs: Long): Boolean = lastRel != null && nowUs - lastChangeUs > stallMs * 1000
+
+    private fun latencyAt(atUs: Long, relMs: Long): Long? {
+        val captured = capturedAtUs(startMediaUs + relMs * 1000) ?: return null
+        return (atUs - captured) / 1000
+    }
 }

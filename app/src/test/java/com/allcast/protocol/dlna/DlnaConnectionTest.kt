@@ -102,20 +102,23 @@ class DlnaConnectionTest {
         }
     }
 
-    private fun protocol() = DlnaProtocol(socketFactory = { Socket() }, clock = { System.nanoTime() / 1_000_000 }, timing = timing, screenTitle = { "Écran du téléphone" })
+    private fun protocol(t: DlnaTiming = timing) = DlnaProtocol(socketFactory = { Socket() }, clock = { System.nanoTime() / 1_000_000 }, timing = t, screenTitle = { "Écran du téléphone" })
 
     private fun device() = Device(
         "tv", "Samsung Q60", DeviceKind.Tv,
         listOf(Endpoint(Protocol.Dlna, "127.0.0.1", tv.server.port, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo), attributes = tv.attributes())),
     )
 
-    private fun connect(job: CastJob = CastJob.Media, ctx: Ctx = Ctx(job)): CastResult<CastConnection> = runBlocking {
+    private fun connect(job: CastJob = CastJob.Media, ctx: Ctx = Ctx(job), t: DlnaTiming = timing): CastResult<CastConnection> = runBlocking {
         val d = device()
-        protocol().connect(d, d.endpoints.first(), ctx)
+        protocol(t).connect(d, d.endpoints.first(), ctx)
     }
 
     private fun connected(job: CastJob = CastJob.Media): DlnaConnection =
         (connect(job) as CastResult.Ok).value as DlnaConnection
+
+    /** The journal of the test running, told when an await times out. */
+    @Volatile private var journalOnFailure: List<String>? = null
 
     private fun await(what: String, timeoutMs: Long = 5000, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
@@ -123,7 +126,7 @@ class DlnaConnectionTest {
             if (cond()) return
             Thread.sleep(20)
         }
-        throw AssertionError("timed out waiting for $what")
+        throw AssertionError("timed out waiting for $what${journalOnFailure?.let { "; journal: $it" } ?: ""}")
     }
 
     private fun media(type: MediaType = MediaType.Video, name: String = "media/7.mp4", mime: String = "video/mp4") = RemoteMedia(
@@ -456,10 +459,27 @@ class DlnaConnectionTest {
             // The watchdog's proof, in the journal: the time from the TV's GET to PLAYING, the byte rates.
             val ok = ctx.journal.single { it.startsWith("Status · Ok · playing: TV's GET → PLAYING ") }
             assertTrue(ok, "proof: read steadily" in ok)
-            assertTrue(ok, Regex("stream [0-9.]+ [kM]B/s with padding \\(\\+ burst 1\\.0 MB\\), [0-9.]+ [k]?B/s without").containsMatchIn(ok))
-            assertTrue(ctx.journal.first().startsWith("Status · Started · Play sent (close-delimited body)"))
-            // The padding: the TV took at least the floor.
-            await("the floor") { tv.fetches.first { it.method == "GET" }.bytes > DlnaConnection.LIVE_BURST_BYTES + 200_000 }
+            assertTrue(ok, Regex("stream [0-9.]+ [kM]?B/s over [0-9.]+ s").containsMatchIn(ok))
+            // Once per connection: the renderer's whole Sink list and the DLNA fields Allcast sends.
+            assertEquals(
+                "Connect · Ok · renderer's Sink (GetProtocolInfo), 5 entries (http-get ×5): http-get:*:image/jpeg:*,http-get:*:video/mp4:*," +
+                    "http-get:*:audio/x-m4a:*,http-get:*:audio/mpeg:*,http-get:*:video/mpeg:*; Allcast sends: live screen " +
+                    "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000 with transferMode.dlna.org: Streaming, " +
+                    "contentFeatures.dlna.org: DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000, " +
+                    "realTimeInfo.dlna.org: DLNA.ORG_TLAG=*; files DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000; " +
+                    "photos DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00f00000000000000000000000000000",
+                ctx.journal.first(),
+            )
+            assertEquals(1, ctx.journal.count { it.startsWith("Connect · ") })
+            // The variant that runs, in the journal: no padding, the catch-up.
+            val sent = ctx.journal.first { it.startsWith("Status · ") }
+            assertTrue(sent, sent.startsWith("Status · Started · Play sent (close-delimited body)"))
+            assertTrue(sent, sent.endsWith("no padding; catch-up: media clock at 0.5× after PLAYING, closed loop on RelTime, if GET → PLAYING ≥ 5.0 s"))
+            // No null packet: the TV gets the stream's own bytes only.
+            val head = tv.fetches.first { it.method == "GET" }.firstBytes
+            for (i in 0 until head.size / 188) assertTrue(((head[i * 188 + 1].toInt() and 0x1F) shl 8 or (head[i * 188 + 2].toInt() and 0xFF)) != 0x1FFF)
+            // A TV that plays at once has no long buffer to catch up on.
+            await("no catch-up") { ctx.journal.any { it.startsWith("Status · Ended · no catch-up: TV's GET → PLAYING ") && it.endsWith("under 5.0 s (not playbin3's long buffer)") } }
 
             // The TV's remote stops it: the session ends.
             tv.state = "STOPPED"
@@ -502,7 +522,7 @@ class DlnaConnectionTest {
             assertTrue(r.toString(), e is CastError.NotSupported)
             assertTrue(e!!.detail!!, "fetched the stream but never said PLAYING" in e.detail!!)
             assertTrue(e.detail!!, "state TRANSITIONING" in e.detail!!)
-            assertTrue(e.detail!!, "with padding" in e.detail!!)
+            assertTrue(e.detail!!, Regex("; stream [0-9.]+ [kM]?B/s over ").containsMatchIn(e.detail!!))
             // Both framings were tried, each on its own URL, and the TV was stopped after each.
             val uris = tv.calls.filter { it.action == "SetAVTransportURI" }.map { it.args["CurrentURI"] }
             assertEquals(2, uris.toSet().size)
@@ -552,5 +572,119 @@ class DlnaConnectionTest {
         tv.sink = "http-get:*:video/mp4:*,http-get:*:image/jpeg:*"
         val r = connect(CastJob.Mirror)
         assertTrue(r.errorOrNull() is CastError.MediaNotSupported)
+    }
+
+    // The catch-up: the media clock slowed down until the TV's latency is low.
+
+    /** Frames at the capture's own pace, on nanoTime's base as a real capture: a TV's latency can be measured. */
+    private class PacedSource : MirrorSource {
+        override val bus = FrameBus()
+        @Volatile var running = true
+        override val stats: StateFlow<CaptureStats> = MutableStateFlow(CaptureStats())
+        override fun requestKeyFrame() {}
+        override fun setBitrate(bitsPerSecond: Int) {}
+
+        override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
+            bus.setVideoFormat(MuxFixtures.video)
+            bus.setAudioFormat(MuxFixtures.audio)
+            thread(isDaemon = true) {
+                var base = System.nanoTime() / 1000
+                while (running) {
+                    for (f in MuxFixtures.frames(1.0, startUs = base)) {
+                        if (!running) break
+                        val wait = f.ptsUs - System.nanoTime() / 1000
+                        if (wait > 0) Thread.sleep(wait / 1000, ((wait % 1000) * 1000).toInt())
+                        bus.publish(f)
+                    }
+                    base += 1_000_000
+                }
+            }
+            return CastResult.Ok(StreamFormat(MuxFixtures.video, MuxFixtures.audio))
+        }
+    }
+
+    private val catchUpTiming = timing.copy(
+        liveProbeMs = 6000,
+        liveCatchUp = LiveCatchUp(
+            rate = 0.5, minPrerollMs = 1000, startAboveMs = 800, targetMs = 600, prerollMarginMs = 300, maxMs = 3000,
+            stallMs = 600, agreementMs = 1500, estimateWaitMs = 2000, pollMs = 50,
+        ),
+    )
+
+    /** A TV that buffers 1.5 s before it plays, then plays at the clock's pace: its latency is drained to the target. */
+    @Test fun aLongBufferIsDrainedOnTheRelTime() = runBlocking {
+        tv.liveAdvances = true
+        tv.livePrerollMs = 1500
+        val ctx = Ctx(CastJob.Mirror)
+        journalOnFailure = ctx.journal
+        val c = (connect(CastJob.Mirror, ctx, catchUpTiming) as CastResult.Ok).value
+        val source = PacedSource()
+        try {
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            await("the drain") { ctx.journal.any { it.startsWith("Status · Started · drain started: latency ≈ ") } }
+            val started = ctx.journal.first { it.startsWith("Status · Started · drain started") }
+            assertTrue(started, Regex("latency ≈ [12]\\.[0-9] s \\(RelTime 0:00:0[0-9]\\.[0-9]{3}, start frame's media time [0-9.]+ s\\), target 0\\.6 s, at most [0-9.]+ s, rate 0\\.5×").containsMatchIn(started))
+            await("the drain done", timeoutMs = 10_000) { ctx.journal.any { it.startsWith("Status · Ok · drain done: ") } }
+            val done = ctx.journal.first { it.startsWith("Status · Ok · drain done: ") }
+            // Gained what was asked, and the TV's latency (measured on its RelTime) went down to about the target.
+            val m = Regex("drain done: ([0-9.]+) s drained, latency ≈ ([0-9.]+) s").find(done)
+            assertTrue(done, m != null)
+            assertTrue(done, m!!.groupValues[1].toDouble() in 0.5..1.5)
+            assertTrue(done, m.groupValues[2].toDouble() <= 0.9)
+            assertTrue(ctx.journal.toString(), ctx.journal.none { it.startsWith("Status · Failed · drain stopped") })
+        } finally {
+            source.running = false
+            c.stopMirroring()
+            c.close()
+        }
+    }
+
+    /** RelTime stops while the clock runs slow: a rebuffer. The drain stops at once, and for good on this connection. */
+    @Test fun aRebufferStopsTheDrainForGood() = runBlocking {
+        tv.liveAdvances = true
+        tv.livePrerollMs = 1500
+        val ctx = Ctx(CastJob.Mirror)
+        journalOnFailure = ctx.journal
+        val c = (connect(CastJob.Mirror, ctx, catchUpTiming) as CastResult.Ok).value
+        val source = PacedSource()
+        try {
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            await("the drain") { ctx.journal.any { it.startsWith("Status · Started · drain started") } }
+            tv.liveFrozen = true
+            await("the drain stopped") { ctx.journal.any { it.startsWith("Status · Failed · drain stopped: RelTime stalled (rebuffer?) at ") } }
+            assertTrue(ctx.journal.none { it.startsWith("Status · Ok · drain done") })
+            // The next live stream on this connection is not drained.
+            c.stopMirroring()
+            tv.liveFrozen = false
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            await("no catch-up again") { ctx.journal.any { it == "Status · Ended · no catch-up: a drain was stopped by a rebuffer earlier on this connection" } }
+        } finally {
+            source.running = false
+            c.stopMirroring()
+            c.close()
+        }
+    }
+
+    @Test fun relTimeInWholeSecondsCountsAtItsEdges() {
+        // Frames captured 7 s before they are shown: media time m was captured at 1 000 s + m.
+        val captured = { media: Long -> 1_000_000_000L + media }
+        val start = 2_000_000L // the start frame's media time
+        val est = RelTimeLatency(start, stallMs = 2000, capturedAtUs = captured)
+        val shownAt = { rel: Long -> 1_000_000_000L + start + rel * 1000 + 7_000_000 } // when the TV shows RelTime rel
+        assertNull(est.poll(shownAt(3000) + 100_000, 3000)) // first poll, whole seconds: no edge yet
+        assertNull(est.poll(shownAt(3000) + 600_000, 3000)) // unchanged
+        // The edge to 4 s came between the last poll (3.6 s) and this one (4.1 s): placed at 3.85 s, ±0.25 s.
+        val l = est.poll(shownAt(4000) + 100_000, 4000)!!
+        assertEquals(7000.0, l.toDouble(), 250.0)
+        assertTrue(!est.stalled(shownAt(4000) + 1_900_000))
+        assertTrue(est.stalled(shownAt(4000) + 2_200_000))
+        assertTrue(est.moved)
+        // RelTime with milliseconds: every poll counts, exactly.
+        val precise = RelTimeLatency(start, 2000, captured)
+        assertEquals(7000L, precise.poll(shownAt(3250), 3250))
+        assertEquals(7000L, precise.poll(shownAt(3750), 3750))
+        // Backwards: flagged.
+        assertNull(precise.poll(shownAt(3800), 1000))
+        assertTrue(precise.wentBack)
     }
 }
