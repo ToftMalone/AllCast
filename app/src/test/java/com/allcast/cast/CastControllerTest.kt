@@ -217,6 +217,27 @@ class CastControllerTest {
         w.done()
     }
 
+    @Test fun aRunningCastHoldsItsDeviceAndJournalsTheAppsReturn() = runTest {
+        val w = World(this)
+        assertNull(w.cast.castDevice("tv"))
+        assertFalse(w.cast.casting)
+        w.mirror()
+        advanceUntilIdle()
+        // Discovery's list may be empty (the app back in the foreground): the session's pages still have the device.
+        assertEquals(tv, w.cast.castDevice("tv"))
+        assertNull(w.cast.castDevice("other"))
+        assertTrue(w.cast.casting)
+        w.cast.journalResume(42) { false }
+        val line = w.journal.entries.value.first()
+        assertEquals(CastJournal.Step.Resume, line.step)
+        assertEquals("first frame 42 ms after onStart; device not listed yet by discovery", line.detail)
+        w.cast.stopSession()
+        advanceUntilIdle()
+        assertNull(w.cast.castDevice("tv"))
+        assertFalse(w.cast.casting)
+        w.done()
+    }
+
     @Test fun connectingShowsTheProtocolsSteps() = runTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val w = World(this, FakeProtocol(behaviour = { ctx ->

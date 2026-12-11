@@ -79,6 +79,12 @@ class DiscoveryRunner(
     private val answered = AtomicBoolean(false)
     private var inFlight = HashSet<String>()
     private var http: Semaphore = Semaphore(timing.httpParallelism)
+    /**
+     * What the previous run found, still shown after a restart on the same network (the app coming back to the
+     * foreground) until the new run finds each device again, or [carryUntil] (by [clock]) passes. In memory only.
+     */
+    private var carried: List<Device> = emptyList()
+    private var carryUntil = 0L
 
     private val sink = object : LanSink {
         override fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean) {
@@ -95,10 +101,13 @@ class DiscoveryRunner(
     /**
      * Starts in [scope] (an IO scope). [openLink] opens the sockets (null when the local network cannot be searched:
      * no Wi-Fi network, or no permission); Wi-Fi Direct peers still come through [onMiracastPeers]. Forgets what an
-     * earlier run found (the network may have changed).
+     * earlier run found (the network may have changed), unless [carry]: then the devices published now stay listed
+     * until this run finds them again or its live window ends, so that a page showing one of them does not go blank
+     * while the network answers again. Returns at once: the sockets open on [scope].
      */
-    fun start(scope: CoroutineScope, gatewayIp: String?, openLink: ((LanSink) -> LanLink?)?) {
+    fun start(scope: CoroutineScope, gatewayIp: String?, carry: Boolean = false, openLink: ((LanSink) -> LanLink?)?) {
         stop()
+        val previous = _devices.value
         val job = SupervisorJob(scope.coroutineContext[Job])
         val run = CoroutineScope(scope.coroutineContext + job)
         synchronized(lock) {
@@ -107,9 +116,11 @@ class DiscoveryRunner(
             runJob = job
             http = Semaphore(timing.httpParallelism)
             inFlight = HashSet()
+            carried = if (carry) previous else emptyList()
+            carryUntil = if (carry) clock() + timing.liveWindowMs else 0L
         }
         answered.set(false)
-        _devices.value = emptyList()
+        if (!carry) _devices.value = emptyList()
         _live.value = true
         run.launch {
             val l = openLink?.let { runCatching { it(sink) }.getOrNull() }
@@ -254,7 +265,16 @@ class DiscoveryRunner(
     private data class Fetch(val scope: CoroutineScope, val engine: DiscoveryEngine, val inFlight: HashSet<String>, val http: Semaphore)
 
     private fun publish() {
-        val list = synchronized(lock) { engine.devices() }
+        val now = clock()
+        val (fresh, carry) = synchronized(lock) {
+            if (carried.isNotEmpty() && now >= carryUntil) carried = emptyList()
+            engine.devices() to carried
+        }
+        val list = if (carry.isEmpty()) fresh else fresh + carry.filter { old -> fresh.none { sameDevice(it, old) } }
         _devices.value = DeviceRanker.rank(list, DeviceRanker.Action.Mirror, locale())
     }
+
+    /** A device of the new run is one of the previous run's: same id, a MAC in common, or an address in common. */
+    private fun sameDevice(a: Device, b: Device): Boolean =
+        a.id == b.id || a.macs.any { it in b.macs } || a.endpoints.any { e -> e.host.isNotEmpty() && b.endpoints.any { it.host == e.host } }
 }

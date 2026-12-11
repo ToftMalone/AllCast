@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -113,6 +115,31 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as? AllcastApplication)?.discovery?.start()
+        if (cast?.casting == true) measureFirstFrame()
+    }
+
+    /**
+     * Back in the foreground during a cast: one journal line with the time from now to the first frame drawn, and
+     * whether discovery already listed the cast's device then (the owner's log tells how long the app took to show).
+     */
+    private fun measureFirstFrame() {
+        val start = SystemClock.uptimeMillis()
+        val decor = window.decorView
+        val observer = decor.viewTreeObserver
+        val listener = object : ViewTreeObserver.OnDrawListener {
+            var done = false
+            override fun onDraw() {
+                if (done) return
+                done = true
+                val ms = SystemClock.uptimeMillis() - start
+                // Not from within onDraw: Android forbids removing a draw listener there.
+                decor.post {
+                    if (observer.isAlive) observer.removeOnDrawListener(this) else decor.viewTreeObserver.removeOnDrawListener(this)
+                    cast?.journalResume(ms) { id -> vm.devices.value.any { it.id == id } }
+                }
+            }
+        }
+        observer.addOnDrawListener(listener)
     }
 
     override fun onStop() {

@@ -186,8 +186,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun rank(devices: List<Device>) =
         DeviceRanker.rank(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
 
+    /**
+     * The device [id]: discovery's, else the one a cast in progress holds (in memory only), so that a cast's pages
+     * never go blank while discovery rebuilds its list after the app comes back to the foreground.
+     */
     fun device(id: String?): Device? =
-        _devices.value.firstOrNull { it.id == id }
+        _devices.value.firstOrNull { it.id == id } ?: g.cast.castDevice(id)
 
     /**
      * The device of the home screen's « Recommandé » card: the top-ranked one (idle first, then unknown, busy and in

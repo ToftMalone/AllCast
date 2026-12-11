@@ -276,6 +276,8 @@ private fun PageHost(vm: MainViewModel, page: Page) {
             Page.Home -> Box(Modifier.fillMaxSize())
             Page.Search -> SearchScreen(vm)
             is Page.Device -> {
+                // Recomposes with discovery's list; a device a cast holds stays drawn while the list is rebuilt.
+                vm.devices.collectAsStateWithLifecycle().value
                 val d = vm.device(p.id)
                 when {
                     d == null -> Box(Modifier.fillMaxSize())
@@ -309,6 +311,7 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     val id = (page as? Page.Device)?.id ?: nav.selected
     var lastId by remember { mutableStateOf(id) }
     if (id != null) lastId = id
+    vm.devices.collectAsStateWithLifecycle().value
     val device = vm.device(lastId) ?: return
     val protocol = device.primary
     val density = LocalDensity.current

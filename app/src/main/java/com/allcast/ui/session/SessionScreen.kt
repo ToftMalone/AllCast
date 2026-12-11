@@ -46,6 +46,8 @@ import com.allcast.Page
 import com.allcast.R
 import com.allcast.data.Quality
 import com.allcast.model.Device
+import com.allcast.model.DeviceKind
+import com.allcast.model.Endpoint
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
@@ -93,7 +95,13 @@ fun SessionScreen(vm: MainViewModel) {
         if (current == null && vm.nav.value.page == Page.Session) vm.home()
     }
     val session = last ?: return
-    val device = vm.device(session.deviceId) ?: return
+    // Follows discovery's list (the device's state), but never waits for it: the cast holds its device, and a device
+    // no one holds any more still draws the page (named by nothing) rather than a blank screen.
+    vm.devices.collectAsStateWithLifecycle().value
+    val device = vm.device(session.deviceId) ?: Device(
+        session.deviceId, "", DeviceKind.Unknown,
+        listOf(Endpoint(session.protocol, "", capabilities = emptySet())),
+    )
     val lost = session.status == SessionStatus.Lost
 
     // Back returns to the device's Écran tab (the connection steps are not a page to go back to); once the TV is

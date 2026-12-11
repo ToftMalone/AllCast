@@ -127,4 +127,40 @@ class DiscoveryRunnerTest {
         runner.start(scope, null, openLink = null)
         assertTrue(runner.devices.value.isEmpty())
     }
+
+    @Test fun aRestartOnTheSameNetworkKeepsTheListUntilFoundAgain() {
+        runner.start(scope, "192.168.1.254") { sink -> FakeLan(sink) }
+        await(what = "two devices") { runner.devices.value.size == 2 }
+        val before = runner.devices.value.map { it.id }.toSet()
+        runner.stop()
+        // Back in the foreground: nothing answers yet, the list stays (no blank page meanwhile).
+        runner.start(scope, "192.168.1.254", openLink = null, carry = true)
+        assertEquals(before, runner.devices.value.map { it.id }.toSet())
+        runner.tickOnce()
+        assertEquals(before, runner.devices.value.map { it.id }.toSet())
+        // Found again by the new run: one card each, not two.
+        runner.start(scope, "192.168.1.254", carry = true) { sink -> FakeLan(sink) }
+        await(what = "the devices found again") { runner.devices.value.size == 2 }
+        Thread.sleep(100)
+        assertEquals(before, runner.devices.value.map { it.id }.toSet())
+    }
+
+    @Test fun whatIsCarriedGoesOnceTheLiveWindowEnds() {
+        runner.start(scope, null, openLink = null)
+        runner.onMiracastPeers(listOf(MiracastPeer("[TV] Cuisine", "aa:bb:cc:dd:ee:01", "7-0050F204-1", WfdRole.PrimarySink, true)))
+        assertEquals(1, runner.devices.value.size)
+        runner.start(scope, null, openLink = null, carry = true)
+        assertEquals(1, runner.devices.value.size)
+        // liveWindowMs = 300: the housekeeping tick then publishes only what this run found (nothing).
+        await(what = "the carried device dropped") { runner.devices.value.isEmpty() }
+    }
+
+    @Test fun startReturnsAtOnceWhileTheSocketsOpen() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val t0 = System.nanoTime()
+        runner.start(scope, null) { sink -> gate.await(); FakeLan(sink) }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        gate.countDown()
+        assertTrue("start took $ms ms", ms < 200)
+    }
 }

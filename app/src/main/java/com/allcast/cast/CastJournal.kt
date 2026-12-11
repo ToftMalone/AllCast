@@ -44,6 +44,8 @@ class CastJournal(
         Status,
         /** The controller moves to the next protocol of the ranking after a failure. */
         Fallback,
+        /** The app came back to the foreground during a cast: how long until its first frame was drawn. */
+        Resume,
     }
 
     enum class Outcome { Started, Ok, Failed, Cancelled, Ended }

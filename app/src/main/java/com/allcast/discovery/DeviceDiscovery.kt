@@ -38,7 +38,9 @@ import kotlinx.coroutines.launch
  *   bound to that network ([LanSockets]); a new network starts a new search from nothing;
  * - with Wi-Fi Direct allowed and no cast running: a Wi-Fi Direct scan window ([WifiDirectScanner]) at each start
  *   and refresh.
- * Nothing is kept: every start begins from an empty list, and nothing is ever written to storage.
+ * Nothing is kept: nothing is ever written to storage. When the app comes back to the foreground on the same network,
+ * the devices of the last run stay listed (in memory) until the new run finds them again or its live window ends, so
+ * that the page of a running cast never goes blank while the network answers again.
  * Main thread for the public calls; the network work runs on Dispatchers.IO.
  */
 class DeviceDiscovery(context: Context) : Discovery {
@@ -82,6 +84,10 @@ class DeviceDiscovery(context: Context) : Discovery {
     private var caps: NetworkCapabilities? = null
     /** What the runner searches now: the network, its interface and gateway (null: not started). */
     private var searched: Any? = null
+    /** The gateway of the last network searched, kept across [stop] (in memory): tells a return to the same network. */
+    private var lastGateway: String? = null
+    /** Since [start], until the first network is searched: the restart keeps the last run's devices listed. */
+    private var resuming = false
 
     private fun searchKey(): Any = Triple(network?.takeIf { lanAllowed }, link?.interfaceName, gatewayOf(link))
     private var lanAllowed = false
@@ -109,6 +115,7 @@ class DeviceDiscovery(context: Context) : Discovery {
         ContextCompat.registerReceiver(app, wifiState, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         registerNetworkCallback()
         checkPermissions()
+        resuming = true
         // No network yet: the callback just registered delivers the current one, which restarts the search on it.
         restartLan()
         scanWifiDirect()
@@ -226,6 +233,12 @@ class DeviceDiscovery(context: Context) : Discovery {
         searched = searchKey()
         if (n != null) acquireLock() else releaseLock()
         val gateway = gatewayOf(lp)
+        // Back on the same network (or no network known yet, its callback coming next): keep what was found.
+        val carry = resuming && (n == null || gateway == lastGateway)
+        if (n != null) {
+            resuming = false
+            lastGateway = gateway
+        }
         val open: ((LanSink) -> LanLink?)? = if (n == null) null else { sink ->
             val http = LanHttp(open = { url -> n.openConnection(url, Proxy.NO_PROXY) })
             LanSockets.open(
@@ -233,7 +246,7 @@ class DeviceDiscovery(context: Context) : Discovery {
                 tcp = { n.socketFactory.createSocket() },
             )
         }
-        runner.start(s, gateway, open)
+        runner.start(s, gateway, carry, open)
         lastPeers?.let { (peers, at) -> runner.onMiracastPeers(peers, at) }
     }
 

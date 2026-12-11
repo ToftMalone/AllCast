@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import android.view.Display
@@ -17,7 +18,7 @@ import com.allcast.cast.CastResult
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +35,10 @@ import java.io.Closeable
  * Android 14+ rules: the projection's callback is registered before the VirtualDisplay, the display is created once
  * per projection (a new encoder gets the display's new surface, a rotation resizes it), and [ended] is set when the
  * system stops the projection (status bar chip, screen lock, another app's projection).
+ *
+ * Threads: every control step (the display, the encoder's start and release, a rotation, the projection's callbacks)
+ * runs on its own thread, never the main one: an encoder that takes hundreds of milliseconds to stop, or the GL
+ * relay's wait, never holds the app's frames (coming back to Allcast while it casts draws at once).
  */
 class ScreenCapture(
     private val context: Context,
@@ -43,7 +48,9 @@ class ScreenCapture(
     private val maxLines: Int,
 ) : CaptureHandle, Closeable {
     override val bus = FrameBus()
-    private val main = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("allcast-capture").apply { start() }
+    private val control = Handler(thread.looper)
+    private val controlDispatcher = control.asCoroutineDispatcher()
     private val displays = context.getSystemService(DisplayManager::class.java)
 
     private val _preview = MutableStateFlow<Bitmap?>(null)
@@ -57,7 +64,7 @@ class ScreenCapture(
 
     private var display: VirtualDisplay? = null
     private var relay: GlRelay? = null
-    private var encoder: VideoEncoder? = null
+    @Volatile private var encoder: VideoEncoder? = null
     private var audio: AudioCapture? = null
     private var request: StreamRequest? = null
     private var generation = 0
@@ -68,17 +75,17 @@ class ScreenCapture(
     private var sound = soundOnTv
     private val silencer = PhoneSilencer(context)
     private val detector = BlackFrameDetector()
-    private var previewAt = 0L
+    private val previewThrottle = PreviewThrottle(PREVIEW_INTERVAL_MS)
     @Volatile private var closed = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            main.post { end(CastError.CaptureFailed("projection stopped")) }
+            control.post { end(CastError.CaptureFailed("projection stopped")) }
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
             // Single app: the shared app's window changed size.
-            main.post { resize(width, height) }
+            control.post { resize(width, height) }
         }
     }
 
@@ -93,7 +100,7 @@ class ScreenCapture(
     }
 
     init {
-        projection.registerCallback(projectionCallback, main)
+        projection.registerCallback(projectionCallback, control)
         val (w, h) = screenSize()
         screenW = w; screenH = h
         dpi = context.resources.displayMetrics.densityDpi
@@ -107,7 +114,7 @@ class ScreenCapture(
         return b.width() to b.height()
     }
 
-    override suspend fun open(request: StreamRequest): CastResult<StreamFormat> = withContext(Dispatchers.Main) {
+    override suspend fun open(request: StreamRequest): CastResult<StreamFormat> = withContext(controlDispatcher) {
         if (closed || _ended.value != null) return@withContext CastResult.Err(_ended.value ?: CastError.CaptureFailed("closed"))
         val same = this@ScreenCapture.request == request && encoder != null
         this@ScreenCapture.request = request
@@ -138,7 +145,7 @@ class ScreenCapture(
             Log.w(TAG, "no encoder for $config")
             return false
         }
-        enc.onFailure = { main.post { if (!closed) end(CastError.CaptureFailed("encoder: $it")) } }
+        enc.onFailure = { control.post { if (!closed) end(CastError.CaptureFailed("encoder: $it")) } }
         encoder = enc
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
             r.onReadback = { rgba, w, h, now -> onReadback(rgba, w, h, now) }
@@ -164,15 +171,16 @@ class ScreenCapture(
 
     private fun createDisplay(w: Int, h: Int, surface: Surface): VirtualDisplay? = runCatching {
         projection.createVirtualDisplay(
-            "allcast", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, main,
-        ).also { displays?.registerDisplayListener(displayListener, main) }
+            "allcast", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, control,
+        ).also { displays?.registerDisplayListener(displayListener, control) }
     }.onFailure { Log.w(TAG, "virtual display", it) }.getOrNull()
 
     private fun onReadback(rgba: ByteArray, w: Int, h: Int, now: Long) {
         val prot = detector.offer(rgba, now)
         if (prot != _protected.value) _protected.value = prot
-        if (now - previewAt >= PREVIEW_INTERVAL_MS) {
-            previewAt = now
+        // A small picture (the readback's 240 px), made here on the GL thread, at most once a second: the page only
+        // draws a bitmap that is ready.
+        if (previewThrottle.due(now)) {
             _preview.value = runCatching { GlRelay.bitmap(rgba, w, h) }.getOrNull()
         }
     }
@@ -208,10 +216,10 @@ class ScreenCapture(
             override fun run() {
                 if (closed) return
                 encoder?.let { _stats.value = if (paused) it.stats.copy(fps = 0, bitrate = null) else it.stats }
-                main.postDelayed(this, 1_000)
+                control.postDelayed(this, 1_000)
             }
         }
-        main.post(tick)
+        control.post(tick)
     }
 
     override fun requestKeyFrame() = bus.requestKeyFrame(force = true)
@@ -222,7 +230,7 @@ class ScreenCapture(
     }
 
     override fun setPaused(paused: Boolean) {
-        main.post {
+        control.post {
             this.paused = paused
             relay?.paused = paused
             if (relay == null) display?.surface = if (paused) null else encoder?.inputSurface
@@ -232,7 +240,7 @@ class ScreenCapture(
     }
 
     override fun setSoundOnTv(on: Boolean) {
-        main.post {
+        control.post {
             sound = on
             audio?.setCapture(on && hasAudioPermission())
             if (on) silencer.mute() else silencer.restore()
@@ -240,7 +248,7 @@ class ScreenCapture(
     }
 
     override fun setQuality(quality: Quality) {
-        main.post {
+        control.post {
             if (quality == this.quality) return@post
             this.quality = quality
             if (request != null && !closed) startEncoder()
@@ -270,8 +278,10 @@ class ScreenCapture(
             silencer.restore()
             bus.close()
             if (_ended.value == null) _ended.value = CastError.CaptureFailed("closed")
+            thread.quitSafely()
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) work.run() else main.post(work)
+        // Off the caller's thread (the main one, from the service): the encoder's and the relay's release can block.
+        if (Looper.myLooper() == thread.looper) work.run() else if (!control.post(work)) work.run()
     }
 
     private companion object {

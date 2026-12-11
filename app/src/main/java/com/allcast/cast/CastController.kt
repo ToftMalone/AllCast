@@ -122,6 +122,33 @@ class CastController(
 
     fun canPlay(device: Device, type: MediaType): Boolean = registry.best(device, type.need) != null
 
+    /** Whether a cast runs (or is being connected): the activity then measures its return to the foreground. */
+    val casting: Boolean get() = mirror != null || pending != null || media != null
+
+    /**
+     * The activity came back to the foreground during a cast and drew its first frame [ms] after its onStart: one line
+     * of the journal, about the running cast, so that the owner's log tells how long the app took to show again.
+     */
+    fun journalResume(ms: Long, listed: (String) -> Boolean) {
+        val run = mirror
+        val m = media
+        fun detail(d: Device) = "first frame ${ms} ms after onStart; device ${if (listed(d.id)) "listed" else "not listed yet"} by discovery"
+        when {
+            run != null -> log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Resume, CastJournal.Outcome.Ok, detail = detail(run.device))
+            m != null -> log(m.device, m.impl.protocol, CastJob.Media, CastJournal.Step.Resume, CastJournal.Outcome.Ok, detail = detail(m.device))
+        }
+    }
+
+    /**
+     * The device [id] of a cast in progress (the mirroring session, its connection, the remote player), as it was when
+     * the cast started: the cast's pages draw from it while discovery's list does not have it (the app back in the
+     * foreground, its network answering again). In memory only, gone with the cast.
+     */
+    fun castDevice(id: String?): Device? {
+        if (id == null) return null
+        return listOfNotNull(mirror?.device, pending?.device, media?.device).firstOrNull { it.id == id }
+    }
+
     // A connection with its scope and the HTTP leases it took.
 
     private inner class Link(val connection: CastConnection, val scope: CoroutineScope, val leases: List<HttpLease>) {
