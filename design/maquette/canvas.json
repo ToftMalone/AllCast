@@ -1,0 +1,490 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 260,
+      "w": 390,
+      "h": 844,
+      "title": "Accueil · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Main-sombre.dc.html",
+      "x": 0,
+      "y": 1596,
+      "w": 390,
+      "h": 844,
+      "title": "Accueil · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Accueil-selection.dc.html",
+      "x": 470,
+      "y": 260,
+      "w": 390,
+      "h": 844,
+      "title": "Accueil · TV sélectionnée · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Accueil-selection-sombre.dc.html",
+      "x": 470,
+      "y": 1596,
+      "w": 390,
+      "h": 844,
+      "title": "Accueil · TV sélectionnée · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Ecran.dc.html",
+      "x": 940,
+      "y": 260,
+      "w": 390,
+      "h": 844,
+      "title": "Écran de l’appareil · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Ecran-sombre.dc.html",
+      "x": 940,
+      "y": 1596,
+      "w": 390,
+      "h": 844,
+      "title": "Écran de l’appareil · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Connexion.dc.html",
+      "x": 1410,
+      "y": 260,
+      "w": 390,
+      "h": 844,
+      "title": "Connexion en cours · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Connexion-sombre.dc.html",
+      "x": 1410,
+      "y": 1596,
+      "w": 390,
+      "h": 844,
+      "title": "Connexion en cours · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Connexion-PIN.dc.html",
+      "x": 1880,
+      "y": 260,
+      "w": 390,
+      "h": 844,
+      "title": "Connexion · code AirPlay · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Connexion-PIN-sombre.dc.html",
+      "x": 1880,
+      "y": 1596,
+      "w": 390,
+      "h": 844,
+      "title": "Connexion · code AirPlay · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Session.dc.html",
+      "x": 2350,
+      "y": 260,
+      "w": 390,
+      "h": 844,
+      "title": "Session active · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Session-sombre.dc.html",
+      "x": 2350,
+      "y": 1596,
+      "w": 390,
+      "h": 844,
+      "title": "Session active · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Session-infos.dc.html",
+      "x": 2820,
+      "y": 260,
+      "w": 390,
+      "h": 1216,
+      "title": "Session · infos techniques · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Session-infos-sombre.dc.html",
+      "x": 2820,
+      "y": 1596,
+      "w": 390,
+      "h": 1216,
+      "title": "Session · infos techniques · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Onboarding-1.dc.html",
+      "x": 0,
+      "y": 3332,
+      "w": 390,
+      "h": 844,
+      "title": "Onboarding · bienvenue · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Onboarding-1-sombre.dc.html",
+      "x": 0,
+      "y": 4296,
+      "w": 390,
+      "h": 844,
+      "title": "Onboarding · bienvenue · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Onboarding-2.dc.html",
+      "x": 470,
+      "y": 3332,
+      "w": 390,
+      "h": 844,
+      "title": "Onboarding · autorisations · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Onboarding-2-sombre.dc.html",
+      "x": 470,
+      "y": 4296,
+      "w": 390,
+      "h": 844,
+      "title": "Onboarding · autorisations · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Onboarding-3.dc.html",
+      "x": 940,
+      "y": 3332,
+      "w": 390,
+      "h": 844,
+      "title": "Onboarding · c’est prêt · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Onboarding-3-sombre.dc.html",
+      "x": 940,
+      "y": 4296,
+      "w": 390,
+      "h": 844,
+      "title": "Onboarding · c’est prêt · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Medias.dc.html",
+      "x": 0,
+      "y": 5660,
+      "w": 390,
+      "h": 844,
+      "title": "Médias · galerie et mini-lecteur · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Medias-sombre.dc.html",
+      "x": 0,
+      "y": 6624,
+      "w": 390,
+      "h": 844,
+      "title": "Médias · galerie et mini-lecteur · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Lecteur.dc.html",
+      "x": 470,
+      "y": 5660,
+      "w": 390,
+      "h": 844,
+      "title": "Lecteur à distance · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Lecteur-sombre.dc.html",
+      "x": 470,
+      "y": 6624,
+      "w": 390,
+      "h": 844,
+      "title": "Lecteur à distance · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Recherche.dc.html",
+      "x": 940,
+      "y": 5660,
+      "w": 390,
+      "h": 844,
+      "title": "Recherche · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Recherche-sombre.dc.html",
+      "x": 940,
+      "y": 6624,
+      "w": 390,
+      "h": 844,
+      "title": "Recherche · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Miracast.dc.html",
+      "x": 0,
+      "y": 7988,
+      "w": 390,
+      "h": 844,
+      "title": "Appareil Miracast · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Miracast-sombre.dc.html",
+      "x": 0,
+      "y": 8952,
+      "w": 390,
+      "h": 844,
+      "title": "Appareil Miracast · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Navigateur.dc.html",
+      "x": 470,
+      "y": 7988,
+      "w": 390,
+      "h": 844,
+      "title": "Mode navigateur · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Navigateur-sombre.dc.html",
+      "x": 470,
+      "y": 8952,
+      "w": 390,
+      "h": 844,
+      "title": "Mode navigateur · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Ajout-IP.dc.html",
+      "x": 940,
+      "y": 7988,
+      "w": 390,
+      "h": 844,
+      "title": "Ajout par adresse IP · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Ajout-IP-sombre.dc.html",
+      "x": 940,
+      "y": 8952,
+      "w": 390,
+      "h": 844,
+      "title": "Ajout par adresse IP · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-aucun-appareil.dc.html",
+      "x": 0,
+      "y": 10316,
+      "w": 390,
+      "h": 844,
+      "title": "Aucun appareil trouvé · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-aucun-appareil-sombre.dc.html",
+      "x": 0,
+      "y": 11280,
+      "w": 390,
+      "h": 844,
+      "title": "Aucun appareil trouvé · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-wifi.dc.html",
+      "x": 470,
+      "y": 10316,
+      "w": 390,
+      "h": 844,
+      "title": "Wi-Fi désactivé · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-wifi-sombre.dc.html",
+      "x": 470,
+      "y": 11280,
+      "w": 390,
+      "h": 844,
+      "title": "Wi-Fi désactivé · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-connexion-perdue.dc.html",
+      "x": 940,
+      "y": 10316,
+      "w": 390,
+      "h": 844,
+      "title": "Connexion perdue · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-connexion-perdue-sombre.dc.html",
+      "x": 940,
+      "y": 11280,
+      "w": 390,
+      "h": 844,
+      "title": "Connexion perdue · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-contenu-protege.dc.html",
+      "x": 1410,
+      "y": 10316,
+      "w": 390,
+      "h": 844,
+      "title": "Contenu protégé · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Etat-contenu-protege-sombre.dc.html",
+      "x": 1410,
+      "y": 11280,
+      "w": 390,
+      "h": 844,
+      "title": "Contenu protégé · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Notification.dc.html",
+      "x": 0,
+      "y": 12644,
+      "w": 390,
+      "h": 844,
+      "title": "Notification et tuile · clair"
+    },
+    {
+      "file": "Notification-sombre.dc.html",
+      "x": 0,
+      "y": 14744,
+      "w": 390,
+      "h": 844,
+      "title": "Notification et tuile · sombre"
+    },
+    {
+      "file": "Reglages.dc.html",
+      "x": 470,
+      "y": 12644,
+      "w": 390,
+      "h": 1980,
+      "title": "Réglages · clair",
+      "is_interactive": true
+    },
+    {
+      "file": "Reglages-sombre.dc.html",
+      "x": 470,
+      "y": 14744,
+      "w": 390,
+      "h": 1980,
+      "title": "Réglages · sombre",
+      "is_interactive": true
+    },
+    {
+      "file": "Fondations.dc.html",
+      "x": 0,
+      "y": 17244,
+      "w": 1200,
+      "h": 1240,
+      "title": "Fondations · couleurs, type, formes"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "t-0",
+      "x": 0,
+      "y": 0,
+      "w": 240,
+      "maxW": 3210,
+      "text": "Parcours principal : Accueil → TV → Écran → Dupliquer → Session",
+      "kind": "title1"
+    },
+    {
+      "id": "s-0",
+      "x": 3290,
+      "y": 260,
+      "w": 300,
+      "text": "Parcours express en 2 taps : touchez la TV recommandée, puis « Dupliquer l’écran » dans sa carte.\n\nParcours complet : carte → onglet Écran → Dupliquer → connexion → session.\n\nLes écrans sont reliés : lancez Play depuis Accueil (clair ou sombre).",
+      "fill": "teal"
+    },
+    {
+      "id": "t-1",
+      "x": 0,
+      "y": 3072,
+      "w": 240,
+      "maxW": 1330,
+      "text": "Onboarding",
+      "kind": "title1"
+    },
+    {
+      "id": "t-2",
+      "x": 0,
+      "y": 5400,
+      "w": 240,
+      "maxW": 1330,
+      "text": "Médias et recherche",
+      "kind": "title1"
+    },
+    {
+      "id": "t-3",
+      "x": 0,
+      "y": 7728,
+      "w": 240,
+      "maxW": 1330,
+      "text": "Autres façons de diffuser",
+      "kind": "title1"
+    },
+    {
+      "id": "t-4",
+      "x": 0,
+      "y": 10056,
+      "w": 240,
+      "maxW": 1800,
+      "text": "États vides et erreurs",
+      "kind": "title1"
+    },
+    {
+      "id": "t-5",
+      "x": 0,
+      "y": 12384,
+      "w": 240,
+      "maxW": 1200,
+      "text": "Système et réglages",
+      "kind": "title1"
+    },
+    {
+      "id": "s-5",
+      "x": 940,
+      "y": 12644,
+      "w": 300,
+      "text": "Tuile Allcast : un appui reprend la diffusion sur la dernière TV, un appui long ouvre Allcast. Pendant une diffusion, elle affiche la TV et la notification reste jusqu’à « Arrêter ».",
+      "fill": "orange"
+    },
+    {
+      "id": "t-fondations",
+      "x": 0,
+      "y": 16984,
+      "w": 240,
+      "maxW": 1200,
+      "text": "Fondations",
+      "kind": "title1"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}
