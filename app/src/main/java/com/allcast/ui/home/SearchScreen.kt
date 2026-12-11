@@ -31,7 +31,6 @@ import com.allcast.ui.components.SearchBar
 import com.allcast.ui.components.SectionHeader
 import com.allcast.ui.components.SegmentedListItem
 import com.allcast.ui.components.StatusBarSpace
-import com.allcast.ui.components.Tag
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 import com.allcast.util.S
@@ -39,7 +38,8 @@ import java.text.Normalizer
 
 /**
  * Recherche: one field over the discovered devices (name or protocol), filtered as the user types (locally). A device
- * opens its page.
+ * is selected on Home, as a tap there does: its card opens with the protocols to cast with (the recommended one
+ * preselected) and the dock comes up with nothing chosen. No protocol shows on the result row.
  */
 @Composable
 fun SearchScreen(vm: MainViewModel) {
@@ -99,10 +99,9 @@ private val RowPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
 @Composable
 private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, modifier: Modifier) {
     val protocol = d.primary
-    SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.openDevice(d.id) }) {
+    SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.selectOnHome(d.id) }) {
         ProtocolIconTile(protocol, deviceGlyph(d, protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
         ResultTexts(d.name, deviceStateLine(d))
-        Tag(protocol.label, protocol)
     }
 }
 

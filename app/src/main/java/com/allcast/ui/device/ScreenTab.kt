@@ -143,8 +143,7 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                     if (choice != null && !choice.throughSystem) {
                         InfoChip(
                             if (choice.live) Sym.Speed else Sym.Timer,
-                            S(if (choice.live) R.string.home_protocol_live else R.string.home_protocol_delayed)
-                                .replaceFirstChar { it.titlecase() },
+                            S(if (choice.live) R.string.castflow_chip_live else R.string.castflow_chip_delayed),
                         )
                     }
                 }

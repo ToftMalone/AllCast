@@ -76,6 +76,19 @@ class HomeSelectionTest {
         assertEquals(Page.Device("tv-salon"), vm.nav.value.page)
     }
 
+    /** Recherche shows no protocol: a result goes back to Home with the device selected, as a tap on its card does. */
+    @Test fun aSearchResultSelectsTheDeviceOnHome() {
+        val vm = start(NavState(page = Page.Search))
+        vm.searchQuery.value = "salon"
+        advance(600)
+        compose.onNodeWithText("Google Cast").assertDoesNotExist()
+        compose.onNodeWithText("TV du salon – Philips").performClick()
+        advance(1500)
+        assertEquals(NavState(selected = "tv-salon", page = Page.Home), vm.nav.value)
+        compose.onNodeWithText("Diffuser avec").assertExists()
+        compose.onNodeWithContentDescription("Écran").assert(notSelected)
+    }
+
     @Test fun closeDeselects() {
         val vm = start(NavState(selected = "tv-salon"))
         compose.onNodeWithContentDescription("Désélectionner").performClick()

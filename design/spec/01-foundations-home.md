@@ -428,6 +428,10 @@ Dimmed tiles keep their spin and pulse animations (≈ the CSS still animates th
 | Row "TV du salon – Philips" | `Ecran(-sombre).dc.html` | — |
 | Row "Freebox Player" and the 3 media rows | not interactive in the mockup (`div`) | — |
 
+**Allcast note**: the app departs from the mockup here. A device row shows no protocol Tag (the protocol is chosen on
+Home), and a tap goes back to Home with the device selected (`Accueil-selection`: its card with « Diffuser avec », the
+dock with nothing chosen), not to `Ecran`. The media rows and the `Médias` filter are gone (screen casting only).
+
 ### 4.2 Layout tree
 
 ```

@@ -43,4 +43,6 @@
         <item quantity="one">%1$d chiffre saisi sur 4</item>
         <item quantity="other">%1$d chiffres saisis sur 4</item>
     </plurals>
+    <string name="castflow_chip_live">En direct</string>
+    <string name="castflow_chip_delayed">Avec 15 à 20 s de retard</string>
 </resources>

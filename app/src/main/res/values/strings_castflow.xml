@@ -43,4 +43,6 @@
         <item quantity="one">%1$d of 4 digits entered</item>
         <item quantity="other">%1$d of 4 digits entered</item>
     </plurals>
+    <string name="castflow_chip_live">Live</string>
+    <string name="castflow_chip_delayed">15 to 20 s behind</string>
 </resources>

@@ -147,6 +147,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(id: String?) = navigate { it.copy(selected = id) }
 
+    /** Back to Home with [id] selected (from Recherche): its card opens there, the dock with nothing chosen. */
+    fun selectOnHome(id: String) = navigate { NavState(selected = id, page = Page.Home) }
+
     fun openDevice(id: String, tab: DockTab = DockTab.Screen) = navigate { NavState(selected = id, page = Page.Device(id, tab)) }
 
     fun home() = navigate { NavState(selected = null, page = Page.Home) }
