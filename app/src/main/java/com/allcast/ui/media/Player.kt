@@ -116,9 +116,9 @@ private fun PlayerContent(vm: MainViewModel, s: PlayerState, deviceName: String?
     val now by rememberClock(s.playing)
     val position = s.position(now)
     val item = s.item
-    val timed = item.type != MediaType.Photo && item.durationMs > 0
+    val timed = item.type != MediaType.Photo && s.durationMs > 0
     val media by vm.media.collectAsStateWithLifecycle()
-    val siblings = media.filter { it.type == item.type }
+    val siblings = remember(media, item) { vm.siblings(item) }
     val index = siblings.indexOfFirst { it.id == item.id }
     val hasNext = index >= 0 && index < siblings.lastIndex
     var menu by rememberSaveable { mutableStateOf(false) }
@@ -156,7 +156,7 @@ private fun PlayerContent(vm: MainViewModel, s: PlayerState, deviceName: String?
                 Text(item.displayTitle(), style = Txt.mediaTitle.box, color = cs.onSurface)
                 Text(item.subtitle, style = Txt.body.box, color = cs.onSurfaceVariant)
             }
-            if (timed) ExpressiveSeekBar(position, item.durationMs, onSeek = { vm.seekTo(it) })
+            if (timed) ExpressiveSeekBar(position, s.durationMs, onSeek = { vm.seekTo(it) })
             TransportControls(
                 timed = timed,
                 playing = s.playing,

@@ -74,13 +74,14 @@ data class Device(
      * The protocol Allcast uses for [need] ([Ranking]), or null when none of the device's protocols can do it. Without
      * [need], the device's best protocol whatever the job (its card colour and shape).
      */
-    fun best(need: Capability? = null): Protocol? {
+    fun best(need: Capability? = null, among: (Protocol) -> Boolean = { true }): Protocol? {
         val ranking = when (need) {
             Capability.Mirror, Capability.MirrorDelayed -> Ranking.Mirror
             Capability.Video, Capability.Audio, Capability.Photo -> Ranking.Media
             null -> Ranking.Display
         }
         return ranking.firstOrNull { p ->
+            if (!among(p)) return@firstOrNull false
             val e = endpoint(p) ?: return@firstOrNull false
             need == null || need in e.capabilities ||
                 (need == Capability.Mirror && Capability.MirrorDelayed in e.capabilities)

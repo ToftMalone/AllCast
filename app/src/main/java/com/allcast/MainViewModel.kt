@@ -23,7 +23,11 @@ import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
+import com.allcast.cast.CastController
 import com.allcast.ui.components.DockTab
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -82,13 +86,8 @@ private fun DiscoverySnapshot.toState() = DiscoveryState(
     wifiOn = wifiOn, ssid = ssid, live = live, localNetwork = localNetwork, wifiDirect = wifiDirect,
 )
 
-/** Progress of a connection (Connexion en cours), as the protocol reports it. */
-data class ConnectState(
-    val deviceId: String,
-    val protocol: Protocol,
-    /** 0 TV trouvée, 1 connexion sécurisée, 2 envoi de l’image, 3 done. */
-    val step: Int,
-)
+/** Moved to the model (com.allcast.model.ConnectState); kept here for the callers that import it from here. */
+typealias ConnectState = com.allcast.model.ConnectState
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val g = app as AllcastApplication
@@ -130,6 +129,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Goes back one page; returns false at the home screen. */
     fun back(): Boolean {
+        when (_nav.value.page) {
+            // Closing the code screen cancels the pairing (the core then leaves « Connexion en cours » too).
+            is Page.Pin -> if (g.cast.pin.value != null) { g.cast.cancelConnect(); return true }
+            // Leaving the browser page before a browser connected stops the waiting.
+            Page.Browser -> if (g.cast.session.value == null && g.cast.browserDevice != null) g.cast.cancelConnect()
+            else -> Unit
+        }
+        return pop()
+    }
+
+    /** One page back, nothing else. */
+    private fun pop(): Boolean {
         val s = _nav.value
         if (s.page == Page.Home) {
             if (s.selected != null) { _nav.value = s.copy(selected = null); return true }
@@ -177,7 +188,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun rank(devices: List<Device>) =
         DeviceRanker.rank(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
 
-    fun device(id: String?): Device? = _devices.value.firstOrNull { it.id == id }
+    fun device(id: String?): Device? =
+        _devices.value.firstOrNull { it.id == id } ?: g.cast.browserDevice?.takeIf { it.id == id }
 
     /**
      * The device of the home screen's « Recommandé » card: the top-ranked one (idle first, then unknown, busy and in
@@ -193,14 +205,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (seeded) _discovery.update { it.copy(live = true) }
     }
 
-    // Casting. The protocols land in later steps of the plan; until one can do a job, the actions that would cast say
-    // so (they return false) rather than pretend.
+    // Casting: the core (AllcastApplication.cast, docs/cast-core.md) connects through the protocols implemented so far
+    // (cast/Protocols.kt). Until one can do a job, the actions that would cast say so (they return false) rather than
+    // pretend.
 
-    /** The protocols Allcast can mirror the screen with. None yet: Google Cast, AirPlay and DLNA come in later steps. */
-    private val mirroringProtocols: Set<Protocol> = emptySet()
+    private val cast: CastController get() = g.cast
 
-    /** The protocols Allcast can play a photo, video or song with. None yet. */
-    private val mediaProtocols: Set<Protocol> = emptySet()
+    /** One-off messages of the casting core (string resources), for the snackbar. */
+    private val _notices = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val notices: SharedFlow<Int> = _notices.asSharedFlow()
+
+    init {
+        viewModelScope.launch { g.cast.events.collect { onCastEvent(it) } }
+    }
+
+    private fun onCastEvent(e: CastController.Event) {
+        val page = _nav.value.page
+        when (e) {
+            is CastController.Event.ShowConnecting -> navigate { it.copy(selected = e.deviceId, page = Page.Connecting(e.deviceId)) }
+            is CastController.Event.ShowPin -> if (page != Page.Pin(e.deviceId)) navigate { it.copy(page = Page.Pin(e.deviceId)) }
+            CastController.Event.PinDone -> if (page is Page.Pin) pop()
+            CastController.Event.ShowSession -> { leaveCastFlow(); open(Page.Session) }
+            CastController.Event.ShowPlayer -> if (page != Page.Player) open(Page.Player)
+            CastController.Event.ShowBrowser -> if (page != Page.Browser) open(Page.Browser)
+            CastController.Event.LeaveCastFlow -> leaveCastFlow()
+            // The session and player pages leave by themselves once their state is gone.
+            CastController.Event.SessionEnded, CastController.Event.PlayerEnded -> Unit
+            is CastController.Event.Notice -> _notices.tryEmit(e.message)
+        }
+    }
+
+    /** Leaves « Connexion en cours » and the code screen, back to where the cast was started. */
+    private fun leaveCastFlow() {
+        while (_nav.value.page.let { it is Page.Connecting || it is Page.Pin }) pop()
+    }
+
+    /** From the notification: the session or the player when it runs, else the home screen. */
+    fun openCastPage(page: Page) {
+        val running = when (page) {
+            Page.Session -> session.value != null
+            Page.Player -> player.value != null
+            else -> false
+        }
+        if (running) open(page) else home()
+    }
 
     // Screen mirroring.
 
@@ -208,76 +256,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val source: StateFlow<ScreenSource> = _source.asStateFlow()
     fun setSource(s: ScreenSource) { _source.value = s }
 
-    private val _connect = MutableStateFlow<ConnectState?>(null)
-    val connect: StateFlow<ConnectState?> = _connect.asStateFlow()
+    val connect: StateFlow<ConnectState?> = g.cast.connect
 
-    private val _session = MutableStateFlow<ScreenSession?>(null)
-    val session: StateFlow<ScreenSession?> = _session.asStateFlow()
+    val session: StateFlow<ScreenSession?> = g.cast.session
 
-    /** The latest picture sent to the TV, shown small on the session page; null until the protocol sends one. */
-    private val _sessionPreview = MutableStateFlow<Bitmap?>(null)
-    val sessionPreview: StateFlow<Bitmap?> = _sessionPreview.asStateFlow()
+    /** The latest picture sent to the TV, shown small on the session page; null until the capture has one. */
+    val sessionPreview: StateFlow<Bitmap?> = g.cast.preview
 
     /**
-     * « Dupliquer l’écran »: the code screen first when the device asks for one, then the connection. False when
-     * Allcast cannot mirror to [id] yet (its mirroring protocol is not implemented): the caller says so. Not for a
-     * device that never mirrors ([Device.mirrorProtocol] null): its page offers the system's panel or no button.
+     * « Dupliquer l’écran »: the system's capture consent, then « Connexion en cours » (and the code screen if the TV
+     * asks for one). False when Allcast cannot mirror to [id] yet (no implemented protocol of the device mirrors): the
+     * caller says so. Not for a device that never mirrors ([Device.mirrorProtocol] null): its page offers the
+     * system's panel or no button.
      */
     fun startMirroring(id: String): Boolean {
         val d = device(id) ?: return false
-        val p = d.mirrorProtocol?.takeIf { it in mirroringProtocols } ?: return false
-        if (d.endpoint(p)?.needsPin == true) {
-            navigate { it.copy(selected = id, page = Page.Pin(id)) }
-            return true
-        }
-        connect(id, p)
-        return true
+        return cast.startMirroring(d, _source.value)
     }
 
     /**
-     * The code typed on the AirPlay screen, for the protocol to check (pairing comes with AirPlay). False while no
-     * protocol can check it: the code screen says so.
+     * The code typed on the code screen, for the protocol waiting for it. False while no protocol asks for one: the
+     * code screen says so.
      */
-    fun submitPin(id: String, code: String): Boolean {
-        val p = device(id)?.mirrorProtocol ?: return false
-        if (code.length != 4 || p !in mirroringProtocols) return false
-        connect(id, p)
-        return true
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun submitPin(id: String, code: String): Boolean = cast.submitPin(code)
 
-    /** Opens Connexion en cours; the protocol moves [connect] through its steps, then opens the session. */
-    private fun connect(id: String, p: Protocol) {
-        _connect.value = ConnectState(id, p, 0)
-        navigate { it.copy(selected = id, page = Page.Connecting(id)) }
-    }
-
+    /** « Annuler »: the connection stops; the core sends the pages back. */
     fun cancelConnect() {
-        _connect.value = null
-        back()
+        if (cast.connect.value == null && cast.pin.value == null) { leaveCastFlow(); return }
+        cast.cancelConnect()
     }
 
-    fun togglePause() = _session.update { s ->
-        if (s == null) null
-        else if (s.pausedSince != null) s.copy(status = SessionStatus.Live, pausedTotalMs = s.pausedTotalMs + SystemClock.elapsedRealtime() - s.pausedSince, pausedSince = null)
-        else s.copy(status = SessionStatus.Paused, pausedSince = SystemClock.elapsedRealtime())
-    }
+    fun togglePause() = cast.togglePause()
 
     fun stopSession() {
-        _session.value = null
-        _sessionPreview.value = null
+        cast.stopSession()
         home()
     }
 
-    fun reconnect() {
-        val s = _session.value ?: return
-        _session.value = null
-        _sessionPreview.value = null
-        connect(s.deviceId, s.protocol)
+    fun reconnect() = cast.reconnect()
+
+    fun setQuality(q: Quality) {
+        updateSettings { setQuality(q) }
+        cast.setQuality(q)
     }
 
-    fun setQuality(q: Quality) = updateSettings { setQuality(q) }
-
-    fun setSoundOnTv(on: Boolean) = updateSettings { setSoundOnTv(on) }
+    fun setSoundOnTv(on: Boolean) {
+        updateSettings { setSoundOnTv(on) }
+        cast.setSoundOnTv(on)
+    }
 
     // Media: the phone's own gallery (data/MediaRepository.kt).
 
@@ -309,56 +336,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mediaJob = viewModelScope.launch { _media.value = mediaSource.load(locale) }
     }
 
-    private val _player = MutableStateFlow<PlayerState?>(null)
-    val player: StateFlow<PlayerState?> = _player.asStateFlow()
+    val player: StateFlow<PlayerState?> = g.cast.player
 
-    /** Casts [item] to the device. False when no protocol of the device can play it yet: the caller says so. */
+    /**
+     * Casts [item] to the device and opens the player. False when no implemented protocol of the device can play it
+     * yet: the caller says so.
+     */
     fun play(item: MediaItem, deviceId: String): Boolean {
         val d = device(deviceId) ?: return false
-        val need = when (item.type) {
-            MediaType.Photo -> Capability.Photo
-            MediaType.Video -> Capability.Video
-            MediaType.Audio -> Capability.Audio
-        }
-        val p = d.best(need)?.takeIf { it in mediaProtocols } ?: return false
-        _player.value = PlayerState(deviceId, p, item, 0, item.type != MediaType.Photo, _player.value?.volume ?: 0.6f, SystemClock.elapsedRealtime())
-        if (item.type != MediaType.Photo) open(Page.Player)
-        return true
+        return cast.play(item, d)
     }
 
-    // The player's commands, for the protocol to send to the TV (which then reports the new state).
+    // The player's commands go to the TV (which then reports the new state).
 
-    fun togglePlay() = _player.update { s ->
-        if (s == null) null
-        else {
-            val now = SystemClock.elapsedRealtime()
-            s.copy(positionMs = s.position(now), positionAt = now, playing = !s.playing)
-        }
-    }
+    fun togglePlay() = cast.togglePlay()
 
-    fun seekBy(deltaMs: Long) = _player.update { s ->
-        if (s == null) null
-        else {
-            val now = SystemClock.elapsedRealtime()
-            s.copy(positionMs = (s.position(now) + deltaMs).coerceIn(0, s.item.durationMs), positionAt = now)
-        }
-    }
+    fun seekBy(deltaMs: Long) = cast.seekBy(deltaMs)
 
-    fun seekTo(ms: Long) = _player.update { s -> s?.copy(positionMs = ms.coerceIn(0, s.item.durationMs), positionAt = SystemClock.elapsedRealtime()) }
+    fun seekTo(ms: Long) = cast.seekTo(ms)
+
+    /** The items « précédent » and « suivant » move through: the same kind, in the same gallery section. */
+    fun siblings(item: MediaItem): List<MediaItem> =
+        _media.value.filter { it.type == item.type && it.section == item.section }.ifEmpty { listOf(item) }
 
     fun skip(direction: Int) {
-        val s = _player.value ?: return
-        val list = _media.value.filter { it.type == s.item.type }
+        val s = player.value ?: return
+        val list = siblings(s.item)
         val i = list.indexOfFirst { it.id == s.item.id }
         val next = list.getOrNull(i + direction) ?: return
-        _player.value = s.copy(item = next, positionMs = 0, positionAt = SystemClock.elapsedRealtime())
+        play(next, s.deviceId)
     }
 
-    fun setVolume(v: Float) = _player.update { it?.copy(volume = v.coerceIn(0f, 1f)) }
+    fun setVolume(v: Float) = cast.setVolume(v)
 
-    fun stopPlayback() {
-        _player.value = null
-    }
+    fun stopPlayback() = cast.stopPlayback()
 
     // Onboarding unit.
 
@@ -380,18 +391,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // Other ways to cast (unit "other": Navigateur).
 
-    /**
-     * Where the browser mode's page is served (« ip:port »): set by the page server once it runs (a later step), null
-     * until then.
-     */
-    private val _browserAddress = MutableStateFlow<String?>(null)
-    val browserAddress: StateFlow<String?> = _browserAddress.asStateFlow()
+    /** Where the browser mode's page is served (« ip:port »), once the browser protocol serves it; null until then. */
+    val browserAddress: StateFlow<String?> = g.cast.browserAddress
+
+    /** « Un autre écran ? »: false while the browser mode is not implemented (the caller says so). */
+    fun openBrowser(): Boolean = cast.openBrowser()
+
+    /** Leaving the browser page while no browser has connected: the waiting stops. */
+    fun leaveBrowser() {
+        back()
+    }
 
     // No Wi-Fi Direct scan while something is cast: it would take the radio off the Wi-Fi channel. (After the flows it
     // reads, which are declared above.)
     init {
         viewModelScope.launch {
-            combine(_connect, _session, _player) { c, s, p -> c != null || s != null || p != null }
+            combine(connect, session, player) { c, s, p -> c != null || s != null || p != null }
                 .distinctUntilChanged()
                 .collect { g.discovery.setCasting(it) }
         }
@@ -415,23 +430,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @VisibleForTesting
-    internal fun seedConnection(state: ConnectState?) {
-        _connect.value = state
-    }
+    internal fun seedConnection(state: ConnectState?) = cast.seedConnection(state)
 
     @VisibleForTesting
-    internal fun seedSession(session: ScreenSession?, preview: Bitmap? = null) {
-        _session.value = session
-        _sessionPreview.value = preview
-    }
+    internal fun seedSession(session: ScreenSession?, preview: Bitmap? = null) = cast.seedSession(session, preview)
 
     @VisibleForTesting
-    internal fun seedPlayer(state: PlayerState?) {
-        _player.value = state
-    }
+    internal fun seedPlayer(state: PlayerState?) = cast.seedPlayer(state)
 
     @VisibleForTesting
-    internal fun seedBrowserAddress(address: String?) {
-        _browserAddress.value = address
-    }
+    internal fun seedBrowserAddress(address: String?) = cast.seedBrowserAddress(address)
 }

@@ -1,15 +1,88 @@
 package com.allcast
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.allcast.capture.ProjectionConsent
+import com.allcast.cast.CastController
+import com.allcast.cast.ProjectionGrant
+import com.allcast.session.CastNotifications
 import com.allcast.ui.AllcastApp
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+
+    private val cast: CastController? get() = (application as? AllcastApplication)?.cast
+
+    /** A system dialog of the cast flow is showing (kept across a recreation, so that it is not asked twice). */
+    private var asking = false
+    private var pendingConsent: CastController.Request.Consent? = null
+
+    // The screen capture consent, then the controller connects.
+    private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        asking = false
+        cast?.onConsent(if (r.resultCode == RESULT_OK && r.data != null) ProjectionGrant(r.resultCode, r.data) else null, hasAudio())
+    }
+
+    // RECORD_AUDIO for « Son sur la TV » (playback capture; the microphone is never recorded).
+    private val audio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        asking = false
+        // After a recreation the consent waiting for this answer is still the controller's request.
+        val c = pendingConsent ?: cast?.requests?.value as? CastController.Request.Consent
+        pendingConsent = null
+        if (c != null) askConsent(c) else cast?.onAudioPermission(granted)
+    }
+
+    private fun hasAudio() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun askConsent(c: CastController.Request.Consent) {
+        val started = runCatching { consent.launch(ProjectionConsent.intent(this, c.source)) }.isSuccess
+        asking = started
+        if (!started) cast?.onConsent(null)
+    }
+
+    private fun handle(request: CastController.Request?) {
+        if (request == null || asking) return
+        asking = true
+        when (request) {
+            is CastController.Request.Consent ->
+                if (request.audio && !hasAudio()) {
+                    pendingConsent = request
+                    audio.launch(Manifest.permission.RECORD_AUDIO)
+                } else askConsent(request)
+            CastController.Request.AudioPermission -> audio.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    /** Opened from the notification or the tile: the session, the player or the home screen. */
+    private fun openFrom(intent: Intent?) {
+        when (intent?.getStringExtra(CastNotifications.EXTRA_OPEN)) {
+            CastNotifications.OPEN_SESSION -> vm.openCastPage(Page.Session)
+            CastNotifications.OPEN_PLAYER -> vm.openCastPage(Page.Player)
+            CastNotifications.OPEN_HOME -> vm.home()
+        }
+        intent?.removeExtra(CastNotifications.EXTRA_OPEN)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_ASKING, asking)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,6 +98,13 @@ class MainActivity : ComponentActivity() {
         runCatching { splashScreen.setOnExitAnimationListener { leaveSplashScreen(it, window.decorView) } }
         enableEdgeToEdge()
         setContent { AllcastApp(vm) }
+        asking = savedInstanceState?.getBoolean(KEY_ASKING) == true
+        if (savedInstanceState == null) openFrom(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                cast?.requests?.collect { handle(it) }
+            }
+        }
     }
 
     // Discovery runs while the app is on screen: sockets, the multicast lock and Wi-Fi Direct are released as soon as
@@ -75,6 +155,8 @@ internal fun leaveSplashScreen(splash: android.window.SplashScreenView, host: an
     }
     host.postDelayed({ runCatching { exit.start() }.onFailure { splash.remove() } }, remaining)
 }
+
+private const val KEY_ASKING = "allcast.asking"
 
 /** The longest wait for the icon's animation to end (1 000 ms, and some margin). */
 private const val SPLASH_MAX_WAIT_MS = 1_200L

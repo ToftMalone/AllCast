@@ -168,7 +168,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PreviewCard(session, settings.soundOnTv, vm.sessionPreview.collectAsStateWithLifecycle().value)
+        PreviewCard(session, session.soundOnTv ?: settings.soundOnTv, vm.sessionPreview.collectAsStateWithLifecycle().value)
         if (protected) {
             TintedBanner(
                 Sym.ShieldLock,

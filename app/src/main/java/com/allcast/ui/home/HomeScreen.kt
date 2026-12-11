@@ -189,7 +189,7 @@ private fun DevicesHome(
             BrowserCard(
                 if (selected != null) CardState.Dimmed else CardState.Normal,
                 // The page served to browsers comes in a later version.
-                onClick = { toaster.show(unavailableBrowser) },
+                onClick = { if (!vm.openBrowser()) toaster.show(unavailableBrowser) },
             )
         }
     }

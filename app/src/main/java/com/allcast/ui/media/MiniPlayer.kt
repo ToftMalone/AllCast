@@ -91,9 +91,9 @@ private fun MiniPlayerCard(vm: MainViewModel, s: PlayerState) {
     val haptics = AllcastTheme.haptics
     val now by rememberClock(s.playing)
     val position = s.position(now)
-    val timed = s.item.type != MediaType.Photo && s.item.durationMs > 0
+    val timed = s.item.type != MediaType.Photo && s.durationMs > 0
     val where = vm.device(s.deviceId)?.shortName().orEmpty()
-    val subtitle = if (timed) S(R.string.media_mini_subtitle, where, mediaTime(position), mediaTime(s.item.durationMs))
+    val subtitle = if (timed) S(R.string.media_mini_subtitle, where, mediaTime(position), mediaTime(s.durationMs))
     else S(R.string.media_mini_subtitle_still, where)
     val shape = RoundedCornerShape(20.dp)
     val paneLabel = S(R.string.media_mini_semantics)
@@ -140,7 +140,7 @@ private fun MiniPlayerCard(vm: MainViewModel, s: PlayerState) {
             )
         }
         if (timed) {
-            val fraction = (position.toFloat() / s.item.durationMs).coerceIn(0f, 1f)
+            val fraction = (position.toFloat() / s.durationMs).coerceIn(0f, 1f)
             Box(
                 Modifier
                     .align(Alignment.BottomStart)

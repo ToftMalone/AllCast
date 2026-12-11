@@ -1,0 +1,265 @@
+package com.allcast.capture
+
+import java.io.Closeable
+import java.util.ArrayDeque
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class Track { Video, Audio }
+
+/** How the audio track is coded. */
+enum class AudioCodec {
+    /** AAC-LC, raw frames of 1024 samples (no ADTS header), [AudioFormat.config] = AudioSpecificConfig. */
+    Aac,
+
+    /** Signed 16-bit little-endian PCM, interleaved, for protocols that encode it themselves (Opus, ALAC…). */
+    Pcm16,
+}
+
+/**
+ * One encoded frame on the [FrameBus].
+ * - Video: one H.264 access unit in Annex-B (start codes). A key frame (IDR) always begins with its SPS and PPS.
+ * - Audio: one raw AAC frame (1024 samples), or a block of PCM ([AudioCodec.Pcm16]).
+ * [ptsUs] is on the CLOCK_MONOTONIC base (System.nanoTime / 1000), shared by both tracks. [generation] changes
+ * when the encoder restarts with a new format (rotation, quality): consumers then re-read [FrameBus.video].
+ */
+class EncodedFrame(
+    val track: Track,
+    val data: ByteArray,
+    val ptsUs: Long,
+    val key: Boolean,
+    val generation: Int = 0,
+)
+
+/** The video stream's format: what a muxer needs before the first frame. */
+data class VideoFormat(
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrate: Int,
+    /** Sequence and picture parameter sets, without start codes. */
+    val sps: ByteArray,
+    val pps: ByteArray,
+    val generation: Int = 0,
+) {
+    /** RFC 6381 codec string from the SPS (`avc1.640028` for High 4.0). */
+    val codecString: String get() = com.allcast.stream.H264.codecString(sps)
+
+    override fun equals(other: Any?) = other is VideoFormat && width == other.width && height == other.height &&
+        fps == other.fps && bitrate == other.bitrate && sps.contentEquals(other.sps) && pps.contentEquals(other.pps) &&
+        generation == other.generation
+
+    override fun hashCode() = (width * 31 + height) * 31 + generation
+}
+
+data class AudioFormat(
+    val sampleRate: Int,
+    val channels: Int,
+    val codec: AudioCodec,
+    /** AAC: the AudioSpecificConfig (2 bytes for AAC-LC); null for PCM. */
+    val config: ByteArray? = null,
+    val bitrate: Int = 0,
+) {
+    override fun equals(other: Any?) = other is AudioFormat && sampleRate == other.sampleRate &&
+        channels == other.channels && codec == other.codec && (config contentEquals other.config)
+
+    override fun hashCode() = (sampleRate * 31 + channels) * 31 + codec.hashCode()
+}
+
+/**
+ * One encode, several consumers (docs/cast-core.md §4): the screen encoder publishes each frame once and every output
+ * that subscribed gets it, at its own pace.
+ *
+ * Backpressure: each [FrameSubscription] holds a bounded queue. A consumer that falls behind (more than its latency
+ * or byte budget queued) loses what is queued and restarts at the next key frame, which the bus asks the encoder for
+ * (debounced). A new subscriber also starts at a key frame. A slow TV never stalls a browser, nor the reverse.
+ */
+class FrameBus {
+    private val subscriptions = CopyOnWriteArrayList<FrameSubscription>()
+    private val _video = MutableStateFlow<VideoFormat?>(null)
+    private val _audio = MutableStateFlow<AudioFormat?>(null)
+
+    /** The current video format; null until the encoder has produced its parameter sets. */
+    val video: StateFlow<VideoFormat?> = _video.asStateFlow()
+
+    /** The current audio format; null when the stream has no audio (yet). */
+    val audio: StateFlow<AudioFormat?> = _audio.asStateFlow()
+
+    /** Set by the encoder: makes the next frame an IDR. */
+    @Volatile var keyFrameRequester: (() -> Unit)? = null
+
+    @Volatile private var lastKeyRequestNs = 0L
+    @Volatile private var closed = false
+
+    /** Asks the encoder for a key frame, at most every 500 ms unless [force]. */
+    fun requestKeyFrame(force: Boolean = false) {
+        val now = System.nanoTime()
+        if (!force && now - lastKeyRequestNs < KEY_DEBOUNCE_NS) return
+        lastKeyRequestNs = now
+        keyFrameRequester?.invoke()
+    }
+
+    fun setVideoFormat(format: VideoFormat?) { _video.value = format }
+
+    fun setAudioFormat(format: AudioFormat?) { _audio.value = format }
+
+    /** Hands [frame] to every subscriber (the encoder's thread; never blocks). */
+    fun publish(frame: EncodedFrame) {
+        if (closed) return
+        for (s in subscriptions) s.offer(frame)
+    }
+
+    /**
+     * A new consumer of [tracks]. It gets nothing until the next video key frame (when it wants video), then every
+     * frame in order. Over [maxLatencyMs] of queued video, or [maxBytes], it is reset to the next key frame.
+     */
+    fun subscribe(
+        name: String,
+        tracks: Set<Track> = setOf(Track.Video, Track.Audio),
+        maxLatencyMs: Long = 1500,
+        maxBytes: Int = 8 * 1024 * 1024,
+    ): FrameSubscription {
+        val s = FrameSubscription(this, name, tracks, maxLatencyMs * 1000, maxBytes)
+        if (closed) s.close() else subscriptions += s
+        if (Track.Video in tracks) requestKeyFrame(force = true)
+        return s
+    }
+
+    internal fun remove(s: FrameSubscription) { subscriptions -= s }
+
+    val subscriberCount: Int get() = subscriptions.size
+
+    /** Ends every subscription (their receive returns null). */
+    fun close() {
+        closed = true
+        subscriptions.forEach { it.close() }
+        subscriptions.clear()
+    }
+
+    private companion object {
+        const val KEY_DEBOUNCE_NS = 500_000_000L
+    }
+}
+
+/** One consumer's view of the bus: a bounded queue it drains with [receive] (coroutines) or [poll] (a thread). */
+class FrameSubscription internal constructor(
+    private val bus: FrameBus,
+    val name: String,
+    private val tracks: Set<Track>,
+    private val maxLatencyUs: Long,
+    private val maxBytes: Int,
+) : Closeable {
+    private val lock = Object()
+    private val queue = ArrayDeque<EncodedFrame>()
+    private var bytes = 0L
+    private var waitingForKey = Track.Video in tracks
+    private var closed = false
+    private val signal = Channel<Unit>(Channel.CONFLATED)
+
+    /** Frames this consumer lost to backpressure (and while waiting for a key frame). */
+    @Volatile var dropped = 0L
+        private set
+
+    /** Times the queue overflowed and was reset to the next key frame. */
+    @Volatile var resets = 0
+        private set
+
+    internal fun offer(f: EncodedFrame) {
+        if (f.track !in tracks) return
+        var overflow = false
+        synchronized(lock) {
+            if (closed) return
+            if (waitingForKey) {
+                if (f.track == Track.Video && f.key) waitingForKey = false
+                else { dropped++; return }
+            }
+            queue.addLast(f)
+            bytes += f.data.size
+            if (overflowing()) {
+                dropped += queue.size
+                queue.clear()
+                bytes = 0
+                resets++
+                waitingForKey = Track.Video in tracks
+                overflow = true
+            }
+            lock.notifyAll()
+        }
+        if (overflow) bus.requestKeyFrame() else signal.trySend(Unit)
+    }
+
+    private fun overflowing(): Boolean {
+        if (bytes > maxBytes) return true
+        val firstVideo = queue.firstOrNull { it.track == Track.Video } ?: return false
+        val lastVideo = queue.lastOrNull { it.track == Track.Video } ?: return false
+        return lastVideo.ptsUs - firstVideo.ptsUs > maxLatencyUs
+    }
+
+    /** Frames waiting now. */
+    val queued: Int get() = synchronized(lock) { queue.size }
+
+    /** The next frame, suspending until there is one; null once closed. */
+    suspend fun receive(): EncodedFrame? {
+        while (true) {
+            synchronized(lock) {
+                if (queue.isNotEmpty()) return take()
+                if (closed) return null
+            }
+            signal.receive()
+        }
+    }
+
+    /** The next frame, waiting at most [timeoutMs]; null on timeout or once closed (see [isClosed]). */
+    fun poll(timeoutMs: Long): EncodedFrame? {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        synchronized(lock) {
+            while (queue.isEmpty() && !closed) {
+                val left = (deadline - System.nanoTime()) / 1_000_000
+                if (left <= 0) return null
+                lock.wait(left)
+            }
+            return if (queue.isEmpty()) null else take()
+        }
+    }
+
+    private fun take(): EncodedFrame {
+        val f = queue.removeFirst()
+        bytes -= f.data.size
+        return f
+    }
+
+    val isClosed: Boolean get() = synchronized(lock) { closed }
+
+    override fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            queue.clear()
+            bytes = 0
+            lock.notifyAll()
+        }
+        signal.trySend(Unit)
+        bus.remove(this)
+    }
+}
+
+/**
+ * Drains this subscription on a daemon thread named [name], calling [onFrame] for each frame until the subscription
+ * closes or [onFrame] throws (the consumer went away: the subscription is then closed).
+ */
+fun FrameSubscription.pumpOnThread(name: String, onFrame: (EncodedFrame) -> Unit): Thread =
+    Thread({
+        try {
+            while (!isClosed) {
+                val f = poll(500) ?: continue
+                onFrame(f)
+            }
+        } catch (e: Exception) {
+            // The consumer failed (socket closed…): stop reading.
+        } finally {
+            close()
+        }
+    }, name).apply { isDaemon = true; start() }

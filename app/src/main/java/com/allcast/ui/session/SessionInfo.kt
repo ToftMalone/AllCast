@@ -77,7 +77,7 @@ fun SessionTechInfo(session: ScreenSession, device: Device, expanded: Boolean, o
                 exit = fadeOut(tween(120)) + shrinkHorizontally(tween(300, easing = Motion.Emphasized), Alignment.Start),
             ) {
                 Text(
-                    if (stats != null) S(R.string.session_info_summary, session.protocol.label, stats.resolutionLines, stats.fps)
+                    if (stats?.resolutionLines != null && stats.fps != null) S(R.string.session_info_summary, session.protocol.label, stats.resolutionLines, stats.fps)
                     else session.protocol.label,
                     style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -105,11 +105,11 @@ private fun MetricGrid(session: ScreenSession) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricTile(S(R.string.session_metric_resolution), s?.resolutionLines?.toString() ?: none, Modifier.weight(1f), S(R.string.session_unit_resolution), Sym.AspectRatio)
-            MetricTile(S(R.string.session_metric_fps), s?.let { fmt(it.fps) } ?: none, Modifier.weight(1f), S(R.string.session_unit_fps), Sym.Movie)
+            MetricTile(S(R.string.session_metric_fps), s?.fps?.let { fmt(it) } ?: none, Modifier.weight(1f), S(R.string.session_unit_fps), Sym.Movie)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(S(R.string.session_metric_bitrate), s?.let { fmt(it.bitrateMbps, 1) } ?: none, Modifier.weight(1f), S(R.string.session_unit_bitrate), Sym.Speed)
-            MetricTile(S(R.string.session_metric_latency), s?.let { fmt(it.latencyMs) } ?: none, Modifier.weight(1f), S(R.string.session_unit_latency), Sym.Timer)
+            MetricTile(S(R.string.session_metric_bitrate), s?.bitrateMbps?.let { fmt(it, 1) } ?: none, Modifier.weight(1f), S(R.string.session_unit_bitrate), Sym.Speed)
+            MetricTile(S(R.string.session_metric_latency), s?.latencyMs?.let { fmt(it) } ?: none, Modifier.weight(1f), S(R.string.session_unit_latency), Sym.Timer)
         }
     }
 }

@@ -1,0 +1,68 @@
+package com.allcast.cast
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import com.allcast.data.AppSettings
+import com.allcast.data.Quality
+import com.allcast.model.MediaItem
+import com.allcast.model.ScreenSource
+import com.allcast.stream.HttpLease
+import kotlinx.coroutines.flow.StateFlow
+
+/** The user's MediaProjection consent (the result of createScreenCaptureIntent). [data] is null only in tests. */
+class ProjectionGrant(val resultCode: Int, val data: Intent?)
+
+/** The screen capture running for a session (capture/ScreenCapture.kt), as the controller drives it. */
+interface CaptureHandle : MirrorSource {
+    /** A small copy of what is sent, for the session page; null until the first frame. */
+    val preview: StateFlow<Bitmap?>
+
+    /** The picture has been black for a while: protected content (FLAG_SECURE, DRM) is on screen. */
+    val protectedContent: StateFlow<Boolean>
+
+    /** Set when the capture stopped on its own (the system revoked the projection, the screen locked, an encoder died). */
+    val ended: StateFlow<CastError?>
+
+    fun setPaused(paused: Boolean)
+    fun setSoundOnTv(on: Boolean)
+    fun setQuality(quality: Quality)
+}
+
+/**
+ * What the controller needs from Android, behind an interface so that the controller runs in JVM tests. The app's
+ * implementation is AndroidCastHost.
+ */
+interface CastHost {
+    val android: Context
+
+    /** elapsedRealtime. */
+    fun now(): Long
+
+    /** The settings now. */
+    suspend fun settings(): AppSettings
+
+    /** The Wi-Fi IPv4 address, null off Wi-Fi. */
+    val localAddress: String?
+
+    /** A lease on the shared local HTTP server (started on demand, stopped once no lease is left). */
+    suspend fun lease(): CastResult<HttpLease>
+
+    /** Whether RECORD_AUDIO is granted (needed to capture the phone's sound). */
+    fun hasAudioPermission(): Boolean
+
+    /** Starts the mirroring service as a connected-device service, before the consent dialog shows. */
+    fun prepareCapture()
+
+    /** Starts capturing with [grant]; the handle once the projection runs. */
+    suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle>
+
+    /** Stops the capture and the mirroring service (idempotent). */
+    fun stopCapture()
+
+    /** Publishes [item] (and its artwork) on [lease]: what a protocol's load() takes. */
+    suspend fun serveMedia(lease: HttpLease, item: MediaItem): CastResult<RemoteMedia>
+
+    /** Keeps the process in the foreground while media plays on a TV (the media playback service), or lets it go. */
+    fun setMediaActive(active: Boolean)
+}

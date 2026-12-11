@@ -111,7 +111,7 @@ fun BrowserScreen(
             DeviceTopBar(
                 title = S(R.string.other_browser_title),
                 subtitle = S(R.string.other_browser_subtitle),
-                onBack = { vm.back() },
+                onBack = { vm.leaveBrowser() },
                 trailingIcon = Sym.Help,
                 onTrailing = { help = true },
             )

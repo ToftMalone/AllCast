@@ -129,6 +129,8 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
             }
         }
         val toaster = remember { Toaster() }
+        // What the casting core says (a connection failed, the TV stopped the cast…).
+        LaunchedEffect(vm) { vm.notices.collect { toaster.show(com.allcast.util.S(it)) } }
         CompositionLocalProvider(LocalToaster provides toaster, com.allcast.ui.media.LocalThumbnails provides vm.thumbnails) {
             Box(Modifier.fillMaxSize().background(cs.surface).then(if (systemBars != null) Modifier.padding(systemBars) else Modifier)) {
                 if (!settings.onboardingDone) {

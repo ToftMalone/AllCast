@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le cœur de la diffusion (cast/CastController.kt) : ce que disent le message éphémère et la notification. -->
+<resources>
+    <string name="cast_pin_wrong">Code incorrect. Saisissez à nouveau le code affiché sur la TV.</string>
+    <string name="cast_sound_needs_permission">Sans cette autorisation, le son reste sur le téléphone</string>
+    <string name="cast_capture_stopped">La duplication de l’écran s’est arrêtée</string>
+    <string name="cast_ended_by_tv">La TV a arrêté la diffusion</string>
+    <string name="cast_error_unreachable">La TV ne répond pas</string>
+    <string name="cast_error_refused">La TV a refusé la connexion</string>
+    <string name="cast_error_pairing">L’appairage avec la TV a échoué</string>
+    <string name="cast_error_not_supported">La TV ne sait pas faire cela</string>
+    <string name="cast_error_media">La TV ne peut pas lire ce fichier</string>
+    <string name="cast_error_lost">Connexion à la TV perdue</string>
+    <string name="cast_error_local_network">Allcast a besoin de l’accès au réseau local</string>
+    <string name="cast_error_no_wifi">Connectez le téléphone au Wi-Fi</string>
+    <string name="cast_error_capture">La capture de l’écran n’a pas pu démarrer</string>
+    <string name="cast_error_failed">La diffusion n’a pas fonctionné</string>
+    <!-- Textes de la notification (avec settings_notif_* dans strings_settings.xml). -->
+    <string name="cast_notif_connecting">Connexion…</string>
+    <string name="cast_notif_lost">Connexion à %1$s perdue</string>
+    <string name="cast_notif_media_text">Sur %1$s</string>
+</resources>

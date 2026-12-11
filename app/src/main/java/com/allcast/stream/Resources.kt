@@ -1,0 +1,147 @@
+package com.allcast.stream
+
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+
+/** A resource answering GET and HEAD only: other methods get 405. */
+abstract class ReadOnlyResource : HttpResource {
+    final override fun serve(exchange: HttpExchange) {
+        val m = exchange.request.method
+        if (m != "GET" && m != "HEAD") {
+            exchange.send(405, mapOf("Allow" to "GET, HEAD"))
+            return
+        }
+        get(exchange)
+    }
+
+    protected abstract fun get(exchange: HttpExchange)
+}
+
+/** Fixed bytes (a thumbnail, an HLS segment, a page), with Range support. */
+class BytesResource(
+    private val bytes: ByteArray,
+    private val mimeType: String,
+    private val headers: Map<String, String> = emptyMap(),
+) : ReadOnlyResource() {
+    private val seekable = SeekableResource(ByteArraySource(bytes), mimeType, headers)
+    override fun get(exchange: HttpExchange) = seekable.serve(exchange)
+}
+
+/** Bytes made at each request (an HLS live playlist), never cached; null answers 404. */
+class DynamicResource(
+    private val mimeType: String,
+    private val headers: Map<String, String> = emptyMap(),
+    private val content: () -> ByteArray?,
+) : ReadOnlyResource() {
+    override fun get(exchange: HttpExchange) {
+        val body = content()
+        if (body == null) {
+            exchange.send(404)
+            return
+        }
+        exchange.send(200, mapOf("Content-Type" to mimeType, "Cache-Control" to "no-cache") + headers, body)
+    }
+}
+
+/** Bytes that can be read from any offset: a file, a MediaStore item ([ContentUriSource]), an array. */
+interface SeekableSource {
+    /** Length in bytes, or -1 when unknown (then the resource is served whole, without ranges). */
+    val size: Long
+
+    /** A fresh stream positioned at [offset]: each request reads through its own. */
+    @Throws(IOException::class)
+    fun open(offset: Long): InputStream
+}
+
+class ByteArraySource(private val bytes: ByteArray) : SeekableSource {
+    override val size: Long get() = bytes.size.toLong()
+    override fun open(offset: Long): InputStream = ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
+}
+
+/**
+ * A seekable resource served with byte ranges (RFC 9110 §14): `Accept-Ranges: bytes`, 206 with Content-Range for one
+ * range, 416 past the end, the whole resource (200) for no range or several ranges. HEAD answers the same headers.
+ * [headers] are added to every answer (DLNA's `contentFeatures.dlna.org`…).
+ */
+class SeekableResource(
+    private val source: SeekableSource,
+    private val mimeType: String,
+    private val headers: Map<String, String> = emptyMap(),
+) : ReadOnlyResource() {
+    override fun get(exchange: HttpExchange) {
+        val size = source.size
+        val base = mapOf("Content-Type" to mimeType) + headers
+        if (size < 0) {
+            // Unknown length (a pipe): the whole stream, until the connection closes.
+            exchange.sendStream(200, base, chunked = true) { out -> source.open(0).use { copy(it, out, Long.MAX_VALUE) } }
+            return
+        }
+        val ranged = base + ("Accept-Ranges" to "bytes")
+        when (val r = ByteRange.parse(exchange.request.header("range"), size)) {
+            ByteRange.Full -> exchange.sendFixed(200, ranged, size) { out -> source.open(0).use { copy(it, out, size) } }
+            is ByteRange.Part -> exchange.sendFixed(
+                206,
+                ranged + ("Content-Range" to "bytes ${r.start}-${r.endInclusive}/$size"),
+                r.length,
+            ) { out -> source.open(r.start).use { copy(it, out, r.length) } }
+            ByteRange.Unsatisfiable -> exchange.send(416, ranged + ("Content-Range" to "bytes */$size"))
+        }
+    }
+
+    private fun copy(input: InputStream, out: OutputStream, length: Long) {
+        val buf = ByteArray(64 * 1024)
+        var left = length
+        while (left > 0) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n < 0) {
+                if (length == Long.MAX_VALUE) return
+                throw IOException("source ended early")
+            }
+            out.write(buf, 0, n)
+            left -= n
+        }
+    }
+}
+
+/** MIME types of what Allcast serves, by file extension (the MediaStore type is used first when it has one). */
+object MimeTypes {
+    private val byExtension = mapOf(
+        "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp",
+        "gif" to "image/gif", "heic" to "image/heic", "heif" to "image/heif", "bmp" to "image/bmp",
+        "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime", "mkv" to "video/x-matroska",
+        "webm" to "video/webm", "3gp" to "video/3gpp", "ts" to "video/mp2t", "m2ts" to "video/mp2t",
+        "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "aac" to "audio/aac", "flac" to "audio/flac",
+        "ogg" to "audio/ogg", "opus" to "audio/ogg", "wav" to "audio/wav", "amr" to "audio/amr",
+        "m3u8" to "application/vnd.apple.mpegurl", "m4s" to "video/mp4",
+        "html" to "text/html; charset=utf-8", "js" to "text/javascript; charset=utf-8", "css" to "text/css; charset=utf-8",
+        "json" to "application/json", "svg" to "image/svg+xml", "ico" to "image/x-icon", "wasm" to "application/wasm",
+    )
+
+    const val HLS_PLAYLIST = "application/vnd.apple.mpegurl"
+    const val MPEG_TS = "video/mp2t"
+    const val MP4 = "video/mp4"
+
+    fun forName(name: String): String? = byExtension[name.substringAfterLast('.', "").lowercase()]
+
+    /** The usual file extension of [type] (renderers that guess from the URL get it right), "bin" when unknown. */
+    fun extension(type: String): String {
+        val t = type.substringBefore(';').trim().lowercase()
+        return preferred[t] ?: byExtension.entries.firstOrNull { it.value.substringBefore(';') == t }?.key ?: "bin"
+    }
+
+    private val preferred = mapOf("image/jpeg" to "jpg", "video/mp4" to "mp4", "audio/mp4" to "m4a", "audio/mpeg" to "mp3", "video/mp2t" to "ts", "audio/ogg" to "ogg")
+
+    /** [type] as receivers expect it (`audio/x-wav` → `audio/wav`, `audio/mp4a-latm` → `audio/mp4`…). */
+    fun normalize(type: String?): String? = when (type?.lowercase()) {
+        null -> null
+        "audio/x-wav", "audio/wave" -> "audio/wav"
+        "audio/mp4a-latm", "audio/x-m4a", "audio/m4a" -> "audio/mp4"
+        "audio/x-flac" -> "audio/flac"
+        "audio/mp3" -> "audio/mpeg"
+        "image/jpg" -> "image/jpeg"
+        "video/mp2ts" -> "video/mp2t"
+        else -> type
+    }
+}
