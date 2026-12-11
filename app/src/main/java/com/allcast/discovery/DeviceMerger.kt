@@ -14,23 +14,21 @@ import com.allcast.model.Protocol
  * 1. a MAC address a protocol publishes (Samsung `wifiMac`, AirPlay `deviceid`, the hex of a `_raop` name);
  * 2. an IPv4 address, except the gateway's ([gatewayIp]: the box that routes the network is never merged by address);
  * 3. for a Wi-Fi Direct peer (which has no IP address), only a confident link to one device: its P2P address equal to
- *    a MAC of the device, or that MAC with the locally-administered bit (0x02 of the first octet) flipped, or to the
- *    P2P address the device publishes on the LAN (Samsung's `ScreenMirroringP2PMAC`); or, when
- *    the names also match ([Names.normalize]), the same address but for the last octet 1 or 2 apart. A peer that
+ *    a MAC of the device, or that MAC with the locally-administered bit (0x02 of the first octet) flipped; or, when the
+ *    names also match ([Names.normalize]), the same address but for the last octet 1 or 2 apart. A peer that
  *    could join several devices joins none.
  * Names alone never merge: two TVs both called « Salon » stay two cards. Cast groups never get here ([CastInfo]
- * drops them), nor UPnP devices other than MediaRenderers. A group of sightings with no protocol (a Samsung REST
- * answer alone) is no device.
+ * drops them). A group of sightings with no protocol Allcast casts with (a Samsung REST answer alone) is no device.
  *
  * Per device:
- * - id: `cast:<id>`, else `mac:<lowest MAC>`, else `upnp:<UDN>`, else `ip:<lowest IPv4>`, else `airplay:<instance>`,
+ * - id: `cast:<id>`, else `mac:<lowest MAC>`, else `ip:<lowest IPv4>`, else `airplay:<instance>`,
  *   else `p2p:<address>`. Cast's id comes first because a Cast receiver publishes no MAC: a Google TV that also does
  *   AirPlay would otherwise be `cast:…` before its AirPlay records arrive, `mac:…` while they last, and `cast:…` again
  *   once they expire, and the screens that hold it by id (the device page, the selection) would lose it;
- * - name: Cast `fn`, else Samsung's name, else UPnP `friendlyName`, else the AirPlay name, else the RAOP one, else the
+ * - name: Cast `fn`, else Samsung's name, else the AirPlay name, else the RAOP one, else the
  *   P2P name (in [Source] order), `[TV] ` removed;
- * - kind, model: the first known in the order Samsung, Cast, AirPlay, RAOP, UPnP, Wi-Fi Direct; manufacturer: UPnP,
- *   AirPlay, Samsung;
+ * - kind, model: the first known in the order Samsung, Cast, AirPlay, RAOP, Wi-Fi Direct; manufacturer: AirPlay,
+ *   RAOP, Samsung;
  * - one endpoint per protocol, listed in [Device.Ranking.Display] order: AirPlay and RAOP of one receiver make one
  *   AirPlay endpoint (the `_airplay` one's address), capabilities joined;
  * - state: [state].
@@ -55,7 +53,7 @@ object DeviceMerger {
             val peerName = Names.normalize(peer.name)
             fun matches(members: List<Int>, close: Boolean): Boolean {
                 val macs = members.flatMap { s[it].macs }
-                return if (!close) macs.any { Macs.sameOrLocal(p2p, it) } || members.any { p2p in s[it].p2pAliases }
+                return if (!close) macs.any { Macs.sameOrLocal(p2p, it) }
                 else peerName.isNotEmpty() && macs.any { Macs.nearby(p2p, it) } &&
                     members.any { Names.normalize(s[it].name) == peerName }
             }
@@ -81,12 +79,11 @@ object DeviceMerger {
         val ipv4 = group.flatMap { it.ipv4 }.toSortedSet()
         val id = group.filter { it.source == Source.GoogleCast }.minOfOrNull { it.key }?.let { "cast:$it" }
             ?: macs.firstOrNull()?.let { "mac:$it" }
-            ?: group.firstOrNull { it.source == Source.Dlna }?.let { "upnp:${it.key}" }
             ?: ipv4.firstOrNull()?.let { "ip:$it" }
             ?: group.filter { it.source == Source.AirPlay || it.source == Source.Raop }.minOfOrNull { it.key }
             ?: group.firstNotNullOfOrNull { it.p2pAddress }?.let { "p2p:$it" }
             ?: "key:${group.minOf { it.key }}"
-        val trait = listOf(Source.Samsung, Source.GoogleCast, Source.AirPlay, Source.Raop, Source.Dlna, Source.Miracast)
+        val trait = listOf(Source.Samsung, Source.GoogleCast, Source.AirPlay, Source.Raop, Source.Miracast)
             .flatMap { src -> group.filter { it.source == src } }
         val name = bySource.firstNotNullOfOrNull { it.name }
             ?: trait.firstNotNullOfOrNull { it.model }
@@ -103,7 +100,7 @@ object DeviceMerger {
             state = state,
             activity = if (state == DeviceState.Busy) bySource.firstNotNullOfOrNull { it.activityText } else null,
             model = trait.firstNotNullOfOrNull { it.model },
-            manufacturer = listOf(Source.Dlna, Source.AirPlay, Source.Raop, Source.Samsung)
+            manufacturer = listOf(Source.AirPlay, Source.Raop, Source.Samsung)
                 .flatMap { src -> group.filter { it.source == src } }.firstNotNullOfOrNull { it.manufacturer },
             macs = macs,
         )

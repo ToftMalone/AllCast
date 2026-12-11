@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Discovery (discovery/DeviceDiscovery.kt): the multicast lock that lets mDNS and SSDP announcements in while the
+    <!-- Discovery (discovery/DeviceDiscovery.kt): the multicast lock that lets mDNS announcements in while the
          app is in the foreground, and Wi-Fi Direct peer discovery for Miracast screens. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
@@ -48,7 +48,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Plain HTTP stays on the local network: TVs fetch the phone's media and stream over http:// (Google Cast's
-         default receiver, DLNA renderers, AirPlay), and the browser mode serves its page the same way. -->
+         default receiver, AirPlay). -->
     <application
         android:name=".AllcastApplication"
         android:allowBackup="false"

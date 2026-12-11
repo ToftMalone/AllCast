@@ -68,7 +68,7 @@ class HttpLog(
 
 /**
  * Something the server serves at a path of a lease ([HttpLease.publish]). [serve] answers the request through the
- * exchange: exactly one of its `send…` calls, or [HttpExchange.upgrade]. It runs on the connection's own thread and
+ * exchange: exactly one of its `send…` calls. It runs on the connection's own thread and
  * may block (a live stream writes until its reader leaves).
  */
 fun interface HttpResource {
@@ -87,8 +87,6 @@ class HttpExchange internal constructor(
         private set
     internal var responded = false
         private set
-    internal var upgraded = false
-        private set
     private var bodyLeft: Long = request.header("content-length")?.toLongOrNull()?.coerceAtLeast(0) ?: 0
 
     /** The lease the request was for, and the path inside it (set by the server before the resource answers). */
@@ -103,7 +101,7 @@ class HttpExchange internal constructor(
     @Volatile internal var bodyBytes = 0L
         private set
 
-    /** Called once the head of a body of unknown length (a live stream, a WebSocket) is written. */
+    /** Called once the head of a body of unknown length (a streamed file) is written. */
     internal var onOpenBody: (() -> Unit)? = null
 
     /** The Content-Length of the answer, -1 when it has none. */
@@ -115,24 +113,6 @@ class HttpExchange internal constructor(
      * than folding it with the others of its kind. Set by the resource before it answers.
      */
     @Volatile var logEach = false
-
-    /**
-     * A body of unknown length is delimited by closing the connection, never chunked, whatever the answering resource
-     * asks ([sendStream]): set by DLNA's media resource, since TVs' players handle chunked framing least well.
-     */
-    @Volatile var closeDelimited = false
-
-    private var overrides: Map<String, String> = emptyMap()
-
-    /**
-     * Headers that replace or complete the ones the answering resource gives (DLNA's `contentFeatures.dlna.org`, the
-     * renderer's spelling of the MIME type), set before handing the exchange to another resource. `Content-Type`
-     * replaces the resource's own only when it gives one (an error answer has no body to type).
-     */
-    fun overrideHeaders(headers: Map<String, String>) {
-        check(!responded) { "already answered" }
-        overrides = overrides + headers
-    }
 
     private fun counted(out: OutputStream): OutputStream = object : OutputStream() {
         override fun write(b: Int) { out.write(b); bodyBytes++ }
@@ -177,12 +157,12 @@ class HttpExchange internal constructor(
     }
 
     /**
-     * A body of unknown length (a live stream): chunked on HTTP/1.1 when [chunked], else delimited by closing the
-     * connection (always for HTTP/1.0 clients, which do not know chunked encoding, and when [closeDelimited]). [write] gets a stream that
-     * frames what it is given; it returns when the body is over.
+     * A body of unknown length: chunked on HTTP/1.1 when [chunked], else delimited by closing the connection (always
+     * for HTTP/1.0 clients, which do not know chunked encoding). [write] gets a stream that frames what it is given; it
+     * returns when the body is over.
      */
     fun sendStream(status: Int, headers: Map<String, String>, chunked: Boolean, write: (OutputStream) -> Unit) {
-        val useChunked = chunked && !request.isHttp10 && !closeDelimited
+        val useChunked = chunked && !request.isHttp10
         if (!useChunked) keepAlive = false
         val h = if (useChunked) headers + ("Transfer-Encoding" to "chunked") else headers
         writeHead(status, h, close = !keepAlive)
@@ -199,20 +179,7 @@ class HttpExchange internal constructor(
         output.flush()
     }
 
-    /**
-     * Takes the connection over (WebSocket): writes the [status] line and [headers], then hands the raw streams to the
-     * caller. The server does not read another request from it.
-     */
-    fun upgrade(status: Int, headers: Map<String, String>): Pair<InputStream, OutputStream> {
-        upgraded = true
-        keepAlive = false
-        writeHead(status, headers, close = false, upgrade = true)
-        output.flush()
-        onOpenBody?.invoke()
-        return input to counted(output)
-    }
-
-    private fun writeHead(status: Int, headers: Map<String, String>, close: Boolean, upgrade: Boolean = false) {
+    private fun writeHead(status: Int, headers: Map<String, String>, close: Boolean) {
         check(!responded) { "already answered" }
         responded = true
         this.status = status
@@ -221,13 +188,10 @@ class HttpExchange internal constructor(
         val all = LinkedHashMap<String, String>()
         all["Server"] = SERVER_NAME
         all["Date"] = httpDate()
-        if (!upgrade) {
-            all["Access-Control-Allow-Origin"] = "*"
-            all["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
-        }
+        all["Access-Control-Allow-Origin"] = "*"
+        all["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
         all.putAll(headers)
-        for ((k, v) in overrides) if (k != "Content-Type" || "Content-Type" in all) all[k] = v
-        if (!upgrade) all["Connection"] = if (close) "close" else "keep-alive"
+        all["Connection"] = if (close) "close" else "keep-alive"
         for ((k, v) in all) sb.append(k).append(": ").append(v).append("\r\n")
         sb.append("\r\n")
         output.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
@@ -237,7 +201,6 @@ class HttpExchange internal constructor(
         const val SERVER_NAME = "Allcast"
 
         fun reason(status: Int): String = when (status) {
-            101 -> "Switching Protocols"
             200 -> "OK"
             204 -> "No Content"
             206 -> "Partial Content"
@@ -248,7 +211,6 @@ class HttpExchange internal constructor(
             405 -> "Method Not Allowed"
             413 -> "Payload Too Large"
             416 -> "Range Not Satisfiable"
-            426 -> "Upgrade Required"
             431 -> "Request Header Fields Too Large"
             500 -> "Internal Server Error"
             503 -> "Service Unavailable"

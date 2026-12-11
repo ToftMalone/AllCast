@@ -1,5 +1,7 @@
 # Allcast: device discovery wire formats, state signals, merging and ranking (December 2026)
 
+> **Note (December 2026):** DLNA/UPnP was removed from the app on the owner's decision; the SSDP/UPnP parts of this report no longer apply and are kept for the record.
+
 Scope: what Allcast must send and parse to find TVs on the LAN (mDNS/DNS-SD, SSDP/UPnP, Samsung REST, Wi-Fi Direct),
 which signals say whether a TV is **on, idle, busy or in standby**, how to merge one physical TV seen by several
 protocols, how to probe a typed IP, and what is (and is not) possible for the owner's "closest TV first" idea

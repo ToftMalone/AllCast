@@ -46,56 +46,6 @@ class DiscoveryEngineTest {
         assertEquals(2, DnsCodec.parse(engine.mdnsFollowUps().single())!!.questions.size) // SRV and TXT
     }
 
-    @Test fun ssdpThenDescriptionThenTransportState() {
-        engine.onSsdpPacket(Samples.ssdpResponse("http://192.168.1.20:54243/device.xml", "uuid:6a7b8c9d-0000-1111-2222-aabbccddeeff", server = "Linux UPnP/1.0 Freebox"), "192.168.1.20")
-        // Another control point's search, and a non-renderer notification: no description to read for them.
-        engine.onSsdpPacket(Ssdp.mSearch(Ssdp.ST_MEDIA_RENDERER), "192.168.1.66")
-        engine.onSsdpPacket(Samples.ssdpResponse("http://192.168.1.254:52424/desc.xml", "uuid:server", st = "urn:schemas-upnp-org:device:MediaServer:1"), "192.168.1.254")
-        assertEquals(listOf("http://192.168.1.20:54243/device.xml"), engine.descriptionsToFetch())
-        assertTrue(engine.descriptionsToFetch().isEmpty()) // asked already
-        assertTrue(engine.devices().isEmpty()) // nothing until the description is read
-        engine.onUpnpDescription("http://192.168.1.20:54243/device.xml", Samples.FREEBOX_PLAYER)
-        engine.onMdnsPacket(response(freeboxCast))
-        val d = engine.devices().single()
-        assertEquals(listOf(Protocol.GoogleCast, Protocol.Dlna), d.protocols)
-
-        val target = engine.transportInfoTargets().single()
-        assertEquals("http://192.168.1.20:54243/AVTransport/control", target.controlUrl)
-        engine.onTransportInfo(target.udn, Samples.transportInfo("PLAYING"))
-        assertEquals(DeviceState.Busy, engine.devices().single().state)
-        clock.advance(61_000) // the transport state is too old now: Cast's st=0 decides
-        assertEquals(DeviceState.Idle, engine.devices().single().state)
-    }
-
-    @Test fun failedDescriptionIsAskedAgainLater() {
-        engine.onSsdpPacket(Samples.ssdpResponse("http://192.168.1.93:9197/dmr", "uuid:dmr"), "192.168.1.93")
-        val loc = engine.descriptionsToFetch().single()
-        engine.onUpnpDescriptionFailed(loc)
-        clock.advance(10_000)
-        assertTrue(engine.descriptionsToFetch().isEmpty())
-        clock.advance(20_000)
-        assertEquals(listOf(loc), engine.descriptionsToFetch())
-    }
-
-    @Test fun byeByeAndMaxAgeRemoveRenderers() {
-        engine.onSsdpPacket(Samples.ssdpResponse("http://192.168.1.93:9197/dmr", "uuid:0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"), "192.168.1.93")
-        engine.onUpnpDescription("http://192.168.1.93:9197/dmr", Samples.SAMSUNG_DMR)
-        assertEquals(1, engine.devices().size)
-        engine.onSsdpPacket(
-            "NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nNT: upnp:rootdevice\r\nNTS: ssdp:byebye\r\n" +
-                "USN: uuid:0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0::upnp:rootdevice\r\n\r\n",
-            "192.168.1.93",
-        )
-        assertTrue(engine.devices().isEmpty())
-
-        engine.onSsdpPacket(Samples.ssdpResponse("http://192.168.1.93:9197/dmr", "uuid:0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"), "192.168.1.93")
-        engine.onUpnpDescription("http://192.168.1.93:9197/dmr", Samples.SAMSUNG_DMR)
-        assertEquals(1, engine.devices().size)
-        clock.advance(1_800_001)
-        engine.tick()
-        assertTrue(engine.devices().isEmpty())
-    }
-
     @Test fun samsungIsProbedWhenSomethingSaysSamsung() {
         assertTrue(engine.samsungProbes().isEmpty())
         engine.onMdnsPacket(response(samsungAirPlay))
@@ -117,10 +67,15 @@ class DiscoveryEngineTest {
         assertEquals("QN50QN90CA", engine.devices().single().model) // REST answer expired: AirPlay's model
     }
 
-    @Test fun samsungSeenOnSsdpIsProbedToo() {
-        engine.onSsdpPacket(Samples.ssdpResponse("http://192.168.1.93:7676/rcr", "uuid:rcr", st = Ssdp.ST_SAMSUNG_TV), "192.168.1.93")
-        assertEquals(listOf("192.168.1.93"), engine.samsungProbes())
-        assertTrue(engine.descriptionsToFetch().isEmpty()) // not a renderer
+    /** Samsung's REST answer alone (its AirPlay gone) is no device: it only describes a TV another protocol found. */
+    @Test fun samsungRestAloneIsNoCard() {
+        engine.onMdnsPacket(response(samsungAirPlay))
+        engine.onSamsungInfo("192.168.1.93", Samples.SAMSUNG_ON)
+        assertEquals(1, engine.devices().size)
+        engine.reset()
+        engine.onSamsungInfo("192.168.1.93", Samples.SAMSUNG_ON)
+        assertTrue(engine.devices().isEmpty())
+        assertTrue(engine.samsungProbes().isEmpty())
     }
 
     @Test fun castReceiverStatusStandby() {

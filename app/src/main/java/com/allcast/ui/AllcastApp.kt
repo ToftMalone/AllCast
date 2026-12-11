@@ -63,7 +63,6 @@ import com.allcast.MainViewModel
 import com.allcast.NavState
 import com.allcast.Page
 import com.allcast.R
-import com.allcast.ui.browser.BrowserScreen
 import com.allcast.ui.components.BottomFadeScrim
 import com.allcast.ui.components.DockLeading
 import com.allcast.ui.components.DockTab
@@ -291,7 +290,6 @@ private fun PageHost(vm: MainViewModel, page: Page) {
             is Page.Pin -> PinScreen(vm, p.id)
             Page.Session -> SessionScreen(vm)
             Page.Player -> PlayerScreen(vm)
-            Page.Browser -> BrowserScreen(vm)
             Page.Settings -> SettingsScreen(vm)
             Page.Journal -> JournalScreen(vm)
         }

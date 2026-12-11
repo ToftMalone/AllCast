@@ -1,8 +1,5 @@
 package com.allcast.stream
 
-import com.allcast.model.MediaType
-import com.allcast.protocol.dlna.DlnaFeatures
-import com.allcast.protocol.dlna.DlnaMediaResource
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
@@ -13,7 +10,6 @@ import kotlin.random.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -22,8 +18,8 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * A phone video as a TV reads it, over loopback: HEAD, a first GET left early, a suffix range for the `moov` box at
- * the end, ranges back to the data on one keep-alive connection, parallel connections, the DLNA headers, what the
- * journal is told, and the throughput of a 50 MB file (directly and under a DLNA connection's lease).
+ * the end, ranges back to the data on one keep-alive connection, parallel connections, what the journal is told, and
+ * the throughput of a 50 MB file.
  */
 class MediaServingTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -123,7 +119,7 @@ class MediaServingTest {
         // HEAD: the headers of the whole file, its exact length, no body.
         connect().use { s ->
             val i = BufferedInputStream(s.getInputStream())
-            ask(s, path("media/1.mp4"), "HEAD", mapOf("getcontentFeatures.dlna.org" to "1"))
+            ask(s, path("media/1.mp4"), "HEAD")
             val h = head(i)
             assertEquals(200, h.status)
             assertEquals(size, h.length)
@@ -187,7 +183,7 @@ class MediaServingTest {
     }
 
     @Test fun parallelRangesAreServedWhileAnotherConnectionStalls() {
-        // A TV holds a GET of the whole file without reading it (DLNA's connection stalling)…
+        // A TV holds a GET of the whole file without reading it (a renderer stalling its connection)…
         val stalled = connect()
         ask(stalled, path("media/2.mp4"))
         val h = head(stalled.getInputStream())
@@ -242,60 +238,7 @@ class MediaServingTest {
         assertEquals(big.length(), last.length)
     }
 
-    @Test fun underADlnaLeaseTheFileKeepsItsRangesAndThroughputWithDlnaHeaders() {
-        val dlna = server.lease()
-        val dlnaLogs = CopyOnWriteArrayList<HttpLog>()
-        dlna.requestListener = { dlnaLogs += it }
-        val features = DlnaFeatures.forFile("video/mp4", MediaType.Video)
-        dlna.publish("m/1.mov", DlnaMediaResource(lease.url("media/2.mp4"), "video/mp4", features, "Streaming", dlna))
-        val p = "/${dlna.token}/m/1.mov"
-        val size = big.length()
-        connect().use { s ->
-            val i = BufferedInputStream(s.getInputStream())
-            ask(s, p, "HEAD", mapOf("transferMode.dlna.org" to "Streaming", "getcontentFeatures.dlna.org" to "1"))
-            val h = head(i)
-            assertEquals(200, h.status)
-            assertEquals(size, h.length)
-            assertEquals("bytes", h.header("Accept-Ranges"))
-            assertEquals("video/mp4", h.header("Content-Type"))
-            assertEquals("Streaming", h.header("transferMode.dlna.org"))
-            assertEquals("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", h.header("contentFeatures.dlna.org"))
-            ask(s, p, headers = mapOf("Range" to "bytes=-100"))
-            val a = head(i)
-            assertEquals(206, a.status)
-            assertEquals("bytes ${size - 100}-${size - 1}/$size", a.header("Content-Range"))
-            assertEquals("Streaming", a.header("transferMode.dlna.org"))
-            val expected = big.inputStream().use { it.skip(size - 100); it.readBytes() }
-            assertArrayEquals(expected, body(i, a.length))
-        }
-        fetchRate(p, mapOf("Range" to "bytes=0-4194303"))
-        val (h, rate) = fetchRate(p)
-        assertEquals(200, h.status)
-        assertEquals("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", h.header("contentFeatures.dlna.org"))
-        println("loopback under DLNA: ${"%.1f".format(rate / 1e6)} MB/s")
-        assertTrue("${rate / 1e6} MB/s is below the floor", rate >= FLOOR_BYTES_PER_S)
-        // Served in-process: the core's lease saw none of it (no second fetch by the phone itself), the TV's lease all.
-        val end = System.currentTimeMillis() + 5_000
-        while (dlnaLogs.count { !it.open } < 4 && System.currentTimeMillis() < end) Thread.sleep(5)
-        assertEquals(0, logs.size)
-        assertEquals(listOf("HEAD", "GET", "GET", "GET"), dlnaLogs.filter { !it.open }.map { it.method })
-        assertTrue(dlnaLogs.all { it.each })
-        // Unpublished upstream: 404, still with the DLNA headers; other methods 405.
-        lease.unpublish("media/2.mp4")
-        connect().use { s ->
-            ask(s, p, headers = mapOf("Connection" to "close"))
-            val h404 = head(s.getInputStream())
-            assertEquals(404, h404.status)
-            assertFalse(h404.headers.containsKey("content-type"))
-            assertEquals(features, h404.header("contentFeatures.dlna.org"))
-        }
-        connect().use { s ->
-            ask(s, p, "POST", mapOf("Connection" to "close", "Content-Length" to "0"))
-            assertEquals(405, head(s.getInputStream()).status)
-        }
-    }
-
-    @Test fun aSourceOfUnknownSizeIsChunkedDirectlyButCloseDelimitedForDlna() {
+    @Test fun aSourceOfUnknownSizeIsChunked() {
         val bytes = Random(5).nextBytes(70_000)
         val unknown = object : SeekableSource {
             override val size: Long = -1
@@ -307,19 +250,6 @@ class MediaServingTest {
             val h = head(s.getInputStream())
             assertEquals(200, h.status)
             assertEquals("chunked", h.header("transfer-encoding"))
-        }
-        val dlna = server.lease()
-        val features = DlnaFeatures.forFile("video/mp4", MediaType.Video)
-        dlna.publish("m/1.mp4", DlnaMediaResource(lease.url("media/3.mp4"), "video/mp4", features, "Streaming", dlna))
-        connect().use { s ->
-            ask(s, "/${dlna.token}/m/1.mp4")
-            val i = BufferedInputStream(s.getInputStream())
-            val h = head(i)
-            assertEquals(200, h.status)
-            assertFalse(h.headers.containsKey("transfer-encoding"))
-            assertFalse(h.headers.containsKey("content-length"))
-            assertEquals("close", h.header("connection")?.lowercase())
-            assertArrayEquals(bytes, i.readBytes())
         }
     }
 

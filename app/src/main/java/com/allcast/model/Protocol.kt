@@ -11,10 +11,8 @@ import com.allcast.util.S
 enum class Protocol(@StringRes private val labelRes: Int) {
     GoogleCast(R.string.protocol_google_cast),
     AirPlay(R.string.protocol_airplay),
-    Dlna(R.string.protocol_dlna),
-    Miracast(R.string.protocol_miracast),
-    Browser(R.string.protocol_browser);
+    Miracast(R.string.protocol_miracast);
 
-    /** Name shown to the user (« Google Cast », « Navigateur web »…). */
+    /** Name shown to the user (« Google Cast », « AirPlay »…). */
     val label: String get() = S(labelRes)
 }

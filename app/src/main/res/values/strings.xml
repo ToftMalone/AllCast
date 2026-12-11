@@ -6,9 +6,7 @@
 
     <string name="protocol_google_cast" translatable="false">Google Cast</string>
     <string name="protocol_airplay" translatable="false">AirPlay</string>
-    <string name="protocol_dlna" translatable="false">DLNA</string>
     <string name="protocol_miracast" translatable="false">Miracast</string>
-    <string name="protocol_browser">Web browser</string>
 
     <string name="a11y_back">Back</string>
     <string name="a11y_close">Close</string>
@@ -45,5 +43,4 @@
     <string name="unavailable_mirroring">Screen mirroring comes in a later version</string>
     <string name="unavailable_airplay_code">AirPlay pairing comes in a later version</string>
     <string name="unavailable_media">Casting photos, videos and music comes in a later version</string>
-    <string name="unavailable_browser">Browser mode comes in a later version</string>
 </resources>

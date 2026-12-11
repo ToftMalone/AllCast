@@ -208,7 +208,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             session.control.closed -> "receiver closed the session"
             feedback != null && feedback !in 200..299 -> "/feedback answered $feedback"
             // A receiver that never asked our clock cannot place the pictures' times: it took the NTP session but
-            // does not use it (one on PTP only, say), so whatever it shows is not timed by us. DLNA is safer.
+            // does not use it (one on PTP only, say), so whatever it shows is not timed by us.
             asked == 0 -> "receiver never asked our clock (NTP timing unused)"
             else -> null
         }

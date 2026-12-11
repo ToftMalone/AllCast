@@ -58,8 +58,8 @@ class AirPlayProtocol(
         suspend fun open(mirror: Boolean = false, found: () -> Unit) =
             AirPlaySession.open(target, pins, context.scope, local, sockets, found, log, mirror)
         val mirrorJob = context.job == CastJob.Mirror
-        // The HLS stream after a live screen that failed, only when no other protocol of the device mirrors: DLNA's
-        // live MPEG-TS is 15 s ahead of the HLS stream, and the core tries it next.
+        // The HLS stream after a live screen that failed, only when no other protocol of the device mirrors: Google
+        // Cast's live stream is 15 s ahead of the HLS stream, and the core tries it next.
         val hlsAfterLive = target.hls && (target.playQueue || target.playV1) && !otherMirror(device)
         val refused = if (mirrorJob && target.liveScreen) LiveScreenMemory.refused(target.memoryKey) else null
         if (refused != null && !hlsAfterLive) {
@@ -102,7 +102,7 @@ class AirPlayProtocol(
         )
     }
 
-    /** Another protocol of [device] that Allcast mirrors with (DLNA's stream, Google Cast). */
+    /** Another protocol of [device] that Allcast mirrors with (Google Cast). */
     private fun otherMirror(device: Device): Boolean = device.endpoints.any {
         it.protocol != Protocol.AirPlay && it.protocol in Device.Ranking.Mirror &&
             (Capability.Mirror in it.capabilities || Capability.MirrorDelayed in it.capabilities)

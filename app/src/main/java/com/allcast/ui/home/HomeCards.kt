@@ -165,34 +165,3 @@ fun DeviceCard(
         }
     }
 }
-
-/** « Un autre écran ? »: the web-browser receiver, r28, min-h 80, Navigateur colours, orbit 56, chevron. */
-@Composable
-fun BrowserCard(state: CardState, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val roles = AllcastTheme.protocols.browser
-    val (motion, _) = cardMotion(state)
-    Row(
-        modifier
-            .then(motion)
-            .fillMaxWidth()
-            .heightIn(min = 80.dp)
-            .clip(CardShape)
-            .background(roles.container)
-            .clickable(enabled = state != CardState.Dimmed, role = Role.Button, onClick = onClick)
-            .padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ProtocolShape(Protocol.Browser, size = 56.dp)
-        Column(Modifier.weight(1f)) {
-            Text(S(R.string.home_browser_title), style = Txt.cardTitle, color = roles.onContainer)
-            Text(
-                S(R.string.home_browser_subtitle),
-                Modifier.padding(top = 2.dp),
-                style = Txt.supporting,
-                color = roles.onContainer.copy(alpha = 0.85f),
-            )
-        }
-        Symbol(Sym.ChevronRight, size = 24.dp, tint = roles.onContainer, description = null)
-    }
-}

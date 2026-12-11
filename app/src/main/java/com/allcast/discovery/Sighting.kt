@@ -7,7 +7,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** Where a [Sighting] comes from. Its order is the order of trust for names and kinds (see [DeviceMerger]). */
-enum class Source { GoogleCast, Samsung, Dlna, AirPlay, Raop, Miracast }
+enum class Source { GoogleCast, Samsung, AirPlay, Raop, Miracast }
 
 /** Power of a device as one source reports it. Only Samsung's `PowerState`, Cast's `isStandBy` and Miracast say it. */
 enum class Power { On, Standby, Unknown }
@@ -16,12 +16,12 @@ enum class Power { On, Standby, Unknown }
 enum class Activity { Idle, Busy, Unknown }
 
 /**
- * One device as one source sees it: a Cast receiver, an AirPlay or RAOP service, a UPnP renderer, a Samsung TV's REST
- * answer or a Wi-Fi Direct peer. [DeviceMerger] turns sightings into devices, one per physical screen.
+ * One device as one source sees it: a Cast receiver, an AirPlay or RAOP service, a Samsung TV's REST answer or a
+ * Wi-Fi Direct peer. [DeviceMerger] turns sightings into devices, one per physical screen.
  */
 data class Sighting(
     val source: Source,
-    /** Identifier within the source (Cast `id`, UPnP UDN, AirPlay instance, Samsung IP, P2P address). */
+    /** Identifier within the source (Cast `id`, AirPlay instance, Samsung IP, P2P address). */
     val key: String,
     /** The protocol Allcast reaches it with; null for Samsung's REST answer, which only describes the TV. */
     val protocol: Protocol?,
@@ -42,11 +42,6 @@ data class Sighting(
     val macs: Set<String> = emptySet(),
     /** Wi-Fi Direct device address (Miracast peers only), normalised. */
     val p2pAddress: String? = null,
-    /**
-     * Wi-Fi Direct addresses a LAN protocol says are this device's (Samsung's `ScreenMirroringP2PMAC` in its renderer
-     * description): a Miracast peer with one of them is this device.
-     */
-    val p2pAliases: Set<String> = emptySet(),
     val power: Power = Power.Unknown,
     val activity: Activity = Activity.Unknown,
     /** What plays when [activity] is busy, as the device names it (Cast `rs`: « YouTube »). */

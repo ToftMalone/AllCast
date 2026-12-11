@@ -8,12 +8,11 @@ import com.allcast.capture.VideoFormat
 import java.io.ByteArrayOutputStream
 
 /**
- * Fragmented MP4 (ISO/IEC 14496-12 + 14496-15) for Media Source Extensions (the browser mode, a Cast custom
- * receiver) and HLS-fMP4 (docs/research/dlna-browser.md §3.2):
+ * Fragmented MP4 (ISO/IEC 14496-12 + 14496-15) for HLS-fMP4 (RFC 8216 §3.3):
  * - [initSegment]: `ftyp` + `moov` with `avc1/avcC` (track 1, 90 kHz) and `mp4a/esds` (track 2, the sample rate),
  *   and `mvex/trex`;
  * - [fragment]: `moof` + `mdat`, one `traf` with `tfhd` default-base-is-moof (no base-data-offset), `tfdt` version 1
- *   and a `trun` with data offset, durations, sizes and flags, as MSE's byte stream format requires.
+ *   and a `trun` with data offset, durations, sizes and flags.
  * [Fmp4Fragmenter] cuts frames from the bus into fragments.
  */
 class Fmp4Muxer(val video: VideoFormat?, val audio: AudioFormat?) {
@@ -190,14 +189,12 @@ class Fmp4Muxer(val video: VideoFormat?, val audio: AudioFormat?) {
 }
 
 /**
- * Cuts the bus's frames into fMP4 fragments.
- * - [Mode.PerFrame] (MSE live): one fragment per video frame, held back one frame so its duration is known (the next
- *   frame's time minus its own), and one per audio frame. Lowest latency.
- * - [Mode.PerSegment] (HLS-fMP4): samples pile up until [cut], which returns one video and one audio fragment.
- * Decode times come from the frames' timestamps, rebased to the first frame written, so dropped frames leave no drift.
+ * Cuts the bus's frames into fMP4 fragments for HLS-fMP4: samples pile up until [cut], which returns one video and
+ * one audio fragment. A video frame is held back until the next one comes, so its duration is known (the next frame's
+ * time minus its own). Decode times come from the frames' timestamps, rebased to the first frame written, so dropped
+ * frames leave no drift.
  */
-class Fmp4Fragmenter(val muxer: Fmp4Muxer, private val mode: Mode = Mode.PerFrame) {
-    enum class Mode { PerFrame, PerSegment }
+class Fmp4Fragmenter(val muxer: Fmp4Muxer) {
 
     private var baseUs = Long.MIN_VALUE
     private var pendingVideo: EncodedFrame? = null
@@ -208,43 +205,33 @@ class Fmp4Fragmenter(val muxer: Fmp4Muxer, private val mode: Mode = Mode.PerFram
     private fun videoTicks(ptsUs: Long) = ((ptsUs - baseUs).coerceAtLeast(0) * 9 + 50) / 100
     private fun audioTicks(ptsUs: Long) = ((ptsUs - baseUs).coerceAtLeast(0) * muxer.audioTimescale / 1_000_000)
 
-    /** Fragments ready after [frame] (none while a video frame is held back, or in [Mode.PerSegment]). */
-    fun write(frame: EncodedFrame): List<ByteArray> {
-        if (frame.track == Track.Video && muxer.video == null) return emptyList()
-        if (frame.track == Track.Audio && muxer.audio == null) return emptyList()
+    /** Adds [frame] to the current fragment (a video frame is held back until the next one). */
+    fun write(frame: EncodedFrame) {
+        if (frame.track == Track.Video && muxer.video == null) return
+        if (frame.track == Track.Audio && muxer.audio == null) return
         if (baseUs == Long.MIN_VALUE) baseUs = frame.ptsUs
-        val out = ArrayList<ByteArray>(2)
         when (frame.track) {
             Track.Video -> {
                 pendingVideo?.let { prev ->
                     val d = (videoTicks(frame.ptsUs) - videoTicks(prev.ptsUs)).toInt().coerceAtLeast(1)
                     lastVideoDuration = d
-                    addVideo(prev, d, out)
+                    addVideo(prev, d)
                 }
                 pendingVideo = frame
             }
-            Track.Audio -> {
-                val s = Fmp4Muxer.Sample(frame.data, Aac.FRAME_SAMPLES, true)
-                val t = audioTicks(frame.ptsUs)
-                if (mode == Mode.PerFrame) out += muxer.fragment(Track.Audio, listOf(s), t) else audioSamples += t to s
-            }
+            Track.Audio -> audioSamples += audioTicks(frame.ptsUs) to Fmp4Muxer.Sample(frame.data, Aac.FRAME_SAMPLES, true)
         }
-        return out
     }
 
-    private fun addVideo(f: EncodedFrame, duration: Int, out: MutableList<ByteArray>) {
-        val s = Fmp4Muxer.Sample(H264.toAvccSample(f.data), duration, f.key)
-        val t = videoTicks(f.ptsUs)
-        if (mode == Mode.PerFrame) out += muxer.fragment(Track.Video, listOf(s), t) else videoSamples += t to s
+    private fun addVideo(f: EncodedFrame, duration: Int) {
+        videoSamples += videoTicks(f.ptsUs) to Fmp4Muxer.Sample(H264.toAvccSample(f.data), duration, f.key)
     }
 
-    /** [Mode.PerSegment]: everything gathered so far, the held-back frame included (given the last duration). */
+    /** Everything gathered so far, the held-back frame included (given the last duration). */
     fun cut(): ByteArray {
         val out = ByteArrayOutputStream()
-        val tmp = ArrayList<ByteArray>()
-        pendingVideo?.let { addVideo(it, lastVideoDuration, tmp) }
+        pendingVideo?.let { addVideo(it, lastVideoDuration) }
         pendingVideo = null
-        tmp.forEach { out.write(it) }
         if (videoSamples.isNotEmpty()) out.write(muxer.fragment(Track.Video, videoSamples.map { it.second }, videoSamples.first().first))
         if (audioSamples.isNotEmpty()) out.write(muxer.fragment(Track.Audio, audioSamples.map { it.second }, audioSamples.first().first))
         videoSamples.clear()
@@ -252,7 +239,7 @@ class Fmp4Fragmenter(val muxer: Fmp4Muxer, private val mode: Mode = Mode.PerFram
         return out.toByteArray()
     }
 
-    /** [Mode.PerSegment]: like [cut], keeping the held-back video frame for the next segment. */
+    /** Like [cut], keeping the held-back video frame for the next segment. */
     fun cutBefore(): ByteArray {
         val held = pendingVideo
         pendingVideo = null

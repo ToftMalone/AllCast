@@ -170,7 +170,7 @@ internal class PlaybackProof(
         /**
          * How long a receiver has to fetch the playlist it was handed, in the play queue of a receiver that also has
          * `/play`, and in `/play` after the queue: a player that works asks for it within a second (the Philips
-         * 55OLED760's DLNA renderer did in 2 s). Such a queue then goes on with `/play`, and `/play` after the queue
+         * 55OLED760 did in 2 s). Such a queue then goes on with `/play`, and `/play` after the queue
          * gives up, rather than waiting [STALL_MS] each. A queue-only receiver (tvOS 18 and later) has no `/play` to
          * go to: it keeps [STALL_MS] and [DEADLINE_MS], however long its first fetch takes.
          */

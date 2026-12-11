@@ -14,10 +14,10 @@ import java.util.Locale
  * 1. Devices that can do the action come first; the others follow, in the same order among themselves.
  * 2. State: idle, then unknown, then busy (casting would interrupt something), then standby.
  * 3. How well the device does the action ([fitness]):
- *    - mirroring: live, low-latency mirroring (Google Cast) > delayed mirroring (AirPlay or DLNA live stream) >
+ *    - mirroring: live, low-latency mirroring (Google Cast) > delayed mirroring (AirPlay's HLS) >
  *      hand-off to the phone's cast panel (Miracast);
  *    - playing a photo, video or song: by the protocol Allcast would use ([Device.Ranking.Media]): Google Cast >
- *      DLNA > AirPlay.
+ *      AirPlay.
  * 4. Name, alphabetically (case and accents ignored), then id so that equal names keep a stable order.
  *
  * The « Recommandé » card is the first device ([recommended]), whatever it can do; none only when the list is empty.

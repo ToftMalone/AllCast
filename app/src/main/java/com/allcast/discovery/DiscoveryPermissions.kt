@@ -8,7 +8,7 @@ import androidx.core.content.ContextCompat
 
 /**
  * The permissions discovery depends on, per Android version (docs/research/android-platform.md §6, discovery.md §5):
- * - local network (mDNS, SSDP, HTTP to the TVs): Android 17's ACCESS_LOCAL_NETWORK; nothing to grant before;
+ * - local network (mDNS, HTTP to the TVs): Android 17's ACCESS_LOCAL_NETWORK; nothing to grant before;
  * - Wi-Fi Direct scans (Miracast screens): NEARBY_WIFI_DEVICES (`neverForLocation`) from Android 13;
  *   ACCESS_FINE_LOCATION on Android 12/12L, used only when the user granted it in Android's settings: Allcast never
  *   asks for the location.

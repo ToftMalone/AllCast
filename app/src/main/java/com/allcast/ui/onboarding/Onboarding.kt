@@ -227,23 +227,23 @@ private fun WelcomePage() {
 }
 
 /**
- * The four protocol shapes, 137 dp in a 2 × 2 grid with 14 dp gaps, each turning at its own pace (spec 04 §0.4); the
- * glyphs (52 dp) stay upright. A decorative composition: its pairing of shapes differs from the board's.
+ * The three protocol shapes, 137 dp in two rows with 14 dp gaps (the third centred under the first two), each turning
+ * at its own pace (spec 04 §0.4); the glyphs (52 dp) stay upright. A decorative composition: its pairing of shapes
+ * differs from the board's.
  */
 @Composable
 private fun ProtocolShapes(modifier: Modifier = Modifier) {
     @Composable
     fun cell(p: Protocol, kind: ShapeKind, periodMs: Int, reverse: Boolean) =
         ProtocolShape(p, size = 137.dp, kind = kind, glyphSize = 52.dp, periodMs = periodMs, reverse = reverse)
-    Column(modifier.width(288.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier.width(288.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             cell(Protocol.GoogleCast, ShapeKind.Cookie9, 24_000, false)
             cell(Protocol.AirPlay, ShapeKind.Clover4, 30_000, true)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            cell(Protocol.Miracast, ShapeKind.Cookie12, 36_000, false)
-            cell(Protocol.Browser, ShapeKind.Cookie7, 42_000, true)
         }
+        cell(Protocol.Miracast, ShapeKind.Cookie12, 36_000, false)
     }
 }
 

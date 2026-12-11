@@ -83,11 +83,6 @@ class NotAvailableTest {
         assertNull(vm.session.value)
     }
 
-    @Test fun browserMode() {
-        val vm = start()
-        tapSays(vm, "Un autre écran\u00a0?", "Le mode navigateur arrive dans une prochaine version", Page.Home)
-    }
-
     /** Nothing found: the page offers a new search (discovery searches again), and no way to add a device by hand. */
     @Test fun noDeviceSearchesAgain() {
         val app = ApplicationProvider.getApplicationContext<NoProtocolApp>()

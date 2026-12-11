@@ -132,7 +132,7 @@ class HlsSegmenter(
             HlsContainer.Ts -> ts = ts?.also { it.reset(video, audio) } ?: TsMuxer(video, audio)
             HlsContainer.Fmp4 -> {
                 val m = Fmp4Muxer(video, audio)
-                fmp4 = Fmp4Fragmenter(m, Fmp4Fragmenter.Mode.PerSegment)
+                fmp4 = Fmp4Fragmenter(m)
                 initVersion++
                 init = "init$initVersion.mp4" to m.initSegment()
             }
@@ -190,7 +190,7 @@ class HlsSegmenter(
             }
             when (container) {
                 HlsContainer.Ts -> current.write(ts!!.write(frame))
-                HlsContainer.Fmp4 -> fmp4!!.write(frame).forEach { current.write(it) }
+                HlsContainer.Fmp4 -> fmp4!!.write(frame)
             }
         }
         lastPtsUs = maxOf(lastPtsUs, frame.ptsUs)

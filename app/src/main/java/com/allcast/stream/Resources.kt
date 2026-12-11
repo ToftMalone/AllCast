@@ -81,7 +81,7 @@ class FileSource(private val file: File) : SeekableSource {
 /**
  * A seekable resource served with byte ranges (RFC 9110 §14): `Accept-Ranges: bytes`, 206 with Content-Range for one
  * range, 416 past the end, the whole resource (200) for no range or several ranges. HEAD answers the same headers.
- * [headers] are added to every answer (DLNA's `contentFeatures.dlna.org`…). [logEach]: a media file, each request
+ * [headers] are added to every answer. [logEach]: a media file, each request
  * written in full in the journal (HttpExchange.logEach).
  *
  * Throughput: each request reads its own stream ([SeekableSource.open] at the range's start, no read from 0 to skip

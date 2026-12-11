@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- DLNA: the title the TV shows for the phone's screen sent as a live stream. -->
-    <string name="dlna_screen_title">Phone screen</string>
-</resources>

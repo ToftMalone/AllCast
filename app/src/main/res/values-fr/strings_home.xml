@@ -30,9 +30,6 @@
     <string name="home_miracast_off_location">Sur cette version d’Android, trouver les TV Miracast demande l’accès à la position, qu’Allcast ne demande pas. Vous pouvez l’accorder dans les réglages d’Android.</string>
     <string name="home_miracast_off_allow">Chercher aussi les TV Miracast</string>
 
-    <string name="home_browser_title">Un autre écran ?</string>
-    <string name="home_browser_subtitle">Ouvrez Allcast dans n’importe quel navigateur</string>
-
     <string name="home_empty_title">Aucun appareil trouvé</string>
     <string name="home_empty_body">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone : « %1$s ».</string>
     <string name="home_empty_body_unnamed">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone.</string>

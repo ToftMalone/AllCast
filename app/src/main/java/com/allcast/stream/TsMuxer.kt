@@ -8,8 +8,7 @@ import com.allcast.capture.VideoFormat
 import java.io.ByteArrayOutputStream
 
 /**
- * MPEG-2 transport stream muxer for H.264 + AAC (ISO/IEC 13818-1), for DLNA live streams, HLS-TS segments and
- * mpegts.js in a browser (docs/research/dlna-browser.md §2.5):
+ * MPEG-2 transport stream muxer for H.264 + AAC (ISO/IEC 13818-1), for HLS-TS segments (AirPlay's delayed screen):
  * - PAT (PID 0) and PMT (PID 0x1000) before every key frame and at least every [psiIntervalMs];
  * - video on PID 0x100 (stream type 0x1B), AUD prepended to each access unit, SPS/PPS before each IDR,
  *   `random_access_indicator` on IDRs, PCR in the video PID's adaptation field on every frame;
@@ -18,13 +17,6 @@ import java.io.ByteArrayOutputStream
  *
  * Timestamps are rebased: the first frame written is time 0, PTS = time + [ptsDelayMs], PCR = time; audio from before
  * time 0 is dropped. [write] returns whole 188-byte packets.
- *
- * [drain] slows the media clock down for a while (a live renderer's catch-up, docs/research/dlna-browser.md §2.7):
- * the media time of a frame is its capture time less [drainedUs], which grows by (1 − rate) per µs of capture time
- * while draining, up to the asked maximum. PTS and PCR both follow the media time, so PTS − PCR stays [ptsDelayMs]
- * and no `discontinuity_indicator` is needed: the clock only runs slower, never backwards. Audio is not written while
- * the clock is slowed (its frames would overlap in the renderer's audio sink): the sound resumes, on the drained
- * timeline, once the drain ends.
  */
 class TsMuxer(
     private var video: VideoFormat?,
@@ -42,27 +34,6 @@ class TsMuxer(
     private var discontinuity = false
     private var aacConfig = audio?.config?.let { Aac.parseConfig(it) }
 
-    // The drain: one segment at a time, in capture time since the base (µs). Before it, [drainedBeforeUs] was gained.
-    private var drainedBeforeUs = 0L
-    private var drainFromUs = Long.MIN_VALUE
-    private var drainEndUs = Long.MAX_VALUE
-    private var drainRate = 1.0
-    private var drainCapUs = 0L
-    private var pendingDrain: Pair<Double, Long>? = null
-    private var pendingStop = false
-    private var lastVideoUs = Long.MIN_VALUE
-
-    /** Media time gained on the capture so far (at the last video frame written), in µs. */
-    var drainedUs: Long = 0L
-        private set
-
-    /** The media time (µs, before [ptsDelayMs]) of the last video frame written; null before any. */
-    var lastVideoMediaUs: Long? = null
-        private set
-
-    /** Whether the media clock runs slow at the last video frame written (or will from the next one). */
-    val draining: Boolean get() = pendingDrain != null || (drainFromUs != Long.MIN_VALUE && lastVideoUs < drainStopUs())
-
     private val pcrPid: Int get() = if (video != null) VIDEO_PID else AUDIO_PID
 
     /**
@@ -76,57 +47,10 @@ class TsMuxer(
         lastPsi90k = Long.MIN_VALUE
     }
 
-    /** Restarts the timeline at the next frame: the PCR jumps, flagged by `discontinuity_indicator`. No drain then. */
+    /** Restarts the timeline at the next frame: the PCR jumps, flagged by `discontinuity_indicator`. */
     fun rebase() {
         baseUs = Long.MIN_VALUE
         discontinuity = true
-        drainedBeforeUs = 0; drainFromUs = Long.MIN_VALUE; drainEndUs = Long.MAX_VALUE; drainCapUs = 0
-        pendingDrain = null; pendingStop = false; lastVideoUs = Long.MIN_VALUE; drainedUs = 0; lastVideoMediaUs = null
-    }
-
-    /**
-     * From the next video frame on, the media clock runs at [rate] × the capture's (0 < rate < 1) until [maxUs] more
-     * are gained, or [stopDrain]. Called again, it starts a new segment on top of what was gained.
-     */
-    fun drain(rate: Double, maxUs: Long) {
-        require(rate > 0 && rate < 1 && maxUs > 0)
-        pendingDrain = rate to maxUs
-        pendingStop = false
-    }
-
-    /** The media clock runs at the capture's pace again from the next video frame; what was gained stays gained. */
-    fun stopDrain() {
-        pendingDrain = null
-        if (drainFromUs != Long.MIN_VALUE && drainEndUs == Long.MAX_VALUE) pendingStop = true
-    }
-
-    /** Capture time (since the base) at which the current segment stops gaining: stopped, or its maximum reached. */
-    private fun drainStopUs(): Long {
-        if (drainFromUs == Long.MIN_VALUE) return Long.MIN_VALUE
-        val full = drainFromUs + (drainCapUs / (1 - drainRate)).toLong()
-        return minOf(drainEndUs, full)
-    }
-
-    /** Media time gained by capture time [t] (since the base). */
-    private fun drainedAt(t: Long): Long {
-        if (drainFromUs == Long.MIN_VALUE || t <= drainFromUs) return drainedBeforeUs
-        val until = minOf(t, drainStopUs())
-        return drainedBeforeUs + ((1 - drainRate) * (until - drainFromUs)).toLong().coerceIn(0, drainCapUs)
-    }
-
-    /** At a video frame of capture time [t]: a pending stop or drain takes effect. */
-    private fun applyDrainRequests(t: Long) {
-        if (pendingStop) {
-            pendingStop = false
-            if (drainFromUs != Long.MIN_VALUE && drainEndUs == Long.MAX_VALUE) drainEndUs = maxOf(t, drainFromUs)
-        }
-        val p = pendingDrain ?: return
-        pendingDrain = null
-        if (drainFromUs != Long.MIN_VALUE) drainedBeforeUs = drainedAt(t)
-        drainFromUs = t
-        drainEndUs = Long.MAX_VALUE
-        drainRate = p.first
-        drainCapUs = p.second
     }
 
     /** Packets for [frame] (PSI first when due). Frames of a track the muxer was not given are ignored. */
@@ -138,17 +62,7 @@ class TsMuxer(
         // Clamped to 0 it would put several AAC frames on the same PTS, and a player can wait forever to sync them.
         if (frame.track == Track.Audio && frame.ptsUs < baseUs) return ByteArray(0)
         val t = (frame.ptsUs - baseUs).coerceAtLeast(0)
-        if (frame.track == Track.Video) {
-            applyDrainRequests(t)
-            lastVideoUs = t
-        } else if (drainFromUs != Long.MIN_VALUE && t >= drainFromUs && t < drainStopUs()) {
-            // The media clock runs slow: no sound until it runs at the capture's pace again.
-            return ByteArray(0)
-        }
-        val gained = drainedAt(t)
-        val mediaUs = t - gained
-        if (frame.track == Track.Video) { drainedUs = gained; lastVideoMediaUs = mediaUs }
-        val t90 = mediaUs * 9 / 100
+        val t90 = t * 9 / 100
         val pts = (t90 + ptsDelayMs * 90) and MASK_33
         val out = ByteArrayOutputStream(frame.data.size + 1024)
         val key = frame.track == Track.Video && frame.key
@@ -316,22 +230,7 @@ class TsMuxer(
         const val VIDEO_PID = 0x100
         const val AUDIO_PID = 0x101
 
-        /** The null packet's PID (ISO/IEC 13818-1 §2.4.3.3, Table 2-3): demuxers discard these packets unread. */
-        const val NULL_PID = 0x1FFF
         private const val MASK_33 = (1L shl 33) - 1
-
-        /**
-         * One null packet: PID 0x1FFF, payload only (`adaptation_field_control` 01), no payload_unit_start, continuity
-         * counter 0 (undefined for null packets, §2.4.3.3), 184 bytes of 0xFF. It carries no PCR and no PES, so it may
-         * sit between any two packets of the mux without touching another PID's continuity or timing: it pads the
-         * byte rate of a live stream (stream/LiveResource.kt, LivePadding; unused by DLNA since the bench, §2.7).
-         */
-        fun nullPacket(): ByteArray = ByteArray(PACKET_SIZE) { 0xFF.toByte() }.also {
-            it[0] = SYNC
-            it[1] = (NULL_PID shr 8).toByte()
-            it[2] = NULL_PID.toByte()
-            it[3] = 0x10
-        }
 
         /** A 33-bit timestamp in 5 bytes with its 4-bit prefix and marker bits. */
         fun writeTimestamp(b: ByteArray, at: Int, prefix: Int, ts: Long) {

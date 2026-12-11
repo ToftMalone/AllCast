@@ -115,7 +115,7 @@ class LiveScreenTest {
 
     private fun source() = LiveSource().also { sources += it }
 
-    private fun device(r: FakeReceiver, withDlna: Boolean = false): Pair<Device, Endpoint> {
+    private fun device(r: FakeReceiver, withCast: Boolean = false): Pair<Device, Endpoint> {
         val e = Endpoint(
             protocol = Protocol.AirPlay,
             host = "127.0.0.1",
@@ -129,8 +129,8 @@ class LiveScreenTest {
                 "airplayPort" to r.port.toString(),
             ),
         )
-        val dlna = Endpoint(Protocol.Dlna, "127.0.0.1", 1, setOf(Capability.MirrorDelayed, Capability.Video))
-        return Device("d-" + UUID.randomUUID(), "TV", DeviceKind.Tv, if (withDlna) listOf(e, dlna) else listOf(e)) to e
+        val cast = Endpoint(Protocol.GoogleCast, "127.0.0.1", 1, setOf(Capability.Mirror, Capability.Video))
+        return Device("d-" + UUID.randomUUID(), "TV", DeviceKind.Tv, if (withCast) listOf(e, cast) else listOf(e)) to e
     }
 
     private suspend fun connect(d: Pair<Device, Endpoint>, c: Ctx): CastResult<CastConnection> =
@@ -216,13 +216,13 @@ class LiveScreenTest {
     }
 
     /**
-     * A receiver that refuses the screen stream, on a device that DLNA also mirrors: NotSupported (the core goes on
-     * with DLNA), the receiver remembered for this app run, and the next mirroring does not even connect.
+     * A receiver that refuses the screen stream, on a device that Google Cast also mirrors: NotSupported (the core
+     * goes on with Google Cast), the receiver remembered for this app run, and the next mirroring does not even connect.
      */
     @Test fun refusedScreenStreamFallsBackAndIsRemembered() = runBlocking {
         val r = receiver()
         r.screenSetupStatus = 403
-        val d = device(r, withDlna = true)
+        val d = device(r, withCast = true)
         val c = ctx()
         val conn = (connect(d, c) as CastResult.Ok).value as AirPlayConnection
         val result = conn.startMirroring(source())
@@ -286,12 +286,12 @@ class LiveScreenTest {
         conn.close()
     }
 
-    /** A receiver that takes the pictures but never asks our clock is not counted as showing them: DLNA next. */
+    /** A receiver that takes the pictures but never asks our clock is not counted as showing them: Google Cast next. */
     @Test fun receiverThatNeverAsksOurClockIsNoProof() = runBlocking {
         val r = receiver()
         r.asksClock = false
         val c = ctx()
-        val conn = (connect(device(r, withDlna = true), c) as CastResult.Ok).value as AirPlayConnection
+        val conn = (connect(device(r, withCast = true), c) as CastResult.Ok).value as AirPlayConnection
         conn.liveProofMs = 500
         val result = conn.startMirroring(source())
         val error = (result as CastResult.Err).error
@@ -304,7 +304,7 @@ class LiveScreenTest {
         val r = receiver()
         r.closeScreenAfter = 1
         val c = ctx()
-        val conn = (connect(device(r, withDlna = true), c) as CastResult.Ok).value as AirPlayConnection
+        val conn = (connect(device(r, withCast = true), c) as CastResult.Ok).value as AirPlayConnection
         conn.liveProofMs = 3000
         val result = conn.startMirroring(source())
         val error = (result as CastResult.Err).error

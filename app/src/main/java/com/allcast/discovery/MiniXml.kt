@@ -22,7 +22,7 @@ class XmlElement(
 }
 
 /**
- * A small, safe XML reader for UPnP descriptions and SOAP replies: elements, attributes, text, CDATA. The DOCTYPE is
+ * A small, safe XML reader (AirPlay's XML property lists): elements, attributes, text, CDATA. The DOCTYPE is
  * skipped whole, so no entity is ever declared or fetched (no external entities, no entity expansion); only the five
  * predefined entities and character references are decoded, any other `&name;` stays as written. Tolerant of what
  * TVs send (unclosed elements, stray closing tags). Returns null rather than throwing.

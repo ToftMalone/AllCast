@@ -147,8 +147,6 @@ interface CastContext {
 
 /** Whether the link to the device is up. */
 sealed interface LinkState {
-    /** Waiting for the other end (the browser mode before a browser opens the page). */
-    data object Waiting : LinkState
     data object Connected : LinkState
     /** Dropped; the controller reconnects when [error] is retryable. */
     data class Lost(val error: CastError) : LinkState
@@ -198,7 +196,7 @@ data class RemoteMedia(
     val startMs: Long = 0,
     val sizeBytes: Long? = null,
     val autoplay: Boolean = true,
-    /** Picture size as shown (rotation applied), null when unknown: DLNA's `res@resolution`. */
+    /** Picture size as shown (rotation applied), null when unknown. */
     val width: Int? = null,
     val height: Int? = null,
 )
@@ -215,9 +213,6 @@ interface CastConnection {
     val capabilities: ConnectionCapabilities
     val link: StateFlow<LinkState>
     val status: StateFlow<RemoteStatus> get() = MutableStateFlow(RemoteStatus())
-
-    /** Browser mode: the « ip:port » to type in the other screen's browser. */
-    val viewerAddress: String? get() = null
 
     suspend fun load(media: RemoteMedia): CastResult<Unit> = CastResult.Err(CastError.NotSupported("load"))
     suspend fun play(): CastResult<Unit> = CastResult.Err(CastError.NotSupported("play"))
@@ -248,7 +243,7 @@ interface CastConnection {
 enum class Canvas {
     /** A landscape frame, the phone's portrait picture pillar-boxed in it (TVs scale a stream to fill the screen). */
     Landscape,
-    /** The phone's own orientation (receivers that adapt to any aspect: the browser). */
+    /** The phone's own orientation (a receiver that adapts to any aspect). */
     Native,
 }
 

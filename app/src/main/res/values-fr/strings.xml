@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Textes communs. Chaque famille d’écrans a son propre fichier (strings_home.xml, strings_cast.xml…). -->
 <resources>
-    <string name="protocol_browser">Navigateur web</string>
-
     <string name="a11y_back">Retour</string>
     <string name="a11y_close">Fermer</string>
     <string name="a11y_cancel">Annuler</string>
@@ -38,5 +36,4 @@
     <string name="unavailable_mirroring">La duplication de l’écran arrive dans une prochaine version</string>
     <string name="unavailable_airplay_code">L’appairage AirPlay arrive dans une prochaine version</string>
     <string name="unavailable_media">La diffusion des photos, vidéos et musiques arrive dans une prochaine version</string>
-    <string name="unavailable_browser">Le mode navigateur arrive dans une prochaine version</string>
 </resources>

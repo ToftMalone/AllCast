@@ -4,7 +4,6 @@ import android.util.Log
 import java.io.Closeable
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
@@ -18,12 +17,10 @@ import kotlin.concurrent.thread
  * - mDNS queries from an ephemeral port to 224.0.0.251:5353 (TTL 255); legacy-unicast and QU replies come back to it;
  * - an mDNS listener on 5353 joined to the group (SO_REUSEADDR, next to the system's own socket): announcements, TXT
  *   updates, goodbyes and the replies some responders only multicast;
- * - M-SEARCH from an ephemeral port to 239.255.255.250:1900 (TTL 2); the answers come back to it;
- * - an SSDP listener on 1900 joined to its group: NOTIFY alive, update and byebye;
  * - for an AirPlay probe, an mDNS query sent from the query socket straight to a TV's 5353, and `GET /info` on a TCP
  *   socket from [tcp] (bound to the Wi-Fi network like the others).
- * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. The two
- * listeners need the multicast lock (held by DeviceDiscovery while this runs); one that cannot open is left out, the
+ * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. The
+ * listener needs the multicast lock (held by DeviceDiscovery while this runs); one that cannot open is left out, the
  * others still work. Each socket has its own receive thread, which ends when [close] closes the socket.
  */
 class LanSockets private constructor(
@@ -33,31 +30,22 @@ class LanSockets private constructor(
     private val tcp: () -> Socket,
 ) : LanLink {
     private val mdnsGroup = InetSocketAddress(InetAddress.getByName(Mdns.GROUP), Mdns.PORT)
-    private val ssdpGroup = InetSocketAddress(InetAddress.getByName(Ssdp.GROUP), Ssdp.PORT)
     private val sockets = ArrayList<DatagramSocket>()
     @Volatile private var closed = false
     private var mdnsQuery: MulticastSocket? = null
-    private var ssdpSearch: MulticastSocket? = null
 
     private fun open(bind: (DatagramSocket) -> Unit) {
         mdnsQuery = sender(ttl = 255, bind)?.also { s -> receive(s, "mdns-q") { p -> mdns(p, legacyUnicast = true) } }
-        ssdpSearch = sender(ttl = 2, bind)?.also { s -> receive(s, "ssdp-s") { p -> ssdp(p) } }
         listener(Mdns.PORT, mdnsGroup, bind)?.let { s -> receive(s, "mdns-l") { p -> mdns(p, legacyUnicast = false) } }
-        listener(Ssdp.PORT, ssdpGroup, bind)?.let { s -> receive(s, "ssdp-l") { p -> ssdp(p) } }
     }
 
     /**
      * RFC 6762 §6 and §6.7: an mDNS response comes from port 5353, legacy-unicast replies included; anything else
-     * (another querier's packet, a stray datagram) is ignored. SSDP replies, by contrast, come from any port.
+     * (another querier's packet, a stray datagram) is ignored.
      */
     private fun mdns(p: DatagramPacket, legacyUnicast: Boolean) {
         if (p.port != Mdns.PORT) return
         sink.onMdns(p.data, p.length, legacyUnicast)
-    }
-
-    private fun ssdp(p: DatagramPacket) {
-        val from = (p.address as? Inet4Address)?.hostAddress ?: return
-        sink.onSsdp(String(p.data, 0, p.length, Charsets.UTF_8), from)
     }
 
     private fun sender(ttl: Int, bind: (DatagramSocket) -> Unit): MulticastSocket? = runCatching {
@@ -108,10 +96,6 @@ class LanSockets private constructor(
         mdnsQuery?.send(DatagramPacket(packet, packet.size, mdnsGroup))
     }
 
-    override fun sendSsdp(packet: ByteArray) {
-        ssdpSearch?.send(DatagramPacket(packet, packet.size, ssdpGroup))
-    }
-
     override fun sendMdnsTo(ip: String, packet: ByteArray) {
         val address = LanAddress.parseIpv4(ip)?.takeIf { LanAddress.isLocal(it) } ?: return
         mdnsQuery?.send(DatagramPacket(packet, packet.size, InetSocketAddress(address, Mdns.PORT)))
@@ -124,8 +108,6 @@ class LanSockets private constructor(
     }
 
     override fun httpGet(url: String): String? = http.get(url)
-
-    override fun httpSoap(url: String, soapAction: String, body: String): String? = http.soap(url, soapAction, body)
 
     override fun close() {
         val all = synchronized(sockets) {

@@ -94,40 +94,6 @@ class FfprobeValidationTest {
         assertEquals(audioCount, counts["aac"])
     }
 
-    /** The DLNA live stream's padding: null packets between frames, as LiveResource sends them; ffmpeg drops them. */
-    @Test fun mpegTsPaddedWithNullPackets() {
-        assumeTrue(available)
-        val m = TsMuxer(video, audio)
-        val f = File(dir, "padded.ts")
-        val filler = TsMuxer.nullPacket()
-        f.outputStream().use { o ->
-            frames.forEachIndexed { i, fr ->
-                o.write(m.write(fr))
-                if (i == 0) repeat(8000) { o.write(filler) } // the burst after the first IDR
-                repeat(40) { o.write(filler) }
-            }
-        }
-        assertEquals("", decodeErrors(f.path))
-        val counts = probe(f.path)
-        assertEquals(videoCount, counts["h264"])
-        assertEquals(audioCount, counts["aac"])
-    }
-
-    @Test fun fragmentedMp4PerFrame() {
-        assumeTrue(available)
-        val m = Fmp4Muxer(video, audio)
-        val fr = Fmp4Fragmenter(m)
-        val f = File(dir, "out.mp4")
-        f.outputStream().use { o ->
-            o.write(m.initSegment())
-            frames.forEach { fr.write(it).forEach(o::write) }
-        }
-        assertEquals("", decodeErrors(f.path))
-        val counts = probe(f.path)
-        assertEquals(videoCount - 1, counts["h264"]) // the last frame is held back until its successor comes
-        assertEquals(audioCount, counts["aac"])
-    }
-
     private fun hls(container: HlsContainer) {
         assumeTrue(available)
         val sub = File(dir, "hls-${container.extension}").apply { mkdirs() }

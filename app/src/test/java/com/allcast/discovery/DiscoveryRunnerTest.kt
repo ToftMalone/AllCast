@@ -16,14 +16,13 @@ import org.junit.Test
 
 /**
  * The runner's pipeline end to end, on a fake network: queries go out on schedule, the fake answers as the owner's
- * TVs would (a Freebox Player over Cast, a Samsung over SSDP, its description, its REST answer and its transport
- * state), and the devices come out merged and ranked. Real time, with short intervals.
+ * TVs would (a Freebox Player over Cast, a Samsung over AirPlay and its REST answer), and the devices come out
+ * merged and ranked. Real time, with short intervals.
  */
 class DiscoveryRunnerTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val timing = DiscoveryRunner.Timing(
-        mdnsFirstIntervalMs = 50, mdnsMaxIntervalMs = 200, ssdpBurstDelaysMs = listOf(50), ssdpRepeatMs = 500,
-        tickMs = 20, transportPollMs = 60, liveWindowMs = 300,
+        mdnsFirstIntervalMs = 50, mdnsMaxIntervalMs = 200, tickMs = 20, liveWindowMs = 300,
     )
     private val runner = DiscoveryRunner({ System.nanoTime() / 1_000_000 }, { Locale.FRANCE }, timing)
 
@@ -31,12 +30,15 @@ class DiscoveryRunnerTest {
         Mdns.GoogleCast, "Freebox-Player-POP-6a7b", "6a7b", 8009, "192.168.1.20",
         TxtRecord.of("id=6a7b8c9d00001111aaaa222233334444", "fn=Freebox Player", "md=Freebox Player POP", "ca=231941", "st=0"),
     )
-    private val samsungLocation = "http://192.168.1.93:9197/dmr"
+    private val samsungAirPlay = serviceRecords(
+        Mdns.AirPlay, "[TV] Samsung QN90CA 50", "Samsung", 7000, "192.168.1.93",
+        TxtRecord.of("deviceid=BC:45:5B:AE:0A:4C", "features=0x7F8AD0,0xB8BCF46", "flags=0x4", "manufacturer=Samsung", "model=QN50QN90CA"),
+    )
+    private val samsungStandby = Samples.SAMSUNG_ON.replace("\"PowerState\": \"on\"", "\"PowerState\": \"standby\"")
 
     /** Answers like the owner's network; records what was sent and fetched. */
-    private inner class FakeLan(private val sink: LanSink, var transport: String = "PLAYING") : LanLink {
+    private inner class FakeLan(private val sink: LanSink) : LanLink {
         val mdnsSent: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
-        val ssdpSent: MutableList<String> = Collections.synchronizedList(ArrayList())
         val fetched: MutableList<String> = Collections.synchronizedList(ArrayList())
         @Volatile var closed = false
 
@@ -45,29 +47,15 @@ class DiscoveryRunnerTest {
             mdnsSent += packet
             val q = DnsCodec.parse(packet, packet.size)!!
             if (q.questions.any { it.name == Mdns.GoogleCast }) response(freeboxCast).let { sink.onMdns(it, it.size, true) }
-        }
-
-        override fun sendSsdp(packet: ByteArray) {
-            check(!closed)
-            val text = String(packet, Charsets.UTF_8)
-            ssdpSent += text
-            if (Ssdp.ST_MEDIA_RENDERER in text) {
-                sink.onSsdp(Samples.ssdpResponse(samsungLocation, "uuid:0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"), "192.168.1.93")
-            }
+            if (q.questions.any { it.name == Mdns.AirPlay }) response(samsungAirPlay).let { sink.onMdns(it, it.size, true) }
         }
 
         override fun httpGet(url: String): String? {
             fetched += url
             return when (url) {
-                samsungLocation -> Samples.SAMSUNG_DMR
-                SamsungRest.url("192.168.1.93") -> Samples.SAMSUNG_ON
+                SamsungRest.url("192.168.1.93") -> samsungStandby
                 else -> null
             }
-        }
-
-        override fun httpSoap(url: String, soapAction: String, body: String): String? {
-            fetched += url
-            return if (url == "http://192.168.1.93:9197/AVTransport/control") Samples.transportInfo(transport) else null
         }
 
         override fun close() { closed = true }
@@ -90,25 +78,20 @@ class DiscoveryRunnerTest {
         var lan: FakeLan? = null
         runner.start(scope, gatewayIp = "192.168.1.254") { sink -> FakeLan(sink).also { lan = it } }
         assertTrue(runner.live.value)
-        await(what = "two devices, the Samsung busy") {
-            runner.devices.value.size == 2 && runner.devices.value.any { it.state == DeviceState.Busy }
+        await(what = "two devices, the Samsung in standby") {
+            runner.devices.value.size == 2 && runner.devices.value.any { it.state == DeviceState.Standby }
         }
         val devices = runner.devices.value
-        // The idle Cast player first; the Samsung (DLNA renderer + REST answer, one card) is busy (DLNA PLAYING).
+        // The idle Cast player first; the Samsung (AirPlay + REST answer, one card) in standby (its PowerState).
         assertEquals(listOf("Freebox Player", "Samsung QN90CA 50"), devices.map { it.name })
         assertEquals(DeviceState.Idle, devices[0].state)
-        assertEquals(listOf(Protocol.Dlna), devices[1].protocols)
-        assertEquals("Samsung", devices[1].manufacturer?.substringBefore(' '))
+        assertEquals(listOf(Protocol.AirPlay), devices[1].protocols)
+        assertEquals("QN50QN90CAFXZC", devices[1].model)
         val l = lan!!
         assertTrue(l.fetched.contains(SamsungRest.url("192.168.1.93")))
-        // Every M-SEARCH target went out, and the mDNS queries carry the QU bit.
-        assertTrue(Ssdp.SearchTargets.all { st -> l.ssdpSent.any { st in it } })
+        // The mDNS queries carry the QU bit.
         assertTrue(DnsCodec.parse(l.mdnsSent.first(), l.mdnsSent.first().size)!!.questions.all { it.unicastResponse })
         await(what = "the end of the live window") { !runner.live.value }
-
-        // The TV stops playing: the next poll makes it idle, and it stays behind the Cast player (fitness).
-        l.transport = "STOPPED"
-        await(what = "the Samsung idle") { runner.devices.value.none { it.state == DeviceState.Busy } }
 
         runner.stop()
         assertTrue(l.closed)

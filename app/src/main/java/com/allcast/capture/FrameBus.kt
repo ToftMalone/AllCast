@@ -75,7 +75,7 @@ data class AudioFormat(
  *
  * Backpressure: each [FrameSubscription] holds a bounded queue. A consumer that falls behind (more than its latency
  * or byte budget queued) loses what is queued and restarts at the next key frame, which the bus asks the encoder for
- * (debounced). A new subscriber also starts at a key frame. A slow TV never stalls a browser, nor the reverse.
+ * (debounced). A new subscriber also starts at a key frame. A slow TV never stalls another reader, nor the reverse.
  */
 class FrameBus {
     private val subscriptions = CopyOnWriteArrayList<FrameSubscription>()

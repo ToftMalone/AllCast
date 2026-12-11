@@ -38,9 +38,6 @@
     <string name="home_miracast_off_location">On this Android version, finding Miracast TVs needs the location permission, which Allcast doesn’t ask for. You can grant it in Android’s settings.</string>
     <string name="home_miracast_off_allow">Also look for Miracast TVs</string>
 
-    <string name="home_browser_title">Another screen?</string>
-    <string name="home_browser_subtitle">Open Allcast in any web browser</string>
-
     <string name="home_empty_title">No device found</string>
     <string name="home_empty_body">Check that the TV is on and connected to the same Wi-Fi as this phone: “%1$s”.</string>
     <string name="home_empty_body_unnamed">Check that the TV is on and connected to the same Wi-Fi as this phone.</string>

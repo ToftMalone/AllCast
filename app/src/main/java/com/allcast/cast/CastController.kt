@@ -71,7 +71,6 @@ class CastController(
         data object PinDone : Event
         data object ShowSession : Event
         data object ShowPlayer : Event
-        data object ShowBrowser : Event
         /** The connection failed or was cancelled: leave « Connexion en cours » and the code screen. */
         data object LeaveCastFlow : Event
         /** The mirroring session is over. */
@@ -106,9 +105,6 @@ class CastController(
     private val _pin = MutableStateFlow<PinRequest?>(null)
     val pin: StateFlow<PinRequest?> = _pin.asStateFlow()
 
-    private val _browserAddress = MutableStateFlow<String?>(null)
-    val browserAddress: StateFlow<String?> = _browserAddress.asStateFlow()
-
     private val _requests = MutableStateFlow<Request?>(null)
     val requests: StateFlow<Request?> = _requests.asStateFlow()
 
@@ -125,12 +121,6 @@ class CastController(
     fun canMirror(device: Device): Boolean = registry.best(device, Capability.Mirror) != null
 
     fun canPlay(device: Device, type: MediaType): Boolean = registry.best(device, type.need) != null
-
-    val browserAvailable: Boolean get() = registry.browser != null
-
-    /** The pseudo-device of the browser mode while it runs (its session's deviceId is [BROWSER_DEVICE_ID]). */
-    var browserDevice: Device? = null
-        private set
 
     // A connection with its scope and the HTTP leases it took.
 
@@ -268,7 +258,7 @@ class CastController(
     // Mirroring.
 
     /** [impl]: the protocol tried now, then the one that mirrors (it changes when a protocol fails to connect). */
-    private inner class MirrorRun(val device: Device, var impl: CastProtocol, val source: ScreenSource, val browser: Boolean) {
+    private inner class MirrorRun(val device: Device, var impl: CastProtocol, val source: ScreenSource) {
         val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
         var capture: CaptureHandle? = null
         val links = MutableStateFlow<Link?>(null)
@@ -295,19 +285,7 @@ class CastController(
      */
     fun startMirroring(device: Device, source: ScreenSource): Boolean {
         val impl = registry.best(device, Capability.Mirror) ?: return false
-        begin(MirrorRun(device, impl, source, browser = false))
-        return true
-    }
-
-    /** « Un autre écran ? »: the browser mode. False while no browser implementation is registered. */
-    fun openBrowser(): Boolean {
-        val impl = registry.browser ?: return false
-        val d = Device(
-            BROWSER_DEVICE_ID, Protocol.Browser.label, DeviceKind.Computer,
-            listOf(Endpoint(Protocol.Browser, host.localAddress.orEmpty(), capabilities = setOf(Capability.Mirror))),
-        )
-        browserDevice = d
-        begin(MirrorRun(d, impl, ScreenSource.WholeScreen, browser = true))
+        begin(MirrorRun(device, impl, source))
         return true
     }
 
@@ -347,7 +325,6 @@ class CastController(
         if (grant == null) {
             host.stopCapture(null)
             run.scope.cancel()
-            if (run.browser) browserDevice = null
             return
         }
         mirror = run
@@ -360,10 +337,8 @@ class CastController(
         val sound = settings.soundOnTv && audioGranted
         if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
         log(run.device, null, CastJob.Mirror, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(run.device))
-        if (!run.browser) {
-            _connect.value = ConnectState(id, run.impl.protocol, 0)
-            emit(Event.ShowConnecting(id))
-        }
+        _connect.value = ConnectState(id, run.impl.protocol, 0)
+        emit(Event.ShowConnecting(id))
         val capture = when (val r = host.startCapture(grant, run.source, sound, settings.quality)) {
             is CastResult.Ok -> r.value
             is CastResult.Err -> {
@@ -384,7 +359,7 @@ class CastController(
                 log(run.device, run.impl.protocol, CastJob.Mirror, CastJournal.Step.Capture, CastJournal.Outcome.Ended, dead)
                 return failMirror(run, dead)
             }
-            val next = if (run.browser) null else fallback(run.device, Capability.Mirror, error, tried, CastJob.Mirror)
+            val next = fallback(run.device, Capability.Mirror, error, tried, CastJob.Mirror)
             if (next == null || mirror !== run) return failMirror(run, error)
             run.impl = next
             _connect.value = ConnectState(id, next.protocol, 0)
@@ -398,17 +373,11 @@ class CastController(
 
     /** Connects through [MirrorRun.impl] and starts mirroring: null once the picture is on its way, else why not. */
     private suspend fun attemptMirror(run: MirrorRun, capture: CaptureHandle): CastError? {
-        val link = when (val r = open(run.device, run.impl, CastJob.Mirror, run.scope, showProgress = !run.browser)) {
+        val link = when (val r = open(run.device, run.impl, CastJob.Mirror, run.scope, showProgress = true)) {
             is CastResult.Ok -> r.value
             is CastResult.Err -> return r.error
         }
         run.link = link
-        if (run.browser) {
-            _browserAddress.value = link.connection.viewerAddress
-            emit(Event.ShowBrowser)
-            val s = link.connection.link.first { it != LinkState.Waiting }
-            if (s != LinkState.Connected) return (s as? LinkState.Lost)?.error ?: CastError.LinkLost()
-        }
         _connect.update { c -> c?.copy(step = maxOf(c.step, ConnectStep.Sending.ordinal)) }
         return when (val r = link.connection.startMirroring(capture)) {
             is CastResult.Ok -> {
@@ -432,7 +401,6 @@ class CastController(
         mirror = null
         _connect.value = null
         _pin.value = null
-        _browserAddress.value = null
         release(run)
         emit(Event.LeaveCastFlow)
         if (error != CastError.PairingCancelled) {
@@ -462,7 +430,6 @@ class CastController(
                 }
                 run.link = null
                 run.scope.cancel()
-                if (run.browser && browserDevice === run.device) browserDevice = null
             } finally {
                 releasing -= run
                 run.released.complete(Unit)
@@ -567,7 +534,6 @@ class CastController(
         _session.value = null
         _preview.value = null
         _connect.value = null
-        _browserAddress.value = null
         emit(Event.SessionEnded)
         notice?.let { emit(Event.Notice(it)) }
         release(run)
@@ -585,7 +551,6 @@ class CastController(
         mirror = null
         run.scope.cancel()
         scope.launch { release(run) }
-        if (run.browser) _browserAddress.value = null
         emit(Event.LeaveCastFlow)
     }
 
@@ -637,7 +602,7 @@ class CastController(
             val s = _session.value ?: return
             val device = run?.device ?: return
             // begin() ends the old session before asking for a new consent.
-            if (s.deviceId == BROWSER_DEVICE_ID) openBrowser() else startMirroring(device, s.source)
+            startMirroring(device, s.source)
             return
         }
         run.linkJob?.cancel()
@@ -920,12 +885,9 @@ class CastController(
 
     internal fun seedPlayer(state: PlayerState?) { _player.value = state }
 
-    internal fun seedBrowserAddress(address: String?) { _browserAddress.value = address }
-
     internal fun seedJournal(entries: List<CastJournal.Entry>) = journal.seed(entries)
 
     companion object {
-        const val BROWSER_DEVICE_ID = "browser"
         const val DEFAULT_VOLUME = 0.5f
 
         /** How long a new mirroring session waits for the previous one's teardown. */

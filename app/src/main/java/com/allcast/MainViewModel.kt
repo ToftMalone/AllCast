@@ -54,8 +54,6 @@ sealed interface Page {
     data object Session : Page
     /** Lecteur à distance. */
     data object Player : Page
-    /** Mode navigateur. */
-    data object Browser : Page
     data object Settings : Page
     /** Réglages › Journal technique: the casting core's last steps, in memory only. */
     data object Journal : Page
@@ -69,7 +67,7 @@ data class NavState(
 
 /**
  * Where device discovery is (discovery/DeviceDiscovery.kt), as the screens show it. Discovery fills
- * [MainViewModel.devices] from every way the phone can see a screen: the local network (mDNS, SSDP, Samsung's REST
+ * [MainViewModel.devices] from every way the phone can see a screen: the local network (mDNS, Samsung's REST
  * answer) and Wi-Fi Direct (Miracast screens).
  */
 data class DiscoveryState(
@@ -134,8 +132,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when (_nav.value.page) {
             // Closing the code screen cancels the pairing (the core then leaves « Connexion en cours » too).
             is Page.Pin -> if (g.cast.pin.value != null) { g.cast.cancelConnect(); return true }
-            // Leaving the browser page before a browser connected stops the waiting.
-            Page.Browser -> if (g.cast.session.value == null && g.cast.browserDevice != null) g.cast.cancelConnect()
             else -> Unit
         }
         return pop()
@@ -191,7 +187,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         DeviceRanker.rank(devices, DeviceRanker.Action.Mirror, getApplication<Application>().resources.configuration.locales[0])
 
     fun device(id: String?): Device? =
-        _devices.value.firstOrNull { it.id == id } ?: g.cast.browserDevice?.takeIf { it.id == id }
+        _devices.value.firstOrNull { it.id == id }
 
     /**
      * The device of the home screen's « Recommandé » card: the top-ranked one (idle first, then unknown, busy and in
@@ -229,7 +225,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             CastController.Event.PinDone -> if (page is Page.Pin) pop()
             CastController.Event.ShowSession -> { leaveCastFlow(); open(Page.Session) }
             CastController.Event.ShowPlayer -> if (page != Page.Player) open(Page.Player)
-            CastController.Event.ShowBrowser -> if (page != Page.Browser) open(Page.Browser)
             CastController.Event.LeaveCastFlow -> leaveCastFlow()
             // The session and player pages leave by themselves once their state is gone.
             CastController.Event.SessionEnded, CastController.Event.PlayerEnded -> Unit
@@ -391,14 +386,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** « Infos techniques » open on the session page (kept from one session to the next). */
     val sessionInfoExpanded = MutableStateFlow(false)
 
-    // Other ways to cast (unit "other": Navigateur).
-
-    /** Where the browser mode's page is served (« ip:port »), once the browser protocol serves it; null until then. */
-    val browserAddress: StateFlow<String?> = g.cast.browserAddress
-
-    /** « Un autre écran ? »: false when no browser implementation is registered (the caller says so). */
-    fun openBrowser(): Boolean = cast.openBrowser()
-
     /** Réglages › Journal technique: the last steps of the casting core, newest first (in memory only). */
     val journal: StateFlow<List<com.allcast.cast.CastJournal.Entry>> get() = g.cast.journal.entries
 
@@ -407,11 +394,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         "Allcast ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · " +
             "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
     )
-
-    /** Leaving the browser page while no browser has connected: the waiting stops. */
-    fun leaveBrowser() {
-        back()
-    }
 
     // No Wi-Fi Direct scan while something is cast: it would take the radio off the Wi-Fi channel. (After the flows it
     // reads, which are declared above.)
@@ -448,9 +430,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     @VisibleForTesting
     internal fun seedPlayer(state: PlayerState?) = cast.seedPlayer(state)
-
-    @VisibleForTesting
-    internal fun seedBrowserAddress(address: String?) = cast.seedBrowserAddress(address)
 
     @VisibleForTesting
     internal fun seedJournal(entries: List<com.allcast.cast.CastJournal.Entry>) = cast.seedJournal(entries)

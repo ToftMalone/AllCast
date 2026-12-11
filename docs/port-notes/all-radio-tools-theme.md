@@ -1,5 +1,7 @@
 # All Radio Tools → Allcast: theme, fonts, icons, resources and `ui/components` (implementation notes)
 
+> **Note (December 2026):** DLNA/UPnP and the browser mode were removed from the app on the owner's decision; what these notes say of them is kept for the record.
+
 Source: `/home/user/toftmalone/all-radio-tools` (package `com.allnetworktools`, read-only). All paths below are relative to that root
 unless stated. Every file listed in the task was read in full.
 

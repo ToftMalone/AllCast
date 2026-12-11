@@ -15,12 +15,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** The description fetcher and its address checks, against a loopback HTTP server. */
+/** The REST fetcher (Samsung's answer) and its address checks, against a loopback HTTP server. */
 class LanHttpTest {
     private lateinit var server: HttpServer
     private val hits = AtomicInteger()
-    private var soapAction: String? = null
-    private var soapBody: String? = null
     private val base get() = "http://127.0.0.1:${server.address.port}"
     private val http = LanHttp(connectTimeoutMs = 500, readTimeoutMs = 500, maxBytes = 64 * 1024)
 
@@ -29,31 +27,25 @@ class LanHttpTest {
         fun reply(path: String, code: Int, body: String, headers: Map<String, String> = emptyMap()) =
             server.createContext(path) { ex ->
                 hits.incrementAndGet()
-                if (ex.requestMethod == "POST") {
-                    soapAction = ex.requestHeaders.getFirst("SOAPACTION")
-                    soapBody = ex.requestBody.readBytes().toString(Charsets.UTF_8)
-                }
                 headers.forEach { (k, v) -> ex.responseHeaders.add(k, v) }
                 val bytes = body.toByteArray(Charsets.UTF_8)
                 ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
                 if (bytes.isNotEmpty()) ex.responseBody.use { it.write(bytes) } else ex.close()
             }
-        reply("/dmr", 200, Samples.SAMSUNG_DMR, mapOf("Content-Type" to "text/xml; charset=\"utf-8\""))
+        reply("/api/v2/", 200, Samples.SAMSUNG_ON, mapOf("Content-Type" to "application/json; charset=\"utf-8\""))
         reply("/missing", 404, "no")
-        reply("/hop", 302, "", mapOf("Location" to "/dmr"))
-        reply("/away", 302, "", mapOf("Location" to "http://93.184.216.34/dmr"))
+        reply("/hop", 302, "", mapOf("Location" to "/api/v2/"))
+        reply("/away", 302, "", mapOf("Location" to "http://93.184.216.34/api/v2/"))
         reply("/big", 200, "x".repeat(100 * 1024))
-        reply("/upnp/control/AVTransport1", 200, Samples.transportInfo("PLAYING"))
         server.start()
     }
 
     @After fun stopServer() = server.stop(0)
 
-    @Test fun readsADescriptionTheParserTakes() {
-        val xml = http.get("$base/dmr")
-        assertNotNull(xml)
-        val d = Upnp.parseDescription(xml!!, "$base/dmr")!!
-        assertEquals("$base/AVTransport/control", d.renderers.single().avTransport!!.controlUrl)
+    @Test fun readsAnAnswerTheParserTakes() {
+        val json = http.get("$base/api/v2/")
+        assertNotNull(json)
+        assertEquals("BC:45:5B:AE:0A:4C", SamsungRest.parse(json!!)!!.wifiMac)
     }
 
     @Test fun failuresAreNull() {
@@ -63,7 +55,7 @@ class LanHttpTest {
     }
 
     @Test fun redirectsStayOnTheLocalNetwork() {
-        assertEquals(Samples.SAMSUNG_DMR, http.get("$base/hop"))
+        assertEquals(Samples.SAMSUNG_ON, http.get("$base/hop"))
         val before = hits.get()
         assertNull(http.get("$base/away")) // the public address is never contacted
         assertEquals(before + 1, hits.get())
@@ -74,14 +66,6 @@ class LanHttpTest {
         assertNull(http.get("http://example.com/dmr")) // a name is never resolved
         assertNull(http.get("https://127.0.0.1:${server.address.port}/dmr")) // http only
         assertNull(http.get("file:///etc/passwd"))
-    }
-
-    @Test fun postsSoapActions() {
-        val (action, body) = Upnp.getTransportInfo()
-        val reply = http.soap("$base/upnp/control/AVTransport1", action, body)
-        assertEquals(TransportState.Playing, Upnp.parseTransportInfo(reply!!))
-        assertEquals(action, soapAction)
-        assertTrue(soapBody!!.contains("GetTransportInfo"))
     }
 
     @Test fun aSilentServerTimesOut() {

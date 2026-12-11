@@ -10,7 +10,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -18,7 +17,6 @@ import kotlinx.coroutines.sync.withPermit
 /** Where incoming datagrams go. Called from the sockets' receive threads. */
 interface LanSink {
     fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean)
-    fun onSsdp(text: String, sourceIp: String)
 }
 
 /**
@@ -29,10 +27,7 @@ interface LanSink {
 interface LanLink {
     /** One mDNS datagram to 224.0.0.251:5353, from the query socket (its replies come back as legacy unicast). */
     fun sendMdns(packet: ByteArray)
-    /** One M-SEARCH to 239.255.255.250:1900, from the search socket. */
-    fun sendSsdp(packet: ByteArray)
     fun httpGet(url: String): String?
-    fun httpSoap(url: String, soapAction: String, body: String): String?
     /** One mDNS datagram straight to [ip]:5353 (RFC 6762 §5.5), from the query socket: its replies come back to it. */
     fun sendMdnsTo(ip: String, packet: ByteArray) {}
     /** `GET /info` of an AirPlay receiver at [ip]:[port]: the body (a plist), null when nothing answers with a 200. */
@@ -42,7 +37,7 @@ interface LanLink {
 
 /**
  * Runs a [DiscoveryEngine] on the local network: it sends the queries on schedule, hands what comes back to the
- * engine, fetches descriptions, transport states and Samsung's REST answer, expires what is old, and publishes the
+ * engine, fetches AirPlay's `/info` and Samsung's REST answer, expires what is old, and publishes the
  * devices ranked ([DeviceRanker], mirroring first). It holds no Android object: the Android layer (DeviceDiscovery)
  * opens the [LanLink] and feeds the Wi-Fi Direct peers; the JVM tests run it with fakes.
  *
@@ -57,13 +52,8 @@ class DiscoveryRunner(
         /** mDNS queries: the first interval (RFC 6762 §5.2: at least 1 s), doubled each time up to [mdnsMaxIntervalMs]. */
         val mdnsFirstIntervalMs: Long = 1_000,
         val mdnsMaxIntervalMs: Long = 60_000,
-        /** M-SEARCH rounds (every search target each time) at start, the delays between them, then a round every [ssdpRepeatMs]. */
-        val ssdpBurstDelaysMs: List<Long> = listOf(1_000, 2_000),
-        val ssdpRepeatMs: Long = 60_000,
         /** Housekeeping: expiry, follow-ups, fetches, publication. */
         val tickMs: Long = 1_000,
-        /** `GetTransportInfo` of each renderer. */
-        val transportPollMs: Long = 10_000,
         /** How long the home screen says « Recherche… » after a start or a refresh. */
         val liveWindowMs: Long = 12_000,
         /** HTTP requests at once. */
@@ -94,10 +84,6 @@ class DiscoveryRunner(
         override fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean) {
             val events = synchronized(lock) { engine.onMdnsPacket(data, length, legacyUnicast) }
             if (events.isNotEmpty()) answered.set(true)
-        }
-
-        override fun onSsdp(text: String, sourceIp: String) {
-            synchronized(lock) { engine.onSsdpPacket(text, sourceIp) }
         }
     }
 
@@ -134,12 +120,6 @@ class DiscoveryRunner(
             restartSchedules()
         }
         run.launch { housekeeping() }
-        run.launch {
-            while (isActive) {
-                delay(timing.transportPollMs)
-                pollTransport()
-            }
-        }
     }
 
     /**
@@ -186,7 +166,6 @@ class DiscoveryRunner(
         _live.value = true
         val started = ArrayList<Job>()
         started += s.launch { mdnsSchedule() }
-        started += s.launch { ssdpSchedule() }
         started += s.launch {
             delay(timing.liveWindowMs)
             _live.value = false
@@ -211,22 +190,6 @@ class DiscoveryRunner(
         }
     }
 
-    private suspend fun ssdpSchedule() {
-        fun round() {
-            val l = currentLink() ?: return
-            for (st in Ssdp.SearchTargets) runCatching { l.sendSsdp(Ssdp.mSearch(st).toByteArray(Charsets.UTF_8)) }
-        }
-        round()
-        for (d in timing.ssdpBurstDelaysMs) {
-            delay(d)
-            round()
-        }
-        while (true) {
-            delay(timing.ssdpRepeatMs)
-            round()
-        }
-    }
-
     private suspend fun housekeeping() {
         while (true) {
             tickOnce()
@@ -245,11 +208,6 @@ class DiscoveryRunner(
             val missing = answered.getAndSet(false)
             val q = synchronized(lock) { engine.mdnsFollowUps(unicastResponse = true, missing = missing) }
             q.forEach { runCatching { l.sendMdns(it) } }
-            val urls = synchronized(lock) { engine.descriptionsToFetch() }
-            for (url in urls) fetch("d:$url") { e ->
-                val xml = l.httpGet(url)
-                apply(e) { if (xml != null) it.onUpnpDescription(url, xml) else it.onUpnpDescriptionFailed(url) }
-            }
             val airplay = synchronized(lock) { engine.airplayProbes().map { it to engine.airplayProbeQueries(id = 0) } }
             for ((ip, packets) in airplay) {
                 if (!LanAddress.isLocalHost(ip)) continue
@@ -266,17 +224,6 @@ class DiscoveryRunner(
             }
         }
         publish()
-    }
-
-    /** `GetTransportInfo` of every renderer known (a pass; the tests call it directly). */
-    internal fun pollTransport() {
-        val l = currentLink() ?: return
-        val targets = synchronized(lock) { engine.transportInfoTargets() }
-        for (t in targets) fetch("t:${t.udn}") { e ->
-            val (action, body) = Upnp.getTransportInfo(t.serviceType)
-            val xml = l.httpSoap(t.controlUrl, action, body) ?: return@fetch
-            apply(e) { it.onTransportInfo(t.udn, xml) }
-        }
     }
 
     /** Hands a fetched answer to [e] if it is still the current engine (an answer from an earlier run is dropped). */

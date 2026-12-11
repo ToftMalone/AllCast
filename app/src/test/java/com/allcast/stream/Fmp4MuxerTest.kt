@@ -91,22 +91,22 @@ class Fmp4MuxerTest {
         assertEquals(2, ByteBuffer.wrap(tree(f2).first { it.first == "moof/mfhd" }.second.body, 4, 4).int)
     }
 
-    @Test fun fragmenterPerFrameTimesFromTimestamps() {
+    @Test fun fragmenterTimesFromTimestamps() {
         val m = Fmp4Muxer(MuxFixtures.video, MuxFixtures.audio)
         val fr = Fmp4Fragmenter(m)
         val frames = MuxFixtures.frames(1.0)
-        val out = frames.flatMap { fr.write(it) }
-        // Every video frame but the held-back last one, every audio frame.
-        assertEquals(frames.count { it.track == Track.Video } - 1 + frames.count { it.track == Track.Audio }, out.size)
-        val videoTimes = out.map { tree(it) }.filter { t ->
-            ByteBuffer.wrap(t.first { it.first == "moof/traf/tfhd" }.second.body, 4, 4).int == Fmp4Muxer.VIDEO_TRACK
-        }.map { t -> ByteBuffer.wrap(t.first { it.first == "moof/traf/tfdt" }.second.body, 4, 8).long }
-        assertEquals(0L, videoTimes[0])
-        assertEquals(3000L, videoTimes[1])
-        assertEquals(29, videoTimes.size)
+        frames.forEach { fr.write(it) }
+        val boxes = tree(fr.cut())
+        // One video fragment (every frame, the held-back last one included), then one audio fragment.
+        val tfhds = boxes.filter { it.first == "moof/traf/tfhd" }.map { ByteBuffer.wrap(it.second.body, 4, 4).int }
+        assertEquals(listOf(Fmp4Muxer.VIDEO_TRACK, Fmp4Muxer.AUDIO_TRACK), tfhds)
+        val tfdts = boxes.filter { it.first == "moof/traf/tfdt" }.map { ByteBuffer.wrap(it.second.body, 4, 8).long }
+        assertEquals(0L, tfdts[0])
+        val videoTrun = ByteBuffer.wrap(boxes.first { it.first == "moof/traf/trun" }.second.body)
+        videoTrun.int
+        assertEquals(frames.count { it.track == Track.Video }, videoTrun.int)
         // AVCC samples: no start codes, no SPS/PPS in the samples.
-        val firstMdat = tree(out.first { tree(it).any { b -> b.first == "moof/traf/tfhd" && ByteBuffer.wrap(b.second.body, 4, 4).int == 1 } })
-            .first { it.first == "mdat" }.second.body
+        val firstMdat = boxes.first { it.first == "mdat" }.second.body
         assertEquals(H264.NAL_IDR, firstMdat[4].toInt() and 0x1F)
     }
 }

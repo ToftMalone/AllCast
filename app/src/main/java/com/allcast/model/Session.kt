@@ -8,7 +8,7 @@ enum class SessionStatus { Live, Paused, Lost, Protected }
 /**
  * Live figures of a mirroring session (Infos techniques), as measured: each one null until something measured it (the
  * screen shows « — »). Resolution, frame rate and bitrate are the encoder's output; the latency is what the protocol
- * measured (Cast Streaming's RTCP reports, the browser's echo), never an estimate.
+ * measured (Cast Streaming's RTCP reports), never an estimate.
  */
 data class SessionStats(
     val resolutionLines: Int? = null,

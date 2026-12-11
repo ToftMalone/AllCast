@@ -9,8 +9,7 @@ import java.net.URLConnection
 import java.nio.charset.Charset
 
 /**
- * The small HTTP client of discovery: UPnP descriptions, `GetTransportInfo` and Samsung's REST answer. Blocking (call
- * it on an IO thread), short timeouts, bodies capped at [maxBytes], no proxy, no cookies, no cache. It only talks to
+ * The small HTTP client of discovery: Samsung's REST answer. Blocking (call it on an IO thread), short timeouts, bodies capped at [maxBytes], no proxy, no cookies, no cache. It only talks to
  * literal local addresses ([LanAddress.isLocalUrl]); a redirect is followed only to another local address, at most
  * [maxRedirects] times. Every failure (refused, timeout, not 2xx, too big, not local) is a null.
  *
@@ -23,16 +22,9 @@ class LanHttp(
     private val readTimeoutMs: Int = 2500,
     private val maxBytes: Int = 512 * 1024,
     private val maxRedirects: Int = 2,
-    private val userAgent: String = "Allcast/1.0 UPnP/1.1",
+    private val userAgent: String = "Allcast/1.0",
 ) {
     fun get(url: String): String? = request(url, null, emptyMap(), 0)
-
-    /** A SOAP action ([Upnp.getTransportInfo] gives its header and body). */
-    fun soap(url: String, soapAction: String, body: String): String? = request(
-        url, body.toByteArray(Charsets.UTF_8),
-        mapOf("Content-Type" to "text/xml; charset=\"utf-8\"", "SOAPACTION" to soapAction),
-        0,
-    )
 
     private fun request(url: String, body: ByteArray?, headers: Map<String, String>, hops: Int): String? {
         if (!LanAddress.isLocalUrl(url)) return null

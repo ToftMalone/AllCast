@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- DLNA : le titre que la TV affiche pour l’écran du téléphone envoyé en direct. -->
-    <string name="dlna_screen_title">Écran du téléphone</string>
-</resources>

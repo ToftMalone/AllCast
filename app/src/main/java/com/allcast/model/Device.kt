@@ -2,9 +2,9 @@ package com.allcast.model
 
 /** What a protocol endpoint of a device can receive. */
 enum class Capability {
-    /** Live mirroring of the phone's screen with low latency (Cast Streaming, Miracast, browser). */
+    /** Live mirroring of the phone's screen with low latency (Cast Streaming, AirPlay's screen mirroring, Miracast). */
     Mirror,
-    /** Mirroring with several seconds of delay (HLS or MPEG-TS over HTTP: AirPlay, DLNA). */
+    /** Mirroring with several seconds of delay (AirPlay's HLS). */
     MirrorDelayed,
     Video,
     Audio,
@@ -16,10 +16,10 @@ enum class DeviceKind { Tv, Dongle, SetTopBox, Speaker, Computer, Unknown }
 
 /**
  * Whether the device can take a cast now, merged from what each of its protocols reports (discovery/DeviceMerger.kt):
- * - [Busy] when any protocol says something already plays on it (Cast `st=1` or `rs`, AirPlay session flag, a DLNA
- *   transport playing, a Miracast sink with no session available);
+ * - [Busy] when any protocol says something already plays on it (Cast `st=1` or `rs`, AirPlay session flag, a
+ *   Miracast sink with no session available);
  * - else [Standby] when a power signal says so (Samsung `PowerState`, Cast `isStandBy`) and no power signal says on;
- * - else [Idle] when a protocol says it is free (Cast `st=0`, DLNA stopped, Miracast session available) or on;
+ * - else [Idle] when a protocol says it is free (Cast `st=0`, Miracast session available) or on;
  * - else [Unknown] (an AirPlay-only TV, which keeps advertising in standby).
  */
 enum class DeviceState { Idle, Busy, Standby, Unknown }
@@ -32,7 +32,7 @@ data class Endpoint(
     val capabilities: Set<Capability>,
     /** Pairing by a code shown on the TV (AirPlay). */
     val needsPin: Boolean = false,
-    /** Protocol-specific details (Cast device id, AirPlay features, UPnP control URLs…). */
+    /** Protocol-specific details (Cast device id, AirPlay features…). */
     val attributes: Map<String, String> = emptyMap(),
 )
 
@@ -44,12 +44,10 @@ data class Endpoint(
  * The user picks a device, never a protocol, and has no order to set: Allcast takes the protocol that does the job
  * best, by a fixed ranking per capability ([Ranking]):
  * - mirroring the screen: the live protocols first (Google Cast's Cast Streaming, then AirPlay's own screen
- *   mirroring on receivers that take it without FairPlay), then the delayed streams: DLNA (an MPEG-TS stream, a few
- *   seconds late), then AirPlay's HLS (15 to 20 s late). A device that only answers to Miracast is handed to the
+ *   mirroring on receivers that take it without FairPlay), then the delayed stream: AirPlay's HLS (15 to 20 s
+ *   late). A device that only answers to Miracast is handed to the
  *   phone's own cast panel (Smart View, [miracastOnly]); Allcast does not mirror over Miracast itself.
- * - videos, photos and music: Google Cast (its receiver plays the file and reports its state), then DLNA (a UPnP
- *   renderer fetches the file), then AirPlay.
- * The browser mode is not a device endpoint: it has its own card on the home screen.
+ * - videos, photos and music: Google Cast (its receiver plays the file and reports its state), then AirPlay.
  */
 data class Device(
     val id: String,
@@ -95,7 +93,7 @@ data class Device(
     }
 
     /** The protocol the device is shown with (its card colour and shape). */
-    val primary: Protocol get() = best() ?: Protocol.Browser
+    val primary: Protocol get() = best() ?: Protocol.Miracast
 
     /** The protocol Allcast mirrors the screen with, null when Allcast cannot mirror to it itself (Miracast only). */
     val mirrorProtocol: Protocol? get() = best(Capability.Mirror)
@@ -105,7 +103,7 @@ data class Device(
 
     /**
      * Its screen is mirrored only through the system's own cast panel: Miracast, and no other protocol of the device
-     * mirrors (a DLNA renderer that plays files but not a screen, say).
+     * mirrors (an AirPlay receiver that plays files but not a screen, say).
      */
     val mirrorsThroughSystem: Boolean get() = mirrorProtocol == null && Protocol.Miracast in protocols
 
@@ -113,16 +111,15 @@ data class Device(
     object Ranking {
         /**
          * Mirroring the screen: the live protocols first ([best] takes an endpoint with [Capability.Mirror] before
-         * any delayed one, so AirPlay's live screen comes before DLNA), then the delayed streams by their delay. DLNA's live
-         * MPEG-TS (one HTTP body, its clock slowed once the TV plays so the TV catches up) comes before AirPlay's HLS, which can
-         * never start before three 4 s segments (RFC 8216 §6.3.3), so 15 to 20 s behind. Miracast is the system's.
+         * any delayed one, so AirPlay's live screen comes before its HLS), then AirPlay's HLS, which can never start
+         * before three 4 s segments (RFC 8216 §6.3.3), so 15 to 20 s behind. Miracast is the system's.
          */
-        val Mirror = listOf(Protocol.GoogleCast, Protocol.Dlna, Protocol.AirPlay)
+        val Mirror = listOf(Protocol.GoogleCast, Protocol.AirPlay)
 
         /** Playing a file (video, photo, music). */
-        val Media = listOf(Protocol.GoogleCast, Protocol.Dlna, Protocol.AirPlay)
+        val Media = listOf(Protocol.GoogleCast, Protocol.AirPlay)
 
         /** The protocol a device is shown with: the one it does the most with, Miracast last. */
-        val Display = listOf(Protocol.GoogleCast, Protocol.AirPlay, Protocol.Dlna, Protocol.Miracast)
+        val Display = listOf(Protocol.GoogleCast, Protocol.AirPlay, Protocol.Miracast)
     }
 }

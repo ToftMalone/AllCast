@@ -79,7 +79,7 @@ private fun StepRow(number: Int, text: String) {
 }
 
 /**
- * Help of the « Aide » buttons (Navigateur, Miracast): a dialog with a title and numbered steps. The mockups give the
+ * Help of the « Aide » buttons (Miracast): a dialog with a title and numbered steps. The mockups give the
  * button no target; this is the smallest real help.
  */
 @Composable

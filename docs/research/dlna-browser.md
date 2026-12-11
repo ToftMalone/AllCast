@@ -1,5 +1,7 @@
 # Allcast: DLNA/UPnP renderer control, live screen to DLNA, browser receiver, local server, shared mux pipeline
 
+> **Removed from the app (December 2026, the owner's decision):** Allcast no longer has DLNA/UPnP nor the browser mode; this report is kept for the record.
+
 Research date: 11 December 2026. Target: Kotlin + Compose app, minSdk 31, targetSdk 37 (Android 17).
 
 **Evidence labels**

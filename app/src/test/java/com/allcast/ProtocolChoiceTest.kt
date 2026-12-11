@@ -18,30 +18,27 @@ class ProtocolChoiceTest {
     private fun device(vararg e: Endpoint) = Device("d", "TV", DeviceKind.Tv, e.toList())
 
     private val cast = Endpoint(Protocol.GoogleCast, "10.0.0.2", 8009, media + Capability.Mirror)
-    private val dlna = Endpoint(Protocol.Dlna, "10.0.0.2", 49152, media + Capability.MirrorDelayed)
     private val airplay = Endpoint(Protocol.AirPlay, "10.0.0.2", 7000, media + Capability.MirrorDelayed, needsPin = true)
     private val miracast = Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror))
 
-    @Test fun mirroringPrefersCastThenAirPlayThenDlna() {
-        assertEquals(Protocol.GoogleCast, device(dlna, airplay, cast).mirrorProtocol)
-        assertEquals(Protocol.Dlna, device(dlna, airplay).mirrorProtocol) // the live TS before the HLS
-        assertEquals(Protocol.Dlna, device(dlna).mirrorProtocol)
+    @Test fun mirroringPrefersCastThenAirPlay() {
+        assertEquals(Protocol.GoogleCast, device(airplay, cast).mirrorProtocol)
+        assertEquals(Protocol.AirPlay, device(airplay).mirrorProtocol) // its HLS, delayed
     }
 
-    /** AirPlay's live screen (a receiver that takes it without FairPlay) comes before DLNA's delayed stream. */
-    @Test fun liveAirPlayBeforeDelayedDlna() {
+    /** AirPlay's live screen (a receiver that takes it without FairPlay) comes before its delayed HLS. */
+    @Test fun liveAirPlay() {
         val live = airplay.copy(capabilities = airplay.capabilities + Capability.Mirror)
-        assertEquals(Protocol.AirPlay, device(dlna, live).mirrorProtocol)
-        assertEquals(Protocol.GoogleCast, device(dlna, live, cast).mirrorProtocol)
-        // Without the live protocol (tried and failed), DLNA, then nothing more.
-        assertEquals(Protocol.Dlna, device(dlna, live).best(Capability.Mirror) { it != Protocol.AirPlay })
-        // Media keep their own ranking.
-        assertEquals(Protocol.Dlna, device(dlna, live).best(Capability.Video))
+        assertEquals(Protocol.AirPlay, device(live).mirrorProtocol)
+        assertEquals(Protocol.GoogleCast, device(live, cast).mirrorProtocol)
+        // Without AirPlay (tried and failed), Google Cast, then nothing more.
+        assertEquals(Protocol.GoogleCast, device(live, cast).best(Capability.Mirror) { it != Protocol.AirPlay })
+        assertNull(device(live).best(Capability.Mirror) { it != Protocol.AirPlay })
     }
 
-    @Test fun mediaPrefersCastThenDlnaThenAirPlay() {
-        assertEquals(Protocol.GoogleCast, device(airplay, dlna, cast).best(Capability.Video))
-        assertEquals(Protocol.Dlna, device(airplay, dlna).best(Capability.Photo))
+    @Test fun mediaPrefersCastThenAirPlay() {
+        assertEquals(Protocol.GoogleCast, device(airplay, cast).best(Capability.Video))
+        assertEquals(Protocol.AirPlay, device(airplay, cast).best(Capability.Photo) { it != Protocol.GoogleCast })
         assertEquals(Protocol.AirPlay, device(airplay).best(Capability.Audio))
     }
 
@@ -49,26 +46,25 @@ class ProtocolChoiceTest {
         // Allcast does not mirror over Miracast itself: a Miracast-only TV goes to the phone's cast panel.
         assertNull(device(miracast).mirrorProtocol)
         assertTrue(device(miracast).miracastOnly)
-        // With another protocol, that one mirrors (delayed DLNA rather than nothing).
-        assertEquals(Protocol.Dlna, device(miracast, dlna).mirrorProtocol)
-        assertFalse(device(miracast, dlna).miracastOnly)
+        assertTrue(device(miracast).mirrorsThroughSystem)
+        // With another protocol, that one mirrors (AirPlay's delayed stream rather than nothing).
+        assertEquals(Protocol.AirPlay, device(miracast, airplay).mirrorProtocol)
+        assertFalse(device(miracast, airplay).miracastOnly)
     }
 
     @Test fun capabilityFiltersProtocols() {
         val noAudio = cast.copy(capabilities = setOf(Capability.Mirror, Capability.Video))
-        assertEquals(Protocol.Dlna, device(noAudio, dlna).best(Capability.Audio))
+        assertEquals(Protocol.AirPlay, device(noAudio, airplay).best(Capability.Audio))
         assertNull(device(miracast).best(Capability.Audio))
     }
 
     @Test fun primaryProtocol() {
-        assertEquals(Protocol.GoogleCast, device(dlna, cast).primary)
-        assertEquals(Protocol.AirPlay, device(dlna, airplay).primary)
+        assertEquals(Protocol.GoogleCast, device(airplay, cast).primary)
+        assertEquals(Protocol.AirPlay, device(miracast, airplay).primary)
         assertEquals(Protocol.Miracast, device(miracast).primary)
-        // No endpoint known yet (added by hand): shown with the browser's colours.
-        assertEquals(Protocol.Browser, device().primary)
     }
 
     @Test fun protocolsAreListedOnce() {
-        assertEquals(listOf(Protocol.GoogleCast, Protocol.Dlna), device(cast, dlna, cast.copy(port = 8010)).protocols)
+        assertEquals(listOf(Protocol.GoogleCast, Protocol.AirPlay), device(cast, airplay, cast.copy(port = 8010)).protocols)
     }
 }

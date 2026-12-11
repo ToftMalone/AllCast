@@ -8,9 +8,8 @@ import java.net.InetAddress
 
 /**
  * The phone's one HTTP server (docs/cast-core.md §4), shared by every session: started on the first [lease], bound to
- * the Wi-Fi IPv4 address only (never all interfaces, never mobile data), on [preferredPort] when free (the browser
- * mode's address stays the same from one time to the next) else on a port the system picks; stopped once the last
- * lease is closed. A new Wi-Fi address (another network) starts a new server for the next lease.
+ * the Wi-Fi IPv4 address only (never all interfaces, never mobile data), on [preferredPort] when free else on a
+ * port the system picks; stopped once the last lease is closed. A new Wi-Fi address (another network) starts a new server for the next lease.
  *
  * The address is the one on the TV's own subnet when the phone has several Wi-Fi or Ethernet networks (a TV can only
  * fetch from the address the URL names), else the default network's, else the first.

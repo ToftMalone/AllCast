@@ -9,12 +9,12 @@ service). A protocol lives in its own package and touches only that package plus
 app/src/main/java/com/allcast/
 ├─ cast/       CastApi.kt (the seam), CastRegistry.kt, Protocols.kt (registration), CastController.kt,
 │              CastHost.kt + AndroidCastHost.kt (the controller's Android side), CastJournal.kt (technical log)
-├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LiveResource.kt, WebSocket.kt, LocalServer.kt,
-│              ContentUriSource.kt), Bitstream.kt (H.264/AAC), TsMuxer.kt, Fmp4Muxer.kt, Hls.kt, LiveOutputs.kt
+├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LocalServer.kt, ContentUriSource.kt),
+│              Bitstream.kt (H.264/AAC), TsMuxer.kt, Fmp4Muxer.kt, Hls.kt
 ├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
 │              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt
 ├─ session/    CastNotifications.kt, MediaPlaybackService.kt, CastTileService.kt
-└─ protocol/   googlecast/, dlna/, airplay/, browser/   (one package per protocol, not part of the core)
+└─ protocol/   googlecast/, airplay/   (one package per protocol, not part of the core)
 ```
 
 ## 1. Rules every protocol follows
@@ -44,22 +44,18 @@ object Protocols {
         listOfNotNull<CastProtocol>(
             // Google Cast (com.allcast.protocol.googlecast)
             com.allcast.protocol.googlecast.GoogleCastProtocol(),
-            // DLNA / UPnP AV (com.allcast.protocol.dlna)
-            com.allcast.protocol.dlna.DlnaProtocol(),
             // AirPlay (com.allcast.protocol.airplay)
             com.allcast.protocol.airplay.AirPlayProtocol(),
-            // Browser mode (com.allcast.protocol.browser)
-            com.allcast.protocol.browser.BrowserProtocol(),
         ),
     )
 }
 ```
 
 To register, replace your own `null` with your protocol's instance, and change nothing else in the file. Each
-protocol has its own line, so four protocols can land in parallel without merge conflicts. A slot left `null`, or a
+protocol has its own line, so protocols can land in parallel without merge conflicts. A slot left `null`, or a
 `CastJob` missing from `jobs`, keeps the app's honest messages (« La duplication de l’écran arrive dans une prochaine
-version », « Le mode navigateur arrive… », « La diffusion des photos, vidéos et musiques arrive… »). The pages show
-them when `CastController.startMirroring` / `play` / `openBrowser` return false. All four protocols are registered
+version », « La diffusion des photos, vidéos et musiques arrive… »). The pages show
+them when `CastController.startMirroring` / `play` return false. Both protocols are registered
 now; the messages remain for a device none of them can serve (tested with an empty registry, `NoProtocolApp`). A
 mirroring stream a TV refuses (`MediaNotSupported` while mirroring) says « La TV n’accepte pas ce flux ».
 
@@ -108,7 +104,7 @@ interface CastContext {
     suspend fun http(): CastResult<HttpLease>       // a lease on the shared server (closed with the connection)
 }
 
-sealed interface LinkState { Waiting; Connected; Lost(error: CastError); Closed }
+sealed interface LinkState { Connected; Lost(error: CastError); Closed }
 
 data class ConnectionCapabilities(
     val media: Set<MediaType> = emptySet(), val mirror: Boolean = false, val pause: Boolean = true,
@@ -136,7 +132,6 @@ interface CastConnection {
     val capabilities: ConnectionCapabilities
     val link: StateFlow<LinkState>
     val status: StateFlow<RemoteStatus>                   // default: an idle status that never changes
-    val viewerAddress: String?                            // browser mode: « ip:port » to type in the browser
     suspend fun load(media: RemoteMedia): CastResult<Unit>
     suspend fun play(): CastResult<Unit>
     suspend fun pause(): CastResult<Unit>
@@ -221,22 +216,17 @@ interface MirrorSource {
     `PlayerState.protocol` follows. A protocol that could not connect is skipped for the next items on the same device
     while the media run lasts (in memory only); one that could not play a file is not (the next file may suit it).
     Errors reported later in `status` do not fall back.
-  - When every protocol failed, only the last error is shown (one snackbar). The browser mode has one protocol and
-    does not fall back.
-- **Browser mode** (`openBrowser()`): the consent is asked first. The device is a pseudo-device
-  (`CastController.BROWSER_DEVICE_ID`). The connection's `viewerAddress` shows on the browser page. Its `link` starts
-  `Waiting` and becomes `Connected` when a browser opens the page. Then `startMirroring()` is called and the session
-  page opens.
+  - When every protocol failed, only the last error is shown (one snackbar).
 
 ### What each protocol must implement
 
-| | Google Cast | DLNA | AirPlay | Browser |
-|---|---|---|---|---|
-| `jobs` | Mirror, Media | Media, Mirror (delayed) | Mirror (live on CoreUtils receivers, else delayed), Media | Mirror, Media (one shared page per browser) |
-| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | SOAP AVTransport/RenderingControl; `progress(Secured)` after GetProtocolInfo | pairing (`requestPin`), FairPlay-free; for Mirror on a receiver with `liveScreen`, a screen-mirroring session; `progress(Secured)` | `ctx.http()`, `lease.claimRoot()`, `viewerAddress`, `link = Waiting` |
-| media | `load` → default media receiver LOAD of `RemoteMedia.url`; status from MEDIA_STATUS | SetAVTransportURI + Play (DIDL-Lite with `mimeType`, `sizeBytes`, `artworkUrl`); poll GetPositionInfo for `status` | `/play` with `Content-Location`, `/scrub` for status | — |
-| mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | `TsLiveOutput` (or `HlsLiveStream`), its URL in SetAVTransportURI | live: streams 96 and 110, then `MirrorStream` subscribes to `bus` (H.264, ChaCha20-Poly1305 per picture); else `HlsLiveStream(container = Ts)`, `playlistUrl` to the play queue or `/play` | `Fmp4LiveOutput` → `WebSocket.send`, or `TsLiveOutput` for mpegts.js |
-| measured stats | latency from RTCP → `mirrorStats` | none (null) | none (null) | echo round trip → `mirrorStats` |
+| | Google Cast | AirPlay |
+|---|---|---|
+| `jobs` | Mirror, Media | Mirror (live on CoreUtils receivers, else delayed), Media |
+| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | pairing (`requestPin`), FairPlay-free; for Mirror on a receiver with `liveScreen`, a screen-mirroring session; `progress(Secured)` |
+| media | `load` → default media receiver LOAD of `RemoteMedia.url`; status from MEDIA_STATUS | `/play` with `Content-Location`, `/scrub` for status |
+| mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | live: streams 96 and 110, then `MirrorStream` subscribes to `bus` (H.264, ChaCha20-Poly1305 per picture); else `HlsLiveStream(container = Ts)`, `playlistUrl` to the play queue or `/play` |
+| measured stats | latency from RTCP → `mirrorStats` | none (null) |
 
 ## 4. Local HTTP server (`stream/`)
 
@@ -250,11 +240,10 @@ interface MirrorSource {
   (a 204 CORS preflight), and sends `Access-Control-Allow-Origin: *`. Errors:
   - a non-LAN client gets 403;
   - when over `maxConnections`, 503;
-  - `/` redirects (302) to the lease that claimed the root, else 403;
+  - `/` gets 403;
   - an unknown token gets 403, an unknown name 404, oversized headers 431.
 - `HttpLease` is one connection's namespace: `http://<ip>:<port>/<128-bit random token>/<name>`.
   - `publish(name, resource): String` (URL), `unpublish(name)`, `url(name)`.
-  - `claimRoot()`: the browser mode's typed address goes to this lease.
   - `baseUrl`, `address`, `port`, `onClose { }`, `close()` (removes everything it published).
 - Resources (`fun interface HttpResource { fun serve(exchange: HttpExchange) }`):
   - `SeekableResource(source: SeekableSource, mime, headers, logEach = false)`: 200, single-range 206 (suffix
@@ -267,25 +256,11 @@ interface MirrorSource {
     channel. The manifest's `PROPERTY_MEDIA_CAPABILITIES` (`res/xml/media_capabilities.xml`) declares every format
     (HEVC, HDR, slow motion) supported, so Android 12+ never transcodes a camera video on open before its first byte.
     `FileSource(file)` does the same for a file on disk (the tests).
-  - Serving a resource again under another name, in-process: `HttpLease.localResource(url)` finds the resource of
-    any lease of the same server, `HttpExchange.overrideHeaders(map)` lays headers over its own (`Content-Type` only
-    where it gives one). DLNA's `DlnaMediaResource` does this (the renderer's MIME spelling, `transferMode.dlna.org`,
-    `contentFeatures.dlna.org`) rather than fetching the file again over a loopback socket. It also sets
-    `HttpExchange.closeDelimited`: a source of unknown size (its stat failed) is then sent close-delimited, not
-    chunked, to the TV.
   - `BytesResource(bytes, mime, headers)`.
   - `DynamicResource(mime, headers) { bytes? }` (404 while null, no-cache).
-  - `LiveResource(mime, framing = Chunked | CloseDelimited, headers, bufferBytes = 8 MB, onReaderJoined)`: a growing
-    stream.
-    - `write(data, startPoint)` adds data; `preamble` is an fMP4 init segment.
-    - Each reader starts at the latest start point, and a reader that falls behind skips to the newest one.
-    - HTTP/1.0 readers are always close-delimited (the right choice for DLNA renderers).
-  - `WebSocketResource(maxMessageBytes = 1 MB) { ws -> }` follows RFC 6455.
-    - `WebSocket.send(ByteArray | String)`, `close(code)`, `listener` (`onText`, `onBinary`, `onClose`).
-    - Masking is enforced (1002), ping gets a pong, fragments are joined, an oversized message gets 1009.
   - `MimeTypes.forName(name)`, `normalize(type)`, `extension(type)`.
 
-## 5. Frames, muxers, live outputs
+## 5. Frames, muxers, HLS
 
 `capture/FrameBus.kt`, one encode for many consumers:
 
@@ -322,12 +297,11 @@ interface MirrorSource {
   - `initSegment()`;
   - `fragment(track, samples, baseDecodeTime)` gives `moof` + `mdat`, with default-base-is-moof, `tfdt` v1 and trun
     flags 0x701;
-  - `mimeType` is for `MediaSource.addSourceBuffer`.
-- `Fmp4Fragmenter(muxer, mode = PerFrame | PerSegment)`:
-  - `write(frame): List<ByteArray>`, where a video frame is held back one frame so that its duration is known;
-  - `cut()` and `cutBefore()` (HLS).
-- Decode time starts at 0 on the first frame of each fragmenter. After a new generation, an MSE client has to reset its
-  SourceBuffer or set `timestampOffset`.
+  - `mimeType` gives the codecs string.
+- `Fmp4Fragmenter(muxer)` (HLS-fMP4 segments):
+  - `write(frame)` queues samples, a video frame held back one frame so that its duration is known;
+  - `cut()` and `cutBefore()` give the fragment of a segment.
+- Decode time starts at 0 on the first frame of each fragmenter.
 
 `stream/Hls.kt`:
 - `HlsLiveStream(lease, bus, prefix = "hls", container = Ts | Fmp4, targetDurationS = 2, windowSize = 6, keepAfter = 4)`:
@@ -337,12 +311,6 @@ interface MirrorSource {
   - fMP4 adds EXT-X-MAP.
 - Open the source with `keyFrameIntervalS == targetDurationS`.
 - `HlsSegmenter`, `HlsPlaylist.render(...)` are the building blocks.
-
-`stream/LiveOutputs.kt`:
-- `TsLiveOutput(lease, bus, name = "live.ts", framing = Chunked, headers = {}, mimeType = MPEG_TS)`: `start()`, `url`,
-  `close()`. A key frame is asked for each time a reader joins. For DLNA, pass `framing = CloseDelimited` if the
-  renderer chokes on chunked bodies, and add the `transferMode.dlna.org` / `contentFeatures.dlna.org` headers.
-- `Fmp4LiveOutput(bus) { bytes, isInit -> }`: `start()`, `mimeType`, `close()`.
 
 ## 6. Capture (`capture/`)
 
@@ -393,7 +361,7 @@ interface MirrorSource {
     with each field null until measured, `soundOnTv`);
   - `preview: StateFlow<Bitmap?>`;
   - `player: StateFlow<PlayerState?>` (`durationMs`, `buffering`);
-  - `pin: StateFlow<PinRequest?>`, `browserAddress`, `requests` (for `MainActivity`), `events` (navigation and
+  - `pin: StateFlow<PinRequest?>`, `requests` (for `MainActivity`), `events` (navigation and
     snackbar notices).
 - Notification (`session/CastNotifications.kt`):
   - mirroring: « Diffusion de l’écran en cours », « Sur <TV> · mm:ss », with Pause or Reprendre, and Arrêter;
@@ -429,26 +397,26 @@ interface MirrorSource {
     mockups: Réglages' top bar and segmented rows). The lines are technical and untranslated (for the developer);
     the page's own texts are resources (`strings_settings.xml`). « Copier » puts `MainViewModel.journalText()` on the
     clipboard: a line with Allcast's version, Android's version and the phone's model, then one line per entry.
-- Test seams: `MainViewModel.seedConnection`, `seedSession`, `seedPlayer`, `seedBrowserAddress` and `seedJournal` go
+- Test seams: `MainViewModel.seedConnection`, `seedSession`, `seedPlayer` and `seedJournal` go
   to `CastController.seed*` (internal).
 
 ## 8. Tests
 
 - `stream/`:
-  - `HttpServerTest`: ranges, HEAD, tokens, CORS, keep-alive, HTTP/1.0, LAN filter, live streams, WebSocket;
+  - `HttpServerTest`: ranges, HEAD, tokens, CORS, keep-alive, HTTP/1.0, LAN filter, root forbidden;
   - `MediaServingTest`: a phone video read as a TV reads it (HEAD, a GET left early, a suffix range, ranges on one
-    keep-alive connection, 416), parallel ranges while a connection stalls, the DLNA headers in-process, what the
-    journal is told, and a 50 MB file's loopback throughput above 60 MB/s (directly and under a DLNA lease);
+    keep-alive connection, 416), parallel ranges while a connection stalls, what the journal is told, and a 50 MB
+    file's loopback throughput above 60 MB/s;
   - `BitstreamTest`, `TsMuxerTest`, `Fmp4MuxerTest`, `HlsTest` (structure, packet by packet and box by box);
   - `FfprobeValidationTest`: real x264 and AAC streams made by ffmpeg at test time, muxed to TS, fMP4 and HLS (TS and
     fMP4 segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.
 - `capture/`: `FrameBusTest`, `QualityPolicyTest`, `BlackFrameDetectorTest`.
 - `cast/`: `CastControllerTest`. A fake protocol and host drive consent, PIN, cancel, failure, loss and backoff,
   retry by hand, end by the TV or the system, pause, protected content, stats, sound permission, and media. Fake
-  Google Cast, AirPlay and DLNA on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
+  Google Cast and AirPlay on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
   through AirPlay), every protocol fails with one message, no loop after `Unreachable`, `startMirroring` refused,
   no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol, media
-  falling back to DLNA (Cast skipped for the next item) and a file no protocol can play. The capture survives a
+  falling back to AirPlay, a protocol that could not connect not tried again and a file no protocol can play. The capture survives a
   fallback, a capture that died is reported rather than fallen back from, an old session's slow (or hanging) teardown
   never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each

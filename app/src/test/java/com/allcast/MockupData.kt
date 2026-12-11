@@ -44,7 +44,7 @@ object MockupData {
             "tv-salon", "TV du salon – Philips", DeviceKind.Tv,
             listOf(
                 Endpoint(Protocol.GoogleCast, "192.168.1.31", 8009, all),
-                Endpoint(Protocol.Dlna, "192.168.1.31", 49152, delayed),
+                Endpoint(Protocol.AirPlay, "192.168.1.31", 7000, delayed),
             ),
             state = DeviceState.Idle,
         ),
@@ -54,7 +54,7 @@ object MockupData {
             state = DeviceState.Idle,
         ),
         Device("chromecast-bureau", "Chromecast Bureau", DeviceKind.Dongle, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.27", 8009, all))),
-        Device("freebox", "Freebox Player", DeviceKind.SetTopBox, listOf(Endpoint(Protocol.Dlna, "192.168.1.254", 52424, delayed))),
+        Device("freebox", "Freebox Player", DeviceKind.SetTopBox, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.254", 8009, all))),
         Device("tv-cuisine", "TV Cuisine – Samsung", DeviceKind.Tv, listOf(Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror)))),
     )
 

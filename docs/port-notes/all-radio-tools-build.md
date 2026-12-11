@@ -1,5 +1,7 @@
 # All Radio Tools → Allcast: build, release, CI, tests, manifest, strings, docs (implementation notes)
 
+> **Note (December 2026):** DLNA/UPnP and the browser mode were removed from the app on the owner's decision; what these notes say of them is kept for the record.
+
 Source: `/home/user/toftmalone/all-radio-tools` (ART, package `com.allnetworktools`, read-only, one commit `e6faa62`).
 Paths are relative to that root unless stated otherwise. Target: `/home/user/AllCast` (it holds only `design/` so far).
 

@@ -1,7 +1,7 @@
 # Allcast
 
 Android app (Kotlin, Jetpack Compose, Material 3 Expressive, minSdk 31, targetSdk 37) that casts the phone's screen
-or media to a TV or a browser. It shares the design system and conventions of All Radio Tools (same studio).
+or media to a TV (Google Cast, AirPlay; Miracast through the system's cast panel). It shares the design system and conventions of All Radio Tools (same studio).
 
 ## Where things are
 

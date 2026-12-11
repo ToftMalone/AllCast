@@ -29,7 +29,4 @@ class CastRegistry(protocols: List<CastProtocol>) {
         } ?: return null
         return byProtocol[p]
     }
-
-    /** The browser mode's implementation, when there is one. */
-    val browser: CastProtocol? get() = byProtocol[Protocol.Browser]?.takeIf { CastJob.Mirror in it.jobs }
 }

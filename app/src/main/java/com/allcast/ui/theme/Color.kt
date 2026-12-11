@@ -91,16 +91,14 @@ data class AccentRoles(
 
 /**
  * The accent of each protocol (Fondations board): Google Cast takes All Radio Tools' Wi-Fi blue, AirPlay the Bluetooth
- * violet, Miracast the SDR teal, DLNA the mobile-network green and the web browser the GNSS amber.
+ * violet, Miracast the SDR teal.
  */
 @Immutable
 data class ProtocolColors(
     val cast: AccentRoles,
     val airplay: AccentRoles,
     val miracast: AccentRoles,
-    val dlna: AccentRoles,
-    val browser: AccentRoles,
-    /** Done, granted, found (the DLNA green). */
+    /** Done, granted, found (All Radio Tools' mobile-network green). */
     val success: Color,
     /** Advice and warnings (Ne pas déranger, contenu protégé). */
     val warning: Color,
@@ -113,8 +111,6 @@ data class ProtocolColors(
         Protocol.GoogleCast -> cast
         Protocol.AirPlay -> airplay
         Protocol.Miracast -> miracast
-        Protocol.Dlna -> dlna
-        Protocol.Browser -> browser
     }
 }
 
@@ -122,16 +118,12 @@ private val BaseAccents = mapOf(
     Protocol.GoogleCast to Color(0xFF3A5BA9),
     Protocol.AirPlay to Color(0xFF5E4DB2),
     Protocol.Miracast to Color(0xFF006A6A),
-    Protocol.Dlna to Color(0xFF2F6A3E),
-    Protocol.Browser to Color(0xFF7F5700),
 )
 
 val ProtocolColorsLight = ProtocolColors(
     cast = AccentRoles(Color(0xFF3A5BA9), Color.White, Color(0xFFDAE2FF), Color(0xFF001946)),
     airplay = AccentRoles(Color(0xFF5E4DB2), Color.White, Color(0xFFE6DEFF), Color(0xFF1A0063)),
     miracast = AccentRoles(Color(0xFF006A6A), Color.White, Color(0xFF9CF1F0), Color(0xFF002020)),
-    dlna = AccentRoles(Color(0xFF2F6A3E), Color.White, Color(0xFFB2F1BA), Color(0xFF00210C)),
-    browser = AccentRoles(Color(0xFF7F5700), Color.White, Color(0xFFFFDEA6), Color(0xFF281800)),
     success = Color(0xFF2F6A3E),
     warning = Color(0xFF8A5A00),
     shadow = Color(0x47461423),
@@ -142,8 +134,6 @@ val ProtocolColorsDark = ProtocolColors(
     cast = AccentRoles(Color(0xFFB1C5FF), Color(0xFF002C71), Color(0xFF23438F), Color(0xFFDAE2FF)),
     airplay = AccentRoles(Color(0xFFCBBEFF), Color(0xFF2F1A83), Color(0xFF46339A), Color(0xFFE6DEFF)),
     miracast = AccentRoles(Color(0xFF80D5D4), Color(0xFF003737), Color(0xFF004F4F), Color(0xFF9CF1F0)),
-    dlna = AccentRoles(Color(0xFF97D5A0), Color(0xFF003919), Color(0xFF155129), Color(0xFFB2F1BA)),
-    browser = AccentRoles(Color(0xFFF8BD49), Color(0xFF432C00), Color(0xFF604100), Color(0xFFFFDEA6)),
     success = Color(0xFF97D5A0),
     warning = Color(0xFFF8BD49),
     shadow = Color(0x99000000),
@@ -162,8 +152,6 @@ fun harmonizedProtocolColors(primary: Color, dark: Boolean): ProtocolColors {
         cast = roles(Protocol.GoogleCast),
         airplay = roles(Protocol.AirPlay),
         miracast = roles(Protocol.Miracast),
-        dlna = roles(Protocol.Dlna),
-        browser = roles(Protocol.Browser),
     )
 }
 

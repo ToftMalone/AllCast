@@ -1,6 +1,5 @@
 package com.allcast.ui.components
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -15,10 +14,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -83,8 +80,6 @@ enum class ShapeKind(val periodMs: Int, val reverse: Boolean) {
     Cookie7(24_000, true),
     /** Square of 0.857 × size with r ≈ 0.355 × side, spinning, with a pulse ring behind it. */
     RoundedSquare(30_000, false),
-    /** Static disc of 0.786 × size and a dashed ring spinning every 8 s. */
-    Orbit(8_000, false),
 }
 
 /** Shape of a protocol on the board. */
@@ -92,19 +87,15 @@ val Protocol.shape: ShapeKind
     get() = when (this) {
         Protocol.GoogleCast -> ShapeKind.Cookie9
         Protocol.AirPlay -> ShapeKind.Clover4
-        Protocol.Dlna -> ShapeKind.Cookie12
         Protocol.Miracast -> ShapeKind.Cookie7
-        Protocol.Browser -> ShapeKind.Orbit
     }
 
-/** Glyph of a protocol (FILL 1 except `language`, which is fill-agnostic). */
+/** Glyph of a protocol (FILL 1). */
 val Protocol.glyph: String
     get() = when (this) {
         Protocol.GoogleCast -> Sym.Cast
         Protocol.AirPlay -> Sym.Airplay
-        Protocol.Dlna -> Sym.LiveTv
         Protocol.Miracast -> Sym.ConnectedTv
-        Protocol.Browser -> Sym.Language
     }
 
 /**
@@ -148,21 +139,6 @@ fun ExpressiveShape(
                         .background(color),
                 )
             }
-            ShapeKind.Orbit -> {
-                Box(Modifier.size(size * 0.786f).clip(RoundedCornerShape(50)).background(color))
-                val ring = Modifier.size(size)
-                Canvas(if (animated) ring.spinning(rememberSpin(periodMs, reverse)) else ring) {
-                    val unit = this.size.minDimension / 56f
-                    drawCircle(
-                        color = color,
-                        radius = 27f * unit,
-                        style = Stroke(
-                            width = 2f * unit,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * unit, 4f * unit)),
-                        ),
-                    )
-                }
-            }
         }
         content()
     }
@@ -181,7 +157,7 @@ fun ProtocolShape(
     size: Dp = 56.dp,
     glyph: String = protocol.glyph,
     kind: ShapeKind = protocol.shape,
-    glyphSize: Dp = if (kind == ShapeKind.Orbit && size <= 60.dp) size * (26f / 56f) else glyphSizeFor(size),
+    glyphSize: Dp = glyphSizeFor(size),
     animated: Boolean = true,
     periodMs: Int = kind.periodMs,
     reverse: Boolean = kind.reverse,
@@ -189,6 +165,6 @@ fun ProtocolShape(
     glyphColor: Color = AllcastTheme.protocols[protocol].onAccent,
 ) {
     ExpressiveShape(kind, size, color, modifier, animated, periodMs, reverse) {
-        Symbol(glyph, size = glyphSize, filled = glyph != Sym.Language, tint = glyphColor, description = null)
+        Symbol(glyph, size = glyphSize, filled = true, tint = glyphColor, description = null)
     }
 }

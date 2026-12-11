@@ -19,12 +19,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Allcast's own small HTTP/1.1 server (docs/cast-core.md §3): what TVs and browsers fetch from the phone.
+ * Allcast's own small HTTP/1.1 server (docs/cast-core.md §3): what TVs fetch from the phone.
  *
  * - Listens on [bindAddress] only (the Wi-Fi interface's IPv4 in the app, loopback in the tests), on [preferredPort]
  *   or, when taken, on a port the system picks.
  * - Everything lives under a lease's random token (`/<token>/<name>`, [HttpLease]): an unknown token is 403, an
- *   unknown name 404. A lease may claim the root (`/` redirects to its token), for the browser mode's typed address.
+ *   unknown name 404.
  * - Clients outside the local network are refused ([clientFilter], LanAddress.isLocal by default).
  * - GET, HEAD and CORS preflights; keep-alive; one thread per connection, at most [maxConnections].
  */
@@ -39,7 +39,6 @@ class HttpServer(
     private val leases = ConcurrentHashMap<String, HttpLease>()
     private val connections = ConcurrentHashMap.newKeySet<Socket>()
     private val active = AtomicInteger()
-    @Volatile private var rootToken: String? = null
     @Volatile private var running = false
 
     /** The port it listens on, once started. */
@@ -75,28 +74,9 @@ class HttpServer(
 
     internal fun release(lease: HttpLease) {
         leases.remove(lease.token)
-        if (rootToken == lease.token) rootToken = null
-    }
-
-    internal fun claimRoot(lease: HttpLease) {
-        rootToken = lease.token
     }
 
     val leaseCount: Int get() = leases.size
-
-    /**
-     * The resource [url] names when it is one of this server's own (`<origin>/<token>/<name>`, any lease), else null: a
-     * resource can answer with another one's bytes in-process, rather than fetching them again over a socket.
-     */
-    internal fun resolve(url: String): HttpResource? {
-        val prefix = "$origin/"
-        if (!url.startsWith(prefix)) return null
-        val raw = url.substring(prefix.length).substringBefore('?').substringBefore('#')
-        val path = runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
-        val lease = leases[path.substringBefore('/')] ?: return null
-        if ('/' !in path) return null
-        return lease.resource(path.substringAfter('/'))
-    }
 
     override fun close() {
         running = false
@@ -177,7 +157,6 @@ class HttpServer(
                 client.soTimeout = 0
                 dispatch(exchange)
                 if (!exchange.responded) exchange.send(500)
-                if (exchange.upgraded) return
                 exchange.drainBody()
                 output.flush()
             } catch (e: SocketException) {
@@ -210,7 +189,7 @@ class HttpServer(
             x.leaseName = if ('/' in rest) rest.substringAfter('/') else ""
         }
         if (r.method == "OPTIONS") {
-            // CORS preflight (a browser page, a Cast receiver's XHR with a Range header).
+            // CORS preflight (a Cast receiver's XHR with a Range header).
             x.send(
                 204,
                 mapOf(
@@ -219,11 +198,6 @@ class HttpServer(
                     "Access-Control-Max-Age" to "600",
                 ),
             )
-            return
-        }
-        if (rest.isEmpty()) {
-            val root = rootToken
-            if (root != null) x.send(302, mapOf("Location" to "/$root/")) else x.send(403)
             return
         }
         if (lease == null) {
@@ -370,15 +344,6 @@ class HttpLease internal constructor(private val server: HttpServer, val token: 
     fun url(name: String): String = baseUrl + name.split('/').joinToString("/") { encodeSegment(it) }
 
     internal fun resource(name: String): HttpResource? = resources[name]
-
-    /**
-     * The resource of this server [url] names (this lease's or another's), null when the URL is not this server's or
-     * names nothing published now. For serving it again in-process under another name, with other headers.
-     */
-    fun localResource(url: String): HttpResource? = server.resolve(url)
-
-    /** `http://<ip>:<port>/` redirects to this lease's root page (the browser mode's address, typed by hand). */
-    fun claimRoot() = server.claimRoot(this)
 
     /** Called once when the lease closes (the owner of the server stops it when none is left). */
     fun onClose(listener: () -> Unit) = synchronized(closeListeners) { closeListeners += listener }

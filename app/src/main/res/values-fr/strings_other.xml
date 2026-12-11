@@ -1,26 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Autres façons de diffuser : mode navigateur, Miracast. -->
+<!-- Autres façons de diffuser : Miracast. -->
 <resources>
-    <!-- Mode navigateur -->
-    <string name="other_browser_title">Un autre écran</string>
-    <string name="other_browser_subtitle">Mode navigateur</string>
-    <string name="other_browser_qr_a11y">Code QR de l’adresse</string>
-    <string name="other_browser_instruction">Scannez-le avec l’autre écran, ou ouvrez cette adresse dans son navigateur :</string>
-    <string name="other_browser_copy">Copier</string>
-    <string name="other_browser_share">Partager</string>
-    <string name="other_browser_copied">Adresse copiée</string>
-    <string name="other_browser_waiting_title">En attente d’un écran…</string>
-    <string name="other_browser_waiting_body">Laissez cette page ouverte : la diffusion démarre dès que l’adresse est ouverte.</string>
-    <string name="other_browser_footnote">Chrome, Edge, Firefox ou Safari, sur le même Wi-Fi « %1$s ».</string>
-    <string name="other_browser_footnote_no_ssid">Chrome, Edge, Firefox ou Safari, sur le même Wi-Fi.</string>
-    <string name="other_browser_wifi_title">Wi-Fi requis</string>
-    <string name="other_browser_wifi_body">Connectez ce téléphone au Wi-Fi : l’autre écran ouvre son adresse sur ce même réseau.</string>
-    <string name="other_browser_wifi_action">Réglages Wi-Fi</string>
-    <string name="other_browser_help_title">Mode navigateur</string>
-    <string name="other_browser_help_1">Connectez l’autre écran au même Wi-Fi que ce téléphone.</string>
-    <string name="other_browser_help_2">Ouvrez son navigateur, puis scannez le code ou tapez l’adresse.</string>
-    <string name="other_browser_help_3">Laissez cette page ouverte pendant la diffusion.</string>
-
     <!-- Appareil Miracast -->
     <string name="other_miracast_subtitle">Écran · %1$s</string>
     <string name="other_miracast_hero_title_tv">Cette TV utilise Miracast</string>
@@ -41,7 +21,6 @@
     <string name="other_miracast_help_1">Si la TV n’apparaît pas, allumez-la et choisissez sa source « Screen Mirroring ».</string>
     <string name="other_miracast_help_2">Gardez le Wi-Fi du téléphone activé, même si la TV est sur un autre réseau.</string>
     <string name="other_miracast_help_3">Allcast ne pilote pas cette diffusion : arrêtez-la depuis l’outil d’Android.</string>
-
 
     <string name="other_help_ok">Compris</string>
 </resources>

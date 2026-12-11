@@ -169,7 +169,7 @@ fun ProtocolIconTile(
     size: Dp = 40.dp,
     radius: Dp = 14.dp,
     glyphSize: Dp = 22.dp,
-    filled: Boolean = glyph != Sym.Language,
+    filled: Boolean = true,
 ) {
     val roles = AllcastTheme.protocols[protocol]
     IconTile(glyph, roles.container, roles.onContainer, modifier, size, radius, glyphSize, filled)

@@ -191,7 +191,6 @@ class CastControllerTest {
         assertFalse(w.cast.canMirror(tv))
         assertFalse(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
         assertFalse(w.cast.play(song, tv))
-        assertFalse(w.cast.openBrowser())
         assertNull(w.cast.requests.value)
         // A protocol that only plays media does not mirror.
         val media = World(this, FakeProtocol(jobs = setOf(CastJob.Media)))
@@ -538,13 +537,12 @@ class CastControllerTest {
 
     // Fallback: a device's next protocol when the best one will not work with it (docs/cast-core.md §3).
 
-    /** A Philips TV that speaks Google Cast, AirPlay (with a code) and DLNA (files only). */
+    /** A Philips TV that speaks Google Cast and AirPlay (with a code). */
     private val philips = Device(
         "philips", "Philips TV", DeviceKind.Tv,
         listOf(
             Endpoint(Protocol.GoogleCast, "192.168.1.30", 8009, setOf(Capability.Mirror, Capability.Video, Capability.Audio, Capability.Photo)),
             Endpoint(Protocol.AirPlay, "192.168.1.30", 7000, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo), needsPin = true),
-            Endpoint(Protocol.Dlna, "192.168.1.30", 49152, setOf(Capability.Video, Capability.Audio, Capability.Photo)),
         ),
     )
 
@@ -594,16 +592,14 @@ class CastControllerTest {
     @Test fun everyProtocolFailsOneMessage() = runTest {
         val cast = refusing(Protocol.GoogleCast)
         val airplay = refusing(Protocol.AirPlay, CastError.NotSupported("no mirroring"))
-        val dlna = working(Protocol.Dlna)
-        val w = World(this, cast, listOf(airplay, dlna))
+        val w = World(this, cast, listOf(airplay))
         w.mirror(philips)
         advanceUntilIdle()
         assertNull(w.cast.session.value)
         assertNull(w.cast.connect.value)
-        // Each protocol once; DLNA does not mirror to this TV (its endpoint plays files only).
+        // Each protocol once.
         assertEquals(1, cast.connects)
         assertEquals(1, airplay.connects)
-        assertEquals(0, dlna.connects)
         assertEquals(listOf(R.string.cast_error_not_supported), w.notices())
         assertEquals(1, w.events.count { it == CastController.Event.LeaveCastFlow })
         assertEquals(1, w.host.stopped)
@@ -695,8 +691,7 @@ class CastControllerTest {
         val airplay = FakeProtocol(protocol = Protocol.AirPlay, behaviour = {
             try { awaitCancellation() } finally { cancelled = true }
         })
-        val dlna = working(Protocol.Dlna)
-        val w = World(this, cast, listOf(airplay, dlna))
+        val w = World(this, cast, listOf(airplay))
         w.mirror(philips)
         runCurrent()
         assertEquals(Protocol.AirPlay, w.cast.connect.value?.protocol)
@@ -707,7 +702,6 @@ class CastControllerTest {
         assertNull(w.cast.session.value)
         assertTrue(w.notices().isEmpty())
         assertEquals(1, w.host.stopped)
-        assertEquals(0, dlna.connects)
         assertTrue(w.journal.entries.value.any { it.protocol == Protocol.AirPlay && it.outcome == CastJournal.Outcome.Cancelled })
         w.done()
     }
@@ -741,28 +735,26 @@ class CastControllerTest {
         return c
     }
 
-    @Test fun mediaFallsBackToDlna() = runTest {
+    @Test fun mediaFallsBackToAirPlay() = runTest {
         val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
         val cast = refusing(Protocol.GoogleCast)
-        val dlna = working(Protocol.Dlna)
         val airplay = working(Protocol.AirPlay)
-        val w = World(this, cast, listOf(airplay, dlna))
+        val w = World(this, cast, listOf(airplay))
         val c = w.withWifi(server)
         assertTrue(c.play(song, philips))
         assertEquals(Protocol.GoogleCast, c.player.value?.protocol)
         advanceUntilIdle()
-        // Media ranks DLNA before AirPlay.
-        assertEquals(Protocol.Dlna, c.player.value?.protocol)
-        assertEquals(1, dlna.connections.single().calls.count { it.startsWith("load") })
-        assertEquals(0, airplay.connects)
+        // Media ranks Google Cast, then AirPlay.
+        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
+        assertEquals(1, airplay.connections.single().calls.count { it.startsWith("load") })
         assertTrue(w.notices().isEmpty())
-        // The next item skips Google Cast, which refused this TV: the same DLNA connection.
+        // The next item skips Google Cast, which refused this TV: the same AirPlay connection.
         assertTrue(c.play(song.copy(id = 8), philips))
-        assertEquals(Protocol.Dlna, c.player.value?.protocol)
+        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
         advanceUntilIdle()
         assertEquals(1, cast.connects)
-        assertEquals(1, dlna.connects)
-        assertTrue(dlna.connections.single().calls.last().contains("/8.mp3"))
+        assertEquals(1, airplay.connects)
+        assertTrue(airplay.connections.single().calls.last().contains("/8.mp3"))
         c.stopPlayback()
         advanceUntilIdle()
         server.close()
@@ -772,21 +764,20 @@ class CastControllerTest {
     @Test fun mediaDoesNotRetryAProtocolThatCouldNotConnect() = runTest {
         val server = com.allcast.stream.HttpServer(java.net.InetAddress.getLoopbackAddress(), clientFilter = { true }).apply { start() }
         val cast = refusing(Protocol.GoogleCast, CastError.Timeout("no answer"))
-        val dlna = working(Protocol.Dlna)
         val airplay = working(Protocol.AirPlay)
-        val w = World(this, cast, listOf(dlna, airplay))
+        val w = World(this, cast, listOf(airplay))
         val c = w.withWifi(server)
         c.play(song, philips)
         advanceUntilIdle()
-        assertEquals(Protocol.Dlna, c.player.value?.protocol)
-        // DLNA cannot play the next file: AirPlay, not Google Cast again (it could not connect in this run).
-        dlna.connections.single().loadResult = CastResult.Err(CastError.MediaNotSupported("714"))
+        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
+        // AirPlay cannot play the next file: Google Cast is not tried again (it could not connect in this run).
+        airplay.connections.single().loadResult = CastResult.Err(CastError.MediaNotSupported("415"))
         c.play(song.copy(id = 8), philips)
         advanceUntilIdle()
-        assertEquals(Protocol.AirPlay, c.player.value?.protocol)
+        assertNull(c.player.value)
         assertEquals(1, cast.connects)
         assertEquals(1, airplay.connects)
-        assertTrue(w.notices().isEmpty())
+        assertEquals(listOf(R.string.cast_error_media), w.notices())
         c.stopPlayback()
         advanceUntilIdle()
         server.close()
@@ -798,17 +789,13 @@ class CastControllerTest {
         val cast = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = {
             CastResult.Ok(FakeConnection(loadResult = CastResult.Err(CastError.MediaNotSupported("LOAD_FAILED"))))
         })
-        val dlna = FakeProtocol(protocol = Protocol.Dlna, behaviour = {
-            CastResult.Ok(FakeConnection(protocol = Protocol.Dlna, loadResult = CastResult.Err(CastError.MediaNotSupported("714"))))
-        })
         val airplay = working(Protocol.AirPlay)
-        val w = World(this, cast, listOf(dlna, airplay))
+        val w = World(this, cast, listOf(airplay))
         val c = w.withWifi(server)
         c.play(song, philips)
         advanceUntilIdle()
         assertEquals(Protocol.AirPlay, c.player.value?.protocol)
         assertTrue("close" in cast.connections.single().calls)
-        assertTrue("close" in dlna.connections.single().calls)
         // A file one protocol could not play does not rule it out for the next file.
         cast.behaviour = { CastResult.Ok(FakeConnection()) }
         c.play(song.copy(id = 8), philips)
@@ -826,35 +813,33 @@ class CastControllerTest {
         w.done()
     }
 
-    // The capture across a fallback and from one session to the next (field report: Philips 55OLED760, DLNA got a
-    // closed capture after AirPlay timed out, while the session before was still being torn down).
+    // The capture across a fallback and from one session to the next (field report: Philips 55OLED760, the next
+    // protocol got a closed capture after another timed out, while the session before was still being torn down).
 
-    /** A TV whose three protocols all mirror. */
+    /** A TV whose two protocols both mirror. */
     private val tv3 = Device(
         "tv3", "TV 3", DeviceKind.Tv,
         listOf(
             Endpoint(Protocol.GoogleCast, "192.168.1.40", 8009, setOf(Capability.Mirror)),
             Endpoint(Protocol.AirPlay, "192.168.1.40", 7000, setOf(Capability.MirrorDelayed)),
-            Endpoint(Protocol.Dlna, "192.168.1.40", 49153, setOf(Capability.MirrorDelayed)),
         ),
     )
 
     @Test fun theCaptureSurvivesAFallback() = runTest {
-        // Google Cast connects, opens the capture, then refuses to mirror; AirPlay times out; DLNA mirrors.
+        // Google Cast connects, opens the capture, then refuses to mirror; AirPlay mirrors.
         val cast = FakeProtocol(protocol = Protocol.GoogleCast, behaviour = {
             CastResult.Ok(FakeConnection(protocol = Protocol.GoogleCast, mirrorResult = CastResult.Err(CastError.NotSupported("APP_UNAVAILABLE"))))
         })
-        val airplay = refusing(Protocol.AirPlay, CastError.Timeout("pair-verify: Read timed out"))
-        val dlna = working(Protocol.Dlna)
-        val w = World(this, cast, listOf(airplay, dlna))
+        val airplay = working(Protocol.AirPlay)
+        val w = World(this, cast, listOf(airplay))
         w.mirror(tv3)
         advanceUntilIdle()
-        assertEquals(Protocol.Dlna, w.cast.session.value?.protocol)
+        assertEquals(Protocol.AirPlay, w.cast.session.value?.protocol)
         val capture = w.host.captures.single()
         assertFalse(capture.closed)
         assertNull(capture.ended.value)
         assertEquals(0, w.host.stopped)
-        assertTrue(dlna.connections.single().mirroring === capture)
+        assertTrue(airplay.connections.single().mirroring === capture)
         // The failed protocol was torn down without the capture.
         assertTrue("stopMirroring" in cast.connections.single().calls && "closed" in cast.connections.single().calls)
         assertTrue(w.notices().isEmpty())

@@ -45,8 +45,7 @@ class CastTileService : TileService() {
     }
 
     private fun deviceName(id: String): String? =
-        app.cast.browserDevice?.takeIf { it.id == id }?.name
-            ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
+        app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
 
     private fun render(deviceId: String?) {
         val tile = qsTile ?: return

@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 
-/** [count] rings of [size] pulsing every [periodMs], staggered by [staggerMs] (Connexion, Navigateur). */
+/** [count] rings of [size] pulsing every [periodMs], staggered by [staggerMs] (Connexion). */
 @Composable
 fun PulseRings(color: Color, size: Dp, modifier: Modifier = Modifier, count: Int = 3, periodMs: Int = 2400, staggerMs: Int = 800) {
     Box(modifier.size(size), contentAlignment = Alignment.Center) {

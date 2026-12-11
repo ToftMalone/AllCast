@@ -121,7 +121,6 @@ private fun DevicesHome(
     val hero = vm.recommended(devices)
     val toaster = LocalToaster.current
     val unavailableMirroring = S(R.string.unavailable_mirroring)
-    val unavailableBrowser = S(R.string.unavailable_browser)
     val tiles = devices.filter { it !== hero }
     // Room for the dock (64 + 24 above the navigation bar) once a device is picked.
     val bottom by animateDpAsState(if (selected != null) 120.dp else 16.dp, tween(300, easing = Motion.Emphasized), label = "homeBottom")
@@ -186,11 +185,6 @@ private fun DevicesHome(
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            BrowserCard(
-                if (selected != null) CardState.Dimmed else CardState.Normal,
-                // The page served to browsers comes in a later version.
-                onClick = { if (!vm.openBrowser()) toaster.show(unavailableBrowser) },
-            )
         }
     }
 }

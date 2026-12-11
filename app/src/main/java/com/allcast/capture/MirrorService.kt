@@ -162,8 +162,7 @@ class MirrorService : Service() {
         notifJob = scope.launch {
             app.cast.session.collectLatest { s ->
                 if (s == null) return@collectLatest
-                val name = app.cast.browserDevice?.takeIf { it.id == s.deviceId }?.name
-                    ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == s.deviceId }?.name ?: s.protocol.label
+                val name = app.discovery.snapshot.value.devices.firstOrNull { it.id == s.deviceId }?.name ?: s.protocol.label
                 val nm = getSystemService(android.app.NotificationManager::class.java)
                 while (true) {
                     nm?.notify(CastNotifications.ID_MIRROR, CastNotifications.mirroring(this@MirrorService, MirrorService::class.java, s, name, SystemClock.elapsedRealtime()))

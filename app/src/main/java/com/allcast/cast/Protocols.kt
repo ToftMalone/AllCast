@@ -11,12 +11,8 @@ object Protocols {
         listOfNotNull<CastProtocol>(
             // Google Cast (com.allcast.protocol.googlecast)
             com.allcast.protocol.googlecast.GoogleCastProtocol(),
-            // DLNA / UPnP AV (com.allcast.protocol.dlna)
-            com.allcast.protocol.dlna.DlnaProtocol(),
             // AirPlay (com.allcast.protocol.airplay)
             com.allcast.protocol.airplay.AirPlayProtocol(),
-            // Browser mode (com.allcast.protocol.browser)
-            com.allcast.protocol.browser.BrowserProtocol(),
         ),
     )
 }

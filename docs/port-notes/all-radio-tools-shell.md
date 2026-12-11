@@ -1,5 +1,7 @@
 # All Radio Tools (ART) app shell → Allcast: implementation notes
 
+> **Note (December 2026):** DLNA/UPnP and the browser mode were removed from the app on the owner's decision; what these notes say of them is kept for the record.
+
 Source: `/home/user/toftmalone/all-radio-tools` (HEAD `e6faa62`), package `com.allnetworktools`, read-only.
 All paths below are relative to `app/src/main/java/com/allnetworktools/` unless they start with `app/` or `.github/`.
 Every file in the brief was read in full. Their direct dependencies were also read, because the shell cannot be ported without them: `update/AppUpdater.kt`, `ui/theme/{Theme,Color,Type}.kt`, `model/Network.kt`, `ui/pages/InternetAvailability.kt`, `ui/components/{Motion,StatePanel}.kt` and the used parts of `ui/components/Basics.kt`, `util/Strings.kt`, the `util/DebugLog.kt` API, `AndroidManifest.xml`, `res/xml/file_paths.xml`, `res/values/themes.xml`, `scripts/fetch_fonts.py` and `.github/workflows/release.yml`.

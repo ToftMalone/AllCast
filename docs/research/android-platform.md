@@ -1,5 +1,7 @@
 # Allcast: Android platform research (minSdk 31, targetSdk 37), December 2026
 
+> **Note (December 2026):** DLNA/UPnP and the browser mode were removed from the app on the owner's decision; what this report says of them is kept for the record.
+
 Scope: platform facts for a Kotlin/Compose casting app that mirrors the screen (MediaProjection, MediaCodec H.264, AudioPlaybackCapture) or serves media from a local HTTP server to Google Cast, AirPlay, UPnP/DLNA, Miracast (detection only) and web browsers.
 
 Product constraints, kept verbatim:

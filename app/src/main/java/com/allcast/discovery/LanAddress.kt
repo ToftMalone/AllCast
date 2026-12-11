@@ -7,9 +7,8 @@ import java.net.URI
 
 /**
  * Where discovery may connect: only addresses of the local network (Android 16's local ranges, docs/research/
- * android-platform.md §6.1). A URL read from a datagram or a description (`LOCATION`, `controlURL`) is fetched only
- * when its host is such an address written as a literal: a name is never resolved, so nothing is ever looked up or
- * sent beyond the LAN.
+ * android-platform.md §6.1). A URL is fetched only when its host is such an address written as a literal: a name is
+ * never resolved, so nothing is ever looked up or sent beyond the LAN.
  */
 object LanAddress {
     /** RFC 1918 private ranges, link-local (169.254/16, fe80::/10), CGNAT 100.64/10, IPv6 ULA fc00::/7, loopback. */
