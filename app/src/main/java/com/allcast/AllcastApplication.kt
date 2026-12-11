@@ -15,4 +15,5 @@ open class AllcastApplication : Application() {
         private set
 
     open val settings by lazy { SettingsRepository(this) }
+    open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
 }

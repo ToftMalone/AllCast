@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- In-app update from the GitHub releases. -->
+<resources>
+    <string name="update_network_unavailable">network unavailable</string>
+    <string name="update_github_answered">GitHub answered %1$s</string>
+    <string name="update_check_failed">Check failed: %1$s</string>
+    <string name="update_download_refused">Download refused (%1$s)</string>
+    <string name="update_wrong_sha256">Wrong SHA-256 fingerprint: file corrupt or tampered with</string>
+    <string name="update_network_error">network error</string>
+    <string name="update_download_failed">Download failed: %1$s</string>
+    <string name="update_install_failed">Installation failed: %1$s</string>
+    <string name="update_install_cancelled">Installation cancelled</string>
+    <string name="update_signature_differs">Signature differs from the installed version: uninstall it, then install the update.</string>
+    <string name="update_not_enough_storage">Not enough storage</string>
+    <string name="update_install_failed_code">Installation failed (code %1$s)</string>
+    <string name="update_version_available">Version %1$s available</string>
+    <string name="update_you_have">You have version %1$s.</string>
+    <string name="update_size">" %1$.1f MB to download, without leaving the app."</string>
+    <string name="update_whats_new">What’s new</string>
+    <string name="update_no_notes">No notes for this version.</string>
+    <string name="update_install">Install</string>
+    <string name="update_later">Later</string>
+    <string name="update_updating_to">Updating to %1$s</string>
+    <string name="update_downloading">Downloading… %1$d %%</string>
+    <string name="update_allow_install">Allow the installation</string>
+    <string name="update_allow_install_body">Version %1$s is downloaded: Android asks you to allow Allcast to install apps.</string>
+    <string name="update_open_setting">Open the setting</string>
+    <string name="update_installing">Installing version %1$s</string>
+    <string name="update_confirm_in_android">Confirm in Android’s window if it asks.</string>
+    <string name="update_retry">Retry</string>
+</resources>

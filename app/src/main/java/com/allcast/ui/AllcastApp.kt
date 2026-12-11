@@ -137,6 +137,8 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 } else {
                     MainShell(vm)
                 }
+                com.allcast.ui.update.UpdateBanner(vm.updater, Modifier.align(Alignment.TopCenter))
+                if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater)
                 Snackbar(toaster, Modifier.align(Alignment.BottomCenter))
             }
         }

@@ -80,6 +80,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { g.settings.block() }
     }
 
+    /** New versions from the GitHub releases (checked at launch, at most every 6 hours). */
+    val updater get() = g.updater
+
+    init {
+        viewModelScope.launch {
+            runCatching { g.updater.check(autoInstall = false) }
+            g.updater.forgetFailedCheck()
+        }
+    }
+
     private val order: List<Protocol> get() = settings.value?.protocolOrder ?: Protocol.DefaultOrder
 
     // Navigation.
