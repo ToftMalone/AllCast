@@ -14,15 +14,18 @@ import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 
 /**
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
  * 8009, the Default Media Receiver (`CC1AD845`) for photos, videos and music, and Cast Streaming to Google's
  * mirroring receiver (`0F5096E8`) for the screen. Both are asked for with GET_APP_AVAILABILITY before LAUNCH, as
- * Chrome does: a receiver without them answers NotSupported, so the core can take another protocol.
+ * Chrome does: a receiver without them answers NotSupported, which the app shows as « The TV cannot do this »;
+ * the core does not retry another protocol today.
  *
  * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
  * receiver app needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
@@ -119,8 +122,9 @@ class GoogleCastProtocol(
 
     /**
      * Launches the first receiver app of [job] the receiver offers ([CastApps.candidates]), asking it first with
-     * GET_APP_AVAILABILITY as Chrome does: an app the receiver does not have is NotSupported (another protocol may
-     * do), not Refused. The receiver's own words go in the error detail.
+     * GET_APP_AVAILABILITY as Chrome does: an app the receiver does not have is NotSupported (shown as « The TV
+     * cannot do this », not retried with another protocol today), not Refused. The receiver's own words go in the
+     * error detail.
      */
     internal suspend fun launchFor(channel: CastChannel, job: CastJob): CastResult<ReceiverApp> {
         val notes = ArrayList<String>()
@@ -181,6 +185,7 @@ class GoogleCastProtocol(
         data object Down : LaunchReply
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class) // select onTimeout
     private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean): LaunchReply {
         val id = channel.nextRequestId()
         val inbox = Channel<Inbound>(Channel.UNLIMITED)
@@ -195,7 +200,12 @@ class GoogleCastProtocol(
                 val left = deadline - System.nanoTime() / 1_000_000
                 if (left <= 0) return LaunchReply.TimedOut(awaitingUser)
                 if (channel.state.value != CastChannel.State.Open) return LaunchReply.Down
-                val m = withTimeoutOrNull(minOf(left, 200L)) { inbox.receive() } ?: continue
+                // select is atomic: a message is either taken or left in the inbox, never dropped on the timeout
+                // (withTimeoutOrNull { receive() } can lose one that lands as the timeout fires).
+                val m = select<Inbound?> {
+                    inbox.onReceive { it }
+                    onTimeout(minOf(left, 200L)) { null }
+                } ?: continue
                 val app = ReceiverStatus.of(m)?.app(appId)
                 if (app?.transportId != null && app.sessionId != null) return LaunchReply.Launched(app)
                 // LAUNCH_STATUS carries `launchRequestId` (Chromium GetRequestIdFromResponse).
@@ -272,7 +282,8 @@ class GoogleCastProtocol(
          *
          * - The TV's user said no, or the TV cannot ask them: Refused.
          * - The app does not exist on this receiver or is not offered to this sender, or the receiver will not take
-         *   the request: NotSupported, so another protocol may do.
+         *   the request: NotSupported (shown as « The TV cannot do this »; the core does not fall back to another
+     *   protocol today).
          * - The app did not start in time: Timeout. Cancelled twice: Failed.
          */
         fun launchError(type: String?, reason: String?, extendedError: String?, error: String?, appId: String): CastError {
