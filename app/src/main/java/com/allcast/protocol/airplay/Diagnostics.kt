@@ -10,19 +10,25 @@ import java.util.Locale
  * says nothing otherwise): the requests it makes for the HLS stream, and its playback reports (`GET /playback-info`
  * in the `/play` modes, as pyatv polls it, and the play queue's messages).
  *
- * Kept short, since the journal holds 50 lines: the first [FETCH_LINES] requests one by one, a report the first time
- * and on every change, and while the item is not playing a summary every [STILL_MS] (what the TV said, the playlist,
- * what it fetched). Memory only, like the journal; local addresses, never the URL's token.
+ * Kept short, since the journal holds 50 lines: the first [FETCH_LINES] requests one by one; a report the first
+ * time and on every change of its kind (one signature per kind of message, so the play queue's poll answers and its
+ * events do not log each other in turn), [STATUS_LINES] at most per stream, failures aside; and while the item is
+ * not playing, [STILL_LINES] summaries at most, [STILL_MS] apart then twice as far each time (what the TV said, the
+ * playlist, what it fetched). Memory only, like the journal; local addresses, and only named fields of the TV's
+ * messages, never a URL (whose path holds the lease's token).
  */
 internal class PlaybackDiagnostics(
     private val log: AirPlayLog,
     private val stats: () -> HlsStats?,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
-    private var lastSignature: String? = null
+    private val signatures = HashMap<String, String>()
     private var lastDetail: String = "no report yet"
     private var playing = false
     private var lastStill = clock()
+    private var stillGap = STILL_MS
+    private var stillLines = 0
+    private var statusLines = 0
     private var fetchLines = 0
 
     /** A request the receiver made for the stream. */
@@ -45,7 +51,8 @@ internal class PlaybackDiagnostics(
     @Synchronized
     fun playbackInfo(status: Int, info: Map<String, Any?>?) {
         val (signature, detail) = if (info == null) "status $status" to "playback-info: status $status, no plist" else describeInfo(info)
-        report(signature, "playback-info: $detail", playingNow = info != null && isPlaying(info), failed = info?.get("error") != null)
+        report("playback-info", signature, if (info == null) detail else "playback-info: $detail",
+            playingNow = info?.let { isPlaying(it) }, failed = info?.get("error") != null)
     }
 
     /** A play-queue message from the event channel (`playbackState`, a notification, a `playbackInfo` answer). */
@@ -54,21 +61,39 @@ internal class PlaybackDiagnostics(
         val type = m["type"]?.toString() ?: m["kind"]?.toString() ?: "?"
         val name = m["name"]?.toString()
         @Suppress("UNCHECKED_CAST")
-        val params = (m["params"] as? Map<String, Any?>) ?: (m["info"] as? Map<String, Any?>)
-        val state = (params?.get("playbackState") ?: m["playbackState"] ?: name)?.toString()
-        val rate = (params?.get("rate") ?: m["rate"]) as? Number
-        val failed = name == "itemFailedToPlayToEnd"
-        val signature = "$type $name state=$state rate=${rate?.toDouble()}"
-        val detail = "queue: $type ${name ?: ""} ${compact(params ?: m.filterKeys { it != "type" && it != "name" })}"
-        report(signature, detail, playingNow = state == "playing" || (rate?.toDouble() ?: 0.0) > 0, failed = failed)
+        val params = (m["params"] as? Map<String, Any?>) ?: (m["info"] as? Map<String, Any?>) ?: m
+        val state = (params["playbackState"] ?: m["playbackState"])?.toString()
+        val rate = ((params["rate"] ?: m["rate"]) as? Number)?.toDouble()
+        val error = (params["error"] ?: m["error"])?.let { e ->
+            (e as? Map<*, *>)?.let { "${it["code"]} ${it["domain"]}" } ?: e.toString().take(80)
+        }
+        val failed = name == "itemFailedToPlayToEnd" || error != null
+        val signature = "state=$state rate=$rate error=$error"
+        // Named fields only: the TV's messages can carry the item (and its URL, with the lease's token).
+        val detail = buildString {
+            append("queue: ").append(type)
+            name?.let { append(' ').append(it) }
+            state?.let { append(" state=").append(it) }
+            rate?.let { append(" rate=").append(num(it)) }
+            error?.let { append(" error ").append(it) }
+            PlaybackParser.seconds(params["duration"])?.let { append(" duration=").append(num(it)) }
+            PlaybackParser.seconds(params["position"])?.let { append(" pos=").append(num(it)) }
+            if (params["loadedTimeRanges"] != null) append(" loaded=").append(ranges(params["loadedTimeRanges"]))
+            if (params["seekableTimeRanges"] != null) append(" seekable=").append(ranges(params["seekableTimeRanges"]))
+        }
+        // Only a message that says how it plays moves « playing »: a notification without state leaves it alone.
+        val playingNow = if (state == null && rate == null) null else state == "playing" || (rate ?: 0.0) > 0
+        report("queue $type ${name ?: ""}", signature, detail, playingNow, failed)
     }
 
-    /** Called on every poll tick: while the item is not playing, a summary every [STILL_MS]. */
+    /** Called on every poll tick: while the item is not playing, a few summaries, further and further apart. */
     @Synchronized
     fun tick() {
         val now = clock()
-        if (playing || now - lastStill < STILL_MS) return
+        if (playing || stillLines >= STILL_LINES || now - lastStill < stillGap) return
         lastStill = now
+        stillGap *= 2
+        stillLines++
         val st = stats()
         val fetched = st?.let { "fetched playlist x${it.playlistFetches}, segments x${it.segmentFetches}, last ${it.lastSegmentFetched ?: "none"}" }
         log.line(
@@ -77,21 +102,26 @@ internal class PlaybackDiagnostics(
         )
     }
 
-    private fun report(signature: String, detail: String, playingNow: Boolean, failed: Boolean) {
+    /** [playingNow] null: the report does not say whether the item plays. */
+    private fun report(kind: String, signature: String, detail: String, playingNow: Boolean?, failed: Boolean) {
         lastDetail = detail
-        playing = playingNow
-        if (signature == lastSignature) return
-        lastSignature = signature
+        if (playingNow != null) playing = playingNow
+        if (signatures[kind] == signature) return
+        signatures[kind] = signature
+        if (!failed && statusLines >= STATUS_LINES) return
+        statusLines++
         val outcome = when {
             failed -> CastJournal.Outcome.Failed
-            playingNow -> CastJournal.Outcome.Ok
+            playingNow == true -> CastJournal.Outcome.Ok
             else -> CastJournal.Outcome.Started
         }
-        log.line(CastJournal.Step.Status, outcome, detail)
+        log.line(CastJournal.Step.Status, outcome, if (statusLines == STATUS_LINES) "$detail (further reports left out)" else detail)
     }
 
     companion object {
         const val FETCH_LINES = 6
+        const val STATUS_LINES = 12
+        const val STILL_LINES = 4
         const val STILL_MS = 10_000L
 
         private fun isPlaying(info: Map<String, Any?>): Boolean =
@@ -135,15 +165,5 @@ internal class PlaybackDiagnostics(
         }
 
         private fun num(v: Double) = String.format(Locale.ROOT, "%.1f", v)
-
-        /** A plist value on one line, byte strings as their length. */
-        fun compact(v: Any?): String = when (v) {
-            null -> "null"
-            is Map<*, *> -> v.entries.joinToString(", ", "{", "}") { "${it.key}=${compact(it.value)}" }
-            is List<*> -> v.joinToString(", ", "[", "]") { compact(it) }
-            is ByteArray -> "<${v.size} bytes>"
-            is Double -> num(v)
-            else -> v.toString()
-        }
     }
 }

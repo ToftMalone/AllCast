@@ -7,6 +7,9 @@ import com.allcast.capture.FrameSubscription
 import com.allcast.capture.pumpOnThread
 import com.allcast.capture.Track
 import com.allcast.capture.VideoFormat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
@@ -329,7 +332,8 @@ class HlsLiveStream(
     private val playlistFetches = java.util.concurrent.atomic.AtomicInteger()
     private val segmentFetches = java.util.concurrent.atomic.AtomicInteger()
     @Volatile private var lastSegmentFetched: String? = null
-    private val startSignal = Object()
+    /** True once the live start point is there or the stream ended: what [awaitLiveStart] waits for. */
+    private val settled = MutableStateFlow(false)
     private val publishedInits = HashSet<String>()
     private var generation = bus.video.value?.generation ?: 0
     private var subscription: FrameSubscription? = null
@@ -349,19 +353,11 @@ class HlsLiveStream(
 
     /**
      * Waits until the playlist has a legal live start point ([HlsLiveStart]): about 3 to 4 segments. False on timeout
-     * or once the stream is closed.
+     * or once the stream is closed. Suspends (no thread held) and gives up at once when its coroutine is cancelled.
      */
-    fun awaitLiveStart(timeoutMs: Long): Boolean {
-        val end = System.nanoTime() + timeoutMs * 1_000_000
-        synchronized(startSignal) {
-            while (true) {
-                if (liveStartReady) return true
-                if (ended) return false
-                val left = (end - System.nanoTime()) / 1_000_000
-                if (left <= 0) return false
-                (startSignal as Object).wait(left)
-            }
-        }
+    suspend fun awaitLiveStart(timeoutMs: Long): Boolean {
+        withTimeoutOrNull(timeoutMs) { settled.first { it } }
+        return liveStartReady
     }
 
     /** What the stream holds now and what receivers fetched. */
@@ -446,7 +442,7 @@ class HlsLiveStream(
         startReady = HlsLiveStart.ready(window.map { it.durationS }, targetDurationS)
         render()
         readyLatch.countDown()
-        synchronized(startSignal) { (startSignal as Object).notifyAll() }
+        if (startReady) settled.value = true
     }
 
     private fun render() {
@@ -460,6 +456,6 @@ class HlsLiveStream(
         segmenter.flush()?.let { add(it) }
         ended = true
         render()
-        synchronized(startSignal) { (startSignal as Object).notifyAll() }
+        settled.value = true
     }
 }

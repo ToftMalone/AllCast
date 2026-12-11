@@ -330,48 +330,78 @@ class AirPlayConnection internal constructor(
      * legal live start point (three target durations of media, [com.allcast.stream.HlsLiveStart]), with the audio
      * track in it from the first segment; then the receiver's requests and reports go to the technical journal.
      */
-    override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> = lock.withLock {
-        guard("mirror") {
-            if (!target.hls) return@guard CastResult.Err(CastError.NotSupported("no HLS"))
-            val segS = segmentSeconds(target)
-            val opened = source.open(
-                StreamRequest(
-                    maxWidth = 1920, maxHeight = 1080, maxFps = 30, maxBitrate = 8_000_000,
-                    keyFrameIntervalS = segS, canvas = Canvas.Landscape, audio = AudioCodec.Aac,
-                ),
-            )
-            if (opened is CastResult.Err) return@guard opened
-            // The PMT lists the tracks the stream starts with: a stream started before the AAC encoder's first output
-            // would stay video-only.
-            if (source.bus.audio.value == null) withTimeoutOrNull(AUDIO_WAIT_MS) { source.bus.audio.first { it != null } }
-            val l = when (val r = lease()) {
-                is CastResult.Ok -> r.value
-                is CastResult.Err -> return@guard r
-            }
-            val stream = HlsLiveStream(
-                l, source.bus, prefix = "airplay", container = HlsContainer.Ts, targetDurationS = segS,
-                onFetch = { f -> diag?.fetch(f) },
-            )
-            val d = PlaybackDiagnostics(log, stats = { stream.stats() })
-            diag = d
-            hls = stream.start()
-            // A playlist the receiver can start on (a 404 playlist ends the item; one short segment has no live start).
-            val legal = withContext(Dispatchers.IO) { stream.awaitLiveStart(startTimeoutMs(segS)) }
-            if (!legal && !stream.ready) {
-                stream.close(); hls = null; diag = null
-                return@guard CastResult.Err(CastError.CaptureFailed("no HLS segment"))
-            }
-            val s = freshSession()
-            log.line(
-                CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
-                "HLS ${hostPort(stream.playlistUrl)} · ${s.mode} · ${stream.stats().describe()}${if (legal) "" else " · no live start point yet"}",
-            )
-            mirroring = true
-            item = stream.playlistUrl
-            val r = playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
-            if (r is CastResult.Ok) startPolling(s) else { stream.close(); hls = null; diag = null; mirroring = false }
-            r
+    override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
+        val segS = segmentSeconds(target)
+        val stream = when (val r = lock.withLock { openStream(source, segS) }) {
+            is CastResult.Ok -> r.value
+            is CastResult.Err -> return r
         }
+        // The wait for the live start point (12 to 30 s) holds neither the lock nor a thread, and ends as soon as the
+        // caller is cancelled or stopMirroring()/close() closes the stream: a stop while « Connexion en cours » tears
+        // the session down at once.
+        val legal = try {
+            stream.awaitLiveStart(startTimeoutMs(segS))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) { lock.withLock { dropStream(stream) } }
+            throw e
+        }
+        return lock.withLock {
+            guard("mirror") {
+                // Stopped or closed during the wait: no /play for a stream that is gone.
+                if (closing || hls !== stream) {
+                    dropStream(stream)
+                    return@guard CastResult.Err(CastError.Failed("stopped before the live start"))
+                }
+                if (!legal && !stream.ready) {
+                    dropStream(stream)
+                    return@guard CastResult.Err(CastError.CaptureFailed("no HLS segment"))
+                }
+                val s = freshSession()
+                log.line(
+                    CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
+                    "HLS ${hostPort(stream.playlistUrl)} · ${s.mode} · ${stream.stats().describe()}${if (legal) "" else " · no live start point yet"}",
+                )
+                mirroring = true
+                item = stream.playlistUrl
+                val r = playUrl(s, stream.playlistUrl, 0, null, live = true, autoplay = true)
+                if (r is CastResult.Ok) startPolling(s) else { dropStream(stream); mirroring = false }
+                r
+            }
+        }
+    }
+
+    /** Opens the capture for HLS and starts the live stream (under [lock]). */
+    private suspend fun openStream(source: MirrorSource, segS: Int): CastResult<HlsLiveStream> = guard("mirror") {
+        if (!target.hls) return@guard CastResult.Err(CastError.NotSupported("no HLS"))
+        if (closing) return@guard CastResult.Err(CastError.Failed("closed"))
+        val opened = source.open(
+            StreamRequest(
+                maxWidth = 1920, maxHeight = 1080, maxFps = 30, maxBitrate = 8_000_000,
+                keyFrameIntervalS = segS, canvas = Canvas.Landscape, audio = AudioCodec.Aac,
+            ),
+        )
+        if (opened is CastResult.Err) return@guard opened
+        // The PMT lists the tracks the stream starts with: a stream started before the AAC encoder's first output
+        // would stay video-only.
+        if (source.bus.audio.value == null) withTimeoutOrNull(AUDIO_WAIT_MS) { source.bus.audio.first { it != null } }
+        val l = when (val r = lease()) {
+            is CastResult.Ok -> r.value
+            is CastResult.Err -> return@guard r
+        }
+        hls?.close()
+        val stream = HlsLiveStream(
+            l, source.bus, prefix = "airplay", container = HlsContainer.Ts, targetDurationS = segS,
+            onFetch = { f -> diag?.fetch(f) },
+        )
+        diag = PlaybackDiagnostics(log, stats = { stream.stats() })
+        hls = stream.start()
+        CastResult.Ok(stream)
+    }
+
+    /** Ends [stream] and forgets it if it is still the current one (under [lock]). */
+    private fun dropStream(stream: HlsLiveStream) {
+        stream.close()
+        if (hls === stream) { hls = null; diag = null }
     }
 
     override suspend fun stopMirroring() {
