@@ -1,0 +1,195 @@
+package com.allcast.protocol.googlecast
+
+import java.security.SecureRandom
+
+/**
+ * The Cast Streaming control messages on [Ns.WEBRTC] (Open Screen `cast/streaming/public/offer_messages.cc`,
+ * `answer_messages.cc`, `sender_message.cc`, `receiver_message.cc`).
+ *
+ * Allcast offers what its capture produces and nothing else: one H.264 video stream (the hardware encoder's Annex-B
+ * access units) and, when wanted, one AAC-LC audio stream (ADTS-framed, as receivers expect). No VP8 nor Opus: the
+ * phone has no encoder for them in this pipeline, and an offer is a promise.
+ */
+object CastStreaming {
+    /** The stream a sender offers. */
+    data class StreamOffer(
+        val index: Int,
+        val audio: Boolean,
+        val codecName: String,
+        val payloadType: Int,
+        val ssrc: Long,
+        val timebase: Int,
+        val channels: Int,
+        val targetDelayMs: Int,
+        val aesKey: ByteArray,
+        val aesIvMask: ByteArray,
+        val bitRate: Int,
+        /** Video: `maxFrameRate`. */
+        val maxFps: Int = 0,
+        /** Video: the resolutions offered, largest first. */
+        val resolutions: List<Pair<Int, Int>> = emptyList(),
+    ) {
+        fun toJson(): JsonObject {
+            val m = LinkedHashMap<String, Any?>()
+            m["index"] = index
+            m["type"] = if (audio) "audio_source" else "video_source"
+            m["codecName"] = codecName
+            m["rtpProfile"] = "cast"
+            m["rtpPayloadType"] = payloadType
+            m["ssrc"] = ssrc
+            m["targetDelay"] = targetDelayMs
+            m["aesKey"] = hex(aesKey)
+            m["aesIvMask"] = hex(aesIvMask)
+            m["receiverRtcpEventLog"] = false
+            m["timeBase"] = "1/$timebase"
+            m["channels"] = channels
+            if (audio) {
+                m["bitRate"] = bitRate
+            } else {
+                m["maxFrameRate"] = "${maxFps * 1000}/1000"
+                m["maxBitRate"] = bitRate
+                m["resolutions"] = resolutions.map { (w, h) -> mapOf("width" to w, "height" to h) }
+            }
+            return m
+        }
+    }
+
+    data class Offer(val seqNum: Int, val streams: List<StreamOffer>) {
+        val video: StreamOffer? get() = streams.firstOrNull { !it.audio }
+        val audio: StreamOffer? get() = streams.firstOrNull { it.audio }
+
+        fun toJson(): JsonObject = linkedMapOf(
+            "type" to "OFFER",
+            "seqNum" to seqNum,
+            "offer" to linkedMapOf("castMode" to "mirroring", "supportedStreams" to streams.map { it.toJson() }),
+        )
+    }
+
+    /** The receiver's limits from `answer.constraints` (each null when absent). */
+    data class Constraints(
+        val maxWidth: Int?,
+        val maxHeight: Int?,
+        val maxFps: Double?,
+        val videoMaxBitRate: Int?,
+        val videoMinBitRate: Int?,
+        val audioMaxBitRate: Int?,
+        val audioMaxSampleRate: Int?,
+        val audioMaxChannels: Int?,
+    )
+
+    /** An accepted ANSWER: where to send, and the receiver's SSRC for each stream it chose. */
+    data class Answer(
+        val udpPort: Int,
+        /** Offer stream index → the receiver's SSRC (its RTCP is sent from that SSRC). */
+        val selected: Map<Int, Long>,
+        val constraints: Constraints?,
+    )
+
+    sealed interface AnswerResult {
+        data class Accepted(val answer: Answer) : AnswerResult
+        data class Error(val code: Int?, val description: String?) : AnswerResult
+        data object Invalid : AnswerResult
+    }
+
+    private val random = SecureRandom()
+
+    fun randomKey(): ByteArray = ByteArray(16).also { random.nextBytes(it) }
+
+    /** Open Screen `GenerateSsrc`: audio (higher priority) in 1..50000, video in 50001..100000. */
+    fun ssrc(audio: Boolean): Long = if (audio) 1L + random.nextInt(50_000) else 50_001L + random.nextInt(50_000)
+
+    /**
+     * The mirroring OFFER. Payload types are the Android TV values legacy Chrome always sends (audio 127, video 96):
+     * Open Screen keeps them because some Android TV receivers require them, and every receiver accepts them.
+     */
+    fun offer(
+        seqNum: Int,
+        width: Int,
+        height: Int,
+        maxFps: Int,
+        videoBitRate: Int,
+        audio: Boolean,
+        audioSampleRate: Int = 48_000,
+        audioChannels: Int = 2,
+        audioBitRate: Int = 128_000,
+        targetDelayMs: Int = DEFAULT_TARGET_DELAY_MS,
+        androidTvPayloadTypes: Boolean = true,
+    ): Offer {
+        val streams = ArrayList<StreamOffer>()
+        if (audio) {
+            streams += StreamOffer(
+                index = 0, audio = true, codecName = "aac",
+                payloadType = if (androidTvPayloadTypes) CastRtp.PT_AUDIO_ANDROID_TV else CastRtp.PT_AUDIO_AAC,
+                ssrc = ssrc(true), timebase = audioSampleRate, channels = audioChannels, targetDelayMs = targetDelayMs,
+                aesKey = randomKey(), aesIvMask = randomKey(), bitRate = audioBitRate,
+            )
+        }
+        val resolutions = buildList {
+            add(width to height)
+            // A smaller 16:9 size the receiver may prefer (Chrome offers several).
+            if (height > 720) add(1280 to 720)
+        }
+        streams += StreamOffer(
+            index = streams.size, audio = false, codecName = "h264",
+            payloadType = if (androidTvPayloadTypes) CastRtp.PT_VIDEO_ANDROID_TV else CastRtp.PT_VIDEO_H264,
+            ssrc = ssrc(false), timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
+            aesKey = randomKey(), aesIvMask = randomKey(), bitRate = videoBitRate, maxFps = maxFps,
+            resolutions = resolutions,
+        )
+        return Offer(seqNum, streams)
+    }
+
+    /** Reads an ANSWER message (the whole JSON of the message, with `type`, `seqNum`, `result`, `answer`). */
+    fun parseAnswer(msg: JsonObject): AnswerResult {
+        if (msg.str("type")?.uppercase() != "ANSWER") return AnswerResult.Invalid
+        val result = msg.str("result") ?: "error"
+        if (result != "ok") {
+            val e = msg.obj("error")
+            return AnswerResult.Error(e?.int("code"), e?.str("description"))
+        }
+        val a = msg.obj("answer") ?: return AnswerResult.Invalid
+        val port = a.int("udpPort") ?: return AnswerResult.Invalid
+        val indexes = a.ints("sendIndexes") ?: return AnswerResult.Invalid
+        val ssrcs = a.longs("ssrcs") ?: return AnswerResult.Invalid
+        if (port !in 1..65535 || indexes.size != ssrcs.size) return AnswerResult.Invalid
+        val c = a.obj("constraints")
+        val constraints = c?.let {
+            val video = it.obj("video")
+            val audio = it.obj("audio")
+            val dims = video?.obj("maxDimensions")
+            Constraints(
+                maxWidth = dims?.int("width"),
+                maxHeight = dims?.int("height"),
+                maxFps = dims?.let { d -> frameRate(d["frameRate"]) },
+                videoMaxBitRate = video?.int("maxBitRate"),
+                videoMinBitRate = video?.int("minBitRate"),
+                audioMaxBitRate = audio?.int("maxBitRate"),
+                audioMaxSampleRate = audio?.int("maxSampleRate"),
+                audioMaxChannels = audio?.int("maxChannels"),
+            )
+        }
+        return AnswerResult.Accepted(Answer(port, indexes.zip(ssrcs).toMap(), constraints))
+    }
+
+    /** `frameRate` is a number or a fraction string (`"30000/1001"`). */
+    private fun frameRate(v: Any?): Double? = when (v) {
+        is Number -> v.toDouble()
+        is String -> {
+            val parts = v.split('/')
+            val n = parts[0].toDoubleOrNull()
+            val d = parts.getOrNull(1)?.toDoubleOrNull() ?: 1.0
+            if (n != null && d > 0) n / d else null
+        }
+        else -> null
+    }?.takeIf { it > 0 }
+
+    fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    const val VIDEO_TIMEBASE = 90_000
+
+    /**
+     * The playout delay asked of the receiver (ms). Open Screen's default is 400 ms; the senders that mirror to these
+     * receivers today use 60-100 ms. 100 ms leaves room for one retransmission on a home Wi-Fi.
+     */
+    const val DEFAULT_TARGET_DELAY_MS = 100
+}

@@ -1,0 +1,125 @@
+package com.allcast.protocol.googlecast
+
+import java.util.Random
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The sender side of one stream: history, retransmission, checkpoint, kickstart, PLI, Sender Reports. */
+class StreamSenderTest {
+    private val key = ByteArray(16) { it.toByte() }
+    private val mask = ByteArray(16) { (it * 3).toByte() }
+    private val sent = ArrayList<ByteArray>()
+    private val ntp = NtpClock(wallBaseUs = 1_700_000_000_000_000, monoBaseUs = 0)
+    private fun sender() = StreamSender(
+        ssrc = 1, receiverSsrc = 2, payloadType = 96, crypto = FrameCrypto(key, mask), timebase = 90_000,
+        targetDelayMs = 100, ntp = ntp, sendPacket = { sent += it }, random = Random(1),
+    )
+
+    private fun feedback(checkpointLow8: Int, nacks: List<Triple<Int, Int, Int>> = emptyList(), delayMs: Int = 100): ByteArray {
+        val words = 4 + nacks.size
+        val b = ArrayList<Int>()
+        b += listOf(0x80 or 15, 206, 0, words, 0, 0, 0, 2, 0, 0, 0, 1, 'C'.code, 'A'.code, 'S'.code, 'T'.code)
+        b += listOf(checkpointLow8, nacks.size, delayMs ushr 8, delayMs and 0xFF)
+        for ((f, p, bits) in nacks) b += listOf(f, p ushr 8, p and 0xFF, bits)
+        return ByteArray(b.size) { b[it].toByte() }
+    }
+
+    @Test fun sendsEveryPacketOfAFrameEncryptedAndInOrder() {
+        val s = sender()
+        val frame = ByteArray(5000) { (it * 31).toByte() }
+        assertTrue(s.enqueue(frame, rtpTimestamp = 3000, referenceUs = 1_000, key = true, nowUs = 1_000))
+        assertEquals(4, sent.size)
+        val parsed = sent.map { CastRtp.parse(it)!! }
+        assertEquals(listOf(0, 1, 2, 3), parsed.map { it.packetId })
+        assertTrue(parsed.all { it.maxPacketId == 3 && it.frameIdLow8 == 0 && it.keyFrame && it.referencedFrameIdLow8 == 0 })
+        assertEquals(listOf(false, false, false, true), parsed.map { it.marker })
+        val seq = parsed.map { it.sequence }
+        assertEquals((0..3).map { (seq[0] + it) and 0xFFFF }, seq)
+        val joined = parsed.fold(ByteArray(0)) { a, p -> a + p.payload }
+        assertArrayEquals(frame, FrameCrypto(key, mask).crypt(0, joined))
+        // A delta frame references the previous one.
+        s.enqueue(ByteArray(10), 6000, 34_000, false, 34_000)
+        val delta = CastRtp.parse(sent.last())!!
+        assertEquals(1, delta.frameIdLow8); assertEquals(0, delta.referencedFrameIdLow8); assertFalse(delta.keyFrame)
+    }
+
+    @Test fun retransmitsNackedPacketsAndForgetsCheckpointedFrames() {
+        val s = sender()
+        s.enqueue(ByteArray(4000), 0, 0, true, 0)
+        s.enqueue(ByteArray(100), 3000, 33_000, false, 33_000)
+        assertEquals(2, s.inFlight)
+        sent.clear()
+        // Packet 1 of frame 0, and all of frame 1.
+        s.onRtcp(feedback(0xFF, listOf(Triple(0, 1, 0), Triple(1, 0xFFFF, 0))), 50_000)
+        val re = sent.map { CastRtp.parse(it)!! }
+        assertEquals(listOf(0 to 1, 1 to 0), re.map { it.frameIdLow8 to it.packetId })
+        assertEquals(2L, s.retransmitted)
+        assertEquals(100, s.receiverPlayoutDelayMs)
+        // The checkpoint moves to frame 1: the history is empty, a NACK for it is ignored.
+        sent.clear()
+        s.onRtcp(feedback(1), 60_000)
+        assertEquals(0, s.inFlight)
+        s.onRtcp(feedback(1, listOf(Triple(2, 0, 0))), 70_000)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun kickstartsTheNewestFrameWhenTheReceiverIsSilent() {
+        val s = sender()
+        s.enqueue(ByteArray(3000), 0, 0, true, 0)
+        sent.clear()
+        s.kickstart(1_000) // Too early: 100 ms / 20 = 5 ms.
+        assertTrue(sent.isEmpty())
+        s.kickstart(6_000)
+        val k = CastRtp.parse(sent.single())!!
+        assertEquals(2, k.packetId) // The last packet.
+        sent.clear()
+        s.onRtcp(feedback(0), 7_000)
+        s.kickstart(100_000)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun pictureLossWhileAKeyFrameIsInFlightIsIgnored() {
+        val s = sender()
+        val pli = byteArrayOf(0x81.toByte(), 206.toByte(), 0, 2, 0, 0, 0, 2, 0, 0, 0, 1)
+        s.enqueue(ByteArray(10), 0, 0, true, 0)
+        assertFalse(s.onRtcp(pli, 1_000).pictureLost) // Frame 0 (key) not acknowledged yet.
+        s.onRtcp(feedback(0), 2_000)
+        assertTrue(s.onRtcp(pli, 3_000).pictureLost)
+    }
+
+    @Test fun refusesFramesBeyondTheUnackedSpan() {
+        val s = sender()
+        repeat(StreamSender.MAX_UNACKED_FRAMES) { i -> assertTrue(s.enqueue(ByteArray(1), i * 10L, i * 100L, i == 0, i * 100L)) }
+        assertFalse(s.enqueue(ByteArray(1), 99_999, 99_999, false, 99_999))
+        s.onRtcp(feedback(10), 100_000)
+        assertTrue(s.enqueue(ByteArray(1), 100_000, 100_000, false, 100_000))
+    }
+
+    @Test fun senderReportsCarryTheExtrapolatedRtpTimeAndMeasureTheRoundTrip() {
+        val s = sender()
+        assertNull(s.senderReport(0))
+        s.enqueue(ByteArray(2000), rtpTimestamp = 9_000, referenceUs = 100_000, key = true, nowUs = 100_000)
+        val sr = s.senderReport(200_000)!!
+        assertEquals(28, sr.size)
+        assertEquals(200, sr[1].toInt() and 0xFF)
+        fun u32(i: Int) = ((sr[i].toLong() and 0xFF) shl 24) or ((sr[i + 1].toLong() and 0xFF) shl 16) or ((sr[i + 2].toLong() and 0xFF) shl 8) or (sr[i + 3].toLong() and 0xFF)
+        assertEquals(9_000L + 9_000L, u32(16)) // 100 ms later at 90 kHz.
+        assertEquals(2L, u32(20)) // 2 packets.
+        assertEquals(2000L, u32(24)) // Payload octets.
+        val ntpMiddle = NtpClock.reportId(ntp.ntp(200_000))
+        // The receiver answers 30 ms later, having held the report 10 ms: 20 ms round trip.
+        val rr = ArrayList<Int>()
+        rr += listOf(0x81, 201, 0, 7, 0, 0, 0, 2, 0, 0, 0, 1, 0x00, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+        for (shift in listOf(24, 16, 8, 0)) rr += ((ntpMiddle ushr shift) and 0xFF).toInt()
+        val dlsr = 10 * 65536 / 1000
+        for (shift in listOf(24, 16, 8, 0)) rr += (dlsr ushr shift) and 0xFF
+        s.onRtcp(ByteArray(rr.size) { rr[it].toByte() }, 230_000)
+        assertNotNull(s.fractionLost)
+        assertTrue("rtt ${s.roundTripUs}", s.roundTripUs in 19_000..21_000)
+    }
+}
