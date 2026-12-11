@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared texts. Each screen family keeps its own file (strings_home.xml, strings_cast.xml…). -->
+<resources>
+    <string name="app_name" translatable="false">Allcast</string>
+    <string name="app_title" translatable="false">Allcast</string>
+
+    <string name="protocol_google_cast" translatable="false">Google Cast</string>
+    <string name="protocol_airplay" translatable="false">AirPlay</string>
+    <string name="protocol_dlna" translatable="false">DLNA</string>
+    <string name="protocol_miracast" translatable="false">Miracast</string>
+    <string name="protocol_browser">Web browser</string>
+
+    <string name="a11y_back">Back</string>
+    <string name="a11y_close">Close</string>
+    <string name="a11y_cancel">Cancel</string>
+    <string name="a11y_refresh">Refresh</string>
+    <string name="a11y_share">Share</string>
+    <string name="a11y_settings">Settings</string>
+    <string name="a11y_search">Search</string>
+    <string name="a11y_add">Add</string>
+    <string name="a11y_previous">Previous</string>
+    <string name="a11y_next">Next</string>
+    <string name="a11y_delete">Delete</string>
+    <string name="a11y_more">More options</string>
+    <string name="a11y_help">Help</string>
+    <string name="a11y_copy">Copy</string>
+    <string name="a11y_edit">Rename</string>
+    <string name="a11y_history">History</string>
+    <string name="a11y_backspace">Delete digit</string>
+
+    <string name="dock_semantics">Selected device</string>
+    <string name="dock_deselect">Deselect</string>
+    <string name="dock_all_devices">All devices</string>
+    <string name="dock_tab_screen">Screen</string>
+    <string name="dock_tab_media">Media</string>
+
+    <string name="snackbar_ok">OK</string>
+
+    <plurals name="device_count">
+        <item quantity="one">%d device</item>
+        <item quantity="other">%d devices</item>
+    </plurals>
+</resources>

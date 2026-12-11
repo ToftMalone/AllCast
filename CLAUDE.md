@@ -1,0 +1,61 @@
+# Allcast
+
+Android app (Kotlin, Jetpack Compose, Material 3 Expressive, minSdk 31, targetSdk 37) that casts the phone's screen
+or media to a TV or a browser. It shares the design system and conventions of All Radio Tools (same studio).
+
+## Where things are
+
+- `design/maquette/`: the mockup (44 phone screens, light and dark, plus « Fondations »); `design/maquette-png/`: its
+  renders at 1× (390 × 844 dp frames). `design/spec/`: the implementation spec extracted from it; `00-index.md` names
+  the canonical component and text style for everything.
+- `docs/PLAN.md`: the plan validated with the owner. `docs/research/`: protocol feasibility notes.
+- `app/src/main/java/com/allcast/`:
+  - `ui/theme/`: palettes (Rose, Neutral, dynamic), protocol colours, `Txt` text styles, `Sym` icon names, motion.
+  - `ui/components/`: shared composables (one per spec component). Reuse them before writing a new one.
+  - `ui/<family>/`: screens. `ui/AllcastApp.kt`: the shell (page host, container transform, dock, snackbar).
+  - `MainViewModel.kt`: navigation (`Page`, `NavState`) and app state. `demo/DemoData.kt`: the mockup's demo content,
+    replaced step by step by the real discovery and protocols.
+  - `model/`, `data/`, `util/`.
+
+## Conventions
+
+- Texts: `values/` is English (default), `values-fr/` French. Every visible string is a resource, read with `S()` /
+  `P()` (`util/Strings.kt`). Each screen family has its own `strings_<family>.xml` in both folders. French texts use
+  the typographic apostrophe (’), guillemets with no-break spaces (« … »), and a no-break space before `? ! : ;`
+  (` ` in XML), exactly as the mockup.
+- Text styles come from `Txt` (named after `design/spec/00-index.md` §2.2), icons from `Sym` (Material Symbols
+  Rounded font ligatures; add a glyph to `scripts/fetch_fonts.py`'s list and run it with `--icons`).
+- Colours: `cs` (MaterialTheme.colorScheme) for app roles, `AllcastTheme.protocols[protocol]` /
+  `AllcastTheme.accent` for protocol accents. Never hard-code a theme colour in a screen.
+- The user picks a device, never a protocol: protocols show as information only.
+- Nothing leaves the local network except what a protocol itself requires. No analytics, no Google Play services.
+- Never simulate a feature as if it worked: demo content is only the mockup's, and it is named as such.
+
+## Checking a screen
+
+Screenshot tests render the whole app with Robolectric in the mockups' frame and Rose palette
+(`app/src/test/java/com/allcast/Screenshots.kt`, `shot()`); PNGs land in `app/build/screenshots/`. Compare with the
+mockup: `python3 -I scripts/compare.py design/maquette-png/<Screen>.png app/build/screenshots/<name>.png out.png`.
+
+```
+./gradlew :app:testDebugUnitTest --tests 'com.allcast.*Screenshot*'
+./gradlew :app:assembleDebug
+```
+
+## Git
+
+- Push to `main` only. No pull requests, no other branches.
+
+## Release notes
+
+Each release has its notes in `.github/release-notes/vX.Y.md`. The app shows them in the update window, and the
+"Release notes" workflow copies them to the GitHub release.
+
+- English first, then the French in an HTML comment: `<!-- fr` on its own line, the French notes, then `-->`.
+- Cut into three sections, always in this order (leave out a section with nothing in it):
+  - English: `### ✨ New`, `### 🐛 Bug fixes`, `### 🧰 Other`
+  - French: `### ✨ Nouveautés`, `### 🐛 Résolutions de bugs`, `### 🧰 Autres`
+- One emoji at the start of every point, nested points included (`  - ` for a nested point).
+- Only what is in the released APK: a change pushed after the release goes in the next version's notes.
+- Never create or change `.github/release-version` or publish a release unless explicitly asked: a push that changes
+  it publishes a release.

@@ -1,0 +1,86 @@
+package com.allcast.demo
+
+import com.allcast.model.Capability
+import com.allcast.model.Device
+import com.allcast.model.DeviceKind
+import com.allcast.model.Endpoint
+import com.allcast.model.MediaItem
+import com.allcast.model.MediaType
+import com.allcast.model.Protocol
+
+/**
+ * Demo content of the first build (step 1 of the plan): the devices, photos and songs of the mockups, so every screen
+ * can be shown before discovery and casting exist. Nothing here reaches the network. Each later step replaces one part
+ * with the real thing (discovery, then each protocol).
+ */
+object DemoData {
+    private val all = setOf(Capability.Mirror, Capability.Video, Capability.Audio, Capability.Photo)
+
+    /** The five devices of the mockup's home screen, the first one used "yesterday evening". */
+    fun devices(now: Long): List<Device> {
+        val yesterdayEvening = java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+            set(java.util.Calendar.HOUR_OF_DAY, 21)
+            set(java.util.Calendar.MINUTE, 12)
+        }.timeInMillis
+        return listOf(
+            Device(
+                "tv-salon", "TV du salon – Philips", "Salon", DeviceKind.Tv,
+                listOf(
+                    Endpoint(Protocol.GoogleCast, "192.168.1.31", 8009, all),
+                    Endpoint(Protocol.Dlna, "192.168.1.31", 49152, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo)),
+                ),
+                lastUsedAt = yesterdayEvening, favorite = true,
+            ),
+            Device(
+                "appletv-chambre", "Apple TV Chambre", "Chambre", DeviceKind.SetTopBox,
+                listOf(Endpoint(Protocol.AirPlay, "192.168.1.42", 7000, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo), needsPin = true)),
+            ),
+            Device(
+                "chromecast-bureau", "Chromecast Bureau", "Bureau", DeviceKind.Dongle,
+                listOf(Endpoint(Protocol.GoogleCast, "192.168.1.27", 8009, all)),
+            ),
+            Device(
+                "freebox", "Freebox Player", "Salon", DeviceKind.SetTopBox,
+                listOf(Endpoint(Protocol.Dlna, "192.168.1.254", 52424, setOf(Capability.MirrorDelayed, Capability.Video, Capability.Audio, Capability.Photo))),
+                favorite = true,
+            ),
+            Device(
+                "tv-cuisine", "TV Cuisine – Samsung", "Cuisine", DeviceKind.Tv,
+                listOf(Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror))),
+            ),
+        )
+    }
+
+    /** Wi-Fi network name shown while searching. */
+    const val SSID = "Maison"
+
+    /** The gallery of the Médias tab (photos grouped by day, as in the mockup), plus a few videos and songs. */
+    val media: List<MediaItem> = buildList {
+        val today = "Aujourd’hui"
+        val saturday = "Samedi 5 décembre"
+        val biarritz = "Août · Biarritz"
+        var id = 1L
+        fun photo(section: String, a: Long, b: Long, art: String) =
+            add(MediaItem(id++, MediaType.Photo, art, section, palette = a to b, section = section))
+        photo(today, 0xFFCFE3F5, 0xFF5B6F9A, "lake")
+        photo(today, 0xFFFFDEA6, 0xFF7F5700, "sunset")
+        photo(today, 0xFFB2F1BA, 0xFF2F6A3E, "forest")
+        photo(saturday, 0xFFFFD9E0, 0xFF8C4A5A, "flowers")
+        photo(saturday, 0xFFDAE2FF, 0xFF3A5BA9, "city")
+        photo(saturday, 0xFF9CF1F0, 0xFF006A6A, "sea")
+        photo(saturday, 0xFFE6DEFF, 0xFF5E4DB2, "night")
+        photo(saturday, 0xFFFFDEA6, 0xFF8A5A00, "beach")
+        photo(saturday, 0xFFCFE3F5, 0xFF8EA7C9, "snow")
+        photo(biarritz, 0xFFFFDEA6, 0xFF7F5700, "beach")
+        photo(biarritz, 0xFF9CF1F0, 0xFF006A6A, "sea")
+        photo(biarritz, 0xFFCFE3F5, 0xFF5B6F9A, "lake")
+        add(MediaItem(100, MediaType.Video, "Vacances à Biarritz", "Vidéo · août · 8:31 · Full HD", 511_000, palette = 0xFFFFDEA6 to 0xFF7F5700, section = biarritz))
+        add(MediaItem(101, MediaType.Video, "Anniversaire de Léa", "Vidéo · juillet · 3:05 · Full HD", 185_000, palette = 0xFFFFD9E0 to 0xFF8C4A5A, section = "Juillet"))
+        add(MediaItem(102, MediaType.Video, "Randonnée au lac", "Vidéo · juin · 12:40 · 4K", 760_000, palette = 0xFFCFE3F5 to 0xFF5B6F9A, section = "Juin"))
+        add(MediaItem(200, MediaType.Audio, "Clair de lune", "Debussy · Suite bergamasque", 302_000, palette = 0xFFE6DEFF to 0xFF5E4DB2, section = "Titres"))
+        add(MediaItem(201, MediaType.Audio, "Gymnopédie n° 1", "Satie · Trois Gymnopédies", 205_000, palette = 0xFFB2F1BA to 0xFF2F6A3E, section = "Titres"))
+        add(MediaItem(202, MediaType.Audio, "Le Cygne", "Saint-Saëns · Le Carnaval des animaux", 190_000, palette = 0xFF9CF1F0 to 0xFF006A6A, section = "Titres"))
+    }
+}

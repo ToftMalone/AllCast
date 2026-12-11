@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textes communs. Chaque famille d’écrans a son propre fichier (strings_home.xml, strings_cast.xml…). -->
+<resources>
+    <string name="protocol_browser">Navigateur web</string>
+
+    <string name="a11y_back">Retour</string>
+    <string name="a11y_close">Fermer</string>
+    <string name="a11y_cancel">Annuler</string>
+    <string name="a11y_refresh">Actualiser</string>
+    <string name="a11y_share">Partager</string>
+    <string name="a11y_settings">Réglages</string>
+    <string name="a11y_search">Rechercher</string>
+    <string name="a11y_add">Ajouter</string>
+    <string name="a11y_previous">Précédent</string>
+    <string name="a11y_next">Suivant</string>
+    <string name="a11y_delete">Supprimer</string>
+    <string name="a11y_more">Plus d’options</string>
+    <string name="a11y_help">Aide</string>
+    <string name="a11y_copy">Copier</string>
+    <string name="a11y_edit">Renommer</string>
+    <string name="a11y_history">Historique</string>
+    <string name="a11y_backspace">Effacer le chiffre</string>
+
+    <string name="dock_semantics">Appareil sélectionné</string>
+    <string name="dock_deselect">Désélectionner</string>
+    <string name="dock_all_devices">Tous les appareils</string>
+    <string name="dock_tab_screen">Écran</string>
+    <string name="dock_tab_media">Médias</string>
+
+    <string name="snackbar_ok">OK</string>
+
+    <plurals name="device_count">
+        <item quantity="one">%d appareil</item>
+        <item quantity="other">%d appareils</item>
+    </plurals>
+</resources>
