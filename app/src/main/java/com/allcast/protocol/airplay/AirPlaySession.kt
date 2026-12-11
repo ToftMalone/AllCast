@@ -155,6 +155,15 @@ class AirPlaySession private constructor(
     var mode: AirPlayMode = mode
         private set
 
+    /**
+     * Goes on with `POST /play` in this same session, after the play queue refused the item: a receiver that answers
+     * the queue's item with `unhandledURLRequest` asks the sender to fetch the URL for it (see [UnhandledUrl]).
+     * The type-130 stream stays open; polling, rate, seek and stop then take the `/play` path.
+     */
+    fun usePlay() {
+        mode = AirPlayMode.PlayEncrypted
+    }
+
     /** Something was sent to play (`/play` or a queue item): the teardown stops it first. */
     @Volatile var played = false
     @Volatile private var stopSent = false

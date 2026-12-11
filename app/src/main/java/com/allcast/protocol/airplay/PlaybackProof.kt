@@ -30,6 +30,11 @@ internal class PlaybackProof(
         data class Playing(val why: String) : Verdict
         /** The receiver reported an error. */
         data class Failed(val why: String) : Verdict
+        /**
+         * The receiver asked Allcast to fetch the URL for it (`unhandledURLRequest`, see [UnhandledUrl]) instead of
+         * fetching it: it will not play this item. [what] names what it asked for.
+         */
+        data class Unhandled(val what: String) : Verdict
         /** stopMirroring() or close() during the wait. */
         data object Aborted : Verdict
     }
@@ -43,6 +48,10 @@ internal class PlaybackProof(
     private var segmentFetches = 0
     private var failedFetches = 0
     private var newestFetched: Long? = null
+    @Volatile private var playlist = false
+
+    /** The receiver fetched the playlist (at least once, uncut) since this proof was made. */
+    val playlistFetched: Boolean get() = playlist
     @Volatile private var life: String? = null
 
     /** The first sign of life the receiver gave (see the class), or null: none yet. */
@@ -74,6 +83,7 @@ internal class PlaybackProof(
     /** A play-queue message from the event channel. */
     @Synchronized
     fun queueMessage(m: Map<String, Any?>) {
+        if (UnhandledUrl.isRequest(m)) return
         val report = when (val q = PlaybackParser.queueMessage(m)) {
             is PlaybackParser.QueueMessage.Report -> q.report
             is PlaybackParser.QueueMessage.Response -> q.report
@@ -103,9 +113,17 @@ internal class PlaybackProof(
         }
     }
 
+    /** The receiver asked for [what] by `unhandledURLRequest` (see [Verdict.Unhandled]). */
+    @Synchronized
+    fun unhandled(what: String) {
+        lastReport = "queue unhandledURLRequest for $what"
+        settle(Verdict.Unhandled(what))
+    }
+
     /** A request the receiver made for the stream. */
     @Synchronized
     fun fetch(f: HlsFetch) {
+        if (f.error == null && f.name.endsWith(".m3u8")) playlist = true
         val seq = segmentSequence(f.name) ?: return
         if (f.error != null) { failedFetches++; return }
         segmentFetches++
@@ -148,6 +166,14 @@ internal class PlaybackProof(
 
         /** How far the position must move to count as playing (a live player may report small jitter first). */
         const val POSITION_STEP_S = 1.0
+
+        /**
+         * How long a receiver has to fetch the playlist it was handed, in the play queue and in `/play` after the
+         * queue refused it: a player that works asks for it within a second (the Philips 55OLED760's DLNA renderer
+         * did in 2 s). One that has not in 5 s is not going to: the queue then goes on with `/play`, and `/play` after
+         * the queue gives up, rather than waiting [STALL_MS] each.
+         */
+        const val FETCH_MS = 5_000L
 
         private val SEGMENT = Regex("""^seg(\d+)\.""")
 

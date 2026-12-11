@@ -43,6 +43,15 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var silentTeardown = false
     /** On `/play`, fetch its Content-Location as a TV's player does. */
     @Volatile var fetchOnPlay = false
+    /**
+     * Answers a play-queue item with `unhandledURLRequest` for its URL and fetches nothing (the Philips 55OLED760's
+     * receiver, journal of 2026-12).
+     */
+    @Volatile var unhandledOnInsert = false
+    /** Answers `/play` the same way. */
+    @Volatile var unhandledOnPlay = false
+    /** The status `/play` gets (a TV without `/play` says 404). */
+    @Volatile var playStatus = 200
     /** The `/playback-info` plist. */
     @Volatile var playbackInfo: Map<String, Any?> = mapOf("duration" to 120.0, "position" to 5.0, "readyToPlay" to true)
 
@@ -97,7 +106,14 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     req.method == "GET_PARAMETER" -> Triple(200, "volume: -15.000000\r\n".toByteArray(), "text/parameters")
                     req.method == "SET_PARAMETER" -> Triple(200, ByteArray(0), null)
                     req.uri == "/command" -> command(req)
-                    req.uri == "/play" -> { rate = 1.0; if (fetchOnPlay) fetchPlayUrl(req.body); Triple(200, ByteArray(0), null) }
+                    req.uri == "/play" && playStatus != 200 -> Triple(playStatus, ByteArray(0), null)
+                    req.uri == "/play" -> {
+                        rate = 1.0
+                        val url = (Plist.decodeOrNull(req.body) as? Map<*, *>)?.get("Content-Location")?.toString()
+                        if (unhandledOnPlay) url?.let { sendEvent(unhandledUrlRequest(it)) }
+                        else if (fetchOnPlay) fetchPlayUrl(req.body)
+                        Triple(200, ByteArray(0), null)
+                    }
                     req.uri.startsWith("/rate") -> { rate = req.uri.substringAfter("value=").toDouble(); Triple(200, ByteArray(0), null) }
                     req.uri.startsWith("/setProperty") || req.uri.startsWith("/scrub") || req.uri == "/stop" -> Triple(200, ByteArray(0), null)
                     req.uri == "/playback-info" -> Triple(200, Plist.encodeBinary(playbackInfo + ("rate" to rate)), ControlChannel.BPLIST)
@@ -154,6 +170,11 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         commands += cmd
         when (cmd["type"]) {
             "insertPlayQueueItem" -> {
+                if (unhandledOnInsert) {
+                    val url = ((cmd["item"] as? Map<*, *>)?.get("Content-Location")).toString()
+                    sendEvent(mapOf("type" to "notification", "name" to "currentItemChanged"))
+                    sendEvent(unhandledUrlRequest(url))
+                }
                 sendEvent(mapOf("type" to "playbackState", "name" to "loading", "params" to mapOf("playbackState" to "loading")))
             }
             "setRate" -> {
@@ -179,6 +200,20 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         }
         return Triple(200, ByteArray(0), null)
     }
+
+    /** What UxPlay's receiver sends to have the sender fetch [url] for it (`lib/fcup_request.h`). */
+    private fun unhandledUrlRequest(url: String): Map<String, Any?> = mapOf(
+        "type" to "unhandledURLRequest",
+        "sessionID" to 1L,
+        "request" to mapOf(
+            "FCUP_Response_ClientInfo" to 1L,
+            "FCUP_Response_ClientRef" to 40030004L,
+            "FCUP_Response_RequestID" to 1L,
+            "FCUP_Response_URL" to url,
+            "sessionID" to 1L,
+            "FCUP_Response_Headers" to mapOf("X-Playback-Session-Id" to "fake", "User-Agent" to "AppleCoreMedia/1.0.0 (fake)"),
+        ),
+    )
 
     /** Sends a play-queue message on the event channel, as the receiver does, and reads the sender's answer. */
     fun sendEvent(cmd: Map<String, Any?>) {

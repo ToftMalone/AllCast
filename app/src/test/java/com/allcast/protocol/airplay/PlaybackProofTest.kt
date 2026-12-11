@@ -2,6 +2,7 @@ package com.allcast.protocol.airplay
 
 import com.allcast.stream.HlsFetch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -104,5 +105,27 @@ class PlaybackProofTest {
         assertEquals(12L, PlaybackProof.segmentSequence("seg12.ts"))
         assertNull(PlaybackProof.segmentSequence("index.m3u8"))
         assertNull(PlaybackProof.segmentSequence("init1.mp4"))
+    }
+
+    /** `unhandledURLRequest` settles it (the receiver will not fetch), and the journal never gets the URL's token. */
+    @Test fun unhandledUrlRequest() {
+        val ours = "http://192.168.1.119:8080/SECRET/airplay/index.m3u8"
+        val m = mapOf("type" to "unhandledURLRequest", "request" to mapOf("FCUP_Response_URL" to ours, "FCUP_Response_RequestID" to 1L))
+        assertTrue(UnhandledUrl.isRequest(m))
+        assertFalse(UnhandledUrl.isRequest(mapOf("type" to "unhandledURLResponse")))
+        assertFalse(UnhandledUrl.isRequest(mapOf("type" to "playbackState")))
+        assertEquals("http:…/index.m3u8 (Allcast's)", UnhandledUrl.describe(m, ours))
+        assertEquals("http:…/index.m3u8", UnhandledUrl.describe(m, "http://192.168.1.119:9090/x"))
+        assertEquals("no URL", UnhandledUrl.describe(mapOf("type" to "unhandledURL"), ours))
+        val p = proof()
+        p.queueMessage(m)
+        assertNull(p.verdict.value)
+        p.unhandled("http:…/index.m3u8")
+        assertEquals(PlaybackProof.Verdict.Unhandled("http:…/index.m3u8"), p.verdict.value)
+        assertFalse(p.playlistFetched)
+        p.fetch(fetch("index.m3u8", error = "reset"))
+        assertFalse(p.playlistFetched)
+        p.fetch(fetch("index.m3u8"))
+        assertTrue(p.playlistFetched)
     }
 }

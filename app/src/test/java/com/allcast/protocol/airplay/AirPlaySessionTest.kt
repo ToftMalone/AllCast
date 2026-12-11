@@ -571,6 +571,161 @@ class AirPlaySessionTest {
         }
     }
 
+    /** The Philips 55OLED760's features (journal of 2026-12): play queue (33, 49), HAP pairing, HLS, no `/play` bit. */
+    private val philips = "0x7F8AD0,0x18BCF46"
+
+    private fun ms(t0: Long) = (System.nanoTime() - t0) / 1_000_000
+
+    /**
+     * The Philips 55OLED760: the play queue's item is answered with `unhandledURLRequest` and the playlist is never
+     * fetched. The same stream goes by `/play` in the same session, and the usual proof judges it.
+     */
+    @Test fun queueUnhandledUrlGoesOnByPlay() = runBlocking {
+        val r = receiver()
+        r.unhandledOnInsert = true
+        r.fetchOnPlay = true
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session Queue") })
+            val mirroring = async { conn.startMirroring(FakeSource()) }
+            eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+            eventually("the TV's fetch") { r.fetched.firstOrNull() }
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 10.0)
+            kotlinx.coroutines.delay(1500)
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 11.5)
+            val result = withTimeout(5000) { mirroring.await() }
+            assertTrue(result.toString(), result is CastResult.Ok)
+            // The queue's item was removed before /play, and /play carries the same playlist.
+            val insert = r.commands.first { it["type"] == "insertPlayQueueItem" }
+            assertTrue(r.commands.toString(), r.commands.any { it["type"] == "stop" })
+            @Suppress("UNCHECKED_CAST")
+            val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
+            assertEquals((insert["item"] as Map<*, *>)["Content-Location"], play["Content-Location"])
+            assertEquals("streaming", play["mediaType"])
+            val switched = c.journal.single { it.contains("-> /play") }
+            assertTrue(switched, switched.startsWith("StartMirroring Started queue unhandledURL (asked for http:…/index.m3u8 (Allcast's)) -> /play; queue stop: 200"))
+            assertFalse(switched, switched.contains("airplay/"))
+            assertTrue(c.journal.toString(), c.journal.any { it == "Status Ok receiver plays: position 10.0 -> 11.5 s" })
+            // Stopping now takes the /play path.
+            conn.stopMirroring()
+            assertTrue(r.requests.contains("POST /stop"))
+            conn.close()
+        }
+    }
+
+    /** The queue says unhandledURL and so does /play: NotSupported at once, no stall deadline sat out. */
+    @Test fun unhandledUrlTwiceFailsFast() = runBlocking {
+        val r = receiver()
+        r.unhandledOnInsert = true
+        r.unhandledOnPlay = true
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            val t0 = System.nanoTime()
+            val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
+            assertEquals(
+                CastError.NotSupported("AirPlay receiver accepted the stream but never played it: asked Allcast to fetch http:…/index.m3u8 (Allcast's) (unhandledURLRequest)"),
+                error,
+            )
+            assertTrue(ms(t0).toString(), ms(t0) < 10_000)
+            assertTrue(r.requests.contains("POST /play") && r.requests.contains("POST /stop"))
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started queue unhandledURL") && it.contains("-> /play") })
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed") && it.contains("fetched playlist x0") })
+            conn.close()
+        }
+    }
+
+    /** The queue says unhandledURL, /play is accepted but the playlist is never fetched: NotSupported at the fetch deadline. */
+    @Test fun unhandledUrlThenPlayNeverFetched() = runBlocking {
+        val r = receiver()
+        r.unhandledOnInsert = true
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            conn.fetchProofMs = 1500
+            val t0 = System.nanoTime()
+            val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
+            assertEquals(CastError.NotSupported("AirPlay receiver accepted the stream but never played it: playlist not fetched in 1.5 s"), error)
+            assertTrue(ms(t0).toString(), ms(t0) < 10_000)
+            assertEquals(1, r.requests.count { it == "POST /play" })
+            assertTrue(r.requests.contains("POST /stop"))
+            conn.close()
+        }
+    }
+
+    /** A queue receiver that never fetches the playlist (no unhandledURL either) is tried by /play after the fetch deadline. */
+    @Test fun queueNeverFetchedGoesOnByPlay() = runBlocking {
+        val r = receiver()
+        r.fetchOnPlay = true
+        r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 10.0)
+        withServer { c ->
+            val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            conn.fetchProofMs = 1000
+            val mirroring = async { conn.startMirroring(FakeSource()) }
+            eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+            eventually("the TV's fetch") { r.fetched.firstOrNull() }
+            kotlinx.coroutines.delay(1200)
+            r.playbackInfo = r.playbackInfo + ("position" to 12.0)
+            assertTrue(withTimeout(5000) { mirroring.await() } is CastResult.Ok)
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started queue playlist not fetched in 1 s -> /play") })
+            conn.close()
+        }
+    }
+
+    /** The queue says unhandledURL and the TV has no /play: NotSupported at once. */
+    @Test fun unhandledUrlAndNoPlay() = runBlocking {
+        val r = receiver()
+        r.unhandledOnInsert = true
+        r.playStatus = 404
+        withServer { c ->
+            val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            val t0 = System.nanoTime()
+            val error = (conn.startMirroring(FakeSource()) as CastResult.Err).error
+            assertTrue(error.toString(), error is CastError.NotSupported && error.detail!!.contains("neither in the play queue (unhandledURL"))
+            assertTrue(ms(t0).toString(), ms(t0) < 10_000)
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed /play after the queue's unhandledURL") && it.contains("404") })
+            conn.close()
+        }
+    }
+
+    /** A file the play queue answers with unhandledURL goes by /play; the next file goes by /play straight away. */
+    @Test fun mediaQueueUnhandledUrlGoesOnByPlay() = runBlocking {
+        val r = receiver()
+        r.unhandledOnInsert = true
+        val c = ctx("1234")
+        val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value
+        assertTrue(conn.load(media()) is CastResult.Ok)
+        eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+        @Suppress("UNCHECKED_CAST")
+        val play = Plist.decode(r.bodies.first { it.first == "POST /play" }.second) as Map<String, Any?>
+        assertEquals("http://127.0.0.1:9/t/media/1.mp4", play["Content-Location"])
+        assertEquals("file", play["mediaType"])
+        assertTrue(r.commands.toString(), r.commands.any { it["type"] == "stop" })
+        eventually("journal") { c.journal.firstOrNull { it == "Load Started queue unhandledURL -> /play (asked for http:…/1.mp4 (Allcast's); queue stop: 200)" } }
+        eventually("journal") { c.journal.firstOrNull { it == "Load Ok /play accepted after the queue's unhandledURL" } }
+        // /playback-info now: the receiver's position.
+        val st = withTimeout(5000) { conn.status.first { it.positionMs == 5000L } }
+        assertEquals(PlaybackState.Playing, st.state)
+        assertTrue(conn.pause() is CastResult.Ok)
+        assertTrue(r.requests.contains("POST /rate?value=0.000000"))
+        // The second file: a fresh session, /play at once.
+        assertTrue(conn.load(media("http://127.0.0.1:9/t/media/2.mp4")) is CastResult.Ok)
+        assertEquals(1, r.commands.count { it["type"] == "insertPlayQueueItem" })
+        assertEquals(2, r.requests.count { it == "POST /play" })
+        conn.close()
+    }
+
     /** What a TV that accepted the stream and spins says. */
     private val spinning = mapOf(
         "readyToPlay" to false, "playbackBufferEmpty" to true, "playbackLikelyToKeepUp" to false,

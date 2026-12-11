@@ -192,3 +192,31 @@ object AirPlayErrors {
         is PairingException.Status -> forStatus(e.status, "pairing")
     }
 }
+
+/**
+ * `unhandledURLRequest`: the receiver asks the sender to fetch a URL for it and send the bytes back (Apple's FCUP,
+ * « fetch content using the player's sender »; CoreMedia's `kFigEndpointPlaybackSessionAction_UnhandledURLResponse`).
+ * iOS apps use it for URLs only the phone can open (YouTube's `mlhls://localhost/master.m3u8`); UxPlay implements
+ * the receiver side (`lib/fcup_request.h`: `{type: unhandledURLRequest, request: {FCUP_Response_URL,
+ * FCUP_Response_RequestID, FCUP_Response_Headers…}}`, answered with an `unhandledURLResponse` carrying
+ * `FCUP_Response_Data`). A receiver that sends it for Allcast's plain `http://` playlist will not fetch that playlist
+ * itself (the Philips 55OLED760 answered the play queue's item so, and fetched nothing): Allcast does not relay the
+ * stream through the control connection, it goes on with `POST /play` instead.
+ */
+object UnhandledUrl {
+    fun isRequest(m: Map<String, Any?>): Boolean = m["type"]?.toString()?.startsWith("unhandledURL") == true &&
+        m["type"]?.toString() != "unhandledURLResponse"
+
+    /**
+     * What the receiver asked for, for the journal: the last path segment of `FCUP_Response_URL` and whether it is
+     * Allcast's own [ours] URL (host and port), never the full URL (its path holds the lease's token).
+     */
+    fun describe(m: Map<String, Any?>, ours: String?): String {
+        val request = m["request"] as? Map<*, *> ?: (m["params"] as? Map<*, *>)?.get("request") as? Map<*, *>
+        val url = request?.get("FCUP_Response_URL")?.toString() ?: return "no URL"
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return "an unreadable URL"
+        val name = uri.path?.substringAfterLast('/')?.takeIf { it.isNotEmpty() } ?: "/"
+        val own = ours?.let { o -> runCatching { java.net.URI(o) }.getOrNull()?.let { it.host == uri.host && it.port == uri.port } } == true
+        return "${uri.scheme}:…/$name" + if (own) " (Allcast's)" else ""
+    }
+}
