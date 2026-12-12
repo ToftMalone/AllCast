@@ -55,15 +55,18 @@ internal class LiveScreenFailure(val error: CastError, val byReceiver: Boolean)
  *
  * On the session [session] (a mirroring session: pair-verify, the HAP-encrypted control connection, the control
  * SETUP of [AirPlaySession.setUpMirror]):
- * 1. the screen audio stream (type 96, ALAC 44.1 kHz, its own random `shk`, our RTCP port), whose answer gives the
- *    receiver's audio `dataPort` and `controlPort`. A receiver that refuses it gets the pictures only;
+ * 1. the screen audio stream (type 96, ALAC 44.1 kHz unless the receiver lists only PCM: [ScreenAudioPolicy.choose],
+ *    its own random `shk`, our RTCP port), whose answer gives the receiver's audio `dataPort` and `controlPort`. A
+ *    receiver that refuses its layout gets the other one once; one that refuses both gets the pictures only;
  * 2. the screen stream (type 110: `streamConnectionID`, `latencyMs`, `shk`, `shiv`, `timestampInfo`), whose answer
  *    gives the `dataPort`;
  * 3. the data connection to that port, then RECORD (unless the receiver said `skipRecord`, or it already went right
- *    after the control SETUP, as doubletake does in the control-first order: [AirPlaySession.recordOnce]);
+ *    after the control SETUP, as doubletake does in the control-first order: [AirPlaySession.recordOnce]), then the
+ *    receiver's volume for the sound ([setVolume]);
  * 4. the pictures ([MirrorStream]), sealed with the key derived from the pair-verify secret ([MirrorFraming.key]);
  * 5. once the first picture is out, the phone's sound ([MirrorAudio]): the capture's PCM at 44.1 kHz as uncompressed
- *    ALAC frames, sealed with the audio stream's `shk`, timed on the pictures' clock. It is silence when « Son sur la
+ *    ALAC frames (each sent with the two before it), sealed with the audio stream's `shk`, timed on the pictures'
+ *    clock. It is silence when « Son sur la
  *    TV » is off or the sound cannot be captured, and nothing that goes wrong with it stops the pictures.
  *
  * The receiver says nothing about what it shows. What Allcast takes as sent (not as shown): the first picture written,
@@ -76,6 +79,8 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
     /** The screen stream's id: a random positive 63-bit number (the key's salt, the TEARDOWN's target). */
     val streamConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
     private val audioConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
+    /** The screen's sound codec ([ScreenAudioPolicy.choose]). */
+    @Volatile private var codec = ScreenAudioCodec.Alac
     @Volatile private var rtcp: DatagramSocket? = null
     /** The socket the sound's packets leave from (the sync and resend ones use [rtcp], the port the SETUP names). */
     @Volatile private var audioData: DatagramSocket? = null
@@ -147,9 +152,28 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         audioData = withContext(Dispatchers.IO) { DatagramSocket(InetSocketAddress(session.control.localAddress, 0)) }
         if (stopped) return STOPPED
         var sessionKeys: Map<String, Any?>? = if (session.mediaFirst) session.mirrorKeys(session.timingResponder?.port ?: 0) else null
-        val audio = session.control.plist("SETUP", null, (sessionKeys ?: emptyMap()) + ("streams" to listOf(audioStream(control.localPort))))
+        val choice = ScreenAudioPolicy.choose(session.screenAudioFormats, session.target.features)
+        codec = choice.codec
+        // The layout the receiver's features call for; a receiver that refuses it gets the other one once (doubletake
+        // `mirror.go` lines 1238-1255).
+        var connections = session.target.feature(59)
+        var audio = session.control.plist("SETUP", null, (sessionKeys ?: emptyMap()) + ("streams" to listOf(audioStream(control.localPort, connections))))
+        var tries = "${layout(connections)} ${audio.status}"
+        if (!audio.ok && audio.status >= 400 && !session.control.closed && !stopped) {
+            connections = !connections
+            audio = session.control.plist("SETUP", null, (sessionKeys ?: emptyMap()) + ("streams" to listOf(audioStream(control.localPort, connections))))
+            tries += ", then ${layout(connections)} ${audio.status}"
+        }
         val audioSeen = if (audio.ok) session.streamAnswer(audio.plistDict()) else ""
         val ports = if (audio.ok) audioPorts(audio.plistDict()) else null
+        log.line(
+            CastJournal.Step.StartMirroring,
+            if (ports != null) CastJournal.Outcome.Started else CastJournal.Outcome.Failed,
+            "live screen sound SETUP: type 96, ${choice.describe()}, spf ${AudioFraming.SPF}, sr ${AudioFraming.RATE}, " +
+                "latencyMax ${AUDIO_LATENCY_MS * AudioFraming.RATE / 1000}, redundantAudio ${MirrorAudio.REDUNDANT_COPIES}, " +
+                "our RTCP port ${control.localPort}; answered $tries" +
+                if (audio.ok) ": ${audioAnswer(audio.plistDict())}" else "",
+        )
         if (audio.ok) {
             if (sessionKeys != null) session.startFeedback()
             sessionKeys = null
@@ -191,6 +215,8 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: RECORD $record"), true)
         }
         log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Started, "live screen: $ready · lead $LEAD_MS ms")
+        if (ports != null) setVolume()
+        if (stopped) return STOPPED
 
         // 4. The pictures.
         val end = AtomicReference<Any?>(null)
@@ -307,7 +333,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             MirrorAudio(
                 dataSocket!!, control!!,
                 InetSocketAddress(session.target.host, ports!!.first), InetSocketAddress(session.target.host, ports.second),
-                audioKey, source.bus, latency,
+                audioKey, source.bus, latency, codec,
             )
         } catch (e: IllegalArgumentException) {
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen sound: not sent (${e.javaClass.simpleName}), pictures only")
@@ -319,8 +345,9 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         a.start()
         log.line(
             CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
-            "live screen sound: ALAC 44.1 kHz stereo, uncompressed frames of ${AudioFraming.SPF} samples, ChaCha20-Poly1305 " +
-                "(shk), to dataPort ${ports.first}, sync to controlPort ${ports.second} from ${control.localPort}, " +
+            "live screen sound: ${if (codec == ScreenAudioCodec.Alac) "ALAC 44.1 kHz stereo, uncompressed frames" else "PCM 44.1 kHz stereo, 16-bit big-endian"} " +
+                "of ${AudioFraming.SPF} samples, ChaCha20-Poly1305 (shk), each packet sent with the ${MirrorAudio.REDUNDANT_COPIES} before it, " +
+                "to dataPort ${ports.first}, sync to controlPort ${ports.second} from ${control.localPort}, " +
                 "latency $AUDIO_LATENCY_MS ms ($latency samples)",
         )
     }
@@ -336,6 +363,40 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             ((c["streamConnectionTypeRTCP"] as? Map<*, *>)?.get("streamConnectionKeyPort") as? Number)?.toInt()?.takeIf { it > 0 }?.let { controlPort = it }
         }
         return if (dataPort > 0 && controlPort > 0) dataPort to controlPort else null
+    }
+
+    private fun layout(connections: Boolean) = if (connections) "streamConnections" else "controlPort"
+
+    /** What the audio SETUP's answer holds, for the journal: the type-96 stream's keys and their values. */
+    private fun audioAnswer(d: Map<String, Any?>?): String {
+        val streams = (d?.get("streams") as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?: return "no streams in ${d?.keys ?: "an empty answer"}"
+        val a = streams.firstOrNull { (it["type"] as? Number)?.toInt() == AUDIO_STREAM } ?: streams.firstOrNull() ?: return "empty streams"
+        return a.entries.joinToString(", ") { (k, v) -> "$k ${if (v is ByteArray) "(${v.size} bytes)" else v}" }
+    }
+
+    /**
+     * The receiver's volume for the new sound stream, after RECORD (doubletake `mirror.go` lines 1395-1460): its
+     * `initialVolume`, else `GET_PARAMETER volume`, then always `SET_PARAMETER volume` with
+     * [ScreenAudioPolicy.initialVolume]: a stream whose gain was never set can play at nothing. Neither answer stops
+     * the screen; both go to the journal.
+     */
+    private suspend fun setVolume() {
+        var reported = session.initialVolume
+        val got = if (reported != null) "initialVolume $reported dB" else {
+            val r = session.control.request("GET_PARAMETER", body = "volume\r\n".toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS)
+            reported = if (r.ok) ScreenAudioPolicy.parseVolume(String(r.body, Charsets.UTF_8)) else null
+            "GET_PARAMETER volume ${r.status}${reported?.let { " ($it dB)" } ?: if (r.ok) " (no volume in the answer)" else ""}"
+        }
+        if (stopped) return
+        val (db, why) = ScreenAudioPolicy.initialVolume(reported, ScreenAudioPolicy.thirdPartyTv(session.target.features))
+        val set = session.control.request(
+            "SET_PARAMETER", body = ScreenAudioPolicy.volumeBody(db).toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS,
+        )
+        log.line(
+            CastJournal.Step.StartMirroring, if (set.ok) CastJournal.Outcome.Started else CastJournal.Outcome.Failed,
+            "live screen sound: receiver volume: $got · SET_PARAMETER volume ${String.format(Locale.ROOT, "%.1f", db)} dB ($why) ${set.status}",
+        )
     }
 
     /** The type-110 stream's TEARDOWN, once, when the receiver accepted its SETUP. */
@@ -363,20 +424,20 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
      * port, in the `streamConnections` layout when the receiver advertises feature bit 59, else the older
      * `controlPort` one.
      */
-    private fun audioStream(controlPort: Int): Map<String, Any?> = buildMap {
+    internal fun audioStream(controlPort: Int, connections: Boolean = session.target.feature(59)): Map<String, Any?> = buildMap {
         put("type", AUDIO_STREAM)
         put("streamConnectionID", audioConnectionId)
-        put("ct", 2)
-        put("spf", 352)
-        put("sr", 44_100)
-        put("audioFormat", 0x40000)
+        put("ct", codec.ct)
+        put("spf", AudioFraming.SPF)
+        put("sr", AudioFraming.RATE)
+        put("audioFormat", codec.audioFormat)
         put("audioMode", "default")
         put("usingScreen", true)
         put("latencyMin", 0)
         put("latencyMax", AUDIO_LATENCY_MS * 44_100 / 1000)
-        put("redundantAudio", 2)
+        put("redundantAudio", MirrorAudio.REDUNDANT_COPIES)
         put("shk", audioKey)
-        if (session.target.feature(59)) {
+        if (connections) {
             put("isMedia", false)
             put("supportsDynamicStreamID", true)
             put(

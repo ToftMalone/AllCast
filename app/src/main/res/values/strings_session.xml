@@ -28,6 +28,7 @@
     <string name="session_sound_tv">Sound on the TV</string>
     <string name="session_sound_tv_on">The phone stays silent</string>
     <string name="session_sound_tv_off">The sound stays on the phone</string>
+    <string name="session_sound_tv_needs_permission">The sound stays on the phone: allow audio recording</string>
 
     <string name="session_info_title">Technical info</string>
     <string name="session_info_summary">%1$s · %2$dp · %3$d fps</string>

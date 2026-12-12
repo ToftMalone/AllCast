@@ -42,6 +42,13 @@ data class ScreenSession(
     val retry: Int = 0,
     /** Whether the phone's sound goes to the TV in this session, null when not known (then the setting shows). */
     val soundOnTv: Boolean? = null,
+    /** « Son sur la TV » is on but RECORD_AUDIO is not granted: the sound stays on the phone. */
+    val soundNeedsPermission: Boolean = false,
+    /** Whether the protocol carries the sound to the TV now; null when not known. */
+    val soundCarried: Boolean? = null,
 ) {
+    /** What the session page says: the phone's sound really goes to the TV. */
+    fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false
+
     fun elapsed(now: Long): Long = (now - startedAt - pausedTotalMs - (pausedSince?.let { now - it } ?: 0)).coerceAtLeast(0)
 }

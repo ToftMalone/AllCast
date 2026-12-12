@@ -2,7 +2,7 @@
 <!-- The casting core (cast/CastController.kt): what the snackbar and the notification say about a connection. -->
 <resources>
     <string name="cast_pin_wrong">Wrong code. Type the code shown on the TV again.</string>
-    <string name="cast_sound_needs_permission">Without this permission, the sound stays on the phone</string>
+    <string name="cast_sound_needs_permission">Without the audio recording permission, the sound stays on the phone</string>
     <string name="cast_capture_stopped">The screen cast stopped</string>
     <string name="cast_ended_by_tv">The TV stopped the cast</string>
     <string name="cast_error_unreachable">The TV does not answer</string>

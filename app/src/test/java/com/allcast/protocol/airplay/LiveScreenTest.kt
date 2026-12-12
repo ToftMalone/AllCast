@@ -357,7 +357,11 @@ class LiveScreenTest {
         assertEquals(2L, (audio["ct"] as Number).toLong())
         assertEquals(352L, (audio["spf"] as Number).toLong())
         assertEquals(7497L, (audio["latencyMax"] as Number).toLong())
+        assertEquals(0x40000L, (audio["audioFormat"] as Number).toLong())
+        assertEquals(2L, (audio["redundantAudio"] as Number).toLong())
         eventually("sound") { r.soundPackets.size.takeIf { it >= 40 } }
+        // Each packet comes again with the next two (redundantAudio 2); the receiver keeps one of each.
+        eventually("redundant copies") { r.soundDuplicates.takeIf { it >= 20 } }
         assertEquals(r.soundErrors.toString(), 0, r.soundErrors.size)
         val packets = r.soundPackets.toList()
         assertEquals(1, packets.first().seq)
@@ -378,6 +382,81 @@ class LiveScreenTest {
         val ageMs = ((MirrorClock.timingNow() - first.ntp) ushr 16) * 1000 / 65536
         assertTrue("sync $ageMs ms old", ageMs in 0..5000)
         assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen sound: ALAC 44.1 kHz stereo") && it.contains("latency 170 ms (7497 samples)") })
+        // What was asked and what the TV answered.
+        val setup = c.journal.first { it.startsWith("StartMirroring Started live screen sound SETUP: type 96, ALAC (ct 2, audioFormat 0x40000)") }
+        assertTrue(setup, setup.contains("feature bits 18-21: PCM, ALAC, AAC-LC, AAC-ELD") && setup.contains("answered controlPort 200: ") && setup.contains("dataPort "))
+    }
+
+    /**
+     * After RECORD, the receiver's volume for the new sound stream: asked (`GET_PARAMETER volume`), then sent back
+     * (`SET_PARAMETER`): the Philips is a third-party TV (features 49 and 51), whose valid volume is kept.
+     */
+    @Test fun receiverVolumeIsSetAfterRecord() = runBlocking {
+        val r = receiver()
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        assertTrue(conn.startMirroring(source()) is CastResult.Ok)
+        val record = r.requests.indexOfFirst { it.startsWith("RECORD ") }
+        val get = r.requests.indexOfFirst { it.startsWith("GET_PARAMETER ") }
+        val set = r.requests.indexOfFirst { it.startsWith("SET_PARAMETER ") }
+        assertTrue(r.requests.toString(), record in 0 until get && get < set)
+        assertEquals("volume\r\n", String(r.bodies[get].second))
+        assertEquals("text/parameters", r.headers[set].second["Content-Type"])
+        assertEquals("volume: -11.500000\r\n", String(r.bodies[set].second))
+        assertTrue(c.journal.toString(), c.journal.any {
+            it == "StartMirroring Started live screen sound: receiver volume: GET_PARAMETER volume 200 (-11.5 dB) · SET_PARAMETER volume -11.5 dB (kept) 200"
+        })
+        // The sound's figures say whether real sound went out.
+        val ok = c.journal.single { it.startsWith("Status Ok live screen: sent") }
+        assertTrue(ok, ok.contains("ALAC packets") && ok.contains("real sound in"))
+        conn.close()
+    }
+
+    /**
+     * A receiver that gives its formats and volume in the control SETUP answer: PCM only, muted. The sound goes as
+     * big-endian PCM (the receiver checks every sample), the volume is not asked and is set to −20 dB.
+     */
+    @Test fun pcmOnlyReceiverGetsPcmAndItsVolumeUnmuted() = runBlocking {
+        val r = receiver()
+        r.controlInfo = mapOf("initialVolume" to -144.0, "supportedFormats" to mapOf("screenStream" to 0x800L))
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok live screen: control SETUP 200") && it.contains("screenStream formats 0x800 · initialVolume -144.0 dB") })
+        conn.liveProofMs = 500
+        assertTrue(conn.startMirroring(source()) is CastResult.Ok)
+        val audio = r.streamSetups.first { (it["type"] as Number).toInt() == 96 }
+        assertEquals(1L, (audio["ct"] as Number).toLong())
+        assertEquals(0x800L, (audio["audioFormat"] as Number).toLong())
+        eventually("sound") { r.soundPackets.size.takeIf { it >= 20 } }
+        assertEquals(r.soundErrors.toString(), 0, r.soundErrors.size)
+        for ((a, b) in r.soundPackets.toList().zipWithNext()) {
+            assertEquals(a.seq + 1, b.seq)
+            assertEquals((a.samples[a.samples.size - 2] + 1).toShort(), b.samples[0])
+        }
+        assertFalse(r.requests.toString(), r.requests.any { it.startsWith("GET_PARAMETER") })
+        assertEquals("volume: -20.000000\r\n", String(r.bodies.first { it.first.startsWith("SET_PARAMETER") }.second))
+        assertTrue(c.journal.toString(), c.journal.any { it.contains("receiver volume: initialVolume -144.0 dB · SET_PARAMETER volume -20.0 dB (receiver muted (−144 dB)) 200") })
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen sound: PCM 44.1 kHz stereo") })
+        conn.close()
+    }
+
+    /** A receiver that refuses the audio stream's layout gets the other one, once, and the sound. */
+    @Test fun refusedAudioLayoutIsTriedTheOtherWay() = runBlocking {
+        val r = receiver()
+        r.refuseAudioLayout = "controlPort"
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        assertTrue(conn.startMirroring(source()) is CastResult.Ok)
+        val audio = r.streamSetups.filter { (it["type"] as Number).toInt() == 96 }
+        assertEquals(2, audio.size)
+        assertTrue(audio[0].containsKey("controlPort"))
+        assertTrue(audio[1].containsKey("streamConnections"))
+        assertTrue(c.journal.toString(), c.journal.any { it.contains("answered controlPort 400, then streamConnections 200") })
+        eventually("sound") { r.soundPackets.size.takeIf { it >= 10 } }
+        assertEquals(r.soundErrors.toString(), 0, r.soundErrors.size)
+        conn.close()
     }
 
     /**

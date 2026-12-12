@@ -73,4 +73,20 @@ class FrameBusTest {
         assertTrue(s.isClosed)
         assertEquals(0, bus.subscriberCount)
     }
+
+    /** The consumers that take the sound: what tells the capture a protocol carries it (the phone's mute follows). */
+    @Test fun countsAudioConsumers() {
+        val bus = FrameBus()
+        assertEquals(0, bus.audioConsumers.value)
+        val video = bus.subscribe("v", setOf(Track.Video))
+        assertEquals(0, bus.audioConsumers.value)
+        val sound = bus.subscribe("a", setOf(Track.Audio))
+        val both = bus.subscribe("av")
+        assertEquals(2, bus.audioConsumers.value)
+        sound.close()
+        assertEquals(1, bus.audioConsumers.value)
+        bus.close()
+        assertEquals(0, bus.audioConsumers.value)
+        video.close(); both.close()
+    }
 }

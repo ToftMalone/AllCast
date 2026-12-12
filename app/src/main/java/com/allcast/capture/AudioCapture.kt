@@ -27,15 +27,28 @@ class AudioCapture(
     private val sampleRate: Int = 48_000,
     private val channels: Int = 2,
     private val bitrate: Int = 128_000,
+    private val listener: Listener? = null,
 ) : Closeable {
+    /** What the capture does, for the journal and the phone's mute ([PhoneMute]); called on the capture's thread. */
+    interface Listener {
+        /** The AudioRecord opened ([open]) or not, with what Android said: once per change. */
+        fun onRecord(open: Boolean, detail: String)
+        /** Each block read from the AudioRecord: its peak, 0 to 32767 (before a pause replaces it with silence). */
+        fun onLevel(peak: Int)
+    }
+
     @Volatile private var running = false
     @Volatile private var capture = false
     @Volatile var silenced = false
     private var thread: Thread? = null
     private var record: AudioRecord? = null
+    /** The last state told to [listener] (null: nothing yet), and when the AudioRecord may be tried again. */
+    private var told: String? = null
+    @Volatile private var nextTryNs = 0L
 
     /** Sends the phone's sound ([on]) or silence. */
     fun setCapture(on: Boolean) {
+        if (on && !capture) nextTryNs = 0
         capture = on
     }
 
@@ -47,26 +60,54 @@ class AudioCapture(
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO is checked by the caller (« Son sur la TV » asks for it).
-    private fun openRecord(): AudioRecord? = runCatching {
-        val config = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
-        val format = android.media.AudioFormat.Builder()
-            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(sampleRate)
-            .setChannelMask(if (channels == 2) android.media.AudioFormat.CHANNEL_IN_STEREO else android.media.AudioFormat.CHANNEL_IN_MONO)
-            .build()
-        val min = AudioRecord.getMinBufferSize(sampleRate, format.channelMask, format.encoding)
-        AudioRecord.Builder()
-            .setAudioPlaybackCaptureConfig(config)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(min, FRAME_BYTES * 8))
-            .build()
-            .takeIf { it.state == AudioRecord.STATE_INITIALIZED }
-            ?.also { it.startRecording() }
-    }.onFailure { Log.w(TAG, "playback capture unavailable", it) }.getOrNull()
+    private fun openRecord(): AudioRecord? {
+        // A capture that cannot open is tried again every 2 s, not at every block of silence.
+        val nowNs = System.nanoTime()
+        if (nowNs < nextTryNs) return null
+        nextTryNs = nowNs + RETRY_NS
+        val r = runCatching {
+            val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val format = android.media.AudioFormat.Builder()
+                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(if (channels == 2) android.media.AudioFormat.CHANNEL_IN_STEREO else android.media.AudioFormat.CHANNEL_IN_MONO)
+                .build()
+            val min = AudioRecord.getMinBufferSize(sampleRate, format.channelMask, format.encoding)
+            val rec = AudioRecord.Builder()
+                .setAudioPlaybackCaptureConfig(config)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(min, FRAME_BYTES * 8))
+                .build()
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                throw IllegalStateException("AudioRecord state ${rec.state}")
+            }
+            rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                rec.release()
+                throw IllegalStateException("AudioRecord recording state ${rec.recordingState}")
+            }
+            rec
+        }
+        r.exceptionOrNull()?.let { Log.w(TAG, "playback capture unavailable", it) }
+        val rec = r.getOrNull()
+        tell(
+            rec != null,
+            if (rec != null) "AudioRecord open: playback capture of media, games and unknown usages, ${sampleRate} Hz ×$channels, PCM 16-bit"
+            else "AudioRecord failed: ${r.exceptionOrNull()?.let { "${it.javaClass.simpleName} ${it.message ?: ""}".trim() }}; silence is sent, tried again every 2 s",
+        )
+        return rec
+    }
+
+    private fun tell(open: Boolean, detail: String) {
+        if (detail == told) return
+        told = detail
+        listener?.onRecord(open, detail)
+    }
 
     private val frameBytes get() = Aac.FRAME_SAMPLES * channels * 2
 
@@ -83,7 +124,7 @@ class AudioCapture(
             while (running) {
                 val wantCapture = capture
                 if (wantCapture && record == null) record = openRecord()
-                if (!wantCapture && record != null) closeRecord()
+                if (!wantCapture && record != null) { closeRecord(); tell(false, "AudioRecord closed: silence is sent") }
                 val rec = record
                 val data: ByteArray
                 if (rec != null) {
@@ -93,7 +134,12 @@ class AudioCapture(
                         if (n <= 0) break
                         off += n
                     }
-                    if (off < pcm.size) { closeRecord(); continue }
+                    if (off < pcm.size) {
+                        closeRecord()
+                        tell(false, "AudioRecord stopped giving sound (read $off of ${pcm.size} bytes): opened again")
+                        continue
+                    }
+                    listener?.onLevel(SoundLevelLog.peak(pcm))
                     data = if (silenced) silence else pcm
                 } else {
                     // Silence at the pace of real time.
@@ -178,5 +224,6 @@ class AudioCapture(
     private companion object {
         const val TAG = "AllcastAudio"
         const val FRAME_BYTES = 1024 * 2 * 2
+        const val RETRY_NS = 2_000_000_000L
     }
 }

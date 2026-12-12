@@ -23,11 +23,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,8 +78,11 @@ class ScreenCapture(
     override val ended: StateFlow<CastError?> = _ended.asStateFlow()
     private val _stats = MutableStateFlow(CaptureStats())
     override val stats: StateFlow<CaptureStats> = _stats.asStateFlow()
-    private val _notes = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    override val notes: SharedFlow<String> = _notes.asSharedFlow()
+    // Buffered until the controller reads them: the capture's first lines (the sound's start) come before it does.
+    private val _notes = Channel<String>(64, BufferOverflow.DROP_OLDEST)
+    override val notes: Flow<String> = _notes.receiveAsFlow()
+    private val _soundCarried = MutableStateFlow(false)
+    override val soundCarried: StateFlow<Boolean> = _soundCarried.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var display: VirtualDisplay? = null
@@ -95,7 +98,22 @@ class ScreenCapture(
     private var dpi = 0
     @Volatile private var paused = false
     private var sound = soundOnTv
-    private val silencer = PhoneSilencer(context)
+    /** The AudioRecord is open: the phone's real sound is captured. */
+    @Volatile private var recordOpen = false
+    private val phoneMute = PhoneMute(PhoneSilencer.keeper(context), ::note) { System.nanoTime() / 1_000_000 }
+    private val level = SoundLevelLog(::note) { System.nanoTime() / 1_000_000 }
+    private val audioListener = object : AudioCapture.Listener {
+        override fun onRecord(open: Boolean, detail: String) {
+            recordOpen = open
+            note("sound capture: $detail")
+            control.post { updateMute() }
+        }
+
+        override fun onLevel(peak: Int) {
+            level.onFrame(peak)
+            phoneMute.onFrame(peak)
+        }
+    }
     private val detector = BlackFrameDetector()
     private val previewThrottle = PreviewThrottle(PREVIEW_INTERVAL_MS)
     @Volatile private var closed = false
@@ -145,7 +163,10 @@ class ScreenCapture(
             screenW = w; screenH = h
             dpi = context.resources.displayMetrics.densityDpi
             bus.keyFrameRequester = { encoder?.requestKeyFrame() }
-            if (soundOnTv) silencer.mute()
+            scope.launch {
+                // A protocol starts or stops carrying the sound: the phone's mute follows.
+                bus.audioConsumers.collect { control.post { updateMute() } }
+            }
             scope.launch {
                 photoSetting.distinctUntilChanged().collect { on -> control.post { setPhotoMode(on) } }
             }
@@ -178,10 +199,21 @@ class ScreenCapture(
                 audio?.close()
                 bus.setAudioFormat(null)
                 audioSpec = spec
-                audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels).also {
+                recordOpen = false
+                val permission = hasAudioPermission()
+                note(
+                    "sound capture: ${request.audio} ${request.audioSampleRate} Hz ×${request.audioChannels} for the protocol; " +
+                        when {
+                            !sound -> "« Sound on the TV » off: silence is sent, the phone keeps its sound"
+                            !permission -> "RECORD_AUDIO not granted: silence is sent, the phone keeps its sound"
+                            else -> "« Sound on the TV » on, RECORD_AUDIO granted"
+                        },
+                )
+                audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels, listener = audioListener).also {
                     it.silenced = paused
-                    it.start(sound && hasAudioPermission())
+                    it.start(sound && permission)
                 }
+                updateMute()
             }
             encoder?.requestKeyFrame()
             generation
@@ -305,7 +337,26 @@ class ScreenCapture(
 
     private fun note(line: String) {
         Log.i(TAG, line)
-        _notes.tryEmit(line)
+        _notes.trySend(line)
+    }
+
+    /**
+     * Whether the phone should be quiet now (the capture's thread): its sound captured and carried to the TV. The
+     * phone is muted only once the capture hears real sound ([PhoneMute]).
+     */
+    private fun updateMute() {
+        if (closed) return
+        val carried = bus.audioConsumers.value > 0 && audio != null
+        _soundCarried.value = carried && sound && hasAudioPermission()
+        val why = when {
+            !sound -> "« Sound on the TV » off"
+            !hasAudioPermission() -> "RECORD_AUDIO not granted"
+            audio == null || !recordOpen -> "the sound is not captured"
+            !carried -> "no protocol carries the sound"
+            paused -> "cast paused"
+            else -> null
+        }
+        phoneMute.update(why == null, why ?: "")
     }
 
     /** The screen turned (or the shared app resized): the display follows; a native canvas restarts the encoder. */
@@ -344,6 +395,7 @@ class ScreenCapture(
             override fun run() {
                 if (closed) return
                 encoder?.let { _stats.value = if (paused) it.stats.copy(fps = 0, bitrate = null) else it.stats }
+                phoneMute.tick()
                 control.postDelayed(this, 1_000)
             }
         }
@@ -363,6 +415,7 @@ class ScreenCapture(
             relay?.paused = paused
             if (relay == null) display?.surface = if (paused) null else encoder?.inputSurface
             audio?.silenced = paused
+            updateMute()
             if (!paused) encoder?.requestKeyFrame()
         }
     }
@@ -371,7 +424,8 @@ class ScreenCapture(
         control.post {
             sound = on
             audio?.setCapture(on && hasAudioPermission())
-            if (on) silencer.mute() else silencer.restore()
+            note("sound capture: « Sound on the TV » turned ${if (on) "on" else "off"} during the cast" + if (on && !hasAudioPermission()) " (RECORD_AUDIO not granted)" else "")
+            updateMute()
         }
     }
 
@@ -392,6 +446,9 @@ class ScreenCapture(
         if (closed) return
         closed = true
         scope.cancel()
+        // At once, not after the encoder's release: a capture that replaces this one may hold the volume already
+        // (the keeper counts its holders, so this only gives it back when no other capture keeps it).
+        phoneMute.close(if (_ended.value != null) "capture ended" else "cast ended")
         val work = Runnable {
             runCatching { displays?.unregisterDisplayListener(displayListener) }
             runCatching { display?.release() }
@@ -404,7 +461,6 @@ class ScreenCapture(
             relay = null
             runCatching { projection.unregisterCallback(projectionCallback) }
             runCatching { projection.stop() }
-            silencer.restore()
             bus.close()
             if (_ended.value == null) _ended.value = CastError.CaptureFailed("closed")
             thread.quitSafely()

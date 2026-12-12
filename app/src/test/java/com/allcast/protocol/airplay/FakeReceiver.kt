@@ -64,6 +64,14 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var mirrorSetupStatus = 200
     /** Status of the screen audio stream's SETUP (type 96). */
     @Volatile var audioSetupStatus = 200
+    /** Refuses (400) the audio stream SETUP in this layout only (`streamConnections` or `controlPort`). */
+    @Volatile var refuseAudioLayout: String? = null
+    /** The `info` dictionary of the mirroring session's control SETUP answer (`combinedGetInfoWithControlSetup`). */
+    @Volatile var controlInfo: Map<String, Any?>? = null
+    /** The answer to `GET_PARAMETER volume` (text/parameters); null: 404. */
+    @Volatile var volumeAnswer: String? = "volume: -11.500000\r\n"
+    /** Duplicates of sound packets already received (the sender's redundant copies), dropped as a receiver does. */
+    @Volatile var soundDuplicates = 0
     /** Status of the screen stream's SETUP (type 110). */
     @Volatile var screenSetupStatus = 200
     /** How long the screen stream's SETUP takes to answer (a stop can come meanwhile). */
@@ -157,6 +165,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     req.method == "SETUP" -> setup(req, stream)
                     req.method == "RECORD" || req.method == "TEARDOWN" || req.uri == "/feedback" -> Triple(200, ByteArray(0), null)
                     req.method == "SET_PARAMETER" -> Triple(200, ByteArray(0), null)
+                    req.method == "GET_PARAMETER" -> volumeAnswer?.let { Triple(200, it.toByteArray(), ControlChannel.TEXT_PARAMETERS) }
+                        ?: Triple(404, ByteArray(0), null)
                     req.uri == "/command" -> command(req)
                     req.uri == "/play" && playStatus != 200 -> Triple(playStatus, ByteArray(0), null)
                     req.uri == "/play" -> {
@@ -214,6 +224,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             val answer: Map<String, Any?> = when ((desc["type"] as Number).toInt()) {
                 96 -> {
                     if (audioSetupStatus != 200) return Triple(audioSetupStatus, ByteArray(0), null)
+                    val layout = if (desc["streamConnections"] != null) "streamConnections" else "controlPort"
+                    if (layout == refuseAudioLayout) return Triple(400, ByteArray(0), null)
                     val (dataPort, controlPort) = sound(desc)
                     mapOf("streams" to listOf(mapOf("type" to 96L, "dataPort" to dataPort.toLong(), "controlPort" to controlPort.toLong())))
                 }
@@ -247,7 +259,9 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             eventStream = MessageStream(c.getInputStream(), c.getOutputStream()).also { it.cipher = HapCipher.eventsAccessory(shared) }
         }
         val timingPort = if (mirror) timing((body["timingPort"] as? Number)?.toInt() ?: 0) else 0
-        return Triple(200, Plist.encodeBinary(mapOf("eventPort" to es.localPort.toLong(), "timingPort" to timingPort.toLong())), ControlChannel.BPLIST)
+        val answer = mapOf("eventPort" to es.localPort.toLong(), "timingPort" to timingPort.toLong()) +
+            (controlInfo?.takeIf { mirror && body["combinedGetInfoWithControlSetup"] == true }?.let { mapOf("info" to it) } ?: emptyMap())
+        return Triple(200, Plist.encodeBinary(answer), ControlChannel.BPLIST)
     }
 
     /**
@@ -346,7 +360,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
      * The sound's two UDP ports, read as shairport-sync reads the AirPlay 2 realtime stream (`rtp.c`
      * `decipher_player_put_packet`, written again here, not with the sender's code): the RTP header, then
      * ChaCha20-Poly1305 with the descriptor's `shk`, the nonce the packet's last 8 bytes after 4 zero bytes, the AAD
-     * the header's bytes 4 to 11; the payload read as an uncompressed ALAC frame of 16-bit stereo. The control port
+     * the header's bytes 4 to 11; the payload read as an uncompressed ALAC frame of 16-bit stereo (`ct` 2) or as
+     * big-endian PCM (`ct` 1). A packet already received (the sender's redundant copies) is dropped. The control port
      * keeps the sync packets and the answers to the resend requests ([dropSoundSeq]).
      */
     private fun sound(desc: Map<String, Any?>): Pair<Int, Int> {
@@ -355,6 +370,9 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         val rtcp = ((desc["streamConnections"] as? Map<String, Any?>)?.get("streamConnectionTypeRTCP") as? Map<String, Any?>)
             ?.get("streamConnectionKeyPort") ?: desc["controlPort"]
         val senderControl = java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), (rtcp as Number).toInt())
+        val pcm = (desc["ct"] as Number).toInt() == 1
+        val seen = java.util.Collections.synchronizedSet(HashSet<Int>())
+        val asked = java.util.concurrent.atomic.AtomicBoolean(false)
         val data = java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())
         val control = java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())
         udp += data
@@ -365,7 +383,9 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             val nonce = ByteArray(12).also { System.arraycopy(p, p.size - 8, it, 4, 8) }
             val plain = com.allcast.protocol.airplay.crypto.ChaCha20Poly1305.open(key, nonce, p.copyOfRange(12, p.size - 8), p.copyOfRange(4, 12))
             if (plain == null) { soundErrors += "packet ${AudioFraming.u16(p, 2)} does not decrypt"; return }
-            val samples = alac(plain) ?: run { soundErrors += "packet ${AudioFraming.u16(p, 2)}: not an uncompressed ALAC frame"; return }
+            val samples = (if (pcm) pcm16be(plain) else alac(plain))
+                ?: run { soundErrors += "packet ${AudioFraming.u16(p, 2)}: not ${if (pcm) "352 PCM samples" else "an uncompressed ALAC frame"}"; return }
+            if (!resent && !seen.add(AudioFraming.u16(p, 2))) { soundDuplicates++; return }
             soundPackets += SoundPacket(AudioFraming.u16(p, 2), AudioFraming.u32(p, 4), samples, resent)
         }
         thread(isDaemon = true, name = "fake-airplay-sound") {
@@ -377,6 +397,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     val p = buf.copyOf(dp.length)
                     val seq = AudioFraming.u16(p, 2)
                     if (seq == dropSoundSeq) {
+                        // Every copy of it is lost; it is asked for once.
+                        if (!asked.compareAndSet(false, true)) continue
                         val ask = byteArrayOf(0x80.toByte(), 0xD5.toByte(), 0, 1, (seq ushr 8).toByte(), seq.toByte(), 0, 1)
                         control.send(java.net.DatagramPacket(ask, 8, senderControl))
                         if (askExpiredSeq != 0) {
@@ -411,6 +433,10 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         }
         return data.localPort to control.localPort
     }
+
+    /** 352 stereo samples of big-endian 16-bit PCM, or null. */
+    private fun pcm16be(f: ByteArray): ShortArray? =
+        if (f.size != 352 * 4) null else ShortArray(352 * 2) { (((f[it * 2].toInt() and 0xFF) shl 8) or (f[it * 2 + 1].toInt() and 0xFF)).toShort() }
 
     /** The samples of an uncompressed ALAC frame of 16-bit stereo (ALACDecoder.cpp's reading), or null. */
     private fun alac(f: ByteArray): ShortArray? {

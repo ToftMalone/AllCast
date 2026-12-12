@@ -168,8 +168,18 @@ class MirrorAudioTest {
             assertEquals(0x90.toByte(), firstSync[0])
             assertEquals(352L, AudioFraming.u32(firstSync, 16))
             var expected = 0
+            // Each packet is followed by the two before it (redundantAudio 2): [1], [2, 1], [3, 2, 1]…
+            val seen = HashSet<Int>()
+            var copies = 0
+            fun next(): ByteArray {
+                while (true) {
+                    val p = receive(rx)
+                    if (seen.add(AudioFraming.u16(p, 2))) return p
+                    copies++
+                }
+            }
             for (n in 0 until 8) {
-                val p = receive(rx)
+                val p = next()
                 assertEquals(1 + n, AudioFraming.u16(p, 2))
                 assertEquals(352L * (n + 1), AudioFraming.u32(p, 4))
                 val nonce = ByteArray(12).also { System.arraycopy(p, p.size - 8, it, 4, 8) }
@@ -184,13 +194,14 @@ class MirrorAudioTest {
             a.feed(block(), now + 3 * 1024 * 1_000_000L / 44_100 + 200_000, now + 300_000)
             assertEquals(10L, a.packets.get())
             assertEquals(0x90.toByte(), receive(rxControl)[0])
-            val p = receive(rx)
+            assertEquals(1 + 2 * 5, copies)
+            val p = next()
             assertEquals(9, AudioFraming.u16(p, 2))
             assertEquals(352L * 9, AudioFraming.u32(p, 4))
             val nonce = ByteArray(12).also { System.arraycopy(p, p.size - 8, it, 4, 8) }
             val frame = ChaCha20Poly1305.open(key, nonce, p.copyOfRange(12, p.size - 8), p.copyOfRange(4, 12))!!
             assertEquals(3072, sampleAt(frame, 0))
-            assertTrue(a.describe(), a.describe().startsWith("sound 10 packets") && a.describe().contains("timeline restarts ×1"))
+            assertTrue(a.describe(), a.describe().startsWith("sound 10 ALAC packets (0 s, ") && a.describe().contains("kB, each with the 2 before it), real sound in ") && a.describe().contains("timeline restarts ×1"))
         } finally {
             a.close()
             rx.close()

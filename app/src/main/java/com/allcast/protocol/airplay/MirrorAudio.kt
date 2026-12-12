@@ -140,6 +140,15 @@ object AudioFraming {
         r[4] = (seq ushr 8).toByte(); r[5] = seq.toByte()
     }
 
+    /** 16-bit little-endian PCM as big-endian (the PCM codec's samples). */
+    fun bigEndian(pcm: ByteArray): ByteArray = ByteArray(pcm.size).also { out ->
+        var i = 0
+        while (i + 1 < pcm.size) {
+            out[i] = pcm[i + 1]; out[i + 1] = pcm[i]
+            i += 2
+        }
+    }
+
     fun u16(b: ByteArray, off: Int) = ((b[off].toInt() and 0xFF) shl 8) or (b[off + 1].toInt() and 0xFF)
 
     fun u32(b: ByteArray, off: Int): Long =
@@ -250,6 +259,7 @@ class MirrorAudio(
     private val key: ByteArray,
     private val bus: FrameBus,
     val latencySamples: Int,
+    val codec: ScreenAudioCodec = ScreenAudioCodec.Alac,
 ) : Closeable {
     @Volatile private var closed = false
     @Volatile private var sub: FrameSubscription? = null
@@ -276,6 +286,10 @@ class MirrorAudio(
     /** Other packets the receiver sent on the control port, and their types (the first few). */
     val otherControl = AtomicLong()
     private val otherTypes = java.util.concurrent.ConcurrentSkipListSet<Int>()
+    /** Packets whose samples are not all silence, and the loudest sample sent (0 to 32767). */
+    val soundPackets = AtomicLong()
+    @Volatile var peak = 0
+        private set
     /** Blocks skipped because the bus did not carry 16-bit stereo 44.1 kHz PCM. */
     val wrongFormat = AtomicLong()
     @Volatile var lastError: String? = null
@@ -348,7 +362,14 @@ class MirrorAudio(
             resync = false
             lastSyncNs = nowNs
         }
-        val packet = AudioFraming.packet(key, seq, rtp, counter++, AlacVerbatim.frame(pcm, 0, AudioFraming.SPF))
+        val p = com.allcast.capture.SoundLevelLog.peak(pcm)
+        if (p >= com.allcast.capture.PhoneMute.SIGNAL_PEAK) soundPackets.incrementAndGet()
+        if (p > peak) peak = p
+        val payload = when (codec) {
+            ScreenAudioCodec.Alac -> AlacVerbatim.frame(pcm, 0, AudioFraming.SPF)
+            ScreenAudioCodec.Pcm -> AudioFraming.bigEndian(pcm)
+        }
+        val packet = AudioFraming.packet(key, seq, rtp, counter++, payload)
         history.set(seq % HISTORY, packet)
         if (out(data, packet, to)) {
             packets.incrementAndGet()
@@ -414,7 +435,18 @@ class MirrorAudio(
         val kb = bytes.get() / 1024
         val sec = packets.get() * AudioFraming.SPF / AudioFraming.RATE
         return buildString {
-            append("sound ${packets.get()} packets (${sec} s, $kb kB), syncs ×${syncs.get()}")
+            append("sound ${packets.get()} ${codec.label} packets (${sec} s, $kb kB")
+            if (REDUNDANT_COPIES > 0) append(", each with the $REDUNDANT_COPIES before it")
+            append(")")
+            val n = packets.get()
+            append(
+                when {
+                    n == 0L -> ""
+                    soundPackets.get() == 0L -> ", all silence"
+                    else -> ", real sound in ${soundPackets.get() * 100 / n}% (peak ${com.allcast.capture.SoundLevelLog.dbfs(peak)})"
+                },
+            )
+            append(", syncs ×${syncs.get()}")
             if (resendRequests.get() > 0) append(", resend requests ×${resendRequests.get()} (${resent.get()} resent)")
             if (late.get() > 0) append(", late ×${late.get()}")
             if (timeline.resets > 0) append(", timeline restarts ×${timeline.resets}")
@@ -438,12 +470,11 @@ class MirrorAudio(
     companion object {
         const val HISTORY = 512
         /**
-         * Earlier packets sent again with each new one. Apple's senders and doubletake send 2 (`redundantAudio` 2 of
-         * the SETUP, compressed ALAC); with uncompressed frames that triples 1.45 Mbit/s, so none: a lost packet is
-         * what the receiver's resend requests are for (doubletake sent each packet once on CoreUtils receivers until
-         * its commit d3fa0d9 of 2026-09-09).
+         * Earlier packets sent again with each new one, byte for byte: the `redundantAudio` 2 the SETUP announces, as
+         * Apple's senders and doubletake (`useAudioRedundancy`, [N, N−1, N−2]) send them. A receiver told to expect
+         * them may count on them rather than on resend requests. Uncompressed, that is about 4.4 Mbit/s.
          */
-        const val REDUNDANT_COPIES = 0
+        const val REDUNDANT_COPIES = 2
         const val SYNC_INTERVAL_NS = 1_000_000_000L
         /** About 0.7 s of PCM: a sender that falls further behind starts again from what is new. */
         const val MAX_QUEUED_BYTES = 128 * 1024

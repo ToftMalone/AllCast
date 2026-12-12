@@ -176,7 +176,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PreviewCard(session, session.soundOnTv ?: settings.soundOnTv, vm.sessionPreview.collectAsStateWithLifecycle().value)
+        PreviewCard(session, session.soundToTv(settings.soundOnTv), vm.sessionPreview.collectAsStateWithLifecycle().value)
         if (protected) {
             TintedBanner(
                 Sym.ShieldLock,
@@ -204,7 +204,13 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             )
         }
         if (!protected) {
-            CastSettingsCard(settings.quality, settings.soundOnTv, vm::setQuality, vm::setSoundOnTv)
+            CastSettingsCard(
+                settings.quality,
+                (session.soundOnTv ?: settings.soundOnTv) && !session.soundNeedsPermission,
+                session.soundNeedsPermission,
+                vm::setQuality,
+                vm::setSoundOnTv,
+            )
         }
         SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
     }
@@ -263,9 +269,18 @@ private fun rememberElapsed(session: ScreenSession): Long {
     return session.elapsed(now)
 }
 
-/** « Qualité » (Auto / Fluide / Haute qualité) and « Son sur la TV ». */
+/**
+ * « Qualité » (Auto / Fluide / Haute qualité) and « Son sur la TV ». Without RECORD_AUDIO ([needsPermission]) the
+ * switch shows off and says why; turning it on asks for the permission.
+ */
 @Composable
-private fun CastSettingsCard(quality: Quality, soundOnTv: Boolean, onQuality: (Quality) -> Unit, onSound: (Boolean) -> Unit) {
+private fun CastSettingsCard(
+    quality: Quality,
+    soundOnTv: Boolean,
+    needsPermission: Boolean,
+    onQuality: (Quality) -> Unit,
+    onSound: (Boolean) -> Unit,
+) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     SectionCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
@@ -298,7 +313,13 @@ private fun CastSettingsCard(quality: Quality, soundOnTv: Boolean, onQuality: (Q
             Column(Modifier.weight(1f)) {
                 Text(S(R.string.session_sound_tv), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
                 Text(
-                    S(if (soundOnTv) R.string.session_sound_tv_on else R.string.session_sound_tv_off),
+                    S(
+                        when {
+                            needsPermission -> R.string.session_sound_tv_needs_permission
+                            soundOnTv -> R.string.session_sound_tv_on
+                            else -> R.string.session_sound_tv_off
+                        },
+                    ),
                     style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant,
                 )
             }

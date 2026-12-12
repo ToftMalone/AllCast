@@ -364,6 +364,10 @@ class CastController(
             }
         }
         run.capture = capture
+        // The capture's own lines (the sound's capture, the phone's mute) from the start, not only once it is live.
+        run.scope.launch {
+            capture.notes.collect { log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ok, detail = it) }
+        }
         // The protocol picked (or recommended) first, then the rest of the fixed ranking, each once, until one mirrors:
         // « Connexion en cours » stays up and names the protocol being tried. Only the last failure is shown.
         val tried = HashSet<Protocol>()
@@ -383,7 +387,10 @@ class CastController(
         }
         _connect.update { c -> c?.copy(step = 3) }
         _connect.value = null
-        _session.value = ScreenSession(id, run.impl.protocol, run.source, host.now(), soundOnTv = sound)
+        _session.value = ScreenSession(
+            id, run.impl.protocol, run.source, host.now(), soundOnTv = settings.soundOnTv,
+            soundNeedsPermission = settings.soundOnTv && !audioGranted, soundCarried = capture.soundCarried?.value,
+        )
         emit(Event.ShowSession)
         watch(run, capture)
     }
@@ -456,8 +463,8 @@ class CastController(
     /** Follows a live session: stats, preview, protected content, the end of the capture, the link. */
     private fun watch(run: MirrorRun, capture: CaptureHandle) {
         run.scope.launch { capture.preview.collect { _preview.value = it } }
-        run.scope.launch {
-            capture.notes.collect { log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ok, detail = it) }
+        capture.soundCarried?.let { carried ->
+            run.scope.launch { carried.collect { c -> _session.update { it?.copy(soundCarried = c) } } }
         }
         run.scope.launch {
             capture.protectedContent.collect { prot ->
@@ -638,7 +645,7 @@ class CastController(
             return
         }
         run.capture?.setSoundOnTv(on)
-        _session.update { it?.copy(soundOnTv = on) }
+        _session.update { it?.copy(soundOnTv = on, soundNeedsPermission = false) }
     }
 
     fun onAudioPermission(granted: Boolean) {

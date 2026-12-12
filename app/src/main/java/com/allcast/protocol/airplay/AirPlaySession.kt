@@ -193,6 +193,13 @@ class AirPlaySession private constructor(
         private set
     /** Mirroring session: the receiver said `skipRecord`. */
     internal var skipRecord = false
+    /**
+     * The receiver's `info.supportedFormats.screenStream` mask from the control SETUP answer
+     * (`combinedGetInfoWithControlSetup`): the codecs it takes for the screen's sound; null when it did not say.
+     */
+    @Volatile internal var screenAudioFormats: Long? = null
+    /** The receiver's `info.initialVolume` (dB), null when it did not say. */
+    @Volatile internal var initialVolume: Double? = null
     /** The mirroring session's RECORD was answered 2xx. */
     internal var recordSent = false
         private set
@@ -360,7 +367,16 @@ class AirPlaySession private constructor(
             timing?.probe(target.host, port)
         }
         if (d["skipRecord"] == true) { skipRecord = true; parts += "skipRecord" }
-        ((d["info"] as? Map<*, *>)?.get("displays") as? List<*>)?.firstOrNull()?.let { disp ->
+        val info = d["info"] as? Map<*, *>
+        ((info?.get("supportedFormats") as? Map<*, *>)?.get("screenStream") as? Number)?.toLong()?.let {
+            screenAudioFormats = it
+            parts += "screenStream formats 0x${java.lang.Long.toHexString(it)}"
+        }
+        (info?.get("initialVolume") as? Number)?.toDouble()?.let {
+            initialVolume = it
+            parts += "initialVolume $it dB"
+        }
+        (info?.get("displays") as? List<*>)?.firstOrNull()?.let { disp ->
             val m = disp as? Map<*, *>
             val w = (m?.get("widthPixels") ?: m?.get("width")) as? Number
             val h = (m?.get("heightPixels") ?: m?.get("height")) as? Number

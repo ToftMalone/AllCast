@@ -123,12 +123,22 @@ class FrameBus {
         maxBytes: Int = 8 * 1024 * 1024,
     ): FrameSubscription {
         val s = FrameSubscription(this, name, tracks, maxLatencyMs * 1000, maxBytes)
-        if (closed) s.close() else subscriptions += s
+        if (closed) s.close() else { subscriptions += s; countAudio() }
         if (Track.Video in tracks) requestKeyFrame(force = true)
         return s
     }
 
-    internal fun remove(s: FrameSubscription) { subscriptions -= s }
+    internal fun remove(s: FrameSubscription) {
+        subscriptions -= s
+        countAudio()
+    }
+
+    private val _audioConsumers = MutableStateFlow(0)
+
+    /** How many consumers take the sound now (a protocol carrying it to a TV). */
+    val audioConsumers: StateFlow<Int> = _audioConsumers.asStateFlow()
+
+    private fun countAudio() { _audioConsumers.value = subscriptions.count { it.wantsAudio } }
 
     val subscriberCount: Int get() = subscriptions.size
 
@@ -137,6 +147,7 @@ class FrameBus {
         closed = true
         subscriptions.forEach { it.close() }
         subscriptions.clear()
+        countAudio()
     }
 
     private companion object {
@@ -152,6 +163,7 @@ class FrameSubscription internal constructor(
     private val maxLatencyUs: Long,
     private val maxBytes: Int,
 ) : Closeable {
+    internal val wantsAudio: Boolean get() = Track.Audio in tracks
     private val lock = Object()
     private val queue = ArrayDeque<EncodedFrame>()
     private var bytes = 0L

@@ -28,6 +28,7 @@
     <string name="session_sound_tv">Son sur la TV</string>
     <string name="session_sound_tv_on">Le téléphone reste silencieux</string>
     <string name="session_sound_tv_off">Le son reste sur le téléphone</string>
+    <string name="session_sound_tv_needs_permission">Le son reste sur le téléphone : autorisez l’enregistrement audio</string>
 
     <string name="session_info_title">Infos techniques</string>
     <string name="session_info_summary">%1$s · %2$dp · %3$d i/s</string>

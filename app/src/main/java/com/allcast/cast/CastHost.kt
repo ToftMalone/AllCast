@@ -26,6 +26,9 @@ interface CaptureHandle : MirrorSource {
     /** What the capture did on its own (a gallery's photo shown fullscreen…), one line each, for the technical journal. */
     val notes: kotlinx.coroutines.flow.Flow<String> get() = kotlinx.coroutines.flow.emptyFlow()
 
+    /** Whether a protocol carries the phone's sound to the TV now; null when the capture does not say. */
+    val soundCarried: StateFlow<Boolean>? get() = null
+
     fun setPaused(paused: Boolean)
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)

@@ -2,7 +2,7 @@
 <!-- Le cœur de la diffusion (cast/CastController.kt) : ce que disent le message éphémère et la notification. -->
 <resources>
     <string name="cast_pin_wrong">Code incorrect. Saisissez à nouveau le code affiché sur la TV.</string>
-    <string name="cast_sound_needs_permission">Sans cette autorisation, le son reste sur le téléphone</string>
+    <string name="cast_sound_needs_permission">Sans l’autorisation d’enregistrer l’audio, le son reste sur le téléphone</string>
     <string name="cast_capture_stopped">La duplication de l’écran s’est arrêtée</string>
     <string name="cast_ended_by_tv">La TV a arrêté la diffusion</string>
     <string name="cast_error_unreachable">La TV ne répond pas</string>
