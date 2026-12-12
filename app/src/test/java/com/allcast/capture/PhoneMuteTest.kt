@@ -114,7 +114,11 @@ class PhoneMuteTest {
         m.onFrame(3000)
         assertTrue(volume.m)
         assertEquals(PhoneMute.State.Checking, m.state)
+        // The capture's buffers still hold sound from before the mute: it does not prove anything yet.
         t += 100
+        m.onFrame(2500)
+        assertEquals(PhoneMute.State.Checking, m.state)
+        t = PhoneMute.SETTLE_MS
         m.onFrame(2500)
         assertEquals(PhoneMute.State.Quiet, m.state)
         assertTrue(notes.toString(), notes.any { it.startsWith("phone muted, and the capture still hears the sound") })
@@ -166,7 +170,7 @@ class PhoneMuteTest {
         assertFalse(volume.m)
         assertEquals(1, volume.i)
         assertEquals(PhoneMute.State.Checking, m.state)
-        t += 100
+        t += PhoneMute.SETTLE_MS
         m.onFrame(2000)
         assertEquals(PhoneMute.State.Quiet, m.state)
         m.close()
@@ -174,15 +178,24 @@ class PhoneMuteTest {
         assertFalse(volume.m)
     }
 
-    /** Silent at the lowest step too: the phone keeps its volume (a silent TV is worse), and is not tried again. */
+    /**
+     * Silent at the lowest step too: the volume is given back and tried again at the next real sound (the silence may
+     * only have been the sound stopping); after [PhoneMute.MAX_FAILURES] rounds the phone keeps its volume.
+     */
     @Test fun givesUpWhenEveryWaySilencesTheCapture() {
         val m = mute()
         m.update(true, "")
-        m.onFrame(3000)
-        t += PhoneMute.CHECK_MS
-        m.onFrame(0)
-        t += PhoneMute.CHECK_MS
-        m.onFrame(0)
+        repeat(PhoneMute.MAX_FAILURES) { round ->
+            m.onFrame(3000)
+            assertTrue(volume.m)
+            t += PhoneMute.CHECK_MS
+            m.onFrame(0)
+            t += PhoneMute.CHECK_MS
+            m.onFrame(0)
+            assertFalse(volume.m)
+            assertEquals(7, volume.i)
+            assertEquals(if (round < PhoneMute.MAX_FAILURES - 1) PhoneMute.State.Waiting else PhoneMute.State.GaveUp, m.state)
+        }
         assertEquals(PhoneMute.State.GaveUp, m.state)
         assertEquals(7, volume.i)
         assertFalse(volume.m)
@@ -195,6 +208,7 @@ class PhoneMuteTest {
         val m = mute()
         m.update(true, "")
         m.onFrame(3000)
+        t += PhoneMute.SETTLE_MS
         m.onFrame(3000)
         m.tick()
         assertFalse(notes.any { it.startsWith("phone volume turned up") })
@@ -202,6 +216,59 @@ class PhoneMuteTest {
         m.tick()
         m.tick()
         assertEquals(1, notes.count { it.startsWith("phone volume turned up") })
+        assertFalse(volume.m)
+        assertNull(store.saved)
+        // Not made quiet again for the rest of the capture, even after a silence and new sound.
+        repeat(10) { t += 1000; m.onFrame(0) }
+        m.onFrame(3000)
+        assertFalse(volume.m)
+        assertFalse(keeper.held())
+    }
+
+    /**
+     * Sound captured, phone muted, then only silence (an app that forbids capture now plays, or the capture stopped):
+     * the volume comes back so that the phone is heard rather than nothing; the next real sound mutes it again.
+     */
+    @Test fun longSilenceWhileQuietGivesTheVolumeBack() {
+        val m = mute()
+        m.update(true, "")
+        m.onFrame(3000)
+        t += PhoneMute.SETTLE_MS
+        m.onFrame(3000)
+        assertEquals(PhoneMute.State.Quiet, m.state)
+        // A short gap keeps it quiet.
+        repeat(3) { t += 1000; m.onFrame(0) }
+        m.onFrame(3000)
+        assertTrue(volume.m)
+        t += 1
+        m.onFrame(0)
+        t += PhoneMute.QUIET_SILENCE_MS
+        m.onFrame(0)
+        assertFalse(volume.m)
+        assertEquals(7, volume.i)
+        assertEquals(PhoneMute.State.Waiting, m.state)
+        assertTrue(notes.last(), notes.last().startsWith("only silence captured"))
+        m.onFrame(3000)
+        assertTrue(volume.m)
+        m.close()
+        assertFalse(volume.m)
+    }
+
+    /** Many mute rounds do not flood the journal; the volume given back at the end is still noted. */
+    @Test fun linesAreLimited() {
+        val m = mute()
+        m.update(true, "")
+        repeat(100) {
+            m.onFrame(3000)
+            t += PhoneMute.SETTLE_MS
+            m.onFrame(3000)
+            t += 1; m.onFrame(0)
+            t += PhoneMute.QUIET_SILENCE_MS; m.onFrame(0)
+        }
+        m.onFrame(3000)
+        m.close()
+        assertTrue(notes.size.toString(), notes.size <= PhoneMute.MAX_LINES + 2)
+        assertTrue(notes.last(), notes.last().startsWith("phone media volume given back"))
         assertFalse(volume.m)
     }
 

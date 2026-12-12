@@ -13,14 +13,20 @@ package com.allcast.capture
  * - nothing happens until the sound is [wanted] (« Son sur la TV » on, RECORD_AUDIO granted, the capture open, a
  *   protocol carrying sound, not paused) AND the capture hears real sound ([onFrame]: a peak of at least
  *   [SIGNAL_PEAK]): an app that forbids capture keeps its sound on the phone, where it can still be heard;
- * - then the phone is muted, and the capture listened to for [CHECK_MS]: real sound again proves the mute leaves it
- *   alone. Only silence means the mute silenced the capture too: the phone goes to its lowest step instead
- *   ([PhoneQuiet.Lowest], nearly inaudible) and the capture is checked again; silence once more gives up (the phone
- *   keeps its volume: a silent TV is worse than a phone that plays too);
+ * - then the phone is muted, and the capture listened to until [CHECK_MS]. What it hears in the first [SETTLE_MS] does
+ *   not count: the capture's buffers still hold sound from before the mute. Real sound after that proves the mute
+ *   leaves the capture alone. Only silence means the mute silenced the capture too (or the sound stopped): the phone
+ *   goes to its lowest step instead ([PhoneQuiet.Lowest], nearly inaudible) and the capture is checked again; silence
+ *   once more gives the volume back, and the next real sound starts again from the mute; after [MAX_FAILURES] such
+ *   rounds the phone keeps its volume for the rest of the capture (a silent TV is worse than a phone that plays too);
+ * - a phone kept quiet while the capture hears only silence for [QUIET_SILENCE_MS] gets its volume back until the
+ *   capture hears sound again: an app that forbids capture (or a capture that stopped) is then heard on the phone
+ *   rather than nowhere;
  * - the volume is given back as soon as the sound is no longer wanted, and when the capture ends ([close]).
  *
- * The user stays in charge: a volume turned up during the cast is not lowered again ([tick] notes it once).
- * Every step is one line for the technical journal ([note]). [now] is in milliseconds.
+ * The user stays in charge: a volume turned up during the cast is not lowered again, for the rest of the capture
+ * ([tick] notes it once). Every step is one line for the technical journal ([note]), at most [MAX_LINES] of them
+ * besides the last one. [now] is in milliseconds.
  */
 class PhoneMute(
     private val keeper: VolumeKeeper,
@@ -32,10 +38,23 @@ class PhoneMute(
     var state = State.Off
         private set
     private var mode = PhoneQuiet.Muted
-    private var checkUntil = 0L
+    /** The way tried first: the mute, or the lowest step once the mute was seen to silence the capture. */
+    private var preferred = PhoneQuiet.Muted
+    private var quietAt = 0L
+    private var silentSince = -1L
+    private var failures = 0
     private var wanted = false
     private var userNoted = false
     private var closed = false
+    private var lines = 0
+
+    private fun say(line: String) {
+        lines++
+        when {
+            lines <= MAX_LINES -> note(line)
+            lines == MAX_LINES + 1 -> note("phone mute: further changes are not noted (only the last one)")
+        }
+    }
 
     /** Whether the phone's sound should go quiet now; [why] says why not (for the journal). */
     @Synchronized
@@ -48,7 +67,7 @@ class PhoneMute(
         }
         val held = state == State.Checking || state == State.Quiet
         if (state != State.GaveUp) state = State.Off
-        if (held) keeper.release(this)?.let { note("$it: $why") }
+        if (held) keeper.release(this)?.let { say("$it: $why") }
     }
 
     /** One block of captured sound, its peak (0 to 32767), before anything replaces it with silence. */
@@ -56,23 +75,44 @@ class PhoneMute(
     fun onFrame(peak: Int) {
         if (closed) return
         val signal = peak >= SIGNAL_PEAK
+        val t = now()
         when (state) {
-            State.Waiting -> if (signal) quiet(PhoneQuiet.Muted)
+            State.Waiting -> if (signal) quiet(preferred)
             State.Checking -> when {
+                // Still the sound from before the phone went quiet.
+                t < quietAt + SETTLE_MS -> Unit
                 signal -> {
                     state = State.Quiet
-                    note(
+                    silentSince = -1
+                    say(
                         if (mode == PhoneQuiet.Muted) "phone muted, and the capture still hears the sound: it goes to the TV only"
                         else "phone at its lowest step, and the capture still hears the sound",
                     )
                 }
-                now() >= checkUntil -> if (mode == PhoneQuiet.Muted) {
-                    note("the capture went silent when the phone was muted (this Android build mutes it too): lowest step instead")
+                t >= quietAt + CHECK_MS -> if (mode == PhoneQuiet.Muted) {
+                    say("the capture went silent when the phone was muted (this Android build may mute it too, or the sound stopped): lowest step instead")
+                    preferred = PhoneQuiet.Lowest
                     quiet(PhoneQuiet.Lowest)
                 } else {
-                    state = State.GaveUp
-                    val back = keeper.release(this)
-                    note("the capture went silent at the phone's lowest step too: the phone keeps its volume (${back ?: "nothing to give back"})")
+                    failures++
+                    // Back to the mute next time: this silence may only have been the sound stopping.
+                    preferred = PhoneQuiet.Muted
+                    val back = keeper.release(this) ?: "nothing to give back"
+                    if (failures >= MAX_FAILURES) {
+                        state = State.GaveUp
+                        say("the capture went silent at the phone's lowest step too, $failures times: the phone keeps its volume for this cast ($back)")
+                    } else {
+                        state = State.Waiting
+                        say("the capture went silent at the phone's lowest step too: $back; tried again when the capture hears sound")
+                    }
+                }
+            }
+            State.Quiet -> if (signal) silentSince = -1 else {
+                if (silentSince < 0) silentSince = t
+                else if (t - silentSince >= QUIET_SILENCE_MS) {
+                    state = State.Waiting
+                    val back = keeper.release(this) ?: "nothing to give back"
+                    say("only silence captured for ${QUIET_SILENCE_MS / 1000} s with the phone quiet (nothing plays, or the app playing forbids capture): $back, until the capture hears sound again")
                 }
             }
             else -> Unit
@@ -82,7 +122,7 @@ class PhoneMute(
     private fun quiet(mode: PhoneQuiet) {
         this.mode = mode
         val r = keeper.hold(this, mode)
-        note(r.detail)
+        say(r.detail)
         if (!r.quiet) {
             // A fixed volume, or Android refused: nothing more to try.
             state = State.GaveUp
@@ -90,16 +130,21 @@ class PhoneMute(
             return
         }
         state = State.Checking
-        checkUntil = now() + CHECK_MS
+        quietAt = now()
     }
 
-    /** About once a second: notes once a volume the user turned up meanwhile (it is not lowered again). */
+    /**
+     * About once a second: a volume the user turned up meanwhile is noted once and left as it is for the rest of the
+     * capture (Allcast does not make the phone quiet again).
+     */
     @Synchronized
     fun tick() {
-        if (closed || userNoted || state != State.Quiet) return
+        if (closed || userNoted || (state != State.Quiet && state != State.Checking)) return
         if (!keeper.quiet()) {
             userNoted = true
-            note("phone volume turned up during the cast: the phone plays the sound too (Allcast does not lower it again)")
+            state = State.GaveUp
+            val back = keeper.release(this)
+            say("phone volume turned up during the cast: the phone plays the sound too (Allcast does not lower it again${back?.let { "; $it" } ?: ""})")
         }
     }
 
@@ -110,14 +155,23 @@ class PhoneMute(
         closed = true
         val held = state == State.Checking || state == State.Quiet
         state = State.Off
+        // Always noted, whatever the limit: the journal must say the volume came back.
         if (held) keeper.release(this)?.let { note("$it: $why") }
     }
 
     companion object {
         /** A peak below this (about −78 dBFS) is silence: what an app that forbids capture gives, or nothing playing. */
         const val SIGNAL_PEAK = 4
+        /** After the phone goes quiet, how long what the capture hears is still sound from before (its buffers). */
+        const val SETTLE_MS = 500L
         /** How long the capture is listened to after the phone goes quiet. */
         const val CHECK_MS = 2_000L
+        /** Silence captured this long while the phone is quiet gives the volume back until sound comes again. */
+        const val QUIET_SILENCE_MS = 5_000L
+        /** Rounds where the capture went silent however the phone was quiet, before giving up for the capture. */
+        const val MAX_FAILURES = 2
+        /** Journal lines at most (the volume given back at the end is always noted). */
+        const val MAX_LINES = 40
     }
 }
 

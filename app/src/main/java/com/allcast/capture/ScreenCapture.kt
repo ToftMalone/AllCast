@@ -103,9 +103,9 @@ class ScreenCapture(
     private val phoneMute = PhoneMute(PhoneSilencer.keeper(context), ::note) { System.nanoTime() / 1_000_000 }
     private val level = SoundLevelLog(::note) { System.nanoTime() / 1_000_000 }
     private val audioListener = object : AudioCapture.Listener {
-        override fun onRecord(open: Boolean, detail: String) {
+        override fun onRecord(open: Boolean, detail: String?) {
             recordOpen = open
-            note("sound capture: $detail")
+            detail?.let { note("sound capture: $it") }
             control.post { updateMute() }
         }
 

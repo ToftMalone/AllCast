@@ -31,8 +31,8 @@ class AudioCapture(
 ) : Closeable {
     /** What the capture does, for the journal and the phone's mute ([PhoneMute]); called on the capture's thread. */
     interface Listener {
-        /** The AudioRecord opened ([open]) or not, with what Android said: once per change. */
-        fun onRecord(open: Boolean, detail: String)
+        /** The AudioRecord opened ([open]) or not, with what Android said ([detail], null past the journal's limit): once per change. */
+        fun onRecord(open: Boolean, detail: String?)
         /** Each block read from the AudioRecord: its peak, 0 to 32767 (before a pause replaces it with silence). */
         fun onLevel(peak: Int)
     }
@@ -44,6 +44,7 @@ class AudioCapture(
     private var record: AudioRecord? = null
     /** The last state told to [listener] (null: nothing yet), and when the AudioRecord may be tried again. */
     private var told: String? = null
+    private var toldCount = 0
     @Volatile private var nextTryNs = 0L
 
     /** Sends the phone's sound ([on]) or silence. */
@@ -106,7 +107,16 @@ class AudioCapture(
     private fun tell(open: Boolean, detail: String) {
         if (detail == told) return
         told = detail
-        listener?.onRecord(open, detail)
+        // A record that keeps opening and failing would fill the journal: past [MAX_TOLD] lines, only the state goes on.
+        toldCount++
+        listener?.onRecord(
+            open,
+            when {
+                toldCount <= MAX_TOLD -> detail
+                toldCount == MAX_TOLD + 1 -> "$detail (further AudioRecord changes are not noted)"
+                else -> null
+            },
+        )
     }
 
     private val frameBytes get() = Aac.FRAME_SAMPLES * channels * 2
@@ -162,6 +172,8 @@ class AudioCapture(
             // Closing.
         } catch (e: Exception) {
             Log.w(TAG, "audio loop", e)
+            // No more sound will come: the phone must not stay muted for a capture that stopped.
+            if (running) tell(false, "audio loop stopped: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
         } finally {
             closeRecord()
             encoder?.let { runCatching { it.stop() }; runCatching { it.release() } }
@@ -225,5 +237,6 @@ class AudioCapture(
         const val TAG = "AllcastAudio"
         const val FRAME_BYTES = 1024 * 2 * 2
         const val RETRY_NS = 2_000_000_000L
+        const val MAX_TOLD = 20
     }
 }

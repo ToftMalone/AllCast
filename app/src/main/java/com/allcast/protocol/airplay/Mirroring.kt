@@ -379,9 +379,23 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
      * The receiver's volume for the new sound stream, after RECORD (doubletake `mirror.go` lines 1395-1460): its
      * `initialVolume`, else `GET_PARAMETER volume`, then always `SET_PARAMETER volume` with
      * [ScreenAudioPolicy.initialVolume]: a stream whose gain was never set can play at nothing. Neither answer stops
-     * the screen; both go to the journal.
+     * the screen; both go to the journal. A connection that breaks on them (no answer within the read timeout, or the
+     * receiver closing it) cannot carry the screen either: that is said in the journal, then thrown as any other.
      */
     private suspend fun setVolume() {
+        var step = "GET_PARAMETER volume"
+        try {
+            exchangeVolume { step = it }
+        } catch (e: IOException) {
+            log.line(
+                CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed,
+                "live screen sound: receiver volume: $step broke the control connection (${listOfNotNull(e.javaClass.simpleName, e.message).joinToString(" ")})",
+            )
+            throw e
+        }
+    }
+
+    private suspend fun exchangeVolume(step: (String) -> Unit) {
         var reported = session.initialVolume
         val got = if (reported != null) "initialVolume $reported dB" else {
             val r = session.control.request("GET_PARAMETER", body = "volume\r\n".toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS)
@@ -390,6 +404,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         }
         if (stopped) return
         val (db, why) = ScreenAudioPolicy.initialVolume(reported, ScreenAudioPolicy.thirdPartyTv(session.target.features))
+        step("SET_PARAMETER volume")
         val set = session.control.request(
             "SET_PARAMETER", body = ScreenAudioPolicy.volumeBody(db).toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS,
         )
