@@ -82,9 +82,19 @@ current link while it runs: keep scans short (10-15 s) and only while the device
 | **Philips** | Android TV and Saphi models historically had Miracast; the owner's Philips TV "only does AirPlay" | — | UNKNOWN: check whether it shows in a P2P scan |
 | **Android TV / Google TV boxes** (Freebox Player Pop, Chromecast with Google TV, Google TV Streamer) | Usually **no**: Google's TV builds ship Cast, not a Miracast sink. Some OEM Android TV builds add one | — | LIKELY; **UNKNOWN for the Freebox Pop** (scan it) |
 | **Chromecast** (Cast-only) | Only for the old guest-mode beacon, removed in 2023 | — | VERIFIED (§4.2) |
-| **Windows 10/11 PCs** ("Projecting to this PC" / Wireless Display app) | Yes when the receiver is open | Miracast sink | LIKELY |
-| **Miracast dongles** (AnyCast, Microsoft Wireless Display Adapter) | Yes | Miracast sink | LIKELY |
-| **Projectors, printers, phones** | Yes; printers are category 3, phones category 10 | Filter them out | VERIFIED (WPS category list) |
+| **Windows 10/11 PCs** ("Projecting to this PC" / Wireless Display app) | Yes when the receiver is open: `pri_dev_type=7-0050F200-0` (category 7 with Microsoft's OUI and an undefined subcategory 0), `wfd_dev_info=0x0011` (primary sink, session available, port 7236), manufacturer Microsoft, name the PC's | Miracast sink; also MS-MICE (Miracast over the LAN, mDNS `_display._tcp`, TCP 7250) | VERIFIED (wpa_supplicant and `iw` captures: GNOME Network Displays issues 156 and 249) |
+| **Xbox** (Microsoft's "Wireless Display" app) | Yes, but only while the app is open and listening (`MiracastReceiver`'s NotListening / TemporarilyDisabled states). No public capture: most likely Windows' pattern (`7-0050F200-0`, WFD primary sink, port 7236, manufacturer Microsoft, the console's name, "XboxOne" by default); WPS category 9 (Gaming, subcategory 1 Xbox) is possible but seen in no capture. Samsung Smart View lists it; Allcast before December 2026 did not (cause not settled: filter, scan window or discovery) | Miracast sink on Windows' Wireless Projection stack (Microsoft names the Xbox among the devices that run it), so also MS-MICE on the LAN | Stack VERIFIED (Microsoft docs); P2P values LIKELY; MS-MICE on the Xbox LIKELY (Hanselman's report); the real values to read from the owner's technical journal |
+| **Miracast dongles** (AnyCast, Mirascreen, Microsoft Wireless Display Adapter) | Yes: Netgear PTV3000 `7-0050F204-1`; Mirascreen, Q-WH-D1 and HP's Pro Tablet Dock `8-0050F204-5` (Multimedia, media extender), WFD primary sink | Miracast sink | VERIFIED for those listed (GNOME issues 37 and 129, the AOSP Miracast wiki); Microsoft's adapter UNKNOWN |
+| **Fire TV / Android-based sticks and tablets as receivers** | Yes: `10-0050F204-5` (Android's default "smartphone" type) with WFD `0x0011` (primary sink), `0x0001` while busy | Miracast sink | VERIFIED (GNOME issues 285 and 459, hostap list 2024-01) |
+| **Projectors, printers, phones** | Yes; printers are category 3 with no WFD info, phones category 10 with WFD source (`0x0010`) | Filter them out | VERIFIED (WPS category list, captures) |
+
+Allcast's rule (`Miracast.verdict`, December 2026), from the WFD role first as Android's own `WifiDisplayController`
+does (it ignores the WPS category; VERIFIED in AOSP): a peer whose WFD info says primary sink (or source-or-primary
+sink) is listed whatever its category, except input devices, printers, cameras, storage and network gear (2–6) and a
+phone (10) that is also a source; a WFD source or secondary sink never is. With no WFD info (a third-party app cannot
+turn WFD on, item 4 of the skeptic review), only a display (7), a set-top box or media extender (8-x-4/5) or a game
+console (9). The technical journal writes every peer seen, with its type, WFD role, session, port, address and the
+verdict, once per state, so one copy settles what the Xbox really advertises.
 
 Recommended filter: keep peers whose `getWfdInfo()` is enabled with a sink role, **or** whose
 `primaryDeviceType` starts with `7-` (Display), **or** `1-` (Computer) only when `wfdInfo` says sink. Do not list

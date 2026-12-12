@@ -158,7 +158,7 @@ class DiscoveryRunner(
         restartSchedules()
     }
 
-    /** The peers of a Wi-Fi Direct scan (the list replaces the previous one), received at [at] (by [clock]). */
+    /** A Wi-Fi Direct peer list (DiscoveryEngine.onMiracastPeers), received at [at] (by [clock]). */
     fun onMiracastPeers(peers: List<MiracastPeer>, at: Long = clock()) {
         synchronized(lock) { engine.onMiracastPeers(peers, at) }
         publish()

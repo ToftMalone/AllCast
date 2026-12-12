@@ -37,13 +37,19 @@ import kotlinx.coroutines.launch
  * - with local network access and a Wi-Fi network: holds a multicast lock and runs a [DiscoveryRunner] on sockets
  *   bound to that network ([LanSockets]); a new network starts a new search from nothing;
  * - with Wi-Fi Direct allowed and no cast running: a Wi-Fi Direct scan window ([WifiDirectScanner]) at each start
- *   and refresh.
+ *   and refresh, then every [P2P_RESCAN_MS] (a Miracast receiver such as the Xbox's Wireless Display app advertises
+ *   only while it is open: one opened after the first window is found by the next), each scan written to the
+ *   technical journal ([WifiDirectJournal]).
  * Nothing is kept: nothing is ever written to storage. When the app comes back to the foreground on the same network,
  * the devices of the last run stay listed (in memory) until the new run finds them again or its live window ends, so
  * that the page of a running cast never goes blank while the network answers again.
  * Main thread for the public calls; the network work runs on Dispatchers.IO.
  */
-class DeviceDiscovery(context: Context) : Discovery {
+class DeviceDiscovery(
+    context: Context,
+    /** The technical journal (CastController's), where the Wi-Fi Direct scans are written; null: none. */
+    journal: () -> com.allcast.cast.CastJournal? = { null },
+) : Discovery {
     private val app = context.applicationContext
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val wifi = app.getSystemService(WifiManager::class.java)
@@ -53,13 +59,30 @@ class DeviceDiscovery(context: Context) : Discovery {
         clock = { SystemClock.elapsedRealtime() },
         locale = { app.resources.configuration.locales[0] },
     )
-    /** The last Wi-Fi Direct peers and when they came: not tied to the LAN, so handed again to each new run. */
-    private var lastPeers: Pair<List<MiracastPeer>, Long>? = null
-    private val p2p = WifiDirectScanner(app, onPeers = { peers ->
-        val at = SystemClock.elapsedRealtime()
-        lastPeers = peers to at
-        runner.onMiracastPeers(peers, at)
-    })
+    /**
+     * The Wi-Fi Direct peers seen since [start], by address, each with when it last came: not tied to the LAN, so
+     * handed again to each new run.
+     */
+    private val lastPeers = LinkedHashMap<String, Pair<MiracastPeer, Long>>()
+    private val p2pJournal = WifiDirectJournal(journal)
+    private val p2p = WifiDirectScanner(
+        app,
+        onPeers = { peers ->
+            val at = SystemClock.elapsedRealtime()
+            lastPeers.values.removeAll { at - it.second > PEERS_KEPT_MS }
+            for (p in peers) lastPeers[p.deviceAddress.lowercase()] = p to at
+            p2pJournal.peers(peers)
+            runner.onMiracastPeers(peers, at)
+        },
+        onFailure = { reason, retrying -> p2pJournal.failed(reason, retrying) },
+    )
+    /** The periodic Wi-Fi Direct scan, while started. */
+    private val rescan = object : Runnable {
+        override fun run() {
+            scanWifiDirect(null)
+            main.postDelayed(this, P2P_RESCAN_MS)
+        }
+    }
 
     // « Searching » until the first start says otherwise: no « no device found » flashes at launch.
     private val _snapshot = MutableStateFlow(DiscoverySnapshot(live = true))
@@ -98,7 +121,8 @@ class DeviceDiscovery(context: Context) : Discovery {
         override fun onReceive(c: Context, intent: Intent) {
             if (intent.action == WifiManager.WIFI_STATE_CHANGED_ACTION) {
                 platform.update { it.copy(wifiOn = wifi?.isWifiEnabled != false) }
-                if (wifi?.isWifiEnabled == true) scanWifiDirect()
+                // Sticky: it also comes right after start(), whose scan is running (not written twice).
+                if (wifi?.isWifiEnabled == true) scanWifiDirect(if (p2p.scanning) null else "wifi on")
             }
         }
     }
@@ -118,7 +142,10 @@ class DeviceDiscovery(context: Context) : Discovery {
         resuming = true
         // No network yet: the callback just registered delivers the current one, which restarts the search on it.
         restartLan()
-        scanWifiDirect()
+        p2pJournal.reset()
+        scanWifiDirect("start")
+        main.removeCallbacks(rescan)
+        main.postDelayed(rescan, P2P_RESCAN_MS)
     }
 
     override fun stop() {
@@ -127,6 +154,7 @@ class DeviceDiscovery(context: Context) : Discovery {
         callback?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
         callback = null
         runCatching { app.unregisterReceiver(wifiState) }
+        main.removeCallbacks(rescan)
         runner.stop()
         p2p.close()
         releaseLock()
@@ -134,7 +162,7 @@ class DeviceDiscovery(context: Context) : Discovery {
         // Unregistered, the callback hears nothing more: forget the networks, the next start learns them anew.
         networks.clear()
         network = null; link = null; caps = null
-        lastPeers = null
+        lastPeers.clear()
         platform.update { it.copy(connected = false, ssid = null) }
         publishJob?.cancel()
         scope?.cancel()
@@ -146,7 +174,7 @@ class DeviceDiscovery(context: Context) : Discovery {
         if (!started) return
         checkPermissions()
         if (searchKey() != searched || !runner.running) restartLan() else runner.refresh()
-        scanWifiDirect()
+        scanWifiDirect("refresh")
     }
 
     override fun setCasting(casting: Boolean) {
@@ -166,9 +194,15 @@ class DeviceDiscovery(context: Context) : Discovery {
         }
     }
 
-    private fun scanWifiDirect() {
+    /** A Wi-Fi Direct scan window, when it can run; [trigger] names it in the journal (null: the periodic one). */
+    private fun scanWifiDirect(trigger: String?) {
         if (!started || casting || wifi?.isWifiEnabled == false) return
-        if (DiscoveryPermissions.wifiDirect(app) != WifiDirectAccess.Available) return
+        val access = DiscoveryPermissions.wifiDirect(app)
+        if (access != WifiDirectAccess.Available) {
+            p2pJournal.skipped(access.name)
+            return
+        }
+        if (trigger != null) p2pJournal.scan(trigger)
         p2p.scan()
     }
 
@@ -247,7 +281,7 @@ class DeviceDiscovery(context: Context) : Discovery {
             )
         }
         runner.start(s, gateway, carry, open)
-        lastPeers?.let { (peers, at) -> runner.onMiracastPeers(peers, at) }
+        for ((peer, at) in lastPeers.values) runner.onMiracastPeers(listOf(peer), at)
     }
 
     private fun gatewayOf(lp: LinkProperties?): String? =
@@ -267,6 +301,10 @@ class DeviceDiscovery(context: Context) : Discovery {
 
     private companion object {
         const val TAG = "AllcastDiscovery"
+        /** Interval between two Wi-Fi Direct scans (each a 15 s window) while the app is in the foreground. */
+        const val P2P_RESCAN_MS = 60_000L
+        /** How long a Wi-Fi Direct peer is kept to hand to a new run (DiscoveryEngine drops it sooner). */
+        const val PEERS_KEPT_MS = 600_000L
 
         /** « "Maison" » → « Maison »; Android's placeholder for a hidden name → null. */
         fun cleanSsid(raw: String): String? {

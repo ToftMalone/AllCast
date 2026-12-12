@@ -13,8 +13,8 @@ import kotlinx.coroutines.flow.update
 
 /**
  * The technical journal (docs/cast-core.md §7): the last [capacity] steps of the casting core, with the protocol's
- * error and its detail, so that the owner of a TV that does not cast can copy them to the developer (Réglages,
- * « Journal technique »).
+ * error and its detail, and what the Wi-Fi Direct scan saw, so that the owner of a TV that does not cast (or is not
+ * listed) can copy them to the developer (Réglages, « Journal technique »).
  *
  * In memory only: Allcast is amnesic, the journal is never written anywhere and is gone when the process dies. It
  * leaves the phone only when the user copies it.
@@ -44,9 +44,15 @@ class CastJournal(
         Fallback,
         /** The app came back to the foreground during a cast: how long until its first frame was drawn. */
         Resume,
+        /**
+         * Discovery's Wi-Fi Direct scan (discovery/WifiDirectJournal.kt): a scan asked or failed, each Miracast peer
+         * seen, listed or [Outcome.Ignored] and why.
+         */
+        WifiDirect,
     }
 
-    enum class Outcome { Started, Ok, Failed, Cancelled, Ended }
+    /** [Ignored]: something discovery saw and left out on purpose (a Wi-Fi Direct peer that is not a screen). */
+    enum class Outcome { Started, Ok, Failed, Cancelled, Ended, Ignored }
 
     data class Entry(
         /** ms since the epoch. */

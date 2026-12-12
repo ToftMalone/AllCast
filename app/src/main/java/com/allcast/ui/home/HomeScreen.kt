@@ -94,7 +94,7 @@ fun HomeScreen(vm: MainViewModel) {
         label = "home",
     ) { m ->
         when (m) {
-            HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings)
+            HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings, requestAccess)
             HomeMode.NoDevice -> NoDeviceHome(
                 discovery.ssid, discovery.wifiDirect, onSearch, onSettings,
                 onRescan = { vm.refreshDiscovery() },
@@ -114,6 +114,7 @@ private fun DevicesHome(
     discovery: DiscoveryState,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
+    onAllowNearby: () -> Unit,
 ) {
     val selected = selectedId?.takeIf { id -> devices.any { it.id == id } }
     // The recommended device (MainViewModel.recommended: the top-ranked one); the others are tiles, two per row, in
@@ -192,6 +193,32 @@ private fun DevicesHome(
                 ) {
                     row.forEach { d -> Card(d, false, Modifier.weight(1f).fillMaxHeight()) }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            // Wi-Fi Direct not searched (no permission): the TVs listed are not all there may be (a Miracast-only screen,
+            // a console's Wireless Display app). Same notice as on « Aucun appareil trouvé », below the devices.
+            val miracastOff = when (discovery.wifiDirect) {
+                WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
+                WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
+                else -> null
+            }
+            var noticeHidden by rememberSaveable { mutableStateOf(false) }
+            AnimatedVisibility(
+                miracastOff != null && !noticeHidden,
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(300, easing = Motion.Emphasized)),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    TintedBanner(
+                        icon = Sym.Info,
+                        title = S(R.string.home_miracast_off_title),
+                        body = miracastOff.orEmpty(),
+                        tint = cs.primary,
+                        onDismiss = { noticeHidden = true },
+                        dismissLabel = S(R.string.home_tip_dismiss),
+                    )
+                    if (discovery.wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
+                        SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby)
+                    }
                 }
             }
         }

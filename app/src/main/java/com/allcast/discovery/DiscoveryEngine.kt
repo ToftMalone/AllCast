@@ -34,8 +34,11 @@ class DiscoveryEngine(
         val samsungRefreshMs: Long = 10_000,
         /** How long a Samsung REST answer describes the TV after it was read. */
         val samsungInfoTtlMs: Long = 120_000,
-        /** How long the peers of the last Wi-Fi Direct scan stay listed. */
-        val miracastTtlMs: Long = 300_000,
+        /**
+         * How long a Wi-Fi Direct peer stays listed after the last list that held it: Wi-Fi Direct is scanned every
+         * minute (DeviceDiscovery), so a screen missed by one or two scans stays, one gone leaves within this.
+         */
+        val miracastTtlMs: Long = 150_000,
         /** How long a screen found by Cast must have been seen before its AirPlay is probed. */
         val airplayProbeDelayMs: Long = 3_000,
         /** Interval between two AirPlay probes of one address. */
@@ -50,7 +53,8 @@ class DiscoveryEngine(
     private val samsung = HashMap<String, Timed<SamsungInfo>>()
     private val samsungAttempts = HashMap<String, Long>()
     private val castStatus = HashMap<String, Timed<CastReceiverStatus>>()
-    private var peers: Timed<List<MiracastPeer>>? = null
+    /** Wi-Fi Direct peers by P2P address (lower case), each with the time of the last list that held it. */
+    private val peers = LinkedHashMap<String, Timed<MiracastPeer>>()
     private val airplayInfo = HashMap<String, Timed<AirPlayInfo>>()
     private val airplaySeen = HashMap<String, Long>()
     private val airplayAttempts = HashMap<String, Long>()
@@ -59,7 +63,7 @@ class DiscoveryEngine(
     fun reset() {
         mdns = MdnsCache(Mdns.ServiceTypes, clock)
         samsung.clear(); samsungAttempts.clear(); castStatus.clear()
-        peers = null
+        peers.clear()
         airplayInfo.clear(); airplaySeen.clear(); airplayAttempts.clear()
     }
 
@@ -171,11 +175,17 @@ class DiscoveryEngine(
     }
 
     /**
-     * The peers of the latest Wi-Fi Direct scan, all of them (the list replaces the previous one), received at [at]
-     * (now by default; earlier when a new run is handed the peers an earlier one received).
+     * A Wi-Fi Direct peer list (each `requestPeers`), received at [at] (now by default; earlier when a new run is
+     * handed the peers an earlier one received). Each peer's state is the latest one; a peer missing from a list
+     * stays [Config.miracastTtlMs] after the last list that held it, so that the first, still empty, list of a new
+     * scan never empties the screen for a moment.
      */
     fun onMiracastPeers(list: List<MiracastPeer>, at: Long = clock()) {
-        peers = Timed(list, at)
+        for (p in list) {
+            val key = p.deviceAddress.lowercase(Locale.ROOT)
+            val old = peers[key]
+            if (old == null || old.at <= at) peers[key] = Timed(p, at)
+        }
     }
 
     // Results.
@@ -213,9 +223,10 @@ class DiscoveryEngine(
             val x = t.value.toSighting(ip)
             out += if (now - t.at <= config.signalMaxAgeMs) x else x.copy(power = Power.Unknown)
         }
-        peers?.takeIf { now - it.at <= config.miracastTtlMs }?.let { p ->
+        peers.values.removeAll { now - it.at > config.miracastTtlMs }
+        for (p in peers.values) {
             val fresh = now - p.at <= config.signalMaxAgeMs
-            for (peer in p.value) Miracast.toSighting(peer)?.let {
+            Miracast.toSighting(p.value)?.let {
                 out += if (fresh) it else it.copy(power = Power.Unknown, activity = Activity.Unknown)
             }
         }

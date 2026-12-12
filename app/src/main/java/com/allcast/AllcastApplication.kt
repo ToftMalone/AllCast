@@ -19,7 +19,10 @@ open class AllcastApplication : Application() {
     open val settings by lazy { SettingsRepository(this) }
     open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
     /** The screens around: searched while the app is in the foreground (MainActivity), forgotten when it leaves. */
-    open val discovery: com.allcast.discovery.Discovery by lazy { com.allcast.discovery.DeviceDiscovery(this) }
+    open val discovery: com.allcast.discovery.Discovery by lazy {
+        // The Wi-Fi Direct scans go to the casting core's technical journal (read when written: cast stays lazy).
+        com.allcast.discovery.DeviceDiscovery(this, journal = { cast.journal })
+    }
     /**
      * The casting core (docs/cast-core.md): connections and the mirroring session. Lives with the
      * process, so that a cast goes on when the activity is gone (notification, tile).
