@@ -9,22 +9,24 @@ import com.allcast.model.Protocol
  * What the Wi-Fi Direct scan writes to the technical journal (CastJournal, memory only), so that the owner of a
  * Miracast screen that is not listed can copy why: the scans asked (not the periodic ones), why one could not run,
  * `discoverPeers` failures, and each peer seen with its WPS type, WFD role, session, port, address and whether it is
- * listed or why not. Each distinct peer state is written once per [reset] (once each time the app comes to the
- * foreground), a repeated failure or skip once until something else happens: no flooding. Main thread.
+ * listed or why not. Each distinct peer state, failure or skip is written once per [reset] (once each time the app
+ * comes to the foreground) or scan asked: the periodic scans (every minute) add nothing that was already written, so
+ * a lasting BUSY (Smart View holding a P2P group) never fills the journal. Main thread.
  */
 class WifiDirectJournal(private val journal: () -> CastJournal?) {
     private val seen = HashSet<String>()
-    private var lastProblem: String? = null
+    /** The failures and skips written since the last [reset] or scan asked. */
+    private val problems = HashSet<String>()
 
     /** The app came to the foreground: its peers are written again once. */
     fun reset() {
         seen.clear()
-        lastProblem = null
+        problems.clear()
     }
 
     /** A scan starts; [trigger]: start, refresh, wifi on (periodic scans are not written). */
     fun scan(trigger: String) {
-        lastProblem = null
+        problems.clear()
         write(SCAN, Outcome.Started, "scan ($trigger)")
     }
 
@@ -37,7 +39,6 @@ class WifiDirectJournal(private val journal: () -> CastJournal?) {
 
     /** A peer list: each peer in a state not written yet gets its line. */
     fun peers(list: List<MiracastPeer>) {
-        lastProblem = null
         for (p in list) {
             val v = Miracast.verdict(p)
             val readable = Macs.normalize(p.deviceAddress) != null
@@ -52,8 +53,7 @@ class WifiDirectJournal(private val journal: () -> CastJournal?) {
     }
 
     private fun problem(outcome: Outcome, detail: String) {
-        if (detail == lastProblem) return
-        lastProblem = detail
+        if (!problems.add(detail)) return
         write(SCAN, outcome, detail)
     }
 

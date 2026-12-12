@@ -96,7 +96,8 @@ turn WFD on, item 4 of the skeptic review), only a display (7), a set-top box or
 console (9). The technical journal writes every peer seen, with its type, WFD role, session, port, address and the
 verdict, once per state, so one copy settles what the Xbox really advertises.
 
-Recommended filter: keep peers whose `getWfdInfo()` is enabled with a sink role, **or** whose
+First recommended filter (superseded by the rule above, which also lists category 8 dongles, 9 consoles and
+category-10 pure sinks such as Fire TV): keep peers whose `getWfdInfo()` is enabled with a sink role, **or** whose
 `primaryDeviceType` starts with `7-` (Display), **or** `1-` (Computer) only when `wfdInfo` says sink. Do not list
 phones (`10-`) or printers (`3-`).
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Discovery on the phone (the Application's [Discovery]). While the app is in the foreground ([start] … [stop]):
@@ -70,7 +71,7 @@ class DeviceDiscovery(
         onPeers = { peers ->
             val at = SystemClock.elapsedRealtime()
             lastPeers.values.removeAll { at - it.second > PEERS_KEPT_MS }
-            for (p in peers) lastPeers[p.deviceAddress.lowercase()] = p to at
+            for (p in peers) lastPeers[p.deviceAddress.lowercase(Locale.ROOT)] = p to at
             p2pJournal.peers(peers)
             runner.onMiracastPeers(peers, at)
         },
@@ -281,7 +282,7 @@ class DeviceDiscovery(
             )
         }
         runner.start(s, gateway, carry, open)
-        for ((peer, at) in lastPeers.values) runner.onMiracastPeers(listOf(peer), at)
+        lastPeers.values.groupBy({ it.second }, { it.first }).forEach { (at, peers) -> runner.onMiracastPeers(peers, at) }
     }
 
     private fun gatewayOf(lp: LinkProperties?): String? =

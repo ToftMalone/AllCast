@@ -3,6 +3,7 @@ package com.allcast.discovery
 import com.allcast.model.Capability
 import com.allcast.model.DeviceKind
 import com.allcast.model.Protocol
+import java.util.Locale
 
 /** Wi-Fi Display role (`WifiP2pWfdInfo.getDeviceType()`: the values of its `DEVICE_TYPE_*` constants). */
 enum class WfdRole(val value: Int) {
@@ -51,6 +52,9 @@ object Miracast {
     /** WPS categories that are never a screen, even when they say WFD sink: input, printer, camera, storage, network. */
     private val notDisplays = mapOf(2 to "input device", 3 to "printer", 4 to "camera", 5 to "storage", 6 to "network infrastructure")
 
+    /** « TV » as a word in a peer's name (« Fire TV Stick »). */
+    private val tvWord = Regex("\\btv\\b")
+
     /** Is a Miracast screen ([verdict]). */
     fun isScreen(p: MiracastPeer): Boolean = verdict(p).listed
 
@@ -90,7 +94,7 @@ object Miracast {
     fun kind(p: MiracastPeer): DeviceKind {
         val type = p.primaryDeviceType
         val sub = subcategory(type)
-        val name = p.deviceName.lowercase()
+        val name = p.deviceName.lowercase(Locale.ROOT)
         return when (category(type)) {
             7 -> when {
                 sub == 1 -> DeviceKind.Tv
@@ -106,7 +110,7 @@ object Miracast {
             // A game console sits by the TV like a set-top box (« la console »: feminine as « la box »).
             9 -> DeviceKind.SetTopBox
             1 -> if ("xbox" in name) DeviceKind.SetTopBox else DeviceKind.Computer
-            10 -> if (Regex("\\btv\\b").containsMatchIn(name)) DeviceKind.Tv else DeviceKind.Unknown
+            10 -> if (tvWord.containsMatchIn(name)) DeviceKind.Tv else DeviceKind.Unknown
             else -> if ("xbox" in name) DeviceKind.SetTopBox else DeviceKind.Unknown
         }
     }

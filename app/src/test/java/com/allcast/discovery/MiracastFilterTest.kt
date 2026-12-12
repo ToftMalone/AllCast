@@ -113,6 +113,13 @@ class MiracastFilterTest {
         assertEquals("discoverPeers failed: BUSY", lines[6].detail)
         assertEquals("scan not run: NeedsNearbyPermission", lines[7].detail)
         assertEquals(CastJournal.Outcome.Ignored, lines[7].outcome)
+        // A lasting BUSY on the periodic scans (a peer list read between them): nothing more.
+        repeat(3) {
+            j.failed(2, retrying = true)
+            j.failed(2, retrying = false)
+            j.peers(emptyList())
+        }
+        assertEquals(8, journal.entries.value.size)
         // The app back in the foreground: the peers are written once more.
         j.reset()
         j.peers(listOf(xbox))
