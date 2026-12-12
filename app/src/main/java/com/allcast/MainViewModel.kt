@@ -351,6 +351,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Réglages › Journal technique: the last steps of the casting core, newest first (in memory only). */
     val journal: StateFlow<List<com.allcast.cast.CastJournal.Entry>> get() = g.cast.journal.entries
 
+    /** A Miracast page handed off to the system's tool (Smart View, the cast settings): [opened] or not, and how. */
+    fun journalHandOff(device: String, opened: Boolean, detail: String) {
+        g.cast.journal.record(
+            device,
+            Protocol.Miracast,
+            com.allcast.cast.CastJournal.Step.HandOff,
+            if (opened) com.allcast.cast.CastJournal.Outcome.Ok else com.allcast.cast.CastJournal.Outcome.Failed,
+            detail = detail,
+        )
+    }
+
     /** The journal as text, for the clipboard, under a line naming the app's version and the phone. */
     fun journalText(): String = g.cast.journal.text(
         "Allcast ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · " +

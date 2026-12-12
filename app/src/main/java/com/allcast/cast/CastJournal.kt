@@ -49,6 +49,11 @@ class CastJournal(
          * seen, listed or [Outcome.Ignored] and why.
          */
         WifiDirect,
+        /**
+         * A Miracast page handed off to the system's own tool (ui/miracast/SystemCast.kt): which entry opened, or
+         * that none did, and the ones tried before it.
+         */
+        HandOff,
     }
 
     /** [Ignored]: something discovery saw and left out on purpose (a Wi-Fi Direct peer that is not a screen). */

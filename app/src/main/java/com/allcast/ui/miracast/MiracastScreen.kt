@@ -3,7 +3,6 @@ package com.allcast.ui.miracast
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,9 +42,6 @@ import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.util.S
 
-/** Package of Samsung's Smart View, the system tool that mirrors to Miracast TVs on Samsung phones. */
-private const val SMART_VIEW = "com.samsung.android.smartmirroring"
-
 /**
  * Page of a Miracast-only device (spec 03 §5), and Écran tab of a device whose only way to mirror is Miracast
  * ([Device.mirrorsThroughSystem]): Allcast cannot drive Wi-Fi Direct, so the page explains why and opens the system's
@@ -68,6 +64,7 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
     val smartView = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
     val action = S(if (smartView) R.string.other_miracast_open_smart_view else R.string.other_miracast_open_cast)
     val failed = S(R.string.other_miracast_open_failed)
+    val smartViewFailed = S(R.string.other_miracast_smart_view_failed)
     var help by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -118,7 +115,13 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
             )
             PillButton(
                 action,
-                onClick = { if (!openSystemCast(context)) toaster.show(failed) },
+                onClick = {
+                    when (openSystemCast(context) { opened, detail -> vm.journalHandOff(device.name, opened, detail) }) {
+                        HandOff.Opened -> Unit
+                        HandOff.SmartViewFailed -> toaster.show(smartViewFailed)
+                        HandOff.Failed -> toaster.show(failed)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 icon = Sym.OpenInNew,
                 bg = accent.accent,
@@ -136,19 +139,37 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
     }
 }
 
+private enum class HandOff { Opened, SmartViewFailed, Failed }
+
 /**
- * Opens the system's mirroring tool: Smart View when installed, else Android's cast settings, else the wireless
- * settings. False when none of them opened.
+ * Opens the system's mirroring tool: on a phone with Smart View, its device picker (never Android's cast settings,
+ * which on One UI are a Google Cast page that finds no Miracast screen); elsewhere the cast settings, else the
+ * wireless settings ([SystemCast.candidates]). Each entry is tried in order, the next one only when startActivity
+ * throws; [journal] gets which one opened and what failed before it.
  */
-private fun openSystemCast(context: Context): Boolean {
-    val candidates = buildList {
-        context.packageManager.getLaunchIntentForPackage(SMART_VIEW)?.let { add(it) }
-        // Without package visibility the launch intent above is null even when Smart View is there: ask for it anyway.
-        add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(SMART_VIEW))
-        add(Intent(Settings.ACTION_CAST_SETTINGS))
-        add(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+private fun openSystemCast(context: Context, journal: (opened: Boolean, detail: String) -> Unit): HandOff {
+    val smartView = smartViewInstalled(context)
+    val launcher = if (smartView) context.packageManager.getLaunchIntentForPackage(SystemCast.SMART_VIEW)?.component?.className else null
+    val candidates = SystemCast.candidates(smartView, launcher)
+    val failures = mutableListOf<String>()
+    for (entry in candidates) {
+        val intent = Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        entry.action?.let { intent.action = it }
+        if (entry.pkg != null && entry.cls != null) intent.setClassName(entry.pkg, entry.cls)
+        val error = runCatching { context.startActivity(intent) }.exceptionOrNull()
+        if (error == null) {
+            journal(true, buildString {
+                append(entry.name).append(" opened (").append(entry.describe()).append(')')
+                if (failures.isNotEmpty()) append("; before: ").append(failures.joinToString("; "))
+            })
+            return HandOff.Opened
+        }
+        failures += "${entry.name} (${entry.describe()}): ${error.javaClass.simpleName}"
     }
-    return candidates.any { intent ->
-        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-    }
+    journal(false, "nothing opened" + (if (smartView) ", Smart View installed" else "") + ": " + failures.joinToString("; "))
+    return if (smartView) HandOff.SmartViewFailed else HandOff.Failed
 }
+
+/** Smart View is installed and enabled (visible through the manifest's `<queries>`). */
+private fun smartViewInstalled(context: Context): Boolean =
+    runCatching { context.packageManager.getApplicationInfo(SystemCast.SMART_VIEW, 0).enabled }.getOrDefault(false)

@@ -76,6 +76,8 @@
         <package android:name="com.simplemobiletools.gallery.pro" />
         <package android:name="org.fossify.gallery" />
         <package android:name="com.alensw.PicFolder" />
+        <!-- ui/miracast/SystemCast.kt: Samsung's Smart View (its picker, its launcher activity if any). -->
+        <package android:name="com.samsung.android.smartmirroring" />
     </queries>
 
     <!-- Plain HTTP stays on the local network: TVs fetch the screen's stream over http:// (AirPlay's HLS). -->
