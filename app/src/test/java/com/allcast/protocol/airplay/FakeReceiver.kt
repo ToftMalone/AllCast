@@ -87,6 +87,21 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var timingAnswers = 0
     @Volatile var timingProbes = 0
 
+    /** The sound's packets, decrypted: RTP fields, the ALAC frame's samples (interleaved, left then right). */
+    data class SoundPacket(val seq: Int, val rtp: Long, val samples: ShortArray, val resent: Boolean)
+    /** The sound's sync packets: the first flag, the timestamp less the latency, the NTP time, the timestamp. */
+    data class SoundSync(val first: Boolean, val rtpLessLatency: Long, val ntp: Long, val rtp: Long)
+    val soundPackets = CopyOnWriteArrayList<SoundPacket>()
+    val soundSyncs = CopyOnWriteArrayList<SoundSync>()
+    /** What went wrong with the sound (a packet that does not decrypt, a malformed frame). */
+    val soundErrors = CopyOnWriteArrayList<String>()
+    /** Resend answers that said the packet is no longer kept: their sequence numbers. */
+    val soundExpired = CopyOnWriteArrayList<Int>()
+    /** Drops the sound packet with this sequence number and asks the sender for it again (0: none). */
+    @Volatile var dropSoundSeq = 0
+    /** Asks also for this sequence number, which the sender no longer keeps (0: none). */
+    @Volatile var askExpiredSeq = 0
+
     data class ScreenCodec(val width: Float, val height: Float, val sps: ByteArray, val pps: ByteArray, val ntp: Long)
     data class ScreenPicture(val idr: Boolean, val ntp: Long, val nalTypes: List<Int>)
 
@@ -199,7 +214,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             val answer: Map<String, Any?> = when ((desc["type"] as Number).toInt()) {
                 96 -> {
                     if (audioSetupStatus != 200) return Triple(audioSetupStatus, ByteArray(0), null)
-                    mapOf("streams" to listOf(mapOf("type" to 96L, "dataPort" to 7100L, "controlPort" to 7101L)))
+                    val (dataPort, controlPort) = sound(desc)
+                    mapOf("streams" to listOf(mapOf("type" to 96L, "dataPort" to dataPort.toLong(), "controlPort" to controlPort.toLong())))
                 }
                 110 -> {
                     if (screenSetupDelayMs > 0) Thread.sleep(screenSetupDelayMs)
@@ -326,6 +342,103 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         return ss.localPort
     }
 
+    /**
+     * The sound's two UDP ports, read as shairport-sync reads the AirPlay 2 realtime stream (`rtp.c`
+     * `decipher_player_put_packet`, written again here, not with the sender's code): the RTP header, then
+     * ChaCha20-Poly1305 with the descriptor's `shk`, the nonce the packet's last 8 bytes after 4 zero bytes, the AAD
+     * the header's bytes 4 to 11; the payload read as an uncompressed ALAC frame of 16-bit stereo. The control port
+     * keeps the sync packets and the answers to the resend requests ([dropSoundSeq]).
+     */
+    private fun sound(desc: Map<String, Any?>): Pair<Int, Int> {
+        val key = desc["shk"] as ByteArray
+        @Suppress("UNCHECKED_CAST")
+        val rtcp = ((desc["streamConnections"] as? Map<String, Any?>)?.get("streamConnectionTypeRTCP") as? Map<String, Any?>)
+            ?.get("streamConnectionKeyPort") ?: desc["controlPort"]
+        val senderControl = java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), (rtcp as Number).toInt())
+        val data = java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())
+        val control = java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())
+        udp += data
+        udp += control
+        fun decode(p: ByteArray, resent: Boolean) {
+            if (p.size < 12 + 16 + 8 || p[0] != 0x80.toByte() || p[1] != 0x60.toByte()) { soundErrors += "header ${p.take(2)}"; return }
+            if ((8 until 12).any { p[it].toInt() != 0 }) soundErrors += "SSRC not 0"
+            val nonce = ByteArray(12).also { System.arraycopy(p, p.size - 8, it, 4, 8) }
+            val plain = com.allcast.protocol.airplay.crypto.ChaCha20Poly1305.open(key, nonce, p.copyOfRange(12, p.size - 8), p.copyOfRange(4, 12))
+            if (plain == null) { soundErrors += "packet ${AudioFraming.u16(p, 2)} does not decrypt"; return }
+            val samples = alac(plain) ?: run { soundErrors += "packet ${AudioFraming.u16(p, 2)}: not an uncompressed ALAC frame"; return }
+            soundPackets += SoundPacket(AudioFraming.u16(p, 2), AudioFraming.u32(p, 4), samples, resent)
+        }
+        thread(isDaemon = true, name = "fake-airplay-sound") {
+            val buf = ByteArray(2048)
+            try {
+                while (true) {
+                    val dp = java.net.DatagramPacket(buf, buf.size)
+                    data.receive(dp)
+                    val p = buf.copyOf(dp.length)
+                    val seq = AudioFraming.u16(p, 2)
+                    if (seq == dropSoundSeq) {
+                        val ask = byteArrayOf(0x80.toByte(), 0xD5.toByte(), 0, 1, (seq ushr 8).toByte(), seq.toByte(), 0, 1)
+                        control.send(java.net.DatagramPacket(ask, 8, senderControl))
+                        if (askExpiredSeq != 0) {
+                            val e = askExpiredSeq
+                            val old = byteArrayOf(0x80.toByte(), 0xD5.toByte(), 0, 2, (e ushr 8).toByte(), e.toByte(), 0, 1)
+                            control.send(java.net.DatagramPacket(old, 8, senderControl))
+                        }
+                        continue
+                    }
+                    decode(p, false)
+                }
+            } catch (_: IOException) {
+            }
+        }
+        thread(isDaemon = true, name = "fake-airplay-sound-control") {
+            val buf = ByteArray(2048)
+            try {
+                while (true) {
+                    val dp = java.net.DatagramPacket(buf, buf.size)
+                    control.receive(dp)
+                    val p = buf.copyOf(dp.length)
+                    when (p[1].toInt() and 0xFF) {
+                        0xD4 -> if (p.size == 20) {
+                            soundSyncs += SoundSync(p[0] == 0x90.toByte(), AudioFraming.u32(p, 4), (AudioFraming.u32(p, 8) shl 32) or AudioFraming.u32(p, 12), AudioFraming.u32(p, 16))
+                        } else soundErrors += "sync of ${p.size} bytes"
+                        0xD6 -> if (p.size == 8) soundExpired += AudioFraming.u16(p, 4) else decode(p.copyOfRange(4, p.size), true)
+                        else -> soundErrors += "control type ${p[1].toInt() and 0xFF}"
+                    }
+                }
+            } catch (_: IOException) {
+            }
+        }
+        return data.localPort to control.localPort
+    }
+
+    /** The samples of an uncompressed ALAC frame of 16-bit stereo (ALACDecoder.cpp's reading), or null. */
+    private fun alac(f: ByteArray): ShortArray? {
+        var bit = 0
+        fun read(n: Int): Long {
+            var v = 0L
+            repeat(n) {
+                if (bit ushr 3 >= f.size) throw IndexOutOfBoundsException()
+                v = (v shl 1) or ((f[bit ushr 3].toInt() ushr (7 - (bit and 7))) and 1).toLong()
+                bit++
+            }
+            return v
+        }
+        return runCatching {
+            if (read(3) != 1L) return null // a channel pair
+            read(4); read(12)
+            val partial = read(1); val shift = read(2); val escape = read(1)
+            if (partial != 1L || shift != 0L || escape != 1L) return null
+            val n = read(32).toInt()
+            val out = ShortArray(n * 2) { read(16).toInt().toShort() }
+            if (read(3) != 7L) return null // the end tag
+            if ((bit + 7) / 8 != f.size) return null
+            out
+        }.getOrNull()
+    }
+
+    private val udp = CopyOnWriteArrayList<java.net.DatagramSocket>()
+
     private fun command(req: RtspRequest): Triple<Int, ByteArray, String?> {
         val cmd = PlaybackParser.command(req.body) ?: return Triple(400, ByteArray(0), null)
         commands += cmd
@@ -401,6 +514,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
 
     override fun close() {
         closed = true
+        udp.forEach { it.close() }
         runCatching { server.close() }
         hangUp()
         events.shutdownNow()

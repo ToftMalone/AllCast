@@ -345,7 +345,7 @@ class AirPlayConnection internal constructor(
         val r = live.start(source, liveProofMs) { e ->
             // Only once it runs: while it starts, the failure is start()'s answer.
             if (session === s && liveScreen === live && mirroring && !closing) {
-                log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "live screen: ${if (e is MirrorStream.LocalEnd) "stream ended on the phone: ${e.message}" else "receiver closed the data connection${e?.let { " (${it.javaClass.simpleName})" } ?: ""}"}: ${live.running?.describe() ?: ""}")
+                log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "live screen: ${if (e is MirrorStream.LocalEnd) "stream ended on the phone: ${e.message}" else "receiver closed the data connection${e?.let { " (${it.javaClass.simpleName})" } ?: ""}"}: ${live.describe() ?: ""}")
                 _link.value = if (e == null) LinkState.Closed else LinkState.Lost(AirPlayErrors.forIo(e, "live screen"))
             }
         }
@@ -550,7 +550,7 @@ class AirPlayConnection internal constructor(
         liveScreen?.let { live ->
             liveScreen = null
             liveStopped = true
-            val sent = live.running?.describe()
+            val sent = live.describe()
             live.stop()?.let { log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "live screen TEARDOWN: $it${sent?.let { d -> "; sent $d" } ?: ""}") }
         }
         lock.withLock {

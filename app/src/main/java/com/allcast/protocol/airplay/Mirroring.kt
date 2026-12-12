@@ -4,6 +4,8 @@ import com.allcast.cast.Canvas
 import com.allcast.cast.CastError
 import com.allcast.cast.CastJournal
 import com.allcast.cast.CastResult
+import com.allcast.capture.AudioCodec
+import com.allcast.capture.AudioFormat
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamRequest
 import kotlinx.coroutines.CancellationException
@@ -53,14 +55,16 @@ internal class LiveScreenFailure(val error: CastError, val byReceiver: Boolean)
  *
  * On the session [session] (a mirroring session: pair-verify, the HAP-encrypted control connection, the control
  * SETUP of [AirPlaySession.setUpMirror]):
- * 1. the screen audio stream (type 96, ALAC 44.1 kHz, its own random `shk`, our RTCP port), which doubletake sends
- *    even with no sound so that the receiver reaches the same ready state (`compatibility.go` lines 68-74). No audio
- *    packet follows: Allcast does not send the phone's sound this way yet. A receiver that refuses it gets video only;
+ * 1. the screen audio stream (type 96, ALAC 44.1 kHz, its own random `shk`, our RTCP port), whose answer gives the
+ *    receiver's audio `dataPort` and `controlPort`. A receiver that refuses it gets the pictures only;
  * 2. the screen stream (type 110: `streamConnectionID`, `latencyMs`, `shk`, `shiv`, `timestampInfo`), whose answer
  *    gives the `dataPort`;
  * 3. the data connection to that port, then RECORD (unless the receiver said `skipRecord`, or it already went right
  *    after the control SETUP, as doubletake does in the control-first order: [AirPlaySession.recordOnce]);
- * 4. the pictures ([MirrorStream]), sealed with the key derived from the pair-verify secret ([MirrorFraming.key]).
+ * 4. the pictures ([MirrorStream]), sealed with the key derived from the pair-verify secret ([MirrorFraming.key]);
+ * 5. once the first picture is out, the phone's sound ([MirrorAudio]): the capture's PCM at 44.1 kHz as uncompressed
+ *    ALAC frames, sealed with the audio stream's `shk`, timed on the pictures' clock. It is silence when « Son sur la
+ *    TV » is off or the sound cannot be captured, and nothing that goes wrong with it stops the pictures.
  *
  * The receiver says nothing about what it shows. What Allcast takes as sent (not as shown): the first picture written,
  * then [proofMs] with the data connection still open, `/feedback` answered 2xx, and the receiver asking our NTP clock
@@ -73,6 +77,11 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
     val streamConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
     private val audioConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
     @Volatile private var rtcp: DatagramSocket? = null
+    /** The socket the sound's packets leave from (the sync and resend ones use [rtcp], the port the SETUP names). */
+    @Volatile private var audioData: DatagramSocket? = null
+    @Volatile private var mirrorAudio: MirrorAudio? = null
+    /** The screen audio stream's key (`shk`): the sound's packets are sealed with it. */
+    private val audioKey = ByteArray(32).also { random.nextBytes(it) }
     @Volatile private var data: Socket? = null
     @Volatile private var stream: MirrorStream? = null
     /** The receiver accepted the type-110 SETUP: the stream needs its TEARDOWN, whoever stops it. */
@@ -83,6 +92,12 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
 
     /** The stream once it runs. */
     val running: MirrorStream? get() = stream
+
+    /** The sound once it is sent. */
+    val sound: MirrorAudio? get() = mirrorAudio
+
+    /** What was sent, for the journal: the pictures, then the sound; null before the stream runs. */
+    fun describe(): String? = stream?.describe()?.let { v -> mirrorAudio?.let { "$v · ${it.describe()}" } ?: v }
 
     /**
      * Sets the streams up and sends [source]; Ok once the receiver kept the pictures for [proofMs], else the failure
@@ -118,19 +133,23 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         val opened = source.open(
             StreamRequest(
                 maxWidth = 1920, maxHeight = 1080, maxFps = 30, maxBitrate = 10_000_000,
-                keyFrameIntervalS = 2, canvas = Canvas.Landscape, audio = null,
+                keyFrameIntervalS = 2, canvas = Canvas.Landscape,
+                audio = AudioCodec.Pcm16, audioSampleRate = AudioFraming.RATE, audioChannels = AudioFraming.CHANNELS,
             ),
         )
         if (opened is CastResult.Err) return LiveScreenFailure(opened.error, false)
+        val pcm = (opened as CastResult.Ok).value.audio
         if (stopped) return STOPPED
 
-        // 1. Screen audio (no packets yet).
+        // 1. Screen audio.
         val control = withContext(Dispatchers.IO) { DatagramSocket(InetSocketAddress(session.control.localAddress, 0)) }
         rtcp = control
+        audioData = withContext(Dispatchers.IO) { DatagramSocket(InetSocketAddress(session.control.localAddress, 0)) }
         if (stopped) return STOPPED
         var sessionKeys: Map<String, Any?>? = if (session.mediaFirst) session.mirrorKeys(session.timingResponder?.port ?: 0) else null
         val audio = session.control.plist("SETUP", null, (sessionKeys ?: emptyMap()) + ("streams" to listOf(audioStream(control.localPort))))
         val audioSeen = if (audio.ok) session.streamAnswer(audio.plistDict()) else ""
+        val ports = if (audio.ok) audioPorts(audio.plistDict()) else null
         if (audio.ok) {
             if (sessionKeys != null) session.startFeedback()
             sessionKeys = null
@@ -177,6 +196,8 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         val end = AtomicReference<Any?>(null)
         val s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, LEAD_MS * 1_000_000L) { e ->
             end.compareAndSet(null, e ?: Unit)
+            // The sound goes with the pictures.
+            mirrorAudio?.close()
             if (!stopped) onLost(e)
         }
         fun closed() = end.get() != null
@@ -197,13 +218,17 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: $why: ${s.describe(t0)}${closedBy()?.let { " (${it.javaClass.simpleName})" } ?: ""}")
             return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: $why"), closed() && ourEnd() == null)
         }
+
+        // 5. The sound, once the pictures flow (doubletake `StreamAudio` waits for the first picture too).
+        startSound(source, pcm, ports, audio.status, closed())
+        if (stopped) return STOPPED
         val until = System.nanoTime() + proofMs * 1_000_000L
         while (System.nanoTime() < until && !closed() && !session.control.closed && !stopped) delay(50)
         if (stopped) return STOPPED
         val feedback = session.lastFeedback
         val asked = session.timingResponder?.requests?.get() ?: 0
         val timing = session.timingResponder?.let { "timing: TV asked ×${it.requests.get()}, answered our probes ×${it.answers.get()}" } ?: "no timing"
-        val seen = "${s.describe(t0)} · $timing · feedback ${feedback ?: "none yet"} ×${session.feedbacks}"
+        val seen = "${s.describe(t0)}${mirrorAudio?.let { " · ${it.describe()}" } ?: ""} · $timing · feedback ${feedback ?: "none yet"} ×${session.feedbacks}"
         val why = when {
             closed() -> "${ended()}${closedBy()?.takeIf { ourEnd() == null }?.let { " (${it.javaClass.simpleName})" } ?: ""}"
             session.control.closed -> "receiver closed the session"
@@ -249,9 +274,68 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
     }
 
     private fun release() {
+        mirrorAudio?.close()
         stream?.close()
         data?.let { runCatching { it.close() } }
         rtcp?.close()
+        audioData?.close()
+    }
+
+    /**
+     * Starts the sound ([MirrorAudio]) when everything it needs is there: the audio stream accepted with its ports, the
+     * capture's PCM at 44.1 kHz stereo. Otherwise, or if it cannot start, the pictures go on alone; the journal says
+     * which.
+     */
+    private fun startSound(source: MirrorSource, pcm: AudioFormat?, ports: Pair<Int, Int>?, setup: Int, closed: Boolean) {
+        val control = rtcp
+        val dataSocket = audioData
+        val why = when {
+            closed -> return
+            ports == null -> if (setup in 200..299) "no audio dataPort/controlPort in the SETUP answer" else "audio SETUP $setup"
+            pcm == null -> "no sound from the capture"
+            pcm.codec != AudioCodec.Pcm16 || pcm.sampleRate != AudioFraming.RATE || pcm.channels != AudioFraming.CHANNELS ->
+                "the capture gives ${pcm.codec} ${pcm.sampleRate} Hz ×${pcm.channels}"
+            control == null || dataSocket == null -> return
+            else -> null
+        }
+        if (why != null) {
+            log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen sound: not sent ($why), pictures only")
+            return
+        }
+        val latency = AUDIO_LATENCY_MS * AudioFraming.RATE / 1000
+        val a = try {
+            MirrorAudio(
+                dataSocket!!, control!!,
+                InetSocketAddress(session.target.host, ports!!.first), InetSocketAddress(session.target.host, ports.second),
+                audioKey, source.bus, latency,
+            )
+        } catch (e: IllegalArgumentException) {
+            log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen sound: not sent (${e.javaClass.simpleName}), pictures only")
+            return
+        }
+        // Held before it starts, so that a stop meanwhile ([release]) closes it.
+        mirrorAudio = a
+        if (stopped) { a.close(); return }
+        a.start()
+        log.line(
+            CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
+            "live screen sound: ALAC 44.1 kHz stereo, uncompressed frames of ${AudioFraming.SPF} samples, ChaCha20-Poly1305 " +
+                "(shk), to dataPort ${ports.first}, sync to controlPort ${ports.second} from ${control.localPort}, " +
+                "latency $AUDIO_LATENCY_MS ms ($latency samples)",
+        )
+    }
+
+    /** The receiver's audio `dataPort` and `controlPort` (also as doubletake's `streamConnections` layout). */
+    private fun audioPorts(d: Map<String, Any?>?): Pair<Int, Int>? {
+        val streams = (d?.get("streams") as? List<*>)?.filterIsInstance<Map<*, *>>() ?: return null
+        val a = streams.firstOrNull { (it["type"] as? Number)?.toInt() == AUDIO_STREAM } ?: streams.firstOrNull() ?: return null
+        var dataPort = (a["dataPort"] as? Number)?.toInt() ?: 0
+        var controlPort = (a["controlPort"] as? Number)?.toInt() ?: 0
+        (a["streamConnections"] as? Map<*, *>)?.let { c ->
+            ((c["streamConnectionTypeRTP"] as? Map<*, *>)?.get("streamConnectionKeyPort") as? Number)?.toInt()?.takeIf { it > 0 }?.let { dataPort = it }
+            ((c["streamConnectionTypeRTCP"] as? Map<*, *>)?.get("streamConnectionKeyPort") as? Number)?.toInt()?.takeIf { it > 0 }?.let { controlPort = it }
+        }
+        return if (dataPort > 0 && controlPort > 0) dataPort to controlPort else null
     }
 
     /** The type-110 stream's TEARDOWN, once, when the receiver accepted its SETUP. */
@@ -274,7 +358,8 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
 
     /**
      * The screen audio stream's descriptor (doubletake `mirror.go` lines 1187-1200 and `addScreenAudioStreamFields`
-     * lines 1584-1632): ALAC (`ct` 2, 352 samples a packet, `audioFormat` 0x40000), its own random 32-byte key, our RTCP
+     * lines 1584-1632): ALAC (`ct` 2, 352 samples a packet, `audioFormat` 0x40000: 44.1 kHz, 16-bit stereo), at most
+     * 170 ms of latency ([AUDIO_LATENCY_MS], which the sync packets announce), its own random 32-byte key ([audioKey]), our RTCP
      * port, in the `streamConnections` layout when the receiver advertises feature bit 59, else the older
      * `controlPort` one.
      */
@@ -290,8 +375,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         put("latencyMin", 0)
         put("latencyMax", AUDIO_LATENCY_MS * 44_100 / 1000)
         put("redundantAudio", 2)
-        val key = ByteArray(32).also { random.nextBytes(it) }
-        put("shk", key)
+        put("shk", audioKey)
         if (session.target.feature(59)) {
             put("isMedia", false)
             put("supportsDynamicStreamID", true)

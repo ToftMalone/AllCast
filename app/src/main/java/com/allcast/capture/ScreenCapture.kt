@@ -86,6 +86,8 @@ class ScreenCapture(
     private var relay: GlRelay? = null
     @Volatile private var encoder: VideoEncoder? = null
     private var audio: AudioCapture? = null
+    /** What [audio] captures: its codec, sample rate and channels. */
+    private var audioSpec: Triple<AudioCodec, Int, Int>? = null
     private var request: StreamRequest? = null
     private var generation = 0
     private var screenW = 0
@@ -169,7 +171,13 @@ class ScreenCapture(
             val same = this.request == request && encoder != null
             this.request = request
             if (!same && !startEncoder()) return@onControl -2
-            if (request.audio != null && audio == null) {
+            // One sound capture, in the form the protocol asks for: another form (AirPlay's live screen takes PCM at
+            // 44.1 kHz, its HLS stream and Google Cast AAC at 48 kHz) restarts it, its old format gone from the bus.
+            val spec = request.audio?.let { Triple(it, request.audioSampleRate, request.audioChannels) }
+            if (spec != null && (audio == null || spec != audioSpec)) {
+                audio?.close()
+                bus.setAudioFormat(null)
+                audioSpec = spec
                 audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels).also {
                     it.silenced = paused
                     it.start(sound && hasAudioPermission())

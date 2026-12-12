@@ -421,11 +421,28 @@ mirroring is unknown), the exact SETUP shape and order (Allcast does control-fir
 
 What Allcast does (`protocol/airplay/Mirroring.kt`, `MirrorStream.kt`): on a receiver with bit 7, CoreUtils pairing and
 neither bit 12 nor 14, the Mirror job opens a screen-mirroring session (pair-verify, then SETUP with
-`isScreenMirroringSession`, NTP on our port, `combinedGetInfoWithControlSetup`), the screen audio stream (type 96, no
-packets yet), the screen stream (type 110, `latencyMs` 100), the data connection, RECORD, then the H.264 pictures as
+`isScreenMirroringSession`, NTP on our port, `combinedGetInfoWithControlSetup`), the screen audio stream (type 96, its
+packets below), the screen stream (type 110, `latencyMs` 100), the data connection, RECORD, then the H.264 pictures as
 above, with `/feedback` every 2 s. It counts as sent once the data connection stayed open 3 s after the first picture
 (the receiver reports nothing else). A receiver that refuses any of it is remembered for the app run and the core goes
 on with DLNA; with no other protocol, the HLS stream of §4.2 follows. Each step goes to the technical journal.
+
+The screen's sound (`protocol/airplay/MirrorAudio.kt`, after the first picture), checked against three sources:
+doubletake at 3c768321 (`internal/airplay/audio.go`: `buildAudioPacketWithClearPrefixLocked`, `sendSyncPacketAt`,
+`handleAudioControlPacket`, `play`; `latency.go`), shairport-sync master (`rtp.c` `decipher_player_put_packet` and
+the 0xD4 sync reader) and UxPlay 248d3c2 (`lib/raop_rtp.c`, `lib/raop_handlers.h`).
+
+| Point | What Allcast does | Status |
+|---|---|---|
+| Codec, SETUP | ALAC: `ct` 2, `spf` 352, `sr` 44100, `audioFormat` 0x40000 (16-bit stereo), `latencyMin` 0, `latencyMax` 7497, `shk` 32 random bytes. The Philips answered this SETUP 200. Apple's own senders use AAC-ELD (`ct` 8, `spf` 480, 0x1000000) for screen audio; doubletake picks ALAC when the receiver's `supportedFormats.screenStream` has it | VERIFIED (doubletake, UxPlay); the Philips' mask not read |
+| Frames | Uncompressed ALAC (the decoder's « escape » element): any ALAC decoder reads it; ffmpeg decodes ours to the same PCM (test). doubletake sent only these from April to September 2026, then compressed ALAC with verbatim frames for noise; 1416 bytes for 352 samples | VERIFIED |
+| RTP | 0x80, payload type 0x60 with no marker, sequence from 1, timestamp from 352 at 44 100 Hz (+352 a packet), SSRC 0 | VERIFIED (doubletake; UxPlay comments: SSRC 0) |
+| Encryption | ChaCha20-Poly1305 with `shk`; AAD = RTP bytes 4-11 (timestamp, SSRC); ciphertext, 16-byte tag, then the 8-byte nonce (little-endian counter from 0), which the receiver pads with 4 zero bytes in front (RFC 8439) | VERIFIED (doubletake sends it; shairport-sync decrypts exactly so) |
+| Ports | Data from a socket of its own to the answer's `dataPort`; sync from the port named in the SETUP (`controlPort`, or `streamConnectionTypeRTCP` with feature 59) to the answer's `controlPort` | VERIFIED (doubletake `plistStreamPorts`) |
+| Sync | 20 bytes, 0x90 for the first (and after a timeline restart) else 0x80, 0xD4, flags 0x0004, `rtp - 7497`, NTP time (with the 1900 epoch, the clock our timing port answers with) at which sample `rtp` was captured, `rtp`; once a second | VERIFIED (doubletake mirror mode; UxPlay reads flags 4 and `next_rtp = sync_rtp + 7497` from iOS) |
+| Lip-sync | The pictures play 100 ms after capture, the sound 170 ms after (doubletake's Wi-Fi profile, as Apple's): the sound 70 ms behind the picture unless the receiver evens them out | LIKELY; to check on the TV |
+| Resends | Receiver asks with 0x80 0xD5 (request number, first sequence number, count); answered 0x80 0xD6 + the original packet, or 8 bytes when it is gone (512 kept) | VERIFIED (doubletake; UxPlay reads 0xD6) |
+| Redundancy | Each packet sent once although the SETUP says `redundantAudio` 2 (doubletake sends each one 3 times since 2026-09-09, and sent once on CoreUtils receivers before) | LIKELY |
 
 The earlier analysis, still right for legacy-AES receivers:
 

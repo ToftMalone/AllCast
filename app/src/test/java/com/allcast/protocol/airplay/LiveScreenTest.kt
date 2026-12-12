@@ -12,6 +12,8 @@ import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
+import com.allcast.capture.AudioCodec
+import com.allcast.capture.AudioFormat
 import com.allcast.capture.EncodedFrame
 import com.allcast.capture.FrameBus
 import com.allcast.capture.Track
@@ -75,8 +77,12 @@ class LiveScreenTest {
         override suspend fun http(): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
     }
 
-    /** The phone's screen, faked in real time: 30 fps, a key frame every second, stamped on the monotonic clock. */
-    private class LiveSource : MirrorSource {
+    /**
+     * The phone's screen, faked in real time: 30 fps, a key frame every second, stamped on the monotonic clock; and,
+     * when asked for PCM, its sound as the capture gives it: blocks of 1024 stereo samples, sample i being (i, -i) in
+     * 16 bits, so that the receiver can tell that none was lost, doubled or reordered.
+     */
+    private class LiveSource(val withSound: Boolean = true) : MirrorSource {
         override val bus = FrameBus()
         override val stats = MutableStateFlow(CaptureStats())
         var request: StreamRequest? = null
@@ -101,7 +107,27 @@ class LiveScreenTest {
                     Thread.sleep(33)
                 }
             }
-            return CastResult.Ok(StreamFormat(MuxFixtures.video, null))
+            val pcm = AudioFormat(44_100, 2, AudioCodec.Pcm16, null, 44_100 * 32)
+            if (!withSound || request.audio != AudioCodec.Pcm16) return CastResult.Ok(StreamFormat(MuxFixtures.video, null))
+            bus.setAudioFormat(pcm)
+            kotlin.concurrent.thread(isDaemon = true, name = "fake-live-sound") {
+                val startUs = System.nanoTime() / 1000
+                var i = 0L
+                while (running) {
+                    val block = ByteArray(1024 * 4)
+                    for (k in 0 until 1024) {
+                        val v = (i + k).toInt()
+                        block[k * 4] = v.toByte(); block[k * 4 + 1] = (v ushr 8).toByte()
+                        block[k * 4 + 2] = (-v).toByte(); block[k * 4 + 3] = ((-v) ushr 8).toByte()
+                    }
+                    val pts = startUs + i * 1_000_000L / 44_100
+                    bus.publish(EncodedFrame(Track.Audio, block, pts, true))
+                    i += 1024
+                    val wait = pts + 1024 * 1_000_000L / 44_100 - System.nanoTime() / 1000
+                    if (wait > 0) Thread.sleep(wait / 1000)
+                }
+            }
+            return CastResult.Ok(StreamFormat(MuxFixtures.video, pcm))
         }
     }
 
@@ -112,7 +138,7 @@ class LiveScreenTest {
 
     private fun ctx() = Ctx(CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it })
 
-    private fun source() = LiveSource().also { sources += it }
+    private fun source(withSound: Boolean = true) = LiveSource(withSound).also { sources += it }
 
     private fun device(r: FakeReceiver, withCast: Boolean = false): Pair<Device, Endpoint> {
         val e = Endpoint(
@@ -169,7 +195,8 @@ class LiveScreenTest {
         val src = source()
         val result = conn.startMirroring(src)
         assertTrue(result.toString(), result is CastResult.Ok)
-        assertEquals(null, src.request!!.audio)
+        assertEquals(AudioCodec.Pcm16, src.request!!.audio)
+        assertEquals(44_100, src.request!!.audioSampleRate)
         assertEquals(listOf(96, 110), r.streamSetups.map { (it["type"] as Number).toInt() })
         val screen = r.streamSetups.last()
         assertEquals(LiveScreen.LEAD_MS, (screen["latencyMs"] as Number).toLong())
@@ -201,6 +228,7 @@ class LiveScreenTest {
         assertTrue(stamps.last() <= nowNtp + MirrorClock.ntp(LiveScreen.LEAD_MS * 1_000_000L))
         assertTrue(r.timingAnswers + r.timingProbes > 0)
         eventually("heartbeat", 3000) { r.screenHeartbeats.takeIf { it > 0 } }
+        checkSound(r, c)
         val ok = c.journal.single { it.startsWith("Status Ok live screen: sent, not confirmed shown: the receiver kept the stream 1.5 s") }
         assertTrue(ok, ok.contains("320×240") && ok.contains("feedback") && ok.contains("capture to send") && ok.contains("TV asked ×1"))
         assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen: audio SETUP 200 · screen SETUP 200") && it.contains("RECORD 200 before the streams") })
@@ -314,6 +342,90 @@ class LiveScreenTest {
         // The stream was set up: its TEARDOWN goes out.
         assertTrue(r.bodies.any { it.first.startsWith("TEARDOWN") && it.second.isNotEmpty() })
         assertEquals(LinkState.Connected, conn.link.value)
+        conn.close()
+    }
+
+    /**
+     * The sound as the receiver gets it: every packet decrypts (shk, nonce at the end, AAD timestamp and SSRC) and holds
+     * an uncompressed ALAC frame of 352 samples; sequence numbers +1 and timestamps +352 from (1, 352); the samples
+     * continue from packet to packet; the first sync announces the timestamp 7497 samples (170 ms) ahead of the one
+     * playing at its time, on our timing port's clock.
+     */
+    private suspend fun checkSound(r: FakeReceiver, c: Ctx) {
+        val audio = r.streamSetups.first { (it["type"] as Number).toInt() == 96 }
+        assertEquals(32, (audio["shk"] as ByteArray).size)
+        assertEquals(2L, (audio["ct"] as Number).toLong())
+        assertEquals(352L, (audio["spf"] as Number).toLong())
+        assertEquals(7497L, (audio["latencyMax"] as Number).toLong())
+        eventually("sound") { r.soundPackets.size.takeIf { it >= 40 } }
+        assertEquals(r.soundErrors.toString(), 0, r.soundErrors.size)
+        val packets = r.soundPackets.toList()
+        assertEquals(1, packets.first().seq)
+        assertEquals(352L, packets.first().rtp)
+        for ((a, b) in packets.zipWithNext()) {
+            assertEquals(a.seq + 1, b.seq)
+            assertEquals(a.rtp + 352, b.rtp)
+            assertEquals(352 * 2, b.samples.size)
+            // Sample i is (i, -i): the next packet starts where this one ended.
+            assertEquals((a.samples[a.samples.size - 2] + 1).toShort(), b.samples[0])
+            assertEquals((-b.samples[0]).toShort(), b.samples[1])
+        }
+        val first = r.soundSyncs.first()
+        assertTrue(first.first)
+        assertEquals(352L, first.rtp)
+        assertEquals(7497L, (first.rtp - first.rtpLessLatency) and 0xFFFFFFFFL)
+        // Captured a moment ago, on the clock our timing port answers with.
+        val ageMs = ((MirrorClock.timingNow() - first.ntp) ushr 16) * 1000 / 65536
+        assertTrue("sync $ageMs ms old", ageMs in 0..5000)
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen sound: ALAC 44.1 kHz stereo") && it.contains("latency 170 ms (7497 samples)") })
+    }
+
+    /**
+     * A sound packet lost on the way: the receiver asks for it on our control port and gets it again, byte for byte
+     * (it decrypts as the first did); one it asks for that is no longer kept gets the « expired » answer.
+     */
+    @Test fun lostSoundPacketIsSentAgain() = runBlocking {
+        val r = receiver()
+        r.dropSoundSeq = 5
+        r.askExpiredSeq = 40_000
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        assertTrue(conn.startMirroring(source()) is CastResult.Ok)
+        eventually("resent packet") { r.soundPackets.firstOrNull { it.resent } }
+        assertEquals(5, r.soundPackets.single { it.resent }.seq)
+        eventually("expired answer") { r.soundExpired.firstOrNull() }
+        assertEquals(listOf(40_000), r.soundExpired.toList())
+        assertEquals(r.soundErrors.toString(), 0, r.soundErrors.size)
+        conn.stopMirroring()
+        val line = c.journal.single { it.startsWith("Link Ended live screen TEARDOWN") }
+        assertTrue(line, line.contains("sound ") && line.contains("resend requests ×2 (1 resent)"))
+        conn.close()
+    }
+
+    /** No sound from the capture (no PCM on the bus): the pictures go on alone, the journal says why. */
+    @Test fun noSoundFromTheCaptureKeepsThePictures() = runBlocking {
+        val r = receiver()
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        assertTrue(conn.startMirroring(source(withSound = false)) is CastResult.Ok)
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen sound: not sent (no sound from the capture), pictures only") })
+        eventually("pictures") { r.screenPictures.size.takeIf { it >= 3 } }
+        assertEquals(0, r.soundPackets.size)
+        conn.close()
+    }
+
+    /** A receiver that refuses the audio stream gets the pictures only. */
+    @Test fun refusedAudioStreamKeepsThePictures() = runBlocking {
+        val r = receiver()
+        r.audioSetupStatus = 400
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        assertTrue(conn.startMirroring(source()) is CastResult.Ok)
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen sound: not sent (audio SETUP 400)") })
+        assertEquals(0, r.soundPackets.size)
         conn.close()
     }
 
