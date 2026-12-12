@@ -285,16 +285,6 @@ open class AppUpdater(
         if (_state.value is UpdateState.Available) _state.value = UpdateState.Idle
     }
 
-    /** Shows again the proposal for the release found at launch. */
-    fun reoffer() {
-        val info = _latest.value ?: return
-        val s = _state.value
-        if (s !is UpdateState.Downloading && s !is UpdateState.Installing) _state.value = UpdateState.Available(info)
-    }
-
-    /** Test hook: shows the proposal for [info]. */
-    internal fun offerForTest(info: UpdateInfo) { _latest.value = info; _state.value = UpdateState.Available(info) }
-
     fun dismiss() {
         if (_state.value is UpdateState.Failed || _state.value is UpdateState.UpToDate) _state.value = UpdateState.Idle
     }

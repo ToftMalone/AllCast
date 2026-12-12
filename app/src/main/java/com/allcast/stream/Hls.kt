@@ -337,16 +337,12 @@ class HlsLiveStream(
     private val publishedInits = HashSet<String>()
     private var generation = bus.video.value?.generation ?: 0
     private var subscription: FrameSubscription? = null
-    private val readyLatch = java.util.concurrent.CountDownLatch(1)
 
     /** The playlist's URL, to hand to the receiver. */
     val playlistUrl: String = publish("index.m3u8", DynamicResource(MimeTypes.HLS_PLAYLIST) { playlist })
 
     /** True once the first segment is out (a receiver given the URL earlier would find no playlist yet: 404). */
     val ready: Boolean get() = playlist != null
-
-    /** Waits until the first segment is out; false on timeout. */
-    fun awaitReady(timeoutMs: Long): Boolean = readyLatch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
 
     /** True once the playlist has a legal live start point ([HlsLiveStart]). */
     val liveStartReady: Boolean get() = startReady
@@ -441,7 +437,6 @@ class HlsLiveStream(
         longestS = maxOf(longestS, s.durationS)
         startReady = HlsLiveStart.ready(window.map { it.durationS }, targetDurationS)
         render()
-        readyLatch.countDown()
         if (startReady) settled.value = true
     }
 

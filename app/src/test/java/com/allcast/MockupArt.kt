@@ -23,8 +23,6 @@ import kotlin.math.max
 class MockupArt private constructor(private val parts: List<Part>) {
     private sealed interface Part
     private class RectPart(val x: Float, val y: Float, val w: Float, val h: Float, val color: Color, val r: Float = 0f) : Part
-    private class OvalPart(val cx: Float, val cy: Float, val rx: Float, val ry: Float, val color: Color) : Part
-    private class RingPart(val cx: Float, val cy: Float, val r: Float, val width: Float, val color: Color) : Part
     private class PathPart(d: String, val color: Color, val stroke: Float = 0f, val round: Boolean = false) : Part {
         val path: Path by lazy { PathParser().parsePathString(d).toPath() }
     }
@@ -33,13 +31,6 @@ class MockupArt private constructor(private val parts: List<Part>) {
         val parts = mutableListOf<Part>(RectPart(0f, 0f, 100f, 100f, Color(bg)))
         fun rect(x: Number, y: Number, w: Number, h: Number, c: Long, r: Number = 0) {
             parts += RectPart(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat(), Color(c), r.toFloat())
-        }
-        fun circle(cx: Number, cy: Number, r: Number, c: Long) = ellipse(cx, cy, r, r, c)
-        fun ellipse(cx: Number, cy: Number, rx: Number, ry: Number, c: Long) {
-            parts += OvalPart(cx.toFloat(), cy.toFloat(), rx.toFloat(), ry.toFloat(), Color(c))
-        }
-        fun ring(cx: Number, cy: Number, r: Number, width: Number, c: Long) {
-            parts += RingPart(cx.toFloat(), cy.toFloat(), r.toFloat(), width.toFloat(), Color(c))
         }
         fun path(d: String, c: Long) { parts += PathPart(d, Color(c)) }
         fun line(d: String, c: Long, width: Number, round: Boolean = false) { parts += PathPart(d, Color(c), width.toFloat(), round) }
@@ -54,8 +45,6 @@ class MockupArt private constructor(private val parts: List<Part>) {
                     parts.forEach { p ->
                         when (p) {
                             is RectPart -> drawRoundRect(p.color, Offset(p.x, p.y), Size(p.w, p.h), CornerRadius(p.r))
-                            is OvalPart -> drawOval(p.color, Offset(p.cx - p.rx, p.cy - p.ry), Size(2 * p.rx, 2 * p.ry))
-                            is RingPart -> drawCircle(p.color, p.r, Offset(p.cx, p.cy), style = Stroke(p.width))
                             is PathPart ->
                                 if (p.stroke > 0f) drawPath(p.path, p.color, style = Stroke(p.stroke, cap = if (p.round) StrokeCap.Round else StrokeCap.Butt))
                                 else drawPath(p.path, p.color)
@@ -79,7 +68,7 @@ class MockupArt private constructor(private val parts: List<Part>) {
     }
 }
 
-/** The picture drawn into a [px] square bitmap (a thumbnail, or the session's preview). */
+/** The picture drawn into a [px] square bitmap (the session's preview). */
 fun MockupArt.toBitmap(px: Int = 512): android.graphics.Bitmap {
     val image = androidx.compose.ui.graphics.ImageBitmap(px, px)
     androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(

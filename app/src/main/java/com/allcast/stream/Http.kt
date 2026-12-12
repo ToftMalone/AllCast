@@ -109,20 +109,6 @@ class HttpExchange internal constructor(
         override fun flush() = out.flush()
     }
 
-    /** Reads the request body (POST), at most [limit] bytes; null when it is longer. */
-    fun readBody(limit: Int = 1 shl 20): ByteArray? {
-        if (bodyLeft > limit) { keepAlive = false; return null }
-        val out = ByteArray(bodyLeft.toInt())
-        var n = 0
-        while (n < out.size) {
-            val r = input.read(out, n, out.size - n)
-            if (r < 0) throw IOException("body cut short")
-            n += r
-        }
-        bodyLeft = 0
-        return out
-    }
-
     /** Skips what is left of the request body, so the next request on the connection starts at its first byte. */
     internal fun drainBody() {
         if (bodyLeft <= 0) return

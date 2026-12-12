@@ -29,8 +29,6 @@ sealed interface CastResult<out T> {
     }
 }
 
-fun <T> CastResult<T>.valueOrNull(): T? = (this as? CastResult.Ok)?.value
-fun <T> CastResult<T>.errorOrNull(): CastError? = (this as? CastResult.Err)?.error
 inline fun <T, R> CastResult<T>.map(f: (T) -> R): CastResult<R> = when (this) {
     is CastResult.Ok -> CastResult.Ok(f(value))
     is CastResult.Err -> this

@@ -79,5 +79,4 @@
     <string name="settings_notif_pause">Pause</string>
     <string name="settings_notif_resume">Reprendre</string>
     <string name="settings_notif_stop">Arrêter</string>
-    <string name="settings_tile_no_device">Aucune TV récente</string>
 </resources>

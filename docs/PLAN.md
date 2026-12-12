@@ -31,12 +31,12 @@ com.allcast
 ├─ ui/theme        Color (Rose, Neutre, couleurs par protocole), Type, Theme, Symbols, Motion, Haptics
 ├─ ui/components   portés d'ART : SectionCard, MetricTile, InfoRow/InfoList, StatusChip, TechChip, IconChip,
 │                  SegmentedRow, PillButton, StatePanel, AdviceCard, ShapeBadge, PulseRing, BlinkDot, rise/pop/fadeUp
-│                  + nouveaux : DeviceCard, FloatingDock, TopBar, PinPad, MiniPlayer…
+│                  + nouveaux : DeviceCard, FloatingDock, TopBar, PinPad, MiniPlayer (retiré)…
 ├─ ui/home         accueil (grille, sélection, bouton express), dock, recherche
-├─ ui/device       page appareil (onglets Écran / Médias), connexion, code AirPlay, session, Miracast
-├─ ui/media        galerie, lecteur à distance, mini-lecteur
+├─ ui/device       page appareil (onglets Écran / Médias, retiré), connexion, code AirPlay, session, Miracast
+├─ ui/media        galerie, lecteur à distance, mini-lecteur (retiré)
 ├─ ui/states · ui/onboarding · ui/settings (+ journal des nouveautés) · ui/update
-├─ data            SettingsRepository (DataStore), MediaRepository (MediaStore), Permissions
+├─ data            SettingsRepository (DataStore), MediaRepository (MediaStore, retiré), Permissions
 ├─ discovery       mDNS (requêteur maison : _googlecast, _airplay, _raop), REST Samsung,
 │                  Wi-Fi Direct (récepteurs Miracast), DeviceMerger (un appareil = une carte),
 │                  DeviceRanker (classement fixe), ProtocolRanker (meilleur protocole par action)

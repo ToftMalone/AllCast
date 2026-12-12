@@ -44,8 +44,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The whole sender path against [FakeReceiver] over real sockets: pairing (code, wrong code, memory, transient and
- * its fallback, cancel), the encrypted session, the play queue and `/play`, status from the event channel, volume,
- * the TV hanging up.
+ * its fallback, cancel), the encrypted session, the play queue and `/play`, status from the event channel, the TV
+ * hanging up.
  */
 class AirPlaySessionTest {
     private val receivers = ArrayList<FakeReceiver>()

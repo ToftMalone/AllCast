@@ -103,10 +103,6 @@ class CastController(
     /** The controller's dispatcher, without its job (a protocol's coroutine keeps its own). */
     private val main = scope.coroutineContext.minusKey(Job)
 
-    // What the protocols can do, for the pages that say « not available yet » otherwise.
-
-    fun canMirror(device: Device): Boolean = registry.best(device, Capability.Mirror) != null
-
     /** Whether a cast runs (or is being connected): the activity then measures its return to the foreground. */
     val casting: Boolean get() = mirror != null || pending != null
 

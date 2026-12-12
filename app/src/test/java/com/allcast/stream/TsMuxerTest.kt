@@ -131,15 +131,11 @@ class TsMuxerTest {
         }
     }
 
-    @Test fun spsInjectedWhenMissingAndRebaseFlagsDiscontinuity() {
+    @Test fun spsInjectedWhenMissing() {
         val m = TsMuxer(MuxFixtures.video, null)
         val idrOnly = com.allcast.capture.EncodedFrame(Track.Video, H264.annexB(listOf(byteArrayOf(0x65, 1, 2, 3))), 5_000_000, true)
         val first = packets(m.write(idrOnly)).filter { it.pid == TsMuxer.VIDEO_PID }
         val es = first.first().payload.let { it.copyOfRange(9 + (it[8].toInt() and 0xFF), it.size) }
         assertEquals(listOf(H264.NAL_AUD, H264.NAL_SPS, H264.NAL_PPS, H264.NAL_IDR), H264.nals(es).take(4).map { H264.type(it) })
-        m.rebase()
-        val after = packets(m.write(com.allcast.capture.EncodedFrame(Track.Video, idrOnly.data, 99_000_000, true)))
-        assertTrue(after.first { it.pid == TsMuxer.VIDEO_PID }.discontinuity)
-        assertTrue(after.filter { it.pid != TsMuxer.VIDEO_PID }.none { it.discontinuity })
     }
 }

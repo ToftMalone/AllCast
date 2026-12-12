@@ -81,7 +81,6 @@ class ControlChannel(private val socket: Socket, readTimeoutMs: Int = 10_000) : 
     /** The RTSP session URI: `rtsp://<our address>/<session number>` (pyatv, OwnTone). */
     val sessionUri: String = "rtsp://${socket.localAddress.hostAddress}/${random.nextInt(Int.MAX_VALUE)}"
     val localAddress: InetAddress get() = socket.localAddress
-    val remoteHost: String get() = socket.inetAddress.hostAddress ?: ""
 
     init {
         socket.soTimeout = readTimeoutMs

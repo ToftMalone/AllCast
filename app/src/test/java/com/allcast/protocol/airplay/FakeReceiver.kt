@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 /**
  * An AirPlay 2 receiver on localhost, enough of one for the sender's whole path: `/pair-pin-start`, `/pair-setup`,
  * `/pair-verify`, then the HAP-encrypted control connection (SETUP with an event port, RECORD, the type-130 stream,
- * `POST /command`, `/feedback`, `GET_PARAMETER`/`SET_PARAMETER`, `/play`, `/rate`, `/playback-info`, TEARDOWN) and the
+ * `POST /command`, `/feedback`, `SET_PARAMETER`, `/play`, `/rate`, `/playback-info`, TEARDOWN) and the
  * encrypted event channel, where it reports playback as receivers do.
  */
 class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
@@ -141,7 +141,6 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     }
                     req.method == "SETUP" -> setup(req, stream)
                     req.method == "RECORD" || req.method == "TEARDOWN" || req.uri == "/feedback" -> Triple(200, ByteArray(0), null)
-                    req.method == "GET_PARAMETER" -> Triple(200, "volume: -15.000000\r\n".toByteArray(), "text/parameters")
                     req.method == "SET_PARAMETER" -> Triple(200, ByteArray(0), null)
                     req.uri == "/command" -> command(req)
                     req.uri == "/play" && playStatus != 200 -> Triple(playStatus, ByteArray(0), null)

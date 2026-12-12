@@ -170,7 +170,6 @@ class CastControllerTest {
 
     @Test fun nothingRegisteredKeepsTheHonestMessages() = runTest {
         val w = World(this, protocol = null)
-        assertFalse(w.cast.canMirror(tv))
         assertFalse(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
         assertNull(w.cast.requests.value)
         w.done()

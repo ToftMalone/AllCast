@@ -489,7 +489,7 @@ private fun ReadyPage(vm: MainViewModel) {
             color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (devices.isNotEmpty()) DeviceChips(vm, devices, Modifier.padding(top = 20.dp))
+        if (devices.isNotEmpty()) DeviceChips(devices, Modifier.padding(top = 20.dp))
     }
 }
 
@@ -498,7 +498,7 @@ private fun ReadyPage(vm: MainViewModel) {
  * « Appareils trouvés » and the names. Past five, the last tile counts the others.
  */
 @Composable
-private fun DeviceChips(vm: MainViewModel, devices: List<Device>, modifier: Modifier = Modifier) {
+private fun DeviceChips(devices: List<Device>, modifier: Modifier = Modifier) {
     val label = S(R.string.onboarding_found_devices, devices.joinToString(", ") { it.name })
     val shown = if (devices.size > MAX_CHIPS) devices.take(MAX_CHIPS - 1) else devices
     Row(

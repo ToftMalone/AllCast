@@ -16,7 +16,6 @@ import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.cast.CastController
-import com.allcast.ui.components.DockTab
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -36,7 +35,7 @@ sealed interface Page {
     data object Home : Page
     data object Search : Page
     /** A device's page: its Écran tab (the Miracast page for a Miracast-only device). */
-    data class Device(val id: String, val tab: DockTab = DockTab.Screen) : Page
+    data class Device(val id: String) : Page
     /** Connexion en cours (after « Dupliquer l’écran », once a protocol can mirror). */
     data class Connecting(val id: String) : Page
     /** Code AirPlay. */
@@ -150,7 +149,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Back to Home with [id] selected (from Recherche): its card opens there, the dock with nothing chosen. */
     fun selectOnHome(id: String) = navigate { NavState(selected = id, page = Page.Home) }
 
-    fun openDevice(id: String, tab: DockTab = DockTab.Screen) = navigate { NavState(selected = id, page = Page.Device(id, tab)) }
+    fun openDevice(id: String) = navigate { NavState(selected = id, page = Page.Device(id)) }
 
     fun home() = navigate { NavState(selected = null, page = Page.Home) }
 
@@ -302,8 +301,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * The code typed on the code screen, for the protocol waiting for it. False while no protocol asks for one: the
      * code screen says so.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun submitPin(id: String, code: String): Boolean = cast.submitPin(code)
+    fun submitPin(code: String): Boolean = cast.submitPin(code)
 
     /** « Annuler »: the connection stops; the core sends the pages back. */
     fun cancelConnect() {

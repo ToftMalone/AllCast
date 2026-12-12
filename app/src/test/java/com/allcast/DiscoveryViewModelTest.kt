@@ -46,7 +46,7 @@ class DiscoveryViewModelTest {
     }
 
     @Test fun devicesComeFromDiscoveryRankedWithTheTopOneRecommended() {
-        report(DiscoverySnapshot(devices = listOf(cast("2", "Bureau", DeviceState.Busy), cast("3", "Salon", DeviceState.Idle), cast("4", "Atelier", DeviceState.Standby)), connected = true))
+        report(DiscoverySnapshot(devices = listOf(cast("2", "Bureau", DeviceState.Busy), cast("3", "Salon", DeviceState.Idle), cast("4", "Atelier", DeviceState.Standby))))
         assertEquals(listOf("Salon", "Bureau", "Atelier"), vm.devices.value.map { it.name })
         assertEquals("Salon", vm.recommended(vm.devices.value)?.name)
         report(DiscoverySnapshot())

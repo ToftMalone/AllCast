@@ -164,7 +164,7 @@ class DeviceDiscovery(
         networks.clear()
         network = null; link = null; caps = null
         lastPeers.clear()
-        platform.update { it.copy(connected = false, ssid = null) }
+        platform.update { it.copy(ssid = null) }
         publishJob?.cancel()
         scope?.cancel()
         scope = null
@@ -256,7 +256,7 @@ class DeviceDiscovery(
         if (!started) return
         selectNetwork()
         val ssid = (caps?.transportInfo as? WifiInfo)?.ssid?.let(::cleanSsid)
-        platform.update { it.copy(connected = network != null, ssid = ssid) }
+        platform.update { it.copy(ssid = ssid) }
         if (searchKey() != searched) restartLan()
     }
 

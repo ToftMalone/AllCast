@@ -93,9 +93,6 @@ class DiscoveryRunner(
         }
     }
 
-    /** The sink [LanLink]s deliver to. */
-    val lanSink: LanSink get() = sink
-
     val running: Boolean get() = synchronized(lock) { scope != null }
 
     /**

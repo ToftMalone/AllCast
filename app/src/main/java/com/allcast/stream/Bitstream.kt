@@ -61,23 +61,6 @@ object H264 {
     fun toAvccSample(annexB: ByteArray): ByteArray =
         avcc(nals(annexB).filter { type(it) !in setOf(NAL_AUD, NAL_SPS, NAL_PPS) })
 
-    fun avccToAnnexB(avcc: ByteArray): ByteArray {
-        val nals = ArrayList<ByteArray>()
-        var i = 0
-        while (i + 4 <= avcc.size) {
-            val l = ((avcc[i].toInt() and 0xFF) shl 24) or ((avcc[i + 1].toInt() and 0xFF) shl 16) or
-                ((avcc[i + 2].toInt() and 0xFF) shl 8) or (avcc[i + 3].toInt() and 0xFF)
-            i += 4
-            if (l < 0 || i + l > avcc.size) break
-            nals += avcc.copyOfRange(i, i + l)
-            i += l
-        }
-        return annexB(nals)
-    }
-
-    /** [bytes] without a leading start code (MediaCodec's csd-0 / csd-1 have one). */
-    fun stripStartCode(bytes: ByteArray): ByteArray = nals(bytes).firstOrNull() ?: bytes
-
     fun isKeyFrame(annexB: ByteArray): Boolean = nals(annexB).any { type(it) == NAL_IDR }
 
     /** `avc1.PPCCLL` (RFC 6381) from an SPS without start code. */

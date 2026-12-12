@@ -31,7 +31,6 @@ class TsMuxer(
     private var baseUs = Long.MIN_VALUE
     private val cc = IntArray(0x2000)
     private var lastPsi90k = Long.MIN_VALUE
-    private var discontinuity = false
     private var aacConfig = audio?.config?.let { Aac.parseConfig(it) }
 
     private val pcrPid: Int get() = if (video != null) VIDEO_PID else AUDIO_PID
@@ -45,12 +44,6 @@ class TsMuxer(
         this.audio = audio
         aacConfig = audio?.config?.let { Aac.parseConfig(it) }
         lastPsi90k = Long.MIN_VALUE
-    }
-
-    /** Restarts the timeline at the next frame: the PCR jumps, flagged by `discontinuity_indicator`. */
-    fun rebase() {
-        baseUs = Long.MIN_VALUE
-        discontinuity = true
     }
 
     /** Packets for [frame] (PSI first when due). Frames of a track the muxer was not given are ignored. */
@@ -128,7 +121,6 @@ class TsMuxer(
             val af = ByteArrayOutputStream()
             var flags = 0
             if (first) {
-                if (discontinuity && pid == pcrPid) flags = flags or 0x80
                 if (randomAccess) flags = flags or 0x40
                 if (pcr != null) flags = flags or 0x10
             }
@@ -160,7 +152,6 @@ class TsMuxer(
             pos += room
             first = false
         }
-        if (pid == pcrPid) discontinuity = false
     }
 
     private fun nextCc(pid: Int): Int {

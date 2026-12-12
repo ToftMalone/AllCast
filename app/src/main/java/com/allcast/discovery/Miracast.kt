@@ -9,9 +9,6 @@ import java.util.Locale
 enum class WfdRole(val value: Int) {
     Source(0), PrimarySink(1), SecondarySink(2), SourceOrPrimarySink(3);
 
-    /** A sink that shows a picture (a secondary sink is a coupled speaker, never listed). */
-    val isPrimarySink: Boolean get() = this == PrimarySink || this == SourceOrPrimarySink
-
     companion object {
         fun of(value: Int): WfdRole? = entries.firstOrNull { it.value == value }
     }

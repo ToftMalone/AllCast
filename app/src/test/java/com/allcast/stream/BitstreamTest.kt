@@ -35,14 +35,12 @@ class BitstreamTest {
         assertFalse(H264.isKeyFrame(H264.annexB(listOf(byteArrayOf(0x41, 9)))))
     }
 
-    @Test fun avccDropsParameterSetsAndRoundTrips() {
+    @Test fun avccDropsParameterSets() {
         val au = H264.AUD + H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320, byteArrayOf(0x06, 5), byteArrayOf(0x65, 7, 7)))
         val avcc = H264.toAvccSample(au)
         // SEI (3 + 4) and the slice (3 + 4): no AUD, SPS or PPS.
         assertEquals(4 + 2 + 4 + 3, avcc.size)
         assertArrayEquals(byteArrayOf(0, 0, 0, 2, 0x06, 5, 0, 0, 0, 3, 0x65, 7, 7), avcc)
-        assertArrayEquals(H264.annexB(listOf(byteArrayOf(0x06, 5), byteArrayOf(0x65, 7, 7))), H264.avccToAnnexB(avcc))
-        assertArrayEquals(SPS_HIGH_320, H264.stripStartCode(byteArrayOf(0, 0, 0, 1) + SPS_HIGH_320))
     }
 
     @Test fun emulationPrevention() {

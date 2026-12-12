@@ -21,7 +21,7 @@ open class FakeApp : AllcastApplication() {
  * network with nothing found yet), and counts the calls. No socket, no Wi-Fi Direct.
  */
 class FakeDiscovery : Discovery {
-    override val snapshot = MutableStateFlow(DiscoverySnapshot(connected = true, live = true))
+    override val snapshot = MutableStateFlow(DiscoverySnapshot(live = true))
     var refreshes = 0
     var castingNow = false
 

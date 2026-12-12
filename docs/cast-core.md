@@ -242,7 +242,7 @@ interface MirrorSource {
 - `bus.requestKeyFrame(force = false)` is debounced to 500 ms unless forced.
 
 `stream/Bitstream.kt`:
-- `H264`: `nals`, `annexB`, `avcc`, `toAvccSample` (drops AUD, SPS and PPS), `avccToAnnexB`, `isKeyFrame`,
+- `H264`: `nals`, `annexB`, `avcc`, `toAvccSample` (drops AUD, SPS and PPS), `isKeyFrame`,
   `parseSps` (`width`, `height`, profile, level, chroma, bit depth), `codecString`.
 - `Aac`: `config(rate, channels)`, `parseConfig`, `adtsHeader`, `withAdts`, `splitAdts`.
 
@@ -250,7 +250,6 @@ interface MirrorSource {
 - `write(frame): ByteArray` returns whole 188-byte packets: PAT and PMT (CRC-32/MPEG-2) every 100 ms and on each key
   frame, PCR on video, AUD, SPS and PPS added to an IDR that lacks them, ADTS audio;
 - `reset(video, audio)` re-sends the PSI after a format change;
-- `rebase()` restarts the timeline and sets `discontinuity_indicator` on the PCR PID;
 - PIDs: PMT 0x1000, video 0x100 (type 0x1B), audio 0x101 (type 0x0F).
 
 `stream/Fmp4Muxer.kt`:
@@ -266,7 +265,7 @@ interface MirrorSource {
 
 `stream/Hls.kt`:
 - `HlsLiveStream(lease, bus, prefix = "hls", container = Ts | Fmp4, targetDurationS = 2, windowSize = 6, keepAfter = 4)`:
-  - `start()`, `playlistUrl`, `ready`, `awaitReady(timeoutMs)`, `close()` (EXT-X-ENDLIST);
+  - `start()`, `playlistUrl`, `ready`, `close()` (EXT-X-ENDLIST);
   - the playlist has a fixed TARGETDURATION, PROGRAM-DATE-TIME, and DISCONTINUITY plus DISCONTINUITY-SEQUENCE after a
     format change;
   - fMP4 adds EXT-X-MAP.

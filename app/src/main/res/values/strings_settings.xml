@@ -86,5 +86,4 @@
     <string name="settings_notif_resume">Resume</string>
     <string name="settings_notif_stop">Stop</string>
     <string name="settings_tile_label" translatable="false">Allcast</string>
-    <string name="settings_tile_no_device">No recent TV</string>
 </resources>

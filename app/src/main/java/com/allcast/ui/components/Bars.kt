@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -33,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -150,23 +148,21 @@ fun PulseDot(color: Color, size: Dp = 12.dp, live: Boolean = true, periodMs: Int
     }
 }
 
-/** The tabs of a device's dock: Écran (Allcast casts only the screen; a photo goes to the TV by mirroring). */
-enum class DockTab { Screen }
-
 /** What the dock's leading button does. */
 enum class DockLeading { Deselect, AllDevices }
 
 /**
  * Per-device floating dock: h64, padding 8, gap 6, r32 on the protocol container, floating shadow. Leading 48 dp
- * circle (`close` « Désélectionner » or `grid_view` « Tous les appareils »), then the Écran tab: the selected one is
- * an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20 600 label), another a 48 dp icon. On the home screen
- * with a device picked, no tab is selected ([selected] null, as in All Radio Tools): the user then picks what to do.
+ * circle (`close` « Désélectionner » or `grid_view` « Tous les appareils »), then the Écran tab (Allcast casts only the
+ * screen; a photo goes to the TV by mirroring): selected, an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20
+ * 600 label), else a 48 dp icon. On the home screen with a device picked, it is not selected ([screenSelected] false,
+ * as in All Radio Tools): the user then picks what to do.
  */
 @Composable
 fun FloatingDock(
     protocol: Protocol,
-    selected: DockTab?,
-    onSelect: (DockTab) -> Unit,
+    screenSelected: Boolean,
+    onScreen: () -> Unit,
     leading: DockLeading,
     onLeading: () -> Unit,
     modifier: Modifier = Modifier,
@@ -191,7 +187,7 @@ fun FloatingDock(
             tint = roles.onContainer,
             label = S(if (leading == DockLeading.Deselect) R.string.dock_deselect else R.string.dock_all_devices),
         )
-        DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), selected == DockTab.Screen, true, roles.accent, roles.onAccent, roles.onContainer) { onSelect(DockTab.Screen) }
+        DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), screenSelected, roles.accent, roles.onAccent, roles.onContainer, onScreen)
     }
 }
 
@@ -200,7 +196,6 @@ private fun DockTabButton(
     icon: String,
     label: String,
     active: Boolean,
-    enabled: Boolean,
     accent: Color,
     onAccent: Color,
     onContainer: Color,
@@ -212,13 +207,12 @@ private fun DockTabButton(
     val minW by animateDpAsState(if (active) 128.dp else 48.dp, spring(0.7f, 420f), label = "tabW")
     Row(
         Modifier
-            .alpha(if (enabled) 1f else 0.38f)
             .widthIn(min = minW)
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(bg)
             .semantics { this.selected = active; if (!active) contentDescription = label }
-            .clickable(enabled = enabled && !active, role = Role.Tab) { haptics.segment(); onClick() }
+            .clickable(enabled = !active, role = Role.Tab) { haptics.segment(); onClick() }
             .padding(horizontal = if (active) 20.dp else 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -245,9 +239,3 @@ fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 150.dp) {
             .background(Brush.verticalGradient(0f to s.copy(alpha = 0f), 0.5f to s.copy(alpha = 0.92f), 1f to s)),
     )
 }
-
-/** Minimum height of a list row with a 44 dp touch target. */
-val RowMinHeight = 44.dp
-
-/** Keeps a header row at least 44 dp tall. */
-fun Modifier.minTouchRow(): Modifier = this.heightIn(min = RowMinHeight)

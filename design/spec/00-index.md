@@ -2,6 +2,12 @@
 
 This file indexes the four implementation specs written from the mockup in `design/maquette/` (22 screens × light/dark = 44 artboards, plus the `Fondations` board) and records the completeness review that was run on them.
 
+> **Not in the app.** The owner removed DLNA, the web-browser receiver (Navigateur) and media casting (Médias, Lecteur)
+> after this spec was written; Allcast keeps no typed-IP device either (Ajout-IP), and its search results do not name
+> a protocol. Those screens stay in the mockup and in this spec as history. The code has none of the components, text
+> styles and icons that nothing shows any more: `Tag`, `FilterChip`, `HistoryChip`/`SuggestionChip`, `MiniPlayer`,
+> the text styles `addressDisplay`, `mediaTitle` and `rankNumber`, the media and player glyphs.
+
 - `01-foundations-home.md`: tokens (Fondations board), Accueil, Accueil-selection, Recherche, Aucun appareil trouvé, Wi-Fi désactivé.
 - `02-cast-flow.md`: Écran, Connexion, Connexion-PIN, Session, Session-infos, Connexion perdue, Contenu protégé.
 - `03-media-other.md`: Médias, Lecteur, Navigateur, Miracast, Ajout-IP.

@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.allcast.ui.theme.Motion
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** Continuous linear rotation, in degrees (the mockups' `spin` / `spinr`). */
 @Composable
@@ -75,28 +74,6 @@ fun BlinkDot(color: Color, size: Dp, periodMs: Int = 1200, modifier: Modifier = 
     Box(modifier.size(size).graphicsLayer { alpha = a }.clip(CircleShape).background(color))
 }
 
-/**
- * Entrance used for lists: translateY 18 dp + alpha with spring(0.8, 380), delayed by [index] × [stepMs] on first
- * composition.
- */
-@Composable
-fun Modifier.rise(index: Int = 0, stepMs: Int = 45, distance: Dp = 18.dp): Modifier {
-    val y = remember { Animatable(1f) }
-    val a = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        // Only the first rows are staggered.
-        delay((index.coerceIn(0, MAX_STAGGER) * stepMs).toLong())
-        launch { y.animateTo(0f, Motion.standard()) }
-        a.animateTo(1f, tween(300, easing = Motion.Emphasized))
-    }
-    return graphicsLayer {
-        translationY = y.value * distance.toPx()
-        alpha = a.value
-    }
-}
-
-private const val MAX_STAGGER = 8
-
 /** Pop entrance: scale 0.4 → 1 and rotation −40° → 0 with a bouncy spring. */
 @Composable
 fun Modifier.pop(delayMs: Int = 0, key: Any? = Unit): Modifier {
@@ -111,16 +88,5 @@ fun Modifier.pop(delayMs: Int = 0, key: Any? = Unit): Modifier {
         scaleX = s; scaleY = s
         rotationZ = -40f * (1f - v)
         alpha = v.coerceIn(0f, 1f)
-    }
-}
-
-/** Page content entrance: translateY 12 dp → 0 with alpha, 400 ms emphasized. */
-@Composable
-fun Modifier.fadeUp(delayMs: Int = 0): Modifier {
-    val p = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { p.animateTo(1f, tween(400, delayMs, Motion.Emphasized)) }
-    return graphicsLayer {
-        translationY = (1f - p.value) * 12.dp.toPx()
-        alpha = p.value
     }
 }

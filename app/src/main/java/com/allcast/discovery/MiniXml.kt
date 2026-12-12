@@ -6,20 +6,7 @@ class XmlElement(
     val attributes: Map<String, String>,
     val children: List<XmlElement>,
     val text: String,
-) {
-    fun child(local: String): XmlElement? = children.firstOrNull { it.name == local }
-
-    fun childrenNamed(local: String): List<XmlElement> = children.filter { it.name == local }
-
-    /** Trimmed text of the first child named [local], null when absent or empty. */
-    fun childText(local: String): String? = child(local)?.text?.trim()?.takeIf { it.isNotEmpty() }
-
-    /** This element and all below it, depth first. */
-    fun descendants(): Sequence<XmlElement> = sequence {
-        yield(this@XmlElement)
-        for (c in children) yieldAll(c.descendants())
-    }
-}
+)
 
 /**
  * A small, safe XML reader (AirPlay's XML property lists): elements, attributes, text, CDATA. The DOCTYPE is

@@ -12,7 +12,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -354,7 +353,3 @@ fun PageIndicator(count: Int, current: Int, modifier: Modifier = Modifier) {
         }
     }
 }
-
-/** A row that the whole of is one click target with a ripple, without changing its layout. */
-fun Modifier.rowClick(onClick: (() -> Unit)?): Modifier =
-    if (onClick == null) this else this.clickable(role = Role.Button, onClick = onClick)

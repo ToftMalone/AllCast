@@ -125,9 +125,6 @@ class PlaybackProofTest {
         // A request sent again is told by its ID, or by the whole message.
         assertEquals("id 1", UnhandledUrl.key(m))
         assertEquals(UnhandledUrl.key(bare), UnhandledUrl.key(mapOf("params" to mapOf("token" to "SECRET", "sessionID" to 1L), "type" to "unhandledURL")))
-        assertTrue(UnhandledUrl.sameResource(ours, "http://192.168.1.119:8080/SECRET/airplay/index.m3u8?x=1"))
-        assertFalse(UnhandledUrl.sameResource(ours, "http://192.168.1.119:8080/OTHER/airplay/index.m3u8"))
-        assertFalse(UnhandledUrl.sameResource(ours, "http://192.168.1.119:8081/SECRET/airplay/index.m3u8"))
         val p = proof()
         p.queueMessage(m)
         assertNull(p.verdict.value)

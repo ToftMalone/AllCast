@@ -20,8 +20,6 @@ data class DiscoverySnapshot(
     val devices: List<Device> = emptyList(),
     /** The phone's Wi-Fi radio is on. */
     val wifiOn: Boolean = true,
-    /** Connected to a Wi-Fi network (the local network can be searched). */
-    val connected: Boolean = false,
     /** The Wi-Fi network's name, when Android lets Allcast read it (it needs the location permission): else null. */
     val ssid: String? = null,
     /** Still searching (the first seconds after a start or a refresh). */

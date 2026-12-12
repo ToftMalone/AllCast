@@ -101,7 +101,7 @@ fun PinScreen(vm: MainViewModel, id: String) {
         if (code.length == PIN_LENGTH) {
             // Lets the fourth digit show before the connection screen.
             delay(250)
-            if (vm.submitPin(id, code)) haptics.confirm()
+            if (vm.submitPin(code)) haptics.confirm()
             else {
                 // Pairing comes with the AirPlay protocol: no code is accepted until then.
                 toaster.show(unavailable)

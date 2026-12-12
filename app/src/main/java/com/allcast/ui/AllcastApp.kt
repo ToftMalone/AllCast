@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -330,8 +329,8 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
                 FloatingDock(
                     protocol = protocol,
                     // On the home screen nothing is selected yet: the user picks what to do (« Écran »).
-                    selected = (page as? Page.Device)?.tab,
-                    onSelect = { tab -> vm.openDevice(device.id, tab) },
+                    screenSelected = onDevicePage,
+                    onScreen = { vm.openDevice(device.id) },
                     leading = if (onDevicePage) DockLeading.AllDevices else DockLeading.Deselect,
                     onLeading = { haptics.tick(); if (onDevicePage) vm.home() else vm.select(null) },
                 )

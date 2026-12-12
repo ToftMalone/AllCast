@@ -16,7 +16,7 @@ class SamsungMiracastTest {
         val xml = """<?xml version="1.0"?>
 <!DOCTYPE root [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> <!ENTITY lol "lol"> <!ENTITY lol2 "&lol;&lol;&lol;"> ]>
 <root><name>&xxe;&lol2; &amp; &#233;&#x41;</name></root>"""
-        assertEquals("&xxe;&lol2; & éA", MiniXml.parse(xml)!!.childText("name"))
+        assertEquals("&xxe;&lol2; & éA", MiniXml.parse(xml)!!.children.single().text)
     }
 
     @Test fun malformedXml() {

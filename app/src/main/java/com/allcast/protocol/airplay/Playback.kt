@@ -214,13 +214,6 @@ object UnhandledUrl {
         else -> v.toString()
     }
 
-    /** Whether [a] and [b] name the same resource: host, port and path. */
-    fun sameResource(a: String, b: String): Boolean {
-        val x = runCatching { java.net.URI(a) }.getOrNull() ?: return false
-        val y = runCatching { java.net.URI(b) }.getOrNull() ?: return false
-        return x.host == y.host && x.port == y.port && x.path == y.path
-    }
-
     /**
      * What the receiver asked for, for the journal: the last path segment of `FCUP_Response_URL` and whether it is
      * Allcast's own [ours] URL (host and port), never the full URL (its path holds the lease's token). With no URL,

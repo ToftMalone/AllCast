@@ -86,8 +86,6 @@ class DiscoveryEngine(
     fun mdnsFollowUps(unicastResponse: Boolean = true, id: Int = 0, missing: Boolean = true): List<ByteArray> =
         mdns.followUps(unicastResponse, missing).takeIf { it.isNotEmpty() }?.let { Mdns.questions(it, id = id) } ?: emptyList()
 
-    fun mdnsServices(): List<MdnsService> = mdns.services()
-
     // Samsung.
 
     /**
