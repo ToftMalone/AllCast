@@ -22,7 +22,7 @@
 
     <!-- En pause pour un appel, ou parce que le téléphone chauffe ; la qualité réduite parce qu’il chauffe. -->
     <string name="session_paused_call_title">En pause pendant l’appel</string>
-    <string name="session_paused_call_body">La TV garde la dernière image : l’appel n’y apparaît jamais. La diffusion reprend à la fin de l’appel.</string>
+    <string name="session_paused_call_body">La TV garde la dernière image tant que l’appel sonne ou dure. La diffusion reprend quelques secondes après la fin de l’appel.</string>
     <string name="session_paused_heat_title">En pause : le téléphone est trop chaud</string>
     <string name="session_paused_heat_body">La diffusion reprend dès que le téléphone a refroidi.</string>
     <string name="session_heat_title">Qualité réduite : le téléphone chauffe</string>

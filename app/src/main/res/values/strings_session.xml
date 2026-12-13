@@ -22,7 +22,7 @@
 
     <!-- Paused by a call, or by the phone's heat; the quality lowered for the heat. -->
     <string name="session_paused_call_title">Paused during the call</string>
-    <string name="session_paused_call_body">The TV keeps the last picture, so the call never shows on it. Casting resumes when the call ends.</string>
+    <string name="session_paused_call_body">The TV keeps the last picture while the call rings or runs. Casting resumes a few seconds after the call ends.</string>
     <string name="session_paused_heat_title">Paused: the phone is too hot</string>
     <string name="session_paused_heat_body">Casting resumes once the phone has cooled down.</string>
     <string name="session_heat_title">Quality lowered: the phone is hot</string>

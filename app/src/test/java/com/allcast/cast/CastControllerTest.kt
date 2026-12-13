@@ -68,11 +68,23 @@ class CastControllerTest {
         }
         override fun requestKeyFrame() = Unit
         override fun setBitrate(bitsPerSecond: Int) = Unit
-        override fun setPaused(paused: Boolean) { pausedNow = paused }
+        /** setPaused and the heat steps that restart the encoder, in order. */
+        val ops = ArrayList<String>()
+        override fun setPaused(paused: Boolean) {
+            if (paused != pausedNow) ops += if (paused) "pause" else "resume"
+            pausedNow = paused
+        }
         override fun setSoundOnTv(on: Boolean) { sound = on }
         override fun setQuality(quality: Quality) = Unit
+        /** The heat steps that restarted the encoder (ScreenCapture ignores an unchanged step). */
         val heatSteps = ArrayList<Int>()
-        override fun setHeatStep(step: Int) { heatSteps += step }
+        private var heat = 0
+        override fun setHeatStep(step: Int) {
+            if (step == heat) return
+            heat = step
+            heatSteps += step
+            ops += "heat $step"
+        }
     }
 
     /** The phone's call, lock and heat, set by the test. */
@@ -1004,11 +1016,16 @@ class CastControllerTest {
         advanceTimeBy(5_000)
         w.host.phone.inCall.value = false
         runCurrent()
+        // The dialer's « Call ended » screen still shows the caller: not yet.
+        assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
+        assertTrue(capture.pausedNow)
+        advanceTimeBy(CastController.CALL_END_GRACE_MS)
+        runCurrent()
         s = w.cast.session.value!!
         assertEquals(SessionStatus.Live, s.status)
         assertNull(s.pauseReason)
         assertFalse(capture.pausedNow)
-        assertEquals(5_000, s.pausedTotalMs)
+        assertEquals(5_000 + CastController.CALL_END_GRACE_MS, s.pausedTotalMs)
         assertEquals(listOf("mirror", "paused true", "paused false"), w.conn().calls)
         assertTrue(w.pauses().any { it.startsWith("Ended Call") })
         w.done()
@@ -1023,6 +1040,7 @@ class CastControllerTest {
         runCurrent()
         assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
         w.host.phone.inCall.value = false
+        advanceTimeBy(CastController.CALL_END_GRACE_MS + 1)
         runCurrent()
         assertEquals(SessionStatus.Paused, w.cast.session.value?.status)
         assertEquals(PauseReason.User, w.cast.session.value?.pauseReason)
@@ -1166,6 +1184,55 @@ class CastControllerTest {
         val thermal = w.journal.entries.value.filter { it.step == CastJournal.Step.Thermal }
         assertEquals(4, thermal.size)
         assertTrue(w.pauses().any { it.startsWith("Started Heat") } && w.pauses().any { it.startsWith("Ended Heat") })
+        w.done()
+    }
+
+    @Test fun aCallModeThatFlickersDoesNotShowTheCall() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.host.phone.inCall.value = true
+        runCurrent()
+        // Ringing, then the normal mode for a moment, then the call: the picture never resumes in between.
+        w.host.phone.inCall.value = false
+        runCurrent()
+        advanceTimeBy(500)
+        w.host.phone.inCall.value = true
+        runCurrent()
+        advanceTimeBy(CastController.CALL_END_GRACE_MS * 2)
+        runCurrent()
+        assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
+        assertEquals(listOf("pause"), capture.ops)
+        assertEquals(listOf("mirror", "paused true"), w.conn().calls)
+        w.done()
+    }
+
+    @Test fun aHeatStepWaitsForThePictureToRunAgain() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.cast.togglePause()
+        runCurrent()
+        // Paused: a new encoder would get no frame, so the step is not taken on the capture yet.
+        w.host.phone.thermal.value = ThermalGovernor.SEVERE
+        runCurrent()
+        assertEquals(1, w.cast.session.value?.heatStep)
+        assertEquals(listOf("pause"), capture.ops)
+        // Resumed: the step first, then the frames.
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(listOf("pause", "heat 1", "resume"), capture.ops)
+        // Straight to CRITICAL: paused before the encoder restarts, which waits for the resume.
+        w.host.phone.thermal.value = ThermalGovernor.CRITICAL
+        runCurrent()
+        assertEquals(PauseReason.Heat, w.cast.session.value?.pauseReason)
+        assertEquals(listOf("pause", "heat 1", "resume", "pause"), capture.ops)
+        w.host.phone.thermal.value = ThermalGovernor.SEVERE
+        runCurrent()
+        assertEquals(listOf("pause", "heat 1", "resume", "pause", "heat 2", "resume"), capture.ops)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         w.done()
     }
 }

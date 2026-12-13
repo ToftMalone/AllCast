@@ -567,10 +567,13 @@ class CastController(
     private fun guard(run: MirrorRun, capture: CaptureHandle) {
         val phone = host.phone
         run.scope.launch {
-            phone.inCall.collect { inCall ->
+            phone.inCall.collectLatest { inCall ->
                 if (inCall) {
                     if (!run.callOverridden) hold(run, PauseReason.Call, true, "a call rings or runs")
                 } else {
+                    // The dialer still shows « Call ended » and the caller's name for a moment after the hang-up (and
+                    // some phones pass through the normal mode between ringing and the call): resume a little later.
+                    if (PauseReason.Call in run.holds) delay(CALL_END_GRACE_MS)
                     run.callOverridden = false
                     hold(run, PauseReason.Call, false, "the call ended")
                 }
@@ -600,6 +603,8 @@ class CastController(
     private fun heat(run: MirrorRun, capture: CaptureHandle) {
         if (mirror !== run) return
         val g = run.heat
+        // Paused first, resumed last: the encoder is not restarted while it runs into a pause (see below).
+        if (g.critical) hold(run, PauseReason.Heat, true, "thermal status ${g.status}")
         if (g.step != run.heatStep) {
             val what = when (g.step) {
                 0 -> "back to the Quality setting"
@@ -608,10 +613,12 @@ class CastController(
             }
             log(run.device, run.impl.protocol, CastJournal.Step.Thermal, CastJournal.Outcome.Ok, detail = "thermal status ${g.status}: quality step ${run.heatStep} → ${g.step} ($what)")
             run.heatStep = g.step
-            capture.setHeatStep(g.step)
+            // A new encoder started while the capture is off would get no frame at all (the paused picture is not
+            // drawn again) and the TV nothing to repeat: the step waits for the capture to run (applyHolds).
+            if (!run.captureOff) capture.setHeatStep(g.step)
             _session.update { it?.copy(heatStep = g.step) }
         }
-        hold(run, PauseReason.Heat, g.critical, "thermal status ${g.status}")
+        if (!g.critical) hold(run, PauseReason.Heat, false, "thermal status ${g.status}")
     }
 
     /** Adds or lifts the pause [reason] of [run] (journalled when it changes). */
@@ -632,6 +639,8 @@ class CastController(
         val captureOff = run.holds.isNotEmpty() || run.lost
         if (captureOff != run.captureOff) {
             run.captureOff = captureOff
+            // A heat step taken while it was off, before the frames flow again (a no-op when unchanged).
+            if (!captureOff) run.capture?.setHeatStep(run.heatStep)
             run.capture?.setPaused(captureOff)
             if (!captureOff) run.capture?.requestKeyFrame()
         }
@@ -822,6 +831,7 @@ class CastController(
             // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds).
             if (run.captureOff && run.holds.isEmpty()) {
                 run.captureOff = false
+                capture.setHeatStep(run.heatStep)
                 capture.setPaused(false)
             }
             if (link.connection.startMirroring(capture) is CastResult.Ok) {
@@ -961,6 +971,8 @@ class CastController(
         const val VOLUME_SETTLE_MS = 2_000L
         const val MAX_VOLUME_LINES = 12
         const val MAX_KEY_LINES = 6
+        /** How long after a call ends the picture resumes (the dialer's « Call ended » screen, a mode that flickers). */
+        const val CALL_END_GRACE_MS = 3_000L
     }
 }
 

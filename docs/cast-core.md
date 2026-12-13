@@ -352,14 +352,17 @@ interface MirrorSource {
     remembered).
 - What pauses or lightens a live session (`cast/SessionGuards.kt`, `CastHost.phone`, `CastController.guard`):
   - a call (AudioManager's mode: ringing, in a call or a VoIP call; no READ_PHONE_STATE) pauses the picture
-    (`PauseReason.Call`), its end resumes it; Reprendre during the call lifts it until the next call;
+    (`PauseReason.Call`), its end resumes it 3 s later (`CALL_END_GRACE_MS`: the dialer's « Call ended » screen still
+    shows the caller, and some phones pass through the normal mode between ringing and the call); Reprendre during
+    the call lifts it until the next call;
   - the screen off or the lock screen up pauses it until USER_PRESENT (`PauseReason.Locked`); on Android 15 QPR1 and
     later the projection stops on lock, and the notice then says the phone locked (`cast_stopped_locked`);
   - the TV lost: the capture stops encoding (the same path as a pause) until a reconnection attempt has a link;
   - `ThermalGovernor`: at THERMAL_STATUS_SEVERE the encoder steps down at once to half the frame rate (15 fps at
     least, KEY_MAX_FPS_TO_ENCODER), 30 s later to two thirds of the lines; at CRITICAL it pauses (`PauseReason.Heat`);
     after each minute at MODERATE or below it steps back up one step. Through `CaptureHandle.setHeatStep`, the
-    Qualité change's encoder restart. The session page says so;
+    Qualité change's encoder restart, never while the capture is off (a new encoder would get no frame to repeat):
+    a step taken then waits until the picture runs again. The session page says so;
   - every pause, resume and step is a `Pause` or `Thermal` line of the technical log.
 - Technical log (`cast/CastJournal.kt`, `CastController.journal`): the last 150 steps of the core, newest first. Each
   entry has the wall-clock time, the device's name, the protocol, the step (`Begin` with the device's
