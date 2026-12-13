@@ -15,7 +15,8 @@ AirPlay, Miracast) and picks the best way by itself.
 
 ## 🚧 Status
 
-Allcast is being built step by step ([the plan](docs/PLAN.md)). Each step only ships what really works.
+Allcast is being built step by step ([the plan](docs/PLAN.md), which maps its own steps to these). Each step only ships
+what really works.
 
 | Step | What | State |
 | --- | --- | --- |

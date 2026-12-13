@@ -4,9 +4,12 @@ This file indexes the four implementation specs written from the mockup in `desi
 
 > **Not in the app.** The owner removed DLNA, the web-browser receiver (Navigateur) and media casting (Médias, Lecteur)
 > after this spec was written; Allcast keeps no typed-IP device either (Ajout-IP), and its search results do not name
-> a protocol. Those screens stay in the mockup and in this spec as history. The code has none of the components, text
-> styles and icons that nothing shows any more: `Tag`, `FilterChip`, `HistoryChip`/`SuggestionChip`, `MiniPlayer`,
-> the text styles `addressDisplay`, `mediaTitle` and `rankNumber`, the media and player glyphs.
+> a protocol. Réglages has neither « Protocoles » (a priority order set by the user) nor « Mes appareils » (saved
+> devices, favourites, rename, « Ajouter par adresse IP »): Allcast ranks the protocols by fixed logic, the user may
+> pick another one for the selected device only, and it keeps no device (04 §4). Those screens and sections stay in
+> the mockup and in this spec as history. The code has none of the components, text styles and icons that nothing
+> shows any more: `Tag`, `FilterChip`, `HistoryChip`/`SuggestionChip`, `MiniPlayer`, `ProtocolPriorityRow`,
+> `SavedDeviceRow`, the text styles `addressDisplay`, `mediaTitle` and `rankNumber`, the media and player glyphs.
 
 - `01-foundations-home.md`: tokens (Fondations board), Accueil, Accueil-selection, Recherche, Aucun appareil trouvé, Wi-Fi désactivé.
 - `02-cast-flow.md`: Écran, Connexion, Connexion-PIN, Session, Session-infos, Connexion perdue, Contenu protégé.
@@ -93,7 +96,7 @@ When two specs describe the same component, the **canonical** column says which 
 | `DiscoveryStatusRow` | 01 §8 | h32, padding 0×4, gap 10, dot 10 (+ pulse 1.8 s when live), RF 13/18 500 | Main, Accueil-selection, Etat-aucun-appareil |
 | `MiniPlayer` | 03 #5 | h64, inset 16, bottom 120, r20, protocol container, shadow 0 6 18, 3 dp progress inset 20 | Medias |
 | Onboarding scaffold (`OnboardingScaffold`, `SkipLink`, `PageIndicator`) | 04 §7 | padding 16/24/40; skip RF 15/20 600 primary; dots 28×8 / 8×8 r4 | Onboarding 1–3 |
-| Settings rows (`SettingsRow`, `ProtocolPriorityRow`, `SavedDeviceRow`, `SettingsFooter`) | 04 §4.3–4.7 | see spec | Reglages |
+| Settings rows (`SettingsRow`, `SettingsFooter`) | 04 §4.3–4.5 (§4.6 `ProtocolPriorityRow` and §4.7 `SavedDeviceRow`: history, not in the app) | see spec | Reglages |
 | System surfaces (`AllcastTileService`, `CastNotification`) | 04 §5, §7 | see spec | Notification |
 | Live preview, metrics, PIN, keypad, seek bar, transport, QR | 02 #16–19, #24; 03 #9, #10, #14 | see spec | Session(-infos), Contenu protégé, Connexion-PIN, Lecteur, Navigateur |
 

@@ -69,7 +69,7 @@ Where each protocol colour is used, by screen:
 | Onboarding-2 | "Capture d’écran" icon tile | Miracast **container / on-container** |
 | Onboarding-2 | "Accordée" pill text, check icon; privacy-note icon and 12 % background | DLNA **accent** (green, used as a "success / safe" semantic) |
 | Onboarding-3 | 5 found-device chips | the **container / on-container** of each device's protocol |
-| Reglages | priority-row tiles, "Mes appareils" tiles | **container / on-container** of the protocol |
+| Reglages | priority-row tiles, "Mes appareils" tiles (history, not in the app: §4) | **container / on-container** of the protocol |
 | Notification | large icon (TV du salon) | Google Cast **container / on-container** |
 
 Everything else in this group uses Rose roles (§0.1).
@@ -337,6 +337,13 @@ Dynamic parts (≈): `5` = device count, `Maison` = SSID. The same quoting patte
 
 **Purpose**: app settings, as one long scrolling page (the artboard is 1980 dp tall to show the whole list). There are 5 sections: Apparence, Diffusion, Protocoles (priority order), Mes appareils, Application. A footer closes the page.
 
+> **Not in the app (history).** « Protocoles » (rows 7–12, §4.6: a priority order the user sets by dragging) and
+> « Mes appareils » (rows 13–17, §4.7: saved devices, favourites, rename, « Ajouter par adresse IP ») stay in the
+> mockup and here as history. Allcast ranks a device's protocols by fixed logic (state, capability, live before
+> delayed, what failed this run), recommends and preselects the first on the selected home card, and lets the user pick
+> another one for that selection only; it keeps no device (amnesic). The app's Réglages has Apparence, Diffusion and
+> Application.
+
 Entry points (from other files): the `settings` header button (`aria-label="Réglages"`) on **Main**, **Accueil-selection**, **Etat-aucun-appareil** and **Etat-wifi**. Also **Ajout-IP**'s back button (`aria-label="Retour"`) returns here.
 
 ### 4.1 Interaction map
@@ -422,10 +429,10 @@ Note: Onboarding-2 uses the same pattern with inner radius **8** and gap **6**. 
 | 4 | Diffusion · middle | `aspect_ratio` FILL 0 | `Résolution maximale` | `Baissez-la si l’image saccade` | Bottom: segmented, equal widths (90 each), no icons: `720p` · **`1080p`** (selected) · `4K` | 16,522 358×128 |
 | 5 | Diffusion · middle | `volume_up` FILL 0 | `Son sur la TV` | `Le son part avec l’image` | Switch **on** | 16,652 358×68 |
 | 6 | Diffusion · last | `mobile_lock_portrait` FILL 0 | `Écran toujours allumé` | `Pendant une diffusion` | Switch **on** | 16,722 358×68 |
-| 7 | Protocoles · first | `swap_vert` (—) | `Ordre de priorité` | `Quand un appareil en parle plusieurs, Allcast prend le premier de la liste` (2 lines) | none (explanatory header row) | 16,830 358×82 |
-| 8–12 | Protocoles · middle ×4, last ×1 | — | ProtocolPriorityRow ×5 (§4.6) | | | 16,914 / 980 / 1046 / 1112 / 1178, each 358×64 |
-| 13–16 | Mes appareils · first, middle ×3 | — | SavedDeviceRow ×4 (§4.7) | | | 16,1282 / 1348 / 1414 / 1480, each 358×64 |
-| 17 | Mes appareils · last | `add` (—) | `Ajouter par adresse IP` | — | `chevron_right` 22. **Whole row is a link** → `Ajout-IP` | 16,1546 358×68 |
+| 7 | Protocoles · first (history) | `swap_vert` (—) | `Ordre de priorité` | `Quand un appareil en parle plusieurs, Allcast prend le premier de la liste` (2 lines) | none (explanatory header row) | 16,830 358×82 |
+| 8–12 | Protocoles · middle ×4, last ×1 (history) | — | ProtocolPriorityRow ×5 (§4.6) | | | 16,914 / 980 / 1046 / 1112 / 1178, each 358×64 |
+| 13–16 | Mes appareils · first, middle ×3 (history) | — | SavedDeviceRow ×4 (§4.7) | | | 16,1282 / 1348 / 1414 / 1480, each 358×64 |
+| 17 | Mes appareils · last (history) | `add` (—) | `Ajouter par adresse IP` | — | `chevron_right` 22. **Whole row is a link** → `Ajout-IP` | 16,1546 358×68 |
 | 18 | Application · first | `mobile_vibrate` FILL 0 | `Retour haptique` | `Vibrations sur les actions importantes` | Switch **on** | 16,1654 358×68 |
 | 19 | Application · middle | `release_alert` FILL 0 | `Journal des nouveautés` | — | `chevron_right` 22 (no target) | 16,1724 358×68 |
 | 20 | Application · last | `info` FILL 0 | `À propos` | — | `chevron_right` 22 (no target) | 16,1794 358×68 |
@@ -451,7 +458,9 @@ Footer `<p>`: margin 0, padding **20 24 0**, centred. `footnote` RF 12/18 400 on
 - Thumb icon `check` **16 dp** in `primary` `#8C4A5A / #FFB1C1`.
 - These are M3 `Switch` metrics with `thumbContent`. Colours: `checkedTrackColor = primary`, `checkedThumbColor = onPrimary`, `checkedIconColor = primary`. Unchecked is not drawn, so use M3 defaults (≈).
 
-### 4.6 ProtocolPriorityRow (rows 8–12)
+### 4.6 ProtocolPriorityRow (rows 8–12): history, not in the app
+
+> History: the app has no user-set priority (see the note at the top of §4). Kept as the mockup drew it.
 
 Row, align centre, gap **12**, padding **8 8 8 16**, background `surfaceContainerLow`. Radius 6, except the last row: 6 6 24 24. Height 64.
 
@@ -470,7 +479,10 @@ Row, align centre, gap **12**, padding **8 8 8 16**, background `surfaceContaine
 
 No drag state (lifted row, elevation, drop indicator) is drawn. Ranks presumably renumber after a drop (≈).
 
-### 4.7 SavedDeviceRow (rows 13–16)
+### 4.7 SavedDeviceRow (rows 13–16): history, not in the app
+
+> History: the app keeps no device, so no saved devices, favourites or rename (see the note at the top of §4). Kept
+> as the mockup drew it.
 
 Row, align centre, gap **12**, padding **10 4 10 16**, background `surfaceContainerLow`. Radius: first 24 24 6 6, then 6. Height 64.
 
@@ -668,7 +680,7 @@ Components from spec 01 that are reused are marked "(spec 01)". Dimensions are i
 | **PageIndicator(count, current)** | Row gap 8. Current = 28 × 8 pill, radius 4, `primary`. Others = 8 × 8, radius 4, `outlineVariant`. A width animation between states is not specified (≈ M3 spring). |
 | **CtaPill(label, trailingIcon = arrow_forward)** | h56, radius 28, `primary` / `onPrimary`, padding 0 × 28, gap 8, `buttonLarge` RF 16/20 600 single line, then the **trailing** 22 icon. Width hugs content. Same metrics as spec 01 `PrimaryPillButton` (which has a *leading* 22 icon), so make one composable with a `leading`/`trailing` icon slot. |
 | **ProtocolShape(protocol / shape, size, glyph, glyphSize, rotation)** (spec 01) | Used at **137** (glyph 52, Onboarding-1) and **160** (glyph 72, Onboarding-3, primary colours). Shape-layer-only rotation with per-instance duration and direction (§0.4). |
-| **ProtocolIconTile(protocol, size, radius, glyphSize)** | Rounded square in the protocol **container** colour, glyph in **on-container**. Presets in this group: 36/r12/20 (priority row), 40/r14/22 (saved device), 44/r14/24 (permission row, tint only), 48/r14/26 (notification large icon), 48/r16/22 (Onboarding-3 chip). |
+| **ProtocolIconTile(protocol, size, radius, glyphSize)** | Rounded square in the protocol **container** colour, glyph in **on-container**. Presets in this group: 36/r12/20 (priority row, history), 40/r14/22 (saved device, history), 44/r14/24 (permission row, tint only), 48/r14/26 (notification large icon), 48/r16/22 (Onboarding-3 chip). |
 | **SegmentedListItem(position, gap, innerRadius)** | Background `surfaceContainerLow`, outer radius 24, inner radius 6 (Réglages) or 8 (Onboarding-2, spec 01 search). Position = first / middle / last / single. Group gap 2 (Réglages), 6 (Onboarding-2) or 4 (spec 01). |
 | **PermissionRow(icon, tint, title, subtitle, state)** | `SegmentedListItem` (inner r 8, gap 6). Padding 12 12 12 14, gap 12. 44/r14 `ProtocolIconTile` + title `permissionTitle` 15/20 600 + subtitle `permissionSubtitle` 12/17 onSurfaceVariant + trailing `PermissionStatePill`. |
 | **PermissionStatePill(state)** | **Granted**: h36, padding 0 12 0 8, radius 18, 1 dp `outlineVariant` border, `check` 18 + gap 4 + RF 13/18 700, colour = success (DLNA accent `#2F6A3E / #97D5A0`). **Request**: button (44 touch) with 36-high filled pill, padding 0 × 14, radius 18, accent bg (AirPlay accent in the mock) and on-accent text RF 13/18 700. **Info**: h28, padding 0 × 10, radius 14, `surfaceContainerHighest` / `onSurfaceVariant`, RF 12/16 700 ls 0.3. |
@@ -679,8 +691,6 @@ Components from spec 01 that are reused are marked "(spec 01)". Dimensions are i
 | **SettingsRow(icon, title, subtitle?, trailing?, bottom?)** | `SegmentedListItem` (inner r 6, gap 2), padding 12 16. Header Row gap 16, min-h 44: 24 icon onSurfaceVariant, title RF 16/22 500 onSurface + optional subtitle RF 13/18 onSurfaceVariant, trailing = `AllcastSwitch` / `chevron_right` 22 onSurfaceVariant / none. Optional `bottom` slot with padding 12 0 0 40. The whole row can be a click target (link rows). |
 | **SegmentedControl(options, selected, equalWidths, icons?)** | Track padding 4, gap 4, radius 24, `surfaceContainerHigh`, h48. Segments: 40 visual / 44 touch, radius 16, padding 0 × 8, gap 4, RF 14/18 600, optional 18 icon. Selected = `primary` / `onPrimary` (icon FILL 1). Unselected = transparent / `onSurfaceVariant` (icon FILL 0). Widths equal (`weight(1f)`) or content-proportional. Single-select, `Role.RadioButton` semantics (≈). Same component as spec 02's `SegmentedRow`, but spec 02 uses the protocol accent for the selected segment instead of primary. |
 | **AllcastSwitch(checked, accent = primary)** | M3 `Switch`: track 52 × 32, thumb 24 with a 16 `check` when checked. Checked: track `primary`, thumb `onPrimary`, icon `primary`. 44 touch height. Unchecked uses M3 defaults (≈). |
-| **ProtocolPriorityList / ProtocolPriorityRow(rank, protocol)** | Row padding 8 8 8 16, gap 12, h64, inner r 6 (the last row closes the group with 24 bottom corners). Rank 24 wide, RF 14/20 700 tnum onSurfaceVariant. 36/r12/20 `ProtocolIconTile`. Name RF 16/22 500 weight 1. 48 drag handle (`drag_indicator` 24 onSurfaceVariant, `contentDescription = "Déplacer <nom>"`). Needs a reorderable lazy list and a11y custom actions (≈). |
-| **SavedDeviceRow(device, favorite, onToggleFavorite, onRename)** | Row padding 10 4 10 16, gap 12, h64. 40/r14/22 tile. Name RF 16/22 500 ellipsis + "Pièce · Protocole" RF 13/18 onSurfaceVariant. 44 star toggle (FILL 1 `primary` "Retirer des favoris" / FILL 0 `onSurfaceVariant` "Ajouter aux favoris"). 44 `edit` button "Renommer". |
 | **SettingsFooter(text)** | Padding 20 24 0, centred, RF 12/18 400 onSurfaceVariant. |
 | **AllcastTileService** (not a composable) | Label `Allcast`. Subtitle = current or last TV short name (`TV du salon`). Icon `cast_connected` while casting (≈ `cast` when idle). `STATE_ACTIVE` while casting. Tap / long-press behaviour per note s-5. |
 | **CastNotification** (not a composable; `NotificationCompat`) | Small icon `cast`. Title `Diffusion de l’écran en cours`. Text `Sur <nom complet> · <durée>`. Large icon = 48/r14 bitmap of the device glyph (26) on its protocol container. Actions `Pause` (`pause`) and `Arrêter` (`stop`). Ongoing FGS. Accent colour `primary`. |
@@ -700,8 +710,8 @@ Components from spec 01 that are reused are marked "(spec 01)". Dimensions are i
 9. **Réglages theme vs mock**: "Système" + "Couleurs dynamiques" on, yet the screen renders in Rose. Confirm that turning dynamic colour on re-themes the app (spec 01 Q13: protocol accents stay fixed). Does "Couleurs dynamiques" hide or disable itself below Android 12?
 10. **Segment widths**: "Qualité par défaut" uses content-proportional widths (`flex 1 1 auto`), while "Thème" and "Résolution maximale" use equal widths. Is this intentional (long `Haute qualité` label) or should all be equal? Only "Thème" has icons.
 11. **Unchecked switch / unselected states**: no unchecked switch is drawn. Use M3 defaults with Rose roles?
-12. **Priority reorder**: drag handle only, or long-press anywhere on the row? What visual feedback while dragging (elevation, scale, colour)? What are the a11y alternative actions (e.g. "Monter" / "Descendre", strings not provided)? Can a protocol be disabled, not just reordered?
-13. **"Mes appareils"**: the list shows 4 devices; "TV Cuisine – Samsung" (Miracast) from Main is missing. Is the list "remembered devices" (Miracast sinks not remembered?) or a curated set? How are devices removed (swipe, menu)? The rename dialog is not designed. Do favourites affect sorting or the "Recommandé" logic on Main?
+12. ~~**Priority reorder**~~ *Not in the app*: no user-set priority (§4 note). Was: drag handle only, or long-press anywhere on the row? What visual feedback while dragging (elevation, scale, colour)? What are the a11y alternative actions (e.g. "Monter" / "Descendre", strings not provided)? Can a protocol be disabled, not just reordered?
+13. ~~**"Mes appareils"**~~ *Not in the app*: no saved devices (§4 note). Was: the list shows 4 devices; "TV Cuisine – Samsung" (Miracast) from Main is missing. Is the list "remembered devices" (Miracast sinks not remembered?) or a curated set? How are devices removed (swipe, menu)? The rename dialog is not designed. Do favourites affect sorting or the "Recommandé" logic on Main?
 14. **Rows without targets**: "Aide", "Journal des nouveautés" and "À propos" have no destination screens. The footer and the top-bar subtitle both show `Allcast 1.0`: should both use `BuildConfig.VERSION_NAME`?
 15. **Top app bar behaviour** on a 1980 dp scroll: pinned, or collapsing with a scrolled-container colour? No scrolled state is drawn.
 16. **List radius / header padding inconsistency**: inner corners are 6 (Réglages), 8 (Onboarding-2, Recherche). Gaps are 2 / 6 / 4. Section headers use padding 16 4 4 here vs 8 4 0 on Recherche (spec 01 §4; Main has no section header). Should these be unified into one `SegmentedListItem` / `SectionHeader` spec?

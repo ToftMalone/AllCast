@@ -25,7 +25,7 @@ Researched 2026-12-11. Labels used throughout:
 
 **Overall recommendation** (details in section 6). Build our own small CASTV2 client in Kotlin and use it for all Cast devices:
 
-- **Photos, videos and music:** the Default Media Receiver (`CC1AD845`), loading `http://<phone-ip>:<port>/...` from our local server.
+- **Photos, videos and music** (removed from the app since, see §2): the Default Media Receiver (`CC1AD845`), loading `http://<phone-ip>:<port>/...` from our local server.
 - **Mirroring:** Cast Streaming to `0F5096E8`.
 - **Fallback for devices that refuse `0F5096E8`:** an MSE-over-WebSocket custom receiver.
 
@@ -167,6 +167,10 @@ https://developer.android.com/privacy-and-security/local-network-permission:
 ---
 
 ## 2. Default Media Receiver (`CC1AD845`) for photos, videos and music
+
+> **Removed from the app (December 2026, the owner's decision):** Allcast casts the screen only. Media casting (photos,
+> videos and music through the Default Media Receiver) is gone, and a photo or a video goes to the TV by mirroring.
+> This section, and what sections 0 and 6 say of the Default Media Receiver, are kept for the record.
 
 ### 2.1 What it is (VERIFIED)
 

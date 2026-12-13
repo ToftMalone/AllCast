@@ -15,7 +15,8 @@ chaque appareil (Google Cast, AirPlay, Miracast) et choisit seul le meilleur che
 
 ## 🚧 Avancement
 
-Allcast se construit étape par étape ([le plan](docs/PLAN.md)). Chaque étape ne livre que ce qui marche vraiment.
+Allcast se construit étape par étape ([le plan](docs/PLAN.md), qui fait correspondre ses propres étapes à celles-ci).
+Chaque étape ne livre que ce qui marche vraiment.
 
 | Étape | Contenu | État |
 | --- | --- | --- |
