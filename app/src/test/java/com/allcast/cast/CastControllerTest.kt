@@ -934,6 +934,39 @@ class CastControllerTest {
         w.done()
     }
 
+    /** While the cast is paused (by the user or a call), the volume keys are the phone's own, never the TV's. */
+    @Test fun aPauseGivesTheVolumeKeysBackToThePhone() = runTest {
+        val w = World(this)
+        w.host.settings = AppSettings(soundOnTv = true)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().tvVolume.value = TvVolume(0.5)
+        advanceUntilIdle()
+        assertNotNull(w.cast.tvVolume.value)
+        // The user's pause.
+        w.cast.togglePause()
+        advanceUntilIdle()
+        assertNull(w.cast.tvVolume.value)
+        w.cast.adjustTvVolume(1)
+        runCurrent()
+        assertTrue(w.conn().volumes.isEmpty())
+        w.cast.togglePause()
+        advanceUntilIdle()
+        assertEquals(TvVolume(0.5), w.cast.tvVolume.value)
+        // A call.
+        w.host.phone.inCall.value = true
+        runCurrent()
+        assertNull(w.cast.tvVolume.value)
+        w.cast.adjustTvVolume(1)
+        runCurrent()
+        assertTrue(w.conn().volumes.isEmpty())
+        w.host.phone.inCall.value = false
+        advanceTimeBy(CastController.CALL_END_GRACE_MS + 1)
+        runCurrent()
+        assertNotNull(w.cast.tvVolume.value)
+        w.done()
+    }
+
     /** A volume request still waiting for the TV when the session ends leaves the keys on the phone. */
     @Test fun volumeAnswerAfterTheEndLeavesTheKeysOnThePhone() = runTest {
         // The TV takes its time to answer the teardown: the session's coroutines live on meanwhile.

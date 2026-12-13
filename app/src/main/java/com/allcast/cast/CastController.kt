@@ -540,9 +540,13 @@ class CastController(
         }
         run.linkJob = run.scope.launch { followLink(run, capture, retryFirst = false) }
         run.scope.launch {
-            // The keys drive the TV only while its sound is the phone's: a session live (or paused), its sound sent.
+            // The keys drive the TV only while its sound is the phone's: a session live, its sound sent. Never while
+            // paused (by the user, a call, the lock screen or heat) or lost: the keys are then the phone's own.
             val volume = run.links.flatMapLatest { it?.connection?.tvVolume ?: flowOf(null) }
-            combine(volume, _session.map { s -> s != null && s.status != SessionStatus.Lost && s.soundToTv(true) }.distinctUntilChanged()) { v, on ->
+            val keysOnTv = _session.map { s ->
+                s != null && s.status != SessionStatus.Lost && s.status != SessionStatus.Paused && s.soundToTv(true)
+            }.distinctUntilChanged()
+            combine(volume, keysOnTv) { v, on ->
                 if (on) v else null
             }.collect { v ->
                 if (mirror !== run) return@collect
@@ -552,7 +556,7 @@ class CastController(
                     log(
                         run.device, run.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ok,
                         detail = if (v != null) "the phone's volume keys drive the TV's volume (now ${v.describe()}); the phone's own volume is left as it is"
-                        else "the phone's volume keys are back on the phone (the TV's volume cannot be driven, or its sound is not the phone's now)",
+                        else "the phone's volume keys are back on the phone (cast paused or TV lost, the TV's volume cannot be driven, or its sound is not the phone's now)",
                     )
                 }
             }
