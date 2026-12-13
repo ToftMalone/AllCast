@@ -95,7 +95,8 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
     val devices by vm.devices.collectAsStateWithLifecycle()
     val d = devices.firstOrNull { it.id == device.id } ?: device
     val toaster = LocalToaster.current
-    val unavailable = S(R.string.unavailable_mirroring)
+    val deviceGone = S(R.string.mirror_device_gone)
+    val notReceivable = S(R.string.mirror_not_receivable)
     val chosen by vm.source.collectAsStateWithLifecycle()
     val source = if (chosen == ScreenSource.SingleApp && !singleAppSupported) ScreenSource.WholeScreen else chosen
     // The protocol picked on the home screen (else the recommended one): the one this page starts with.
@@ -198,8 +199,12 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 val canMirror = d.mirrorProtocol != null
                 PillButton(
                     S(R.string.castflow_mirror),
-                    // Its protocol does not mirror yet (it lands in a later version): say so rather than pretend.
-                    onClick = { haptics.confirm(); if (!vm.startMirroring(d.id)) toaster.show(unavailable) },
+                    // Refused when the device has just left the list, or when none of its protocols receives a
+                    // screen: the snackbar says which.
+                    onClick = {
+                        haptics.confirm()
+                        if (!vm.startMirroring(d.id)) toaster.show(if (vm.device(d.id) == null) deviceGone else notReceivable)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Sym.Cast,
                     bg = accent.accent,

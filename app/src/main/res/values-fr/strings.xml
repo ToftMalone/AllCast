@@ -31,7 +31,8 @@
         <item quantity="other">%d appareils</item>
     </plurals>
 
-    <!-- Ce qui ne marche pas encore : dit dans un snackbar plutôt que simulé (les protocoles arrivent dans les versions suivantes). -->
-    <string name="unavailable_mirroring">La duplication de l’écran arrive dans une prochaine version</string>
-    <string name="unavailable_airplay_code">L’appairage AirPlay arrive dans une prochaine version</string>
+    <!-- Pourquoi « Dupliquer l’écran » ou un code tapé n’a mené nulle part, dans un snackbar. -->
+    <string name="mirror_device_gone">Cet appareil n’est plus sur le réseau</string>
+    <string name="mirror_not_receivable">Aucun protocole de cet appareil ne peut recevoir l’écran</string>
+    <string name="pin_not_awaited">La TV n’attend plus de code : la connexion s’est arrêtée</string>
 </resources>

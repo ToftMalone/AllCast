@@ -86,12 +86,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { g.settings.block() }
     }
 
-    /** New versions from the GitHub releases (checked at launch, at most every 6 hours). */
+    /** New versions from the GitHub releases (checked at every launch, as in All Radio Tools). */
     val updater get() = g.updater
 
     init {
         viewModelScope.launch {
-            runCatching { g.updater.check(autoInstall = false) }
+            // At every launch: a newer GitHub release is offered in a window with its notes. A launch while offline
+            // stays silent.
+            runCatching { g.updater.check(autoInstall = false, force = true) }
             g.updater.forgetFailedCheck()
         }
     }

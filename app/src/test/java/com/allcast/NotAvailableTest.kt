@@ -70,14 +70,23 @@ class NotAvailableTest {
 
     @Test fun expressMirroring() {
         val vm = start(NavState(selected = "tv-salon"))
-        tapSays(vm, "Dupliquer l’écran", "La duplication de l’écran arrive dans une prochaine version", Page.Home)
+        tapSays(vm, "Dupliquer l’écran", "Aucun protocole de cet appareil ne peut recevoir l’écran", Page.Home)
         assertNull(vm.connect.value)
     }
 
     @Test fun screenTabMirroring() {
         val vm = start(NavState(selected = "tv-salon", page = Page.Device("tv-salon")))
-        tapSays(vm, "Dupliquer l’écran", "La duplication de l’écran arrive dans une prochaine version", Page.Device("tv-salon"))
+        tapSays(vm, "Dupliquer l’écran", "Aucun protocole de cet appareil ne peut recevoir l’écran", Page.Device("tv-salon"))
         assertNull(vm.session.value)
+    }
+
+    /** A code typed while no protocol waits for one (the connection stopped meanwhile): the snackbar says so. */
+    @Test fun pinNobodyWaits() {
+        val vm = start(NavState(selected = "tv-salon", page = Page.Pin("tv-salon")))
+        for (digit in listOf("1", "2", "3", "4")) { compose.onNodeWithText(digit).performClick(); advance(100) }
+        advance(600)
+        compose.onNodeWithText("La TV n’attend plus de code\u00a0: la connexion s’est arrêtée").assertExists()
+        assertEquals(Page.Pin("tv-salon"), vm.nav.value.page)
     }
 
     /** Nothing found: the page offers a new search (discovery searches again), and no way to add a device by hand. */

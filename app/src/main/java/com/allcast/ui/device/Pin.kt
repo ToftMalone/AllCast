@@ -95,7 +95,7 @@ fun PinScreen(vm: MainViewModel, id: String) {
     val haptics = AllcastTheme.haptics
     var code by rememberSaveable(id) { mutableStateOf("") }
     val toaster = LocalToaster.current
-    val unavailable = S(R.string.unavailable_airplay_code)
+    val notAwaited = S(R.string.pin_not_awaited)
 
     LaunchedEffect(code) {
         if (code.length == PIN_LENGTH) {
@@ -103,8 +103,8 @@ fun PinScreen(vm: MainViewModel, id: String) {
             delay(250)
             if (vm.submitPin(code)) haptics.confirm()
             else {
-                // Pairing comes with the AirPlay protocol: no code is accepted until then.
-                toaster.show(unavailable)
+                // No protocol waits for a code any more (the connection was cancelled or timed out meanwhile).
+                toaster.show(notAwaited)
                 code = ""
             }
         }

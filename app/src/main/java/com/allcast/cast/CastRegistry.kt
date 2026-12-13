@@ -34,7 +34,7 @@ class CastRegistry(protocols: List<CastProtocol>) {
 
     /**
      * The protocol that does [need] best on [device] (Device.Ranking) among those implemented, or null: then the app
-     * says it is not available yet. [except]: protocols already tried and failed for this cast; the next
+     * says this device cannot do it. [except]: protocols already tried and failed for this cast; the next
      * one in the same ranking comes back (the controller's fallback, docs/cast-core.md §3).
      */
     fun best(device: Device, need: Capability, except: Set<Protocol> = emptySet()): CastProtocol? {

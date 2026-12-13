@@ -38,7 +38,8 @@
         <item quantity="other">%d devices</item>
     </plurals>
 
-    <!-- What does not work yet: said in a snackbar instead of pretending (the protocols land in later versions). -->
-    <string name="unavailable_mirroring">Screen mirroring comes in a later version</string>
-    <string name="unavailable_airplay_code">AirPlay pairing comes in a later version</string>
+    <!-- Why « Mirror screen » or a typed code went nowhere, in a snackbar. -->
+    <string name="mirror_device_gone">This device is no longer on the network</string>
+    <string name="mirror_not_receivable">None of this device’s protocols can receive the screen</string>
+    <string name="pin_not_awaited">The TV no longer waits for a code: the connection has stopped</string>
 </resources>

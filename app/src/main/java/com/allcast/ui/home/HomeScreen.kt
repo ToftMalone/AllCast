@@ -122,7 +122,8 @@ private fun DevicesHome(
     // the ranking's order.
     val hero = vm.recommended(devices)
     val toaster = LocalToaster.current
-    val unavailableMirroring = S(R.string.unavailable_mirroring)
+    val deviceGone = S(R.string.mirror_device_gone)
+    val notReceivable = S(R.string.mirror_not_receivable)
     val tiles = devices.filter { it !== hero }
     // Room for the dock (All Radio Tools' 128 dp dock space) once a device is picked.
     val bottom by animateDpAsState(if (selected != null) 128.dp else 16.dp, tween(300, easing = Motion.Emphasized), label = "homeBottom")
@@ -156,7 +157,8 @@ private fun DevicesHome(
             onExpress = {
                 // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
                 if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
-                else if (!vm.startMirroring(d.id)) toaster.show(unavailableMirroring)
+                // Refused when the device has just left the list, or when none of its protocols receives a screen.
+                else if (!vm.startMirroring(d.id)) toaster.show(if (vm.device(d.id) == null) deviceGone else notReceivable)
             },
             modifier = modifier,
         )

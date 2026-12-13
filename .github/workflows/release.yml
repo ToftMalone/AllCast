@@ -25,7 +25,7 @@ jobs:
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Vérifier les secrets de signature
         run: |
@@ -40,7 +40,20 @@ jobs:
           test -f ".github/release-notes/$t.md" || { echo "::error::Notes manquantes : .github/release-notes/$t.md"; exit 1; }
           echo "name=$t" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-java@v4
+      - name: Vérifier la version de l'app
+        run: |
+          # Le versionName de app/build.gradle.kts doit être le tag sans son « v » (v0.2 -> 0.2) : sinon l'APK publié
+          # se croirait toujours en retard (ou en avance) sur la release, et la mise à jour intégrée tournerait en rond.
+          t="${{ steps.tag.outputs.name }}"
+          v="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
+          if [ -z "$v" ]; then echo "::error::versionName introuvable dans app/build.gradle.kts."; exit 1; fi
+          if [ "$v" != "${t#v}" ]; then
+            echo "::error::versionName vaut « $v » dans app/build.gradle.kts, mais le tag est « $t » : mettez versionName = \"${t#v}\" (et augmentez versionCode)."
+            exit 1
+          fi
+          echo "versionName $v = tag $t"
+
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -51,7 +64,10 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-37.2" "build-tools;37.0.0"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Tests unitaires
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Construire l'APK signé
         run: |
@@ -73,7 +89,7 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Publier la release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}

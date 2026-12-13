@@ -291,7 +291,7 @@ class CastController(
      * the sound goes to the TV), then connects ([onConsent]). [preferred]: the protocol the user picked on the home
      * screen, tried first; when it fails, the rest of the ranking follows (CastRegistry.mirrorOptions). Null, or a
      * protocol that cannot mirror [device]: the recommended one. False when no implemented protocol can mirror to it:
-     * the caller says it is not available yet.
+     * the caller says why (the device left, or none of its protocols receives a screen).
      */
     fun startMirroring(device: Device, source: ScreenSource, preferred: Protocol? = null): Boolean =
         start(device, source, preferred, "preferred by the user")
