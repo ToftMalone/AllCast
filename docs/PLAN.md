@@ -25,7 +25,7 @@ Sources de ce plan :
 
 ## 1. Architecture
 
-Un seul module `:app`, comme All Radio Tools (AGP 9.4.1, Kotlin 2.4.20, Compose BOM 2026.09.00, material3 1.5.0-alpha29, compileSdk 37.2, minSdk 31, targetSdk 37, JVM 17). Paquet proposé : `com.allcast`.
+Un seul module `:app`, comme All Radio Tools (AGP 9.4.1, Kotlin 2.4.20, Compose BOM 2026.09.00, material3 1.5.0-alpha29, compileSdk 37.2, minSdk 31, targetSdk 37, JVM 17). Paquet : `com.allcast`.
 
 ```
 com.allcast
@@ -78,7 +78,7 @@ Principes :
 
 ## 3. Écarts avec la demande initiale (validés)
 
-1. **Google Cast sans le SDK officiel.** Les conditions du SDK imposent le bouton Cast officiel sur chaque page diffusable. Le SDK envoie des statistiques à Google (`CAST_SENDER_SDK`), dépend de Google Play services et ne sait pas se connecter par adresse IP. Proposition : client CASTV2 en Kotlin (port 8009). Les médias passent par le Default Media Receiver. L'écran passe par Cast Streaming vers le récepteur de duplication intégré de Google (`0F5096E8`, référence open source Open Screen). Rien à enregistrer dans la Google Cast Developer Console. Risque : ce protocole n'est pas documenté publiquement par Google. Repli possible : récepteur web personnalisé (MSE via WebSocket), qui demande la console (5 $) et un hébergement HTTPS.
+1. **Google Cast sans le SDK officiel.** Les conditions du SDK imposent le bouton Cast officiel sur chaque page diffusable. Le SDK envoie des statistiques à Google (`CAST_SENDER_SDK`), dépend de Google Play services et ne sait pas se connecter par adresse IP. Proposition : client CASTV2 en Kotlin (port 8009). Les médias passent par le Default Media Receiver (depuis : retirés avec la diffusion de médias). L'écran passe par Cast Streaming vers le récepteur de duplication intégré de Google (`0F5096E8`, référence open source Open Screen). Rien à enregistrer dans la Google Cast Developer Console. Risque : ce protocole n'est pas documenté publiquement par Google. Repli possible : récepteur web personnalisé (MSE via WebSocket), qui demande la console (5 $) et un hébergement HTTPS.
 2. **AirPlay.** Médias via la file de lecture AirPlay 2 et appairage par code PIN. L'écran est un flux HLS en direct, affiché « en différé (~5–10 s) ». (Depuis : les médias sont retirés, et la recopie d'écran en direct d'AirPlay, type 110 sans FairPlay, marche sur la TV Philips du propriétaire ; le HLS différé reste, en repli.) Pas d'enceintes AirPlay (HomePod, Sonos) en v1. Identité d'émetteur honnête, sans se faire passer pour un appareil Apple.
 3. **DLNA : écran en différé**, proposé seulement si la TV accepte le flux. (Retiré ensuite, voir la décision en tête.)
 4. **Son de l'écran** : `AudioPlaybackCapture` exige l'accès au micro (`RECORD_AUDIO`), demandé seulement à l'activation de « Son sur la TV ». « Le téléphone reste silencieux » = coupure réelle du volume média, rétabli à la fin.

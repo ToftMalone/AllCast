@@ -59,7 +59,12 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
-                if (it.name == "testDebugUnitTest") it.exclude(plainJvmTests)
+                if (it.name == "testDebugUnitTest") {
+                    it.exclude(plainJvmTests)
+                    // With the configuration cache Gradle runs a project's tasks in parallel: the Robolectric tests
+                    // wait for the plain-JVM ones, so the loopback tests' timing never shares the CPU with them.
+                    it.mustRunAfter("testDebugJvmTest")
+                }
                 it.systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.path)
                 // Plain JVM tests read the French texts (Robolectric ones get them from their locale qualifier).
                 it.systemProperty("allcast.strings", file("src/main/res/values-fr").path)
@@ -101,7 +106,8 @@ val testDebugJvmTest = tasks.register<Test>("testDebugJvmTest") {
     systemProperty("allcast.jvmTests", "true")
     jvmArgs("-Duser.language=fr", "-Duser.country=FR")
 }
-tasks.named("check") { dependsOn(testDebugJvmTest) }
+// `test` and `check` run both (AGP creates `test` with the variants, hence the lazy lookup by name).
+tasks.named { it == "test" || it == "check" }.configureEach { dependsOn(testDebugJvmTest) }
 
 kotlin {
     compilerOptions {

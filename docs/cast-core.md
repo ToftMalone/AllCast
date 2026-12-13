@@ -420,7 +420,9 @@ Two Gradle tasks, each in its own JVM (`app/build.gradle.kts`, `plainJvmTests`):
 - `./gradlew :app:testDebugUnitTest`: the rest, that is the Robolectric tests (screens, screenshots,
   `TvVolumeKeysTest`, `GalleryFocusTest`…) and the plain tests of `capture/`, `ui/` and the root package.
 
-`check`, the CI and the release run both. Why apart: a Robolectric test installs Conscrypt as the JVM's first security
+`test`, `check`, the CI and the release run both, the plain-JVM tests first: under the configuration cache Gradle runs
+a project's tasks in parallel, and `testDebugUnitTest` must run after `testDebugJvmTest`, so the loopback tests never
+share the CPU with Robolectric's rendering. Why apart: a Robolectric test installs Conscrypt as the JVM's first security
 provider, after which neither Conscrypt's TLS server nor the JDK's can run on a desktop JVM. So
 `protocol/googlecast/CastTlsTest`'s `acceptsASelfSignedReceiverAndSpeaksCastv2`, the only test of CASTV2 over real
 TLS (a self-signed receiver certificate made with the JDK's keytool, accepted and pinned by `CastTls`), was always

@@ -11,7 +11,8 @@ import androidx.core.content.ContextCompat
  * - local network (mDNS, HTTP to the TVs): Android 17's ACCESS_LOCAL_NETWORK; nothing to grant before;
  * - Wi-Fi Direct scans (Miracast screens): NEARBY_WIFI_DEVICES (`neverForLocation`) from Android 13;
  *   ACCESS_FINE_LOCATION on Android 12/12L, used only when the user granted it in Android's settings: Allcast never
- *   asks for the location.
+ *   asks for the location. The approximate location alone (ACCESS_COARSE_LOCATION, declared with it as Android 12+
+ *   wants) is not enough: the home screen's notice asks for the precise one.
  * The onboarding's « Réseau local » row and the home screen's « Autoriser l’accès » ask for [requested] together (one
  * dialog: they share the Nearby devices group).
  */

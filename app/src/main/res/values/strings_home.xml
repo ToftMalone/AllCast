@@ -40,7 +40,7 @@
     <!-- When Wi-Fi Direct scans are not allowed: Miracast screens are not looked for. -->
     <string name="home_miracast_off_title">Miracast screens not searched</string>
     <string name="home_miracast_off_nearby">Allow nearby devices to also find the TVs that only speak Miracast.</string>
-    <string name="home_miracast_off_location">On this Android version, finding Miracast TVs needs the location permission, which Allcast doesn’t ask for. You can grant it in Android’s settings.</string>
+    <string name="home_miracast_off_location">On this Android version, finding Miracast TVs needs the precise location permission, which Allcast doesn’t ask for. You can grant it in Android’s settings, with “Use precise location” on.</string>
     <string name="home_miracast_off_allow">Also look for Miracast TVs</string>
 
     <string name="home_empty_title">No device found</string>

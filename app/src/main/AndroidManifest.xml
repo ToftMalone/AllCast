@@ -13,7 +13,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- Wi-Fi Direct scans need the location on Android 12/12L. Allcast never asks for it: it is used only if the user
          granted it in Android's settings (and then also shows the Wi-Fi network's name). Android 12+ wants the coarse
-         location declared with the fine one (the user may grant only the approximate location). -->
+         location declared with the fine one, so the user may grant only the approximate location: Wi-Fi Direct needs
+         the precise one, and the home screen's notice says so (home_miracast_off_location). -->
     <uses-permission
         android:name="android.permission.ACCESS_COARSE_LOCATION"
         android:maxSdkVersion="32" />

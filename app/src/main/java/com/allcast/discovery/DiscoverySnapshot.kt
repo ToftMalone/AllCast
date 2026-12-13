@@ -8,7 +8,7 @@ enum class WifiDirectAccess {
     Available,
     /** Android 13+: the « Appareils à proximité » permission (NEARBY_WIFI_DEVICES) is not granted. */
     NeedsNearbyPermission,
-    /** Android 12/12L: Wi-Fi Direct scans need the location permission, which Allcast does not ask for. */
+    /** Android 12/12L: Wi-Fi Direct scans need the precise location permission, which Allcast does not ask for. */
     NeedsLocation,
     /** The phone has no Wi-Fi Direct. */
     Unsupported,
