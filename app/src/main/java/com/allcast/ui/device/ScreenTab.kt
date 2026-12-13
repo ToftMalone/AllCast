@@ -178,15 +178,16 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
             // Only the whole screen shows the notifications, and only while « Ne pas déranger » is off.
             AnimatedVisibility(
                 visible = source == ScreenSource.WholeScreen && !tipDismissed && !dndOn,
-                enter = fadeIn(tween(200, 80)) + expandVertically(tween(300, easing = Motion.Emphasized)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(300, easing = Motion.Emphasized)),
+                // All Radio Tools' AdviceCard: it unfolds and folds away on the default springs.
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
             ) {
                 TintedBanner(
                     icon = Sym.NotificationsOff,
                     title = S(R.string.castflow_dnd_title),
                     body = S(R.string.castflow_dnd_body),
                     tint = AllcastTheme.protocols.warning,
-                    onDismiss = { haptics.tick(); tipDismissed = true },
+                    onDismiss = { tipDismissed = true },
                     dismissLabel = S(R.string.castflow_dnd_dismiss),
                 )
             }

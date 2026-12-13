@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -203,9 +204,11 @@ private fun DevicesHome(
                 else -> null
             }
             var noticeHidden by rememberSaveable { mutableStateOf(false) }
+            // All Radio Tools' AdviceCard: it unfolds and folds away on the default springs.
             AnimatedVisibility(
                 miracastOff != null && !noticeHidden,
-                exit = fadeOut(tween(150)) + shrinkVertically(tween(300, easing = Motion.Emphasized)),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     TintedBanner(
@@ -279,7 +282,7 @@ private fun NoDeviceHome(
             WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
             else -> null
         }
-        AnimatedVisibility(!tipHidden, exit = fadeOut(tween(150)) + shrinkVertically(tween(300, easing = Motion.Emphasized))) {
+        AnimatedVisibility(!tipHidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             TintedBanner(
                 icon = if (miracastOff != null) Sym.Info else Sym.Lightbulb,
                 title = S(if (miracastOff != null) R.string.home_miracast_off_title else R.string.home_tip_title),

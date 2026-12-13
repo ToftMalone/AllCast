@@ -92,7 +92,8 @@ private fun cardMotion(state: CardState): Triple<Modifier, Float, Dp> {
             // Per-draw alpha: an offscreen layer would clip the selection ring drawn outside the bounds.
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-    return Triple(m, ring, elevation)
+    // Fade the shadow with the card, or it shows through the card while it is half transparent (All Radio Tools).
+    return Triple(m, ring, elevation * ((alpha - 0.5f) * 2f).coerceIn(0f, 1f))
 }
 
 /**

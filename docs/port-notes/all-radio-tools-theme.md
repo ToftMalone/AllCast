@@ -1252,6 +1252,9 @@ mockup differed, ART won. What that changed in Allcast:
   (`segment`). The onboarding shapes and badge pop, and the access pill fades its fill, with its check popping in.
   The page dots use `spring(0.7, 450)`. The spinner is ART's (90° arc, 800 ms). `BlinkDot` and `PulseRing` default to
   1 600 ms. Switch rows and `PillButton` fire no haptic of their own; the start actions fire `confirm`.
+  A card's shadow fades with the card as it dims, as in ART. The dismissable banners unfold and fold away on the
+  default springs, with no haptic on dismiss (ART's `AdviceCard`). The onboarding « Autoriser » fires `confirm` on the
+  press only, not again when Android answers.
 - **Launcher and splash**: the cookie is drawn at ART's biscuit size, and the splash follows ART's timings, ring
   included.
 - Left as they were: the classic-icon notification glyphs (Allcast keeps Rounded Symbols there, like everywhere in the

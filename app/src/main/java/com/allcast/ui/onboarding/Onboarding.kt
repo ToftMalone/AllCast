@@ -276,14 +276,9 @@ private fun PermissionsPage(vm: MainViewModel) {
         permissions.any { !context.has(it) && !activity.shouldShowRequestPermissionRationale(it) }
 
     // The same request as the home screen's « Autoriser l’accès »; discovery searches again once it is answered.
-    val requestNetwork = rememberNetworkAccessRequest(vm) { granted ->
-        refresh++
-        if (granted) haptics.confirm()
-    }
-    val notificationsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        refresh++
-        if (granted) haptics.confirm()
-    }
+    // The press confirms; the answer itself does not buzz again (All Radio Tools' permissions page).
+    val requestNetwork = rememberNetworkAccessRequest(vm) { refresh++ }
+    val notificationsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
 
     PageColumn(Arrangement.Top) {
         Text(
