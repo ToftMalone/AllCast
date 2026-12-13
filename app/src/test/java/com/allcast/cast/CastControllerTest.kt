@@ -425,6 +425,32 @@ class CastControllerTest {
         w.done()
     }
 
+    /** A host whose device list ends at once (CastHost's default, no discovery): each attempt still waits its turn. */
+    @Test fun noDiscoveryLeavesTheReconnectionToItsBackoff() = runTest {
+        val w = World(this)
+        val noDiscovery = object : CastHost by w.host {
+            override val devices: kotlinx.coroutines.flow.Flow<List<Device>> = kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+        val c = CastController(noDiscovery, w.cast.registry, w.scope, journal = w.journal)
+        assertTrue(c.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        c.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, c.session.value?.status)
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceTimeBy(999)
+        runCurrent()
+        assertEquals(SessionStatus.Lost, c.session.value?.status)
+        assertEquals(1, w.proto!!.connects)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(2, w.proto.connects)
+        assertEquals(SessionStatus.Live, c.session.value?.status)
+        c.stopSession()
+        advanceUntilIdle()
+        w.done()
+    }
+
     @Test fun aTvBackAtAnotherAddressIsReachedThere() = runTest {
         val w = World(this)
         w.mirror()

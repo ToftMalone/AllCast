@@ -27,8 +27,9 @@ import java.util.concurrent.TimeUnit
  * - the display renders into [inputSurface] (a SurfaceTexture); each new frame is taken at once (updateTexImage, so
  *   the display never waits), and drawn into the encoder's surface at the content rectangle of the frame (black around
  *   it: the pillar boxes of a portrait phone on a landscape canvas), with the frame's own timestamp, at most at the
- *   encoder's rate ([setOutput]'s fps): a 120 Hz screen sending to a 30 fps stream is drawn 30 times a second, a
- *   frame that comes too soon being drawn once its turn comes if no newer one did (so the last picture always goes);
+ *   encoder's rate ([setOutput]'s fps): a 120 Hz screen sending to a 30 fps stream is drawn 30 times a second, the
+ *   frames that come on time drawn at once, one that comes too soon drawn a little after its turn if no newer one came
+ *   by then (so the last picture always goes) ([FramePacer]);
  * - [paused]: frames are not drawn, so the encoder repeats the last one (the TV keeps the paused picture); resumed,
  *   the newest frame is drawn at once;
  * - once a second (four times with [steadyReadback]), a small copy is read back into one of two reused arrays: the
@@ -69,9 +70,8 @@ class GlRelay private constructor(
     private var aTex = 0
     private var uTex = 0
     private var frames = 0L
-    private var lastPtsNs = 0L
-    /** The encoder's rate: frames are drawn at least this far apart (ns, by their timestamps). */
-    private var frameIntervalNs = 1_000_000_000L / 30
+    /** At the encoder's rate at most: which frame is drawn, and when ([setOutput] sets its rate). */
+    private val pacer = FramePacer()
     /** The newest frame's timestamp, and whether it has not been drawn yet (it came too soon after the last one). */
     private var newestTs = 0L
     private var pending = false
@@ -95,10 +95,10 @@ class GlRelay private constructor(
             if (resume) handler.post(drawResumed)
         }
 
-    /** Draws the newest frame, which came too soon after the last one drawn, at its turn. */
+    /** Draws the newest frame, which came too soon after the last one drawn and had no newer one after it, at its turn. */
     private val drawNewest = Runnable {
         if (closed || frames == 0L) return@Runnable
-        runCatching { drawOutput(maxOf(newestTs, lastPtsNs + frameIntervalNs)) }.onFailure { Log.w(TAG, "newest frame", it) }
+        runCatching { drawOutput(pacer.lateTs(newestTs)) }.onFailure { Log.w(TAG, "newest frame", it) }
     }
 
     /** The pause ended: the screen as it is now goes at once, even if it does not change (a still screen sends none). */
@@ -133,7 +133,7 @@ class GlRelay private constructor(
             if (closed) return
             if (frames > 0) runCatching { drawOutput(System.nanoTime()) }.onFailure { Log.w(TAG, "crop frame", it) }
             // At the encoder's rate, not faster: the frames past it would be dropped.
-            if (progress(SystemClock.elapsedRealtime()) < 1f) handler.postDelayed(this, maxOf(FRAME_MS, frameIntervalNs / 1_000_000))
+            if (progress(SystemClock.elapsedRealtime()) < 1f) handler.postDelayed(this, maxOf(FRAME_MS, pacer.intervalNs / 1_000_000))
             else onCropSettled?.invoke(cropTo.takeIf { it != NormRect.FULL })
         }
     }
@@ -222,7 +222,7 @@ class GlRelay private constructor(
         frameWidth = width
         frameHeight = height
         content = rect
-        frameIntervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
+        pacer.intervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
     }
 
     /** The display's size changed (rotation): the input buffers follow, and the picture's place in the frame. */
@@ -281,13 +281,12 @@ class GlRelay private constructor(
             newestTs = ts
             if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
             // Paced by the frames' own times, as the encoder drops them (KEY_MAX_FPS_TO_ENCODER), a little early allowed.
-            val due = lastPtsNs + frameIntervalNs - PACE_SLACK_NS
-            if (ts >= due) {
+            if (pacer.onTime(ts)) {
                 drawOutput(ts)
             } else if (!pending) {
-                // Too soon: drawn at its turn unless a newer frame comes first (which is then drawn instead).
+                // Too soon: drawn after its turn unless a newer frame comes by then (drawn instead, on time).
                 pending = true
-                handler.postDelayed(drawNewest, ((due - ts) / 1_000_000).coerceAtLeast(1))
+                handler.postDelayed(drawNewest, pacer.waitMs(ts))
             }
         } catch (e: RuntimeException) {
             Log.w(TAG, "relay frame", e)
@@ -316,8 +315,7 @@ class GlRelay private constructor(
         cropTex.position(0)
         draw(flip = false, texCoords = cropTex)
         // Redraws between the screen's frames: the times only go forward.
-        val pts = maxOf(ts, lastPtsNs + 1_000)
-        lastPtsNs = pts
+        val pts = pacer.drawn(ts)
         EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
         EGL14.eglSwapBuffers(display, encoderSurface)
     }
@@ -403,8 +401,6 @@ class GlRelay private constructor(
         private const val READ_MS = 1_000L
         /** A gallery in front: four a second, for its photo's detection. */
         private const val STEADY_READ_MS = 250L
-        /** A frame may come this much before its turn and be drawn (the screen's timing jitters). */
-        private const val PACE_SLACK_NS = 2_000_000L
         /** The crop's move. */
         private const val CROP_MS = 350L
         private const val FRAME_MS = 16L
@@ -453,5 +449,35 @@ class GlRelay private constructor(
         /** An RGBA readback as a Bitmap (the session page's preview). */
         fun bitmap(rgba: ByteArray, width: Int, height: Int): Bitmap =
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(ByteBuffer.wrap(rgba)) }
+    }
+}
+
+/**
+ * Which of the screen's frames GlRelay draws for the encoder, and when: at its rate at most ([intervalNs]), by the
+ * frames' own timestamps (the encoder would drop the others, KEY_MAX_FPS_TO_ENCODER, after the GPU drew them). A frame
+ * that comes too soon waits until half a frame past its turn: the screen's next frame, when it comes on time, is drawn
+ * instead, at once (the freshest picture, no added delay); with none, the waiting frame goes then, stamped with its
+ * turn, so the last picture always reaches the TV. The GL thread only.
+ */
+internal class FramePacer(var intervalNs: Long = 1_000_000_000L / 30) {
+    /** The presentation time of the last picture drawn (they only go forward). */
+    var lastNs = 0L
+        private set
+
+    /** Whether a frame stamped [ts] is drawn now; else it waits [waitMs] for a newer one. */
+    fun onTime(ts: Long): Boolean = ts >= lastNs + intervalNs - SLACK_NS
+
+    /** How long a frame stamped [ts] that came too soon waits before it is drawn itself (ms, from its arrival). */
+    fun waitMs(ts: Long): Long = ((lastNs + intervalNs + intervalNs / 2 - ts) / 1_000_000).coerceAtLeast(1)
+
+    /** The presentation time of a waiting frame stamped [ts], drawn late: its turn. */
+    fun lateTs(ts: Long): Long = maxOf(ts, lastNs + intervalNs)
+
+    /** A picture drawn for [ts]: its presentation time, never back nor the same as the last one. */
+    fun drawn(ts: Long): Long = maxOf(ts, lastNs + 1_000).also { lastNs = it }
+
+    companion object {
+        /** A frame may come this much before its turn and be drawn (the screen's timing jitters). */
+        const val SLACK_NS = 2_000_000L
     }
 }

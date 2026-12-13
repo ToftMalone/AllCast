@@ -25,7 +25,8 @@ open class AllcastApplication : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { com.allcast.capture.PhoneSilencer.restoreNow() }
-            previous?.uncaughtException(thread, error)
+            // None before (a bare JVM, the tests): the error is still printed, as the JVM would have.
+            if (previous != null) previous.uncaughtException(thread, error) else error.printStackTrace()
         }
     }
 

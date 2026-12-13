@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -864,7 +866,10 @@ class CastController(
     private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle): Boolean {
         for ((i, wait) in backoffMs.withIndex()) {
             setLost(run, true, i + 1)
-            withTimeoutOrNull(wait) { host.devices.first { moved(run, it) != null } }
+            withTimeoutOrNull(wait) {
+                // A list that ends without the TV elsewhere (no discovery) leaves the wait to its full length.
+                if (host.devices.firstOrNull { moved(run, it) != null } == null) awaitCancellation()
+            }
             run.link?.let { l ->
                 run.link = null
                 try {
@@ -924,7 +929,7 @@ class CastController(
 
     /** Moves [run] to the TV's new address when discovery lists it at another one (journalled). */
     private suspend fun followAddress(run: MirrorRun) {
-        val now = moved(run, host.devices.first()) ?: return
+        val now = moved(run, host.devices.firstOrNull().orEmpty()) ?: return
         val p = run.impl.protocol
         val was = run.device.endpoint(p)?.let { "${it.host}:${it.port}" } ?: "none"
         val at = now.endpoint(p)?.let { "${it.host}:${it.port}" }

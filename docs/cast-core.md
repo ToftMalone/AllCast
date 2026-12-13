@@ -297,8 +297,10 @@ interface MirrorSource {
     return resumes from a key frame.
   - `GlRelay` (EGL, OES texture) takes every display frame (`updateTexImage`) and draws it into the encoder's surface
     at the content rectangle, black around it: a portrait phone on a landscape canvas is pillar-boxed. It draws at
-    the encoder's rate at most (its fps, a hot phone's lower one included), by the frames' timestamps: a frame that
-    comes too soon is drawn at its turn unless a newer one came, so the last picture always goes. The end of a pause
+    the encoder's rate at most (its fps, a hot phone's lower one included), by the frames' timestamps (`FramePacer`):
+    a frame that comes on time is drawn at once; one that comes too soon waits until half a frame past its turn, and
+    is drawn then, stamped with its turn, unless the screen's next frame came meanwhile (drawn instead), so the last
+    picture always goes and none is drawn a frame late. The end of a pause
     draws the screen at once. Without EGL, the display feeds the encoder directly (no preview, no protected
     detection).
   - The relay also takes a 240 px readback once a second (four times with a gallery in front), into one of two reused
