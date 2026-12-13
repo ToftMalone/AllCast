@@ -51,6 +51,10 @@ import com.allcast.model.Endpoint
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
+import com.allcast.model.SyncApply
+import com.allcast.cast.SoundSync
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import com.allcast.ui.device.nameInSentence
 import com.allcast.ui.device.shortName
 import com.allcast.ui.components.AllcastSwitch
@@ -59,6 +63,7 @@ import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.EmptyState
 import com.allcast.ui.components.Hairline
 import com.allcast.ui.components.HeroCard
+import com.allcast.ui.components.IconCircleButton
 import com.allcast.ui.components.InfoChip
 import com.allcast.ui.components.OutlinedPillButton
 import com.allcast.ui.components.PillButton
@@ -210,6 +215,9 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 session.soundNeedsPermission,
                 vm::setQuality,
                 vm::setSoundOnTv,
+                sync = settings.soundSyncMs,
+                syncApplied = session.soundSync,
+                onSync = vm::setSoundSync,
             )
         }
         SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
@@ -270,8 +278,9 @@ private fun rememberElapsed(session: ScreenSession): Long {
 }
 
 /**
- * « Qualité » (Auto / Fluide / Haute qualité) and « Son sur la TV ». Without RECORD_AUDIO ([needsPermission]) the
- * switch shows off and says why; turning it on asks for the permission.
+ * « Qualité » (Auto / Fluide / Haute qualité), « Son sur la TV » and, while the sound goes to the TV, « Synchro du
+ * son » ([sync] ms, by [SoundSync.STEP_MS]; [syncApplied]: how the running stream took it). Without RECORD_AUDIO
+ * ([needsPermission]) the switch shows off and says why; turning it on asks for the permission.
  */
 @Composable
 private fun CastSettingsCard(
@@ -280,6 +289,9 @@ private fun CastSettingsCard(
     needsPermission: Boolean,
     onQuality: (Quality) -> Unit,
     onSound: (Boolean) -> Unit,
+    sync: Int = 0,
+    syncApplied: SyncApply? = null,
+    onSync: (Int) -> Unit = {},
 ) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
@@ -333,7 +345,67 @@ private fun CastSettingsCard(
             }
             AllcastSwitch(soundOnTv, onCheckedChange = null, accent = accent.accent, onAccent = accent.onAccent)
         }
+        if (soundOnTv) {
+            Hairline()
+            SoundSyncRow(sync, syncApplied, onSync)
+        }
     }
+}
+
+/** « Synchro du son »: sooner / the offset / later, and what the running stream does with it. */
+@Composable
+private fun SoundSyncRow(sync: Int, applied: SyncApply?, onSync: (Int) -> Unit) {
+    val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
+    val unsupported = applied == SyncApply.Unsupported
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(S(R.string.session_sync), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
+            Text(
+                S(
+                    when (applied) {
+                        SyncApply.NextConnection -> R.string.session_sync_next
+                        SyncApply.Unsupported -> R.string.session_sync_unsupported
+                        else -> R.string.session_sync_hint
+                    },
+                ),
+                style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant,
+            )
+        }
+        IconCircleButton(
+            Sym.ChevronLeft,
+            onClick = { haptics.tick(); onSync(sync - SoundSync.STEP_MS) },
+            bg = cs.surfaceContainerHigh, tint = accent.accent, size = 40.dp,
+            enabled = !unsupported && sync > SoundSync.MIN_MS,
+            label = S(R.string.session_sync_earlier),
+        )
+        Text(
+            S(R.string.session_sync_value, signed(sync)),
+            Modifier.widthIn(min = 72.dp),
+            style = Txt.rowTitle.cssLineBox(),
+            color = if (unsupported) cs.onSurfaceVariant else cs.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+        IconCircleButton(
+            Sym.ChevronRight,
+            onClick = { haptics.tick(); onSync(sync + SoundSync.STEP_MS) },
+            bg = cs.surfaceContainerHigh, tint = accent.accent, size = 40.dp,
+            enabled = !unsupported && sync < SoundSync.MAX_MS,
+            label = S(R.string.session_sync_later),
+        )
+    }
+}
+
+/** +120, −40 (a true minus), 0. */
+private fun signed(ms: Int): String = when {
+    ms > 0 -> "+$ms"
+    ms < 0 -> "\u2212${-ms}"
+    else -> "0"
 }
 
 /** « Connexion perdue »: the spinning cookie, the retry in progress, « Se reconnecter » and « Arrêter la diffusion ». */

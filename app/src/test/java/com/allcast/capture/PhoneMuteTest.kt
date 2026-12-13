@@ -11,10 +11,13 @@ class PhoneMuteTest {
     /** STREAM_MUSIC as Android behaves: a volume set above 0 unmutes; unmuting keeps the index. */
     private class FakeVolume(var i: Int = 7, var m: Boolean = false, override val fixed: Boolean = false) : MediaVolume {
         val calls = ArrayList<String>()
+        /** Android ignores ADJUST_MUTE (as with Do Not Disturb on some builds). */
+        var refuseMute = false
         override fun index() = i
         override fun muted() = m
         override fun lowestAudible() = 1
-        override fun mute() { calls += "mute"; m = true }
+        override fun mute() { calls += "mute"; if (!refuseMute) m = true }
+        override fun blocked() = if (refuseMute) "Do Not Disturb is on (priority only)" else null
         override fun unmute() { calls += "unmute"; m = false }
         override fun set(index: Int) { calls += "set $index"; i = index; if (index > 0) m = false }
     }
@@ -124,7 +127,7 @@ class PhoneMuteTest {
         assertTrue(notes.toString(), notes.any { it.startsWith("phone muted, and the capture still hears the sound") })
         m.close()
         assertFalse(volume.m)
-        assertTrue(notes.toString(), notes.last().startsWith("phone media volume given back") && notes.last().endsWith(": cast ended"))
+        assertTrue(notes.toString(), notes.last().startsWith("phone media volume given back") && notes.last().contains(": cast ended; the phone was made quiet 1×"))
     }
 
     /** Not wanted (setting off, no permission, no protocol carrying the sound, paused): nothing changes. */
@@ -212,8 +215,11 @@ class PhoneMuteTest {
         m.onFrame(3000)
         m.tick()
         assertFalse(notes.any { it.startsWith("phone volume turned up") })
+        // Past the grace after the mute: the user's own doing (seen on two ticks in a row).
+        t += PhoneMute.GRACE_MS
         volume.unmute()
         m.tick()
+        assertFalse(notes.any { it.startsWith("phone volume turned up") })
         m.tick()
         assertEquals(1, notes.count { it.startsWith("phone volume turned up") })
         assertFalse(volume.m)
@@ -287,5 +293,77 @@ class PhoneMuteTest {
         log.onFrame(100)
         assertTrue(lines.last(), lines.last().startsWith("sound capture: sound again after"))
         assertEquals(byteArrayOf(0, 0x80.toByte(), 0xFF.toByte(), 0x7F).let { SoundLevelLog.peak(it) }, 32767)
+    }
+
+    /** Android (or the playing app) unmutes the phone right after Allcast muted it: muted again, not the user's doing. */
+    @Test fun unmutedByAndroidAtOnceIsMutedAgain() {
+        val m = mute()
+        m.update(true, "")
+        m.onFrame(3000)
+        t += 300
+        volume.unmute()
+        m.tick()
+        assertTrue(volume.m)
+        assertTrue(notes.toString(), notes.any { it.startsWith("phone volume came back right after Allcast made it quiet") })
+        assertFalse(notes.any { it.startsWith("phone volume turned up") })
+        // Again and again: after [MAX_REHOLDS], the lowest step instead.
+        repeat(PhoneMute.MAX_REHOLDS) { t += 100; volume.unmute(); m.tick() }
+        assertFalse(volume.m)
+        assertEquals(1, volume.i)
+        assertEquals(PhoneMute.State.Checking, m.state)
+        m.close()
+        assertEquals(7, volume.i)
+    }
+
+    /** A volume key that went to the TV: a phone volume that changes with it is not the user turning the phone up. */
+    @Test fun volumeKeysToTheTvNeverCountAsTheUser() {
+        val m = mute()
+        m.update(true, "")
+        m.onFrame(3000)
+        t += PhoneMute.SETTLE_MS
+        m.onFrame(3000)
+        t += 10_000
+        m.onTvVolumeKey()
+        volume.unmute()
+        t += 400
+        m.tick()
+        m.tick()
+        assertTrue(volume.m)
+        assertTrue(notes.toString(), notes.any { it.startsWith("phone volume came back with a volume key that went to the TV") })
+        assertFalse(notes.any { it.startsWith("phone volume turned up") })
+        assertEquals(PhoneMute.State.Quiet, m.state)
+    }
+
+    /** Android refuses the mute: the lowest step at once, and the journal says what may stop it. */
+    @Test fun refusedMuteGoesToTheLowestStep() {
+        volume.refuseMute = true
+        val m = mute()
+        m.update(true, "")
+        m.onFrame(3000)
+        assertFalse(volume.m)
+        assertEquals(1, volume.i)
+        assertEquals(PhoneMute.State.Checking, m.state)
+        assertTrue(notes.toString(), notes.any { it.contains("could not be muted") && it.contains("Do Not Disturb is on (priority only)") })
+        assertTrue(notes.any { it == "phone mute: the mute did not hold; the lowest step instead" })
+        m.close()
+        assertEquals(7, volume.i)
+    }
+
+    /** The journal says plainly why the phone was not made quiet, once per reason, and at the end. */
+    @Test fun journalSaysWhyNot() {
+        val m = mute()
+        m.update(false, "no protocol carries the sound")
+        m.update(false, "no protocol carries the sound")
+        assertEquals(listOf("phone mute: not now: no protocol carries the sound"), notes)
+        m.close()
+        assertEquals("phone mute at the end (cast ended): the phone was never made quiet: no protocol carries the sound", notes.last())
+
+        notes.clear()
+        val n = mute()
+        n.update(true, "")
+        assertTrue(notes.single(), notes.single().startsWith("phone mute: the TV gets the phone's sound"))
+        repeat(10) { n.onFrame(2) }
+        n.close()
+        assertTrue(notes.last(), notes.last().contains("the capture heard no real sound (loudest -84 dBFS"))
     }
 }

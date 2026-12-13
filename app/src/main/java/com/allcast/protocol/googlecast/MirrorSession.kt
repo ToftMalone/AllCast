@@ -42,6 +42,12 @@ class MirrorSession(
     private val nowUs: () -> Long = { System.nanoTime() / 1000 },
     private val rtcpTimeoutUs: Long = 15_000_000,
     private val onBitrateHint: ((lossFraction: Int) -> Unit)? = null,
+    /**
+     * « Synchro du son »: the pictures are stamped this much after their capture, for the whole session (a negative
+     * sync offset: the picture waits for the sound). Their RTP times and the Sender Reports move together, so the
+     * receiver plays them this much later.
+     */
+    private val videoDelayUs: Long = 0,
 ) {
     data class Stats(
         /** The receiver's playout delay (capture to display target), from its Cast feedback. */
@@ -61,6 +67,8 @@ class MirrorSession(
     private val firstVideo = CountDownLatch(1)
 
     @Volatile private var paused = false
+    /** The sound's share of « Synchro du son » (µs, never negative), changed live by [setAudioDelayUs]. */
+    @Volatile private var audioDelayUs = 0L
     private var waitingForKey = true
     private var videoFrames = 0L
     private var baseUs = Long.MIN_VALUE
@@ -83,6 +91,12 @@ class MirrorSession(
 
     /** Waits until the first video frame left (true), or [timeoutMs] passed. */
     fun awaitFirstFrame(timeoutMs: Long): Boolean = firstVideo.await(timeoutMs, TimeUnit.MILLISECONDS)
+
+    /**
+     * Stamps the sound [us] after its capture from the next frame on: the receiver plays it that much later. Moving
+     * it later leaves a short gap; sooner, the frames whose times would go back are dropped (a short skip).
+     */
+    fun setAudioDelayUs(us: Long) { audioDelayUs = maxOf(0L, us) }
 
     fun setPaused(p: Boolean) {
         synchronized(lock) {
@@ -110,9 +124,10 @@ class MirrorSession(
             when (f.track) {
                 Track.Video -> {
                     if (waitingForKey && !f.key) return
-                    var rtp = (f.ptsUs - baseUs) * CastStreaming.VIDEO_TIMEBASE / 1_000_000L
+                    val ref = f.ptsUs + videoDelayUs
+                    var rtp = (ref - baseUs) * CastStreaming.VIDEO_TIMEBASE / 1_000_000L
                     if (rtp <= lastVideoRtp) rtp = lastVideoRtp + 1
-                    if (video.enqueue(f.data, rtp, f.ptsUs, f.key, now)) {
+                    if (video.enqueue(f.data, rtp, ref, f.key, now)) {
                         lastVideoRtp = rtp
                         waitingForKey = false
                         videoFrames++
@@ -127,9 +142,14 @@ class MirrorSession(
                 Track.Audio -> {
                     val a = audio ?: return
                     val cfg = aacConfig ?: return
-                    var rtp = (f.ptsUs - baseUs) * a.timebase / 1_000_000L
-                    if (rtp <= lastAudioRtp) rtp = lastAudioRtp + 1
-                    if (a.enqueue(Aac.withAdts(cfg, f.data), rtp, f.ptsUs, true, now)) lastAudioRtp = rtp
+                    val ref = f.ptsUs + audioDelayUs
+                    var rtp = (ref - baseUs) * a.timebase / 1_000_000L
+                    if (rtp <= lastAudioRtp) {
+                        // The sound was moved sooner: what would play before the last frame sent is skipped.
+                        if (lastAudioRtp - rtp > a.timebase / AUDIO_SKIP_DIVISOR) return
+                        rtp = lastAudioRtp + 1
+                    }
+                    if (a.enqueue(Aac.withAdts(cfg, f.data), rtp, ref, true, now)) lastAudioRtp = rtp
                 }
             }
         }
@@ -234,6 +254,8 @@ class MirrorSession(
     companion object {
         /** Open Screen `kRtcpReportInterval`. */
         const val SR_INTERVAL_US = 500_000L
+        /** A sound frame stamped more than 1/50 s before the last one sent (the sound moved sooner) is skipped. */
+        const val AUDIO_SKIP_DIVISOR = 50
 
         /** A UDP socket on the phone's Wi-Fi address (when known), connected to the receiver. */
         fun openSocket(localAddress: String?, host: String, port: Int): DatagramSocket {

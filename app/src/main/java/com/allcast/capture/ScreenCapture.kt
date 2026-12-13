@@ -113,8 +113,23 @@ class ScreenCapture(
         override fun onLevel(peak: Int) {
             level.onFrame(peak)
             phoneMute.onFrame(peak)
+            if (peak >= PhoneMute.SIGNAL_PEAK) {
+                val t = System.nanoTime()
+                if (t - lastSignalNs > SOUND_START_GAP_NS) onSoundStart?.invoke()
+                lastSignalNs = t
+            }
         }
     }
+    @Volatile private var lastSignalNs = Long.MIN_VALUE / 2
+
+    /**
+     * Called (on the capture's thread) when the capture hears sound after a second or more without: another app may
+     * have started playing, and taken the volume keys' priority ([TvVolumeKeys.reassert]).
+     */
+    @Volatile var onSoundStart: (() -> Unit)? = null
+
+    /** A volume key went to the TV ([TvVolumeKeys]): the phone's mute does not take a volume change now for the user's. */
+    fun onTvVolumeKey() = phoneMute.onTvVolumeKey()
     private val detector = BlackFrameDetector()
     private val previewThrottle = PreviewThrottle(PREVIEW_INTERVAL_MS)
     @Volatile private var closed = false
@@ -478,5 +493,6 @@ class ScreenCapture(
         const val FORMAT_TIMEOUT_MS = 5_000L
         const val PREVIEW_INTERVAL_MS = 1_000L
         const val FOCUS_INTERVAL_MS = 500L
+        const val SOUND_START_GAP_NS = 1_000_000_000L
     }
 }

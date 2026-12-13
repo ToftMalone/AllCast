@@ -25,8 +25,14 @@ package com.allcast.capture
  * - the volume is given back as soon as the sound is no longer wanted, and when the capture ends ([close]).
  *
  * The user stays in charge: a volume turned up during the cast is not lowered again, for the rest of the capture
- * ([tick] notes it once). Every step is one line for the technical journal ([note]), at most [MAX_LINES] of them
- * besides the last one. [now] is in milliseconds.
+ * ([tick] notes it once). The phone's volume keys do not count: while the cast carries the sound they drive the TV
+ * ([TvVolumeKeys], [onTvVolumeKey]), and a phone volume that comes back within [GRACE_MS] of Allcast making it quiet,
+ * or of a key that went to the TV, is Android's or the playing app's doing: the phone is made quiet again (at most
+ * [MAX_REHOLDS] times, then by its lowest step). A mute Android refuses (Do Not Disturb, a fixed volume, an app-op) is
+ * tried as the lowest step at once.
+ *
+ * Every step is one line for the technical journal ([note]), at most [MAX_LINES] of them besides the last one, which
+ * [close] always writes: what happened and, when the phone was never made quiet, why not. [now] is in milliseconds.
  */
 class PhoneMute(
     private val keeper: VolumeKeeper,
@@ -38,7 +44,7 @@ class PhoneMute(
     var state = State.Off
         private set
     private var mode = PhoneQuiet.Muted
-    /** The way tried first: the mute, or the lowest step once the mute was seen to silence the capture. */
+    /** The way tried first: the mute, or the lowest step once the mute was seen to silence the capture (or refused). */
     private var preferred = PhoneQuiet.Muted
     private var quietAt = 0L
     private var silentSince = -1L
@@ -47,6 +53,17 @@ class PhoneMute(
     private var userNoted = false
     private var closed = false
     private var lines = 0
+    /** Why the sound is not wanted now, as last noted (null: wanted; [UNSET]: nothing said yet). */
+    private var gateNoted: String? = UNSET
+    /** When a volume key last went to the TV (ms), and since when the phone is heard again (-1: it is not). */
+    private var keyAt = Long.MIN_VALUE / 2
+    private var loudSince = -1L
+    private var reholds = 0
+    /** For the summary: times made quiet, the loudest block heard, why it gave up. */
+    private var quietCount = 0
+    private var maxPeak = 0
+    private var heard = false
+    private var gaveUpWhy: String? = null
 
     private fun say(line: String) {
         lines++
@@ -59,7 +76,14 @@ class PhoneMute(
     /** Whether the phone's sound should go quiet now; [why] says why not (for the journal). */
     @Synchronized
     fun update(wanted: Boolean, why: String) {
-        if (closed || wanted == this.wanted) return
+        if (closed) return
+        val gate = if (wanted) null else why
+        if (gate != gateNoted) {
+            gateNoted = gate
+            if (gate == null) say("phone mute: the TV gets the phone's sound; the phone goes quiet once the capture hears real sound (peak ${SoundLevelLog.dbfs(SIGNAL_PEAK)} or more)")
+            else say("phone mute: not now: $gate")
+        }
+        if (wanted == this.wanted) return
         this.wanted = wanted
         if (wanted) {
             if (state == State.Off) state = State.Waiting
@@ -70,14 +94,23 @@ class PhoneMute(
         if (held) keeper.release(this)?.let { say("$it: $why") }
     }
 
+    /** A volume key went to the TV ([TvVolumeKeys]): a phone volume that changes now is not the user's doing. */
+    @Synchronized
+    fun onTvVolumeKey() { keyAt = now() }
+
     /** One block of captured sound, its peak (0 to 32767), before anything replaces it with silence. */
     @Synchronized
     fun onFrame(peak: Int) {
         if (closed) return
         val signal = peak >= SIGNAL_PEAK
+        if (peak > maxPeak) maxPeak = peak
+        if (signal) heard = true
         val t = now()
         when (state) {
-            State.Waiting -> if (signal) quiet(preferred)
+            State.Waiting -> if (signal) {
+                if (quietCount == 0) say("phone mute: real sound captured (peak ${SoundLevelLog.dbfs(peak)}) while the TV gets it: the phone goes quiet")
+                quiet(preferred)
+            }
             State.Checking -> when {
                 // Still the sound from before the phone went quiet.
                 t < quietAt + SETTLE_MS -> Unit
@@ -99,7 +132,7 @@ class PhoneMute(
                     preferred = PhoneQuiet.Muted
                     val back = keeper.release(this) ?: "nothing to give back"
                     if (failures >= MAX_FAILURES) {
-                        state = State.GaveUp
+                        giveUp("the capture went silent each time the phone was made quiet ($failures times)")
                         say("the capture went silent at the phone's lowest step too, $failures times: the phone keeps its volume for this cast ($back)")
                     } else {
                         state = State.Waiting
@@ -119,44 +152,91 @@ class PhoneMute(
         }
     }
 
+    private fun giveUp(why: String) {
+        state = State.GaveUp
+        gaveUpWhy = why
+    }
+
     private fun quiet(mode: PhoneQuiet) {
         this.mode = mode
         val r = keeper.hold(this, mode)
         say(r.detail)
         if (!r.quiet) {
+            if (mode == PhoneQuiet.Muted && !keeper.fixed) {
+                // Android refused the mute (or undid it at once): the lowest step may still be allowed.
+                say("phone mute: the mute did not hold; the lowest step instead")
+                preferred = PhoneQuiet.Lowest
+                quiet(PhoneQuiet.Lowest)
+                return
+            }
             // A fixed volume, or Android refused: nothing more to try.
-            state = State.GaveUp
+            giveUp(r.detail)
             keeper.release(this)
             return
         }
+        quietCount++
+        loudSince = -1
         state = State.Checking
         quietAt = now()
     }
 
     /**
-     * About once a second: a volume the user turned up meanwhile is noted once and left as it is for the rest of the
-     * capture (Allcast does not make the phone quiet again).
+     * About once a second: a phone volume that is heard again. Within [GRACE_MS] of Allcast making it quiet, or of a
+     * volume key that went to the TV, it is Android's or the playing app's doing: quiet again. Otherwise, heard on two
+     * ticks in a row, it is the user's (the volume panel's phone slider): noted once and left as it is for the rest of
+     * the capture.
      */
     @Synchronized
     fun tick() {
         if (closed || userNoted || (state != State.Quiet && state != State.Checking)) return
-        if (!keeper.quiet()) {
-            userNoted = true
-            state = State.GaveUp
-            val back = keeper.release(this)
-            say("phone volume turned up during the cast: the phone plays the sound too (Allcast does not lower it again${back?.let { "; $it" } ?: ""})")
+        if (keeper.quiet()) { loudSince = -1; return }
+        val t = now()
+        if (t - quietAt < GRACE_MS || t - keyAt < GRACE_MS) {
+            reholds++
+            val by = if (t - keyAt < GRACE_MS) "with a volume key that went to the TV" else "right after Allcast made it quiet"
+            if (reholds <= MAX_REHOLDS) {
+                say("phone volume came back $by (Android or the playing app did it, not the user): made quiet again")
+                val r = keeper.hold(this, mode)
+                if (r.quiet) { quietAt = t; return }
+                say(r.detail)
+            }
+            if (mode == PhoneQuiet.Muted) {
+                say("phone volume keeps coming back after the mute: the lowest step instead")
+                preferred = PhoneQuiet.Lowest
+                quiet(PhoneQuiet.Lowest)
+            } else {
+                val back = keeper.release(this)
+                giveUp("Android kept giving the phone its volume back")
+                say("phone volume keeps coming back: the phone plays the sound too${back?.let { " ($it)" } ?: ""}")
+            }
+            return
         }
+        if (loudSince < 0) { loudSince = t; return }
+        userNoted = true
+        giveUp("the user turned the phone's volume up")
+        val back = keeper.release(this)
+        say("phone volume turned up during the cast: the phone plays the sound too (Allcast does not lower it again${back?.let { "; $it" } ?: ""})")
     }
 
-    /** The capture ends: the volume is given back. */
+    /** What happened over the capture, for the last line. */
+    private fun summary(): String = when {
+        gaveUpWhy != null -> "the phone was made quiet ${quietCount}× then left to play: $gaveUpWhy"
+        quietCount > 0 -> "the phone was made quiet ${quietCount}×"
+        gateNoted != null && gateNoted != UNSET -> "the phone was never made quiet: $gateNoted"
+        !heard -> "the phone was never made quiet: the capture heard no real sound (loudest ${SoundLevelLog.dbfs(maxPeak)}; nothing played, or the app playing forbids capture)"
+        else -> "the phone was never made quiet"
+    }
+
+    /** The capture ends: the volume is given back, and the journal gets what happened. */
     @Synchronized
     fun close(why: String = "cast ended") {
         if (closed) return
         closed = true
         val held = state == State.Checking || state == State.Quiet
         state = State.Off
-        // Always noted, whatever the limit: the journal must say the volume came back.
-        if (held) keeper.release(this)?.let { note("$it: $why") }
+        // Always noted, whatever the limit: the journal must say the volume came back, and why it never went.
+        val back = if (held) keeper.release(this) else null
+        note(if (back != null) "$back: $why; ${summary()}" else "phone mute at the end ($why): ${summary()}")
     }
 
     companion object {
@@ -170,8 +250,13 @@ class PhoneMute(
         const val QUIET_SILENCE_MS = 5_000L
         /** Rounds where the capture went silent however the phone was quiet, before giving up for the capture. */
         const val MAX_FAILURES = 2
+        /** A phone volume back within this of going quiet, or of a key sent to the TV, is not the user's. */
+        const val GRACE_MS = 2_000L
+        /** Times the phone is made quiet again after Android gave its volume back, before its lowest step. */
+        const val MAX_REHOLDS = 3
         /** Journal lines at most (the volume given back at the end is always noted). */
         const val MAX_LINES = 40
+        private const val UNSET = "\u0000"
     }
 }
 

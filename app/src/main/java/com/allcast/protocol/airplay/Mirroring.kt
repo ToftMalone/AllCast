@@ -74,7 +74,27 @@ internal class LiveScreenFailure(val error: CastError, val byReceiver: Boolean)
  * at least once (it uses our timing, so it can place the pictures' times). A receiver that refuses a SETUP, closes the
  * data connection or the session, never asks our clock, or does not answer, is remembered in [LiveScreenMemory].
  */
-internal class LiveScreen(private val session: AirPlaySession, private val log: AirPlayLog) {
+internal class LiveScreen(
+    private val session: AirPlaySession,
+    private val log: AirPlayLog,
+    /** « Synchro du son »: the pictures' extra lead for the whole stream (a negative sync offset, [SoundSync]). */
+    private val videoDelayMs: Int = 0,
+    /** The receiver's volume (dB) once the sound is sent: what was set after RECORD. */
+    private val onVolume: (Double) -> Unit = {},
+) {
+    /** The pictures' lead: [LEAD_MS] and the sync's share. */
+    private val leadMs: Long = LEAD_MS + videoDelayMs
+    /** The sound's share of « Synchro du son » (ms), applied once it is sent ([setAudioDelayMs]). */
+    @Volatile private var audioDelayMs = 0
+    /** The volume set on the receiver after RECORD (dB), told by [onVolume] once the sound is sent. */
+    @Volatile private var volumeDb: Double? = null
+
+    /**
+     * The receiver answered `GET_PARAMETER volume` with a volume after RECORD: it may be asked again during the stream
+     * (one that was not asked is not: a receiver that breaks the connection on it would end the screen).
+     */
+    @Volatile var volumeReadable = false
+        private set
     private val random = SecureRandom()
     /** The screen stream's id: a random positive 63-bit number (the key's salt, the TEARDOWN's target). */
     val streamConnectionId: Long = (random.nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
@@ -221,13 +241,16 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
             log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: $ready")
             return LiveScreenFailure(CastError.NotSupported("AirPlay live screen: RECORD $record"), true)
         }
-        log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Started, "live screen: $ready · lead $LEAD_MS ms")
+        log.line(
+            CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
+            "live screen: $ready · lead $leadMs ms" + if (videoDelayMs > 0) " (sound sync: pictures $videoDelayMs ms later)" else "",
+        )
         if (ports != null) setVolume()
         if (stopped) return STOPPED
 
         // 4. The pictures.
         val end = AtomicReference<Any?>(null)
-        val s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, LEAD_MS * 1_000_000L) { e ->
+        val s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L) { e ->
             end.compareAndSet(null, e ?: Unit)
             // The sound goes with the pictures.
             mirrorAudio?.close()
@@ -281,6 +304,12 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
                 "(data connection open, no error; it does not report what it shows): $seen",
         )
         return null
+    }
+
+    /** « Synchro du son »: the sound [ms] later (never sooner than captured), now if it is sent, else when it starts. */
+    fun setAudioDelayMs(ms: Int) {
+        audioDelayMs = maxOf(0, ms)
+        mirrorAudio?.setShiftUs(audioDelayMs * 1000L)
     }
 
     /** A play-queue style message on the event channel: the first few go to the journal (what the TV says). */
@@ -349,13 +378,15 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         // Held before it starts, so that a stop meanwhile ([release]) closes it.
         mirrorAudio = a
         if (stopped) { a.close(); return }
+        a.setShiftUs(audioDelayMs * 1000L)
         a.start()
+        volumeDb?.let(onVolume)
         log.line(
             CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
             "live screen sound: ${if (codec == ScreenAudioCodec.Alac) "ALAC 44.1 kHz stereo, uncompressed frames" else "PCM 44.1 kHz stereo, 16-bit big-endian"} " +
                 "of ${AudioFraming.SPF} samples, ChaCha20-Poly1305 (shk), each packet sent with the ${MirrorAudio.REDUNDANT_COPIES} before it, " +
                 "to dataPort ${ports.first}, sync to controlPort ${ports.second} from ${control.localPort}, " +
-                "latency $AUDIO_LATENCY_MS ms ($latency samples)",
+                "latency $AUDIO_LATENCY_MS ms ($latency samples)" + if (audioDelayMs > 0) ", sound sync +$audioDelayMs ms" else "",
         )
     }
 
@@ -407,6 +438,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         val got = if (reported != null) "initialVolume $reported dB" else {
             val r = session.control.request("GET_PARAMETER", body = "volume\r\n".toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS)
             reported = if (r.ok) ScreenAudioPolicy.parseVolume(String(r.body, Charsets.UTF_8)) else null
+            volumeReadable = reported != null
             "GET_PARAMETER volume ${r.status}${reported?.let { " ($it dB)" } ?: if (r.ok) " (no volume in the answer)" else ""}"
         }
         if (stopped) return
@@ -415,6 +447,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
         val set = session.control.request(
             "SET_PARAMETER", body = ScreenAudioPolicy.volumeBody(db).toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS,
         )
+        volumeDb = if (set.ok) db else reported
         log.line(
             CastJournal.Step.StartMirroring, if (set.ok) CastJournal.Outcome.Started else CastJournal.Outcome.Failed,
             "live screen sound: receiver volume: $got · SET_PARAMETER volume ${String.format(Locale.ROOT, "%.1f", db)} dB ($why) ${set.status}",
@@ -482,7 +515,7 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
     private fun screenStream(): Map<String, Any?> = mapOf(
         "type" to SCREEN_STREAM,
         "streamConnectionID" to streamConnectionId,
-        "latencyMs" to LEAD_MS,
+        "latencyMs" to leadMs,
         "shk" to ByteArray(16).also { random.nextBytes(it) },
         "shiv" to ByteArray(16).also { random.nextBytes(it) },
         "timestampInfo" to listOf("SubSu", "BePxT", "AfPxT", "BefEn", "EmEnc").map { mapOf("name" to it) },

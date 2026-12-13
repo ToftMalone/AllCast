@@ -15,6 +15,8 @@ interface MediaVolume {
     fun mute()
     fun unmute()
     fun set(index: Int)
+    /** What may keep Allcast from changing it (Do Not Disturb, an app-op), for the journal; null when nothing known. */
+    fun blocked(): String? = null
 }
 
 /** How Allcast keeps the phone quiet: muted, or at its lowest step when muting also silences the playback capture. */
@@ -42,6 +44,9 @@ interface SavedVolumeStore {
 class VolumeKeeper(private val volume: MediaVolume, private val store: SavedVolumeStore) {
     private val holders = LinkedHashSet<Any>()
 
+    /** The device does not let apps change its media volume. */
+    val fixed: Boolean get() = volume.fixed
+
     /** The result of [hold]: whether the phone is quiet now, and a line for the technical journal. */
     data class Outcome(val quiet: Boolean, val detail: String)
 
@@ -67,10 +72,14 @@ class VolumeKeeper(private val volume: MediaVolume, private val store: SavedVolu
                     }
                 }
             }
-        }.onFailure { return Outcome(quiet(), "phone volume: ${it.javaClass.simpleName} (was $before)") }
+        }.onFailure { return Outcome(quiet(), "phone volume: ${it.javaClass.simpleName} ${it.message ?: ""} (was $before)${volume.blocked()?.let { b -> "; $b" } ?: ""}") }
         val quiet = quiet()
         val how = if (mode == PhoneQuiet.Muted) "muted" else "set to its lowest step (${volume.lowestAudible()})"
-        return Outcome(quiet, if (quiet) "phone media volume $how (was $before)" else "phone media volume could not be $how (now ${state()}, was $before)")
+        return Outcome(
+            quiet,
+            if (quiet) "phone media volume $how (was $before)"
+            else "phone media volume could not be $how: Android left it at ${state()} (was $before); ${volume.blocked() ?: "no reason given (Do Not Disturb off, volume not fixed)"}",
+        )
     }
 
     /** [owner] lets go; the last one gives the volume back: what was done, null when nothing was. */
@@ -144,6 +153,28 @@ object PhoneSilencer {
         keeper(context).restoreSaved()?.let { Log.i("AllcastSilencer", it) }
     }
 
+    /** Why Android may refuse Allcast's change of the media volume, plainly; null when nothing is known to stop it. */
+    private fun blockedReason(context: Context, am: AudioManager?): String? {
+        val why = ArrayList<String>()
+        if (am == null) return "no AudioManager"
+        if (am.isVolumeFixed) why += "this phone's volume is fixed"
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        when (nm?.currentInterruptionFilter) {
+            android.app.NotificationManager.INTERRUPTION_FILTER_NONE -> why += "Do Not Disturb is on (total silence)"
+            android.app.NotificationManager.INTERRUPTION_FILTER_ALARMS -> why += "Do Not Disturb is on (alarms only)"
+            android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY -> why += "Do Not Disturb is on (priority only)"
+            else -> Unit
+        }
+        runCatching {
+            val ops = context.getSystemService(android.app.AppOpsManager::class.java)
+            val mode = ops?.unsafeCheckOpNoThrow("android:audio_media_volume", android.os.Process.myUid(), context.packageName)
+            if (mode != null && mode != android.app.AppOpsManager.MODE_ALLOWED && mode != android.app.AppOpsManager.MODE_DEFAULT) {
+                why += "the app-op AUDIO_MEDIA_VOLUME is not allowed for Allcast (mode $mode)"
+            }
+        }
+        return if (why.isEmpty()) null else why.joinToString("; ")
+    }
+
     private fun create(context: Context): VolumeKeeper {
         val am = context.getSystemService(AudioManager::class.java)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -156,6 +187,7 @@ object PhoneSilencer {
             override fun mute() { am?.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0) }
             override fun unmute() { am?.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0) }
             override fun set(index: Int) { am?.setStreamVolume(stream, index, 0) }
+            override fun blocked(): String? = blockedReason(context, am)
         }
         val store = object : SavedVolumeStore {
             override fun load(): SavedVolume? {

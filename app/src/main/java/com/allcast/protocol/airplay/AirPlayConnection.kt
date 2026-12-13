@@ -1,5 +1,6 @@
 package com.allcast.protocol.airplay
 
+import com.allcast.model.SyncApply
 import com.allcast.cast.Canvas
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastError
@@ -8,6 +9,10 @@ import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectionCapabilities
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
+import com.allcast.cast.RemoteVolume
+import com.allcast.cast.SoundSync
+
+import com.allcast.cast.TvVolume
 import com.allcast.cast.StreamRequest
 import com.allcast.capture.AudioCodec
 import com.allcast.model.Protocol
@@ -20,6 +25,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -103,6 +109,14 @@ class AirPlayConnection internal constructor(
     @Volatile private var switching = false
     private var mirroring = false
     @Volatile private var closing = false
+
+    /** The receiver's volume while the live screen sends its sound (the phone's volume keys then drive it). */
+    private val _tvVolume = MutableStateFlow<TvVolume?>(null)
+    override val tvVolume: StateFlow<TvVolume?> = _tvVolume.asStateFlow()
+
+    /** « Synchro du son » (ms), and the pictures' extra lead the running live screen started with ([SoundSync]). */
+    @Volatile private var syncOffsetMs = 0
+    @Volatile private var videoDelayMs = 0
 
     init {
         attach(first)
@@ -339,19 +353,66 @@ class AirPlayConnection internal constructor(
      */
     private suspend fun startLive(source: MirrorSource): CastResult<Unit> {
         val s = session
-        val live = LiveScreen(s, log)
+        videoDelayMs = SoundSync.videoDelayMs(syncOffsetMs)
+        val live = LiveScreen(s, log, videoDelayMs) { db ->
+            if (session === s && liveScreen != null) _tvVolume.value = RemoteVolume.airPlayVolume(db)
+        }
+        live.setAudioDelayMs(SoundSync.plan(syncOffsetMs, videoDelayMs).audioDelayMs)
         liveStopped = false
         liveScreen = live
         val r = live.start(source, liveProofMs) { e ->
             // Only once it runs: while it starts, the failure is start()'s answer.
             if (session === s && liveScreen === live && mirroring && !closing) {
                 log.line(CastJournal.Step.Link, CastJournal.Outcome.Ended, "live screen: ${if (e is MirrorStream.LocalEnd) "stream ended on the phone: ${e.message}" else "receiver closed the data connection${e?.let { " (${it.javaClass.simpleName})" } ?: ""}"}: ${live.describe() ?: ""}")
+                _tvVolume.value = null
                 _link.value = if (e == null) LinkState.Closed else LinkState.Lost(AirPlayErrors.forIo(e, "live screen"))
             }
         }
         if (r is CastResult.Ok) mirroring = true
-        else if (liveScreen === live) liveScreen = null
+        else if (liveScreen === live) { liveScreen = null; _tvVolume.value = null }
         return r
+    }
+
+    /** The live screen while it sends the phone's sound: the one whose receiver volume the keys drive. */
+    private fun liveSound(): LiveScreen? = liveScreen?.takeIf { it.sound != null && !session.control.closed }
+
+    override suspend fun setTvVolume(level: Double): Boolean {
+        liveSound() ?: return false
+        val db = RemoteVolume.airPlayDb(level)
+        val r = try {
+            session.control.request("SET_PARAMETER", body = ScreenAudioPolicy.volumeBody(db).toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS)
+        } catch (e: IOException) {
+            return false
+        }
+        if (!r.ok) return false
+        if (liveScreen != null) _tvVolume.value = RemoteVolume.airPlayVolume(db)
+        return true
+    }
+
+    override suspend fun refreshTvVolume() {
+        if (liveSound()?.volumeReadable != true) return
+        val r = try {
+            session.control.request("GET_PARAMETER", body = "volume\r\n".toByteArray(), contentType = ControlChannel.TEXT_PARAMETERS)
+        } catch (e: IOException) {
+            return
+        }
+        val db = if (r.ok) ScreenAudioPolicy.parseVolume(String(r.body, Charsets.UTF_8)) else null
+        if (db != null && liveScreen != null) _tvVolume.value = RemoteVolume.airPlayVolume(db)
+    }
+
+    override fun setSoundSync(offsetMs: Int): SyncApply {
+        syncOffsetMs = SoundSync.clamp(offsetMs)
+        val live = liveScreen
+        return when {
+            live != null -> {
+                val plan = SoundSync.plan(syncOffsetMs, videoDelayMs)
+                live.setAudioDelayMs(plan.audioDelayMs)
+                if (plan.exact) SyncApply.Live else SyncApply.NextConnection
+            }
+            // The delayed HLS stream: the TV's own player times it.
+            hls != null || (mirroring && !session.mirror) -> SyncApply.Unsupported
+            else -> SyncApply.Live
+        }
     }
 
     /** How a wait for proof ended: its [verdict] (null: none), how long it waited, and whether no playlist was fetched. */
@@ -553,6 +614,7 @@ class AirPlayConnection internal constructor(
 
     override suspend fun stopMirroring() {
         proof?.abort()
+        _tvVolume.value = null
         liveScreen?.let { live ->
             liveScreen = null
             liveStopped = true
@@ -574,6 +636,7 @@ class AirPlayConnection internal constructor(
         if (closing) return
         closing = true
         proof?.abort()
+        _tvVolume.value = null
         withContext(NonCancellable) {
             liveScreen?.let { liveScreen = null; it.stop() }
             poll?.cancel()

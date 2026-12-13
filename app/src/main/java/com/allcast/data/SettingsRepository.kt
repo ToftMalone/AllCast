@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,11 @@ data class AppSettings(
     val maxResolution: MaxResolution = MaxResolution.P1080,
     /** The phone's sound goes to the TV with the picture. */
     val soundOnTv: Boolean = true,
+    /**
+     * « Synchro du son »: the sound moved against the picture on the TV, in ms (−300 sooner to +300 later, by 20;
+     * cast/SoundControl.kt). An app setting, the same for every TV (Allcast keeps nothing per device).
+     */
+    val soundSyncMs: Int = 0,
     /** The phone's screen stays on during a cast. */
     val keepScreenOn: Boolean = true,
     /**
@@ -53,6 +59,7 @@ open class SettingsRepository(private val context: Context) {
         val quality = stringPreferencesKey("quality")
         val resolution = stringPreferencesKey("max_resolution")
         val sound = booleanPreferencesKey("sound_on_tv")
+        val sync = intPreferencesKey("sound_sync_ms")
         val awake = booleanPreferencesKey("keep_screen_on")
         val gallery = booleanPreferencesKey("gallery_fullscreen")
         val haptics = booleanPreferencesKey("haptics")
@@ -68,6 +75,7 @@ open class SettingsRepository(private val context: Context) {
             quality = p[K.quality]?.let { runCatching { Quality.valueOf(it) }.getOrNull() } ?: d.quality,
             maxResolution = p[K.resolution]?.let { runCatching { MaxResolution.valueOf(it) }.getOrNull() } ?: d.maxResolution,
             soundOnTv = p[K.sound] ?: d.soundOnTv,
+            soundSyncMs = p[K.sync]?.let { com.allcast.cast.SoundSync.clamp(it) } ?: d.soundSyncMs,
             keepScreenOn = p[K.awake] ?: d.keepScreenOn,
             galleryFullscreen = p[K.gallery] ?: d.galleryFullscreen,
             haptics = p[K.haptics] ?: d.haptics,
@@ -81,6 +89,7 @@ open class SettingsRepository(private val context: Context) {
     suspend fun setQuality(v: Quality) = context.store.edit { it[K.quality] = v.name }
     suspend fun setMaxResolution(v: MaxResolution) = context.store.edit { it[K.resolution] = v.name }
     suspend fun setSoundOnTv(v: Boolean) = context.store.edit { it[K.sound] = v }
+    suspend fun setSoundSyncMs(v: Int) = context.store.edit { it[K.sync] = com.allcast.cast.SoundSync.clamp(v) }
     suspend fun setKeepScreenOn(v: Boolean) = context.store.edit { it[K.awake] = v }
     suspend fun setGalleryFullscreen(v: Boolean) = context.store.edit { it[K.gallery] = v }
     suspend fun setHaptics(v: Boolean) = context.store.edit { it[K.haptics] = v }

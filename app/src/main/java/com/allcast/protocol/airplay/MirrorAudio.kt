@@ -272,8 +272,10 @@ class MirrorAudio(
     private var seq = 1
     private var rtp = AudioFraming.SPF
     private var counter = 0L
-    private var lastSyncNs = 0L
+    @Volatile private var lastSyncNs = 0L
     private var resync = true
+    /** « Synchro du son »: the sound's play times moved this much later (µs, never negative): [setShiftUs]. */
+    @Volatile private var shiftUs = 0L
 
     val packets = AtomicLong()
     val bytes = AtomicLong()
@@ -297,6 +299,17 @@ class MirrorAudio(
     /** System.nanoTime of the first packet sent, 0 until then. */
     @Volatile var firstPacketAtNs = 0L
         private set
+
+    /**
+     * Plays the sound [us] later than its capture time plus the latency, from the next sync packet on (sent at once):
+     * the receiver maps the samples to their new times, as for a drifting clock.
+     */
+    fun setShiftUs(us: Long) {
+        val v = maxOf(0L, us)
+        if (v == shiftUs) return
+        shiftUs = v
+        lastSyncNs = 0
+    }
 
     fun start(): MirrorAudio {
         val s = bus.subscribe("airplay-live-sound", setOf(Track.Audio), maxBytes = MAX_QUEUED_BYTES)
@@ -353,7 +366,7 @@ class MirrorAudio(
     }
 
     private fun send(pcm: ByteArray, sample: Long) {
-        val captured = timeline.timeUs(sample)
+        val captured = timeline.timeUs(sample) + shiftUs
         val nowNs = System.nanoTime()
         if (resync || nowNs - lastSyncNs >= SYNC_INTERVAL_NS) {
             val ntp = MirrorClock.ntp(captured * 1000) + (TimingResponder.NTP_EPOCH_OFFSET shl 32)

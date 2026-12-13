@@ -116,6 +116,17 @@ class CastControllerTest {
         }
         override suspend fun setMirrorPaused(paused: Boolean): CastResult<Unit> { calls += "paused $paused"; return CastResult.Done }
         override suspend fun stopMirroring() { calls += "stopMirroring" }
+        override val tvVolume = MutableStateFlow<TvVolume?>(null)
+        /** The levels sent to the TV, and the sync offsets given. */
+        val volumes = ArrayList<Double>()
+        val syncs = ArrayList<Int>()
+        var syncAnswer = com.allcast.model.SyncApply.Live
+        override suspend fun setTvVolume(level: Double): Boolean {
+            volumes += level
+            tvVolume.value = TvVolume(level)
+            return true
+        }
+        override fun setSoundSync(offsetMs: Int): com.allcast.model.SyncApply { syncs += offsetMs; return syncAnswer }
         override suspend fun close() {
             calls += "close"
             closeGate?.await()
@@ -846,6 +857,83 @@ class CastControllerTest {
         c.stopSession()
         advanceUntilIdle()
         server.close()
+        w.done()
+    }
+
+    /**
+     * The phone's volume keys drive the TV only while the session sends it the phone's sound, through a connection that
+     * can set its volume; key presses that come together go as one request, and the journal gets one line per burst.
+     */
+    @Test fun volumeKeysDriveTheTvWhileItGetsTheSound() = runTest {
+        val w = World(this)
+        w.host.settings = AppSettings(soundOnTv = true)
+        w.mirror()
+        advanceUntilIdle()
+        assertNull(w.cast.tvVolume.value)
+        w.conn().tvVolume.value = TvVolume(0.5)
+        advanceUntilIdle()
+        assertEquals(TvVolume(0.5), w.cast.tvVolume.value)
+        assertTrue(w.journal.text().contains("the phone's volume keys drive the TV's volume (now 50 %)"))
+        repeat(3) { w.cast.adjustTvVolume(1) }
+        runCurrent()
+        assertEquals(listOf(0.65), w.conn().volumes.map { Math.round(it * 100) / 100.0 })
+        assertEquals(13, w.cast.tvVolume.value!!.steps)
+        w.cast.adjustTvVolume(-1)
+        runCurrent()
+        assertEquals(12, w.cast.tvVolume.value!!.steps)
+        advanceTimeBy(CastController.VOLUME_SETTLE_MS + 1)
+        val lines = w.journal.entries.value.filter { it.detail?.startsWith("TV volume ") == true }
+        assertEquals(1, lines.size)
+        assertEquals("TV volume 50 % → 60 % by the phone's volume keys (4 requests)", lines.single().detail)
+        // The panel's slider.
+        w.cast.setTvVolumeSteps(4)
+        runCurrent()
+        assertEquals(0.2, w.conn().volumes.last(), 1e-9)
+        // Sound off on the TV: the keys go back to the phone.
+        w.cast.setSoundOnTv(false)
+        advanceUntilIdle()
+        assertNull(w.cast.tvVolume.value)
+        w.cast.adjustTvVolume(1)
+        runCurrent()
+        assertEquals(3, w.conn().volumes.size)
+        w.cast.setSoundOnTv(true)
+        advanceUntilIdle()
+        assertNotNull(w.cast.tvVolume.value)
+        w.cast.stopSession()
+        advanceUntilIdle()
+        assertNull(w.cast.tvVolume.value)
+        w.done()
+    }
+
+    @Test fun keysStayOnThePhoneWithoutTheSoundOnTheTv() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().tvVolume.value = TvVolume(0.5)
+        advanceUntilIdle()
+        assertNull(w.cast.tvVolume.value)
+        w.cast.adjustTvVolume(1)
+        runCurrent()
+        assertTrue(w.conn().volumes.isEmpty())
+        w.done()
+    }
+
+    /** « Synchro du son »: the stream starts with the setting; a change goes to it live and the page says how it took it. */
+    @Test fun soundSyncGoesToTheStream() = runTest {
+        val w = World(this)
+        w.host.settings = AppSettings(soundOnTv = true, soundSyncMs = -100)
+        w.mirror()
+        advanceUntilIdle()
+        assertEquals(listOf(-100, -100), w.conn().syncs)
+        assertEquals(com.allcast.model.SyncApply.Live, w.cast.session.value!!.soundSync)
+        w.conn().syncAnswer = com.allcast.model.SyncApply.NextConnection
+        w.cast.setSoundSync(-200)
+        assertEquals(-200, w.conn().syncs.last())
+        assertEquals(com.allcast.model.SyncApply.NextConnection, w.cast.session.value!!.soundSync)
+        w.cast.setSoundSync(-220)
+        advanceTimeBy(CastController.VOLUME_SETTLE_MS + 1)
+        val lines = w.journal.entries.value.filter { it.detail?.startsWith("sound sync") == true }
+        assertEquals(listOf("sound sync \u2212220 ms: applied as far as this stream allows, fully at the next connection"), lines.map { it.detail })
         w.done()
     }
 }

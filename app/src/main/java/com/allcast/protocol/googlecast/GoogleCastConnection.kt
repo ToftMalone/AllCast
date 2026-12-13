@@ -1,5 +1,6 @@
 package com.allcast.protocol.googlecast
 
+import com.allcast.model.SyncApply
 import com.allcast.capture.AudioCodec
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
@@ -10,8 +11,10 @@ import com.allcast.cast.ConnectionCapabilities
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorLinkStats
 import com.allcast.cast.MirrorSource
+import com.allcast.cast.SoundSync
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.CastJournal
+import com.allcast.cast.TvVolume
 import com.allcast.cast.VideoMode
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
@@ -60,8 +63,21 @@ class GoogleCastConnection internal constructor(
     private var mirrorStatsJob: Job? = null
     private val offerSeq = AtomicInteger(1)
 
+    private val _tvVolume = MutableStateFlow<TvVolume?>(null)
+    override val tvVolume: StateFlow<TvVolume?> = _tvVolume.asStateFlow()
+    /** What the receiver said of its volume last, for the journal (once per kind of change). */
+    @Volatile private var volumeSaid: String? = null
+
+    /** « Synchro du son » (ms), and the picture's delay the running stream started with ([SoundSync]). */
+    @Volatile private var syncOffsetMs = 0
+    @Volatile private var videoDelayMs = 0
+
     internal fun start() {
         channel.addListener(::onInbound)
+        // The receiver's volume (RECEIVER_STATUS; it sends one again at each change, its own remote's included).
+        context.scope.launch(Dispatchers.IO) {
+            channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "GET_STATUS"), VOLUME_TIMEOUT_MS)
+        }
         context.scope.launch(Dispatchers.Default) {
             channel.state.collect { s ->
                 when (s) {
@@ -87,9 +103,59 @@ class GoogleCastConnection internal constructor(
 
     private fun onInbound(m: Inbound) {
         when (m.namespace) {
-            Ns.RECEIVER -> ReceiverStatus.of(m)?.let { st -> if (st.session(sessionId) == null) endedByReceiver() }
+            Ns.RECEIVER -> ReceiverStatus.of(m)?.let { st ->
+                onVolume(st)
+                if (st.session(sessionId) == null) endedByReceiver()
+            }
             Ns.CONNECTION -> if (m.type == "CLOSE" && m.source == transportId) endedByReceiver()
         }
+    }
+
+    /** The receiver's volume from its status: none to drive when it is fixed or not reported. */
+    private fun onVolume(st: ReceiverStatus) {
+        val level = st.volumeLevel
+        val v = if (level == null || st.volumeControl.equals("fixed", ignoreCase = true)) null else TvVolume(level, st.muted == true)
+        _tvVolume.value = v
+        val said = when {
+            v == null && st.volumeControl.equals("fixed", ignoreCase = true) -> "fixed"
+            v == null -> "none"
+            else -> "level"
+        }
+        if (said != volumeSaid) {
+            volumeSaid = said
+            context.journal(
+                CastJournal.Step.Status, CastJournal.Outcome.Ok,
+                when (said) {
+                    "fixed" -> "receiver volume fixed (controlType fixed): the phone's volume keys stay on the phone"
+                    "none" -> "receiver status without a volume: the phone's volume keys stay on the phone"
+                    else -> "receiver volume ${v!!.describe()}${st.volumeControl?.let { " ($it)" } ?: ""}: the phone's volume keys can drive it"
+                },
+            )
+        }
+    }
+
+    override suspend fun setTvVolume(level: Double): Boolean {
+        val before = _tvVolume.value ?: return false
+        val l = level.coerceIn(0.0, 1.0)
+        val set = channel.request(
+            CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "SET_VOLUME", "volume" to mapOf("level" to l)), VOLUME_TIMEOUT_MS,
+        )
+        if (set !is CastChannel.Reply.Got) return false
+        // A muted receiver stays silent at any level: a key that turns it up unmutes it (as Google's senders do).
+        if (before.muted && l > 0.0) {
+            channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "SET_VOLUME", "volume" to mapOf("muted" to false)), VOLUME_TIMEOUT_MS)
+        }
+        // The answer is a RECEIVER_STATUS, read by onInbound; until then, what was asked.
+        ReceiverStatus.of(set.inbound)?.let { onVolume(it) } ?: run { _tvVolume.value = TvVolume(l, before.muted && l <= 0.0) }
+        return true
+    }
+
+    override fun setSoundSync(offsetMs: Int): SyncApply {
+        syncOffsetMs = SoundSync.clamp(offsetMs)
+        val m = mirror ?: return SyncApply.Live
+        val plan = SoundSync.plan(syncOffsetMs, videoDelayMs)
+        m.setAudioDelayUs(plan.audioDelayMs * 1000L)
+        return if (plan.exact) SyncApply.Live else SyncApply.NextConnection
     }
 
     // Mirroring (Cast Streaming).
@@ -176,18 +242,30 @@ class GoogleCastConnection internal constructor(
                     timebase = audioOffer.timebase, targetDelayMs = audioOffer.targetDelayMs, ntp = ntp, sendPacket = out,
                 ) else null
                 val rate = RateControl(maxBitrate, source::setBitrate)
+                videoDelayMs = SoundSync.videoDelayMs(syncOffsetMs)
+                val sync = SoundSync.plan(syncOffsetMs, videoDelayMs)
                 MirrorSession(
                     bus = source.bus, socket = socket, video = video, audio = audio, aacConfig = aac,
                     requestKeyFrame = source::requestKeyFrame,
                     onLost = { reason -> if (!closing.get()) lose(CastError.LinkLost(reason)) },
                     rtcpTimeoutUs = timing.rtcpTimeoutMs * 1000,
                     onBitrateHint = rate::onLoss,
-                ).also { it.start() }
+                    videoDelayUs = sync.videoDelayMs * 1000L,
+                ).also {
+                    it.setAudioDelayUs(sync.audioDelayMs * 1000L)
+                    it.start()
+                }
             }
         } catch (e: Exception) {
             return CastResult.Err(CastError.Unreachable("UDP: ${e.message}"))
         }
         mirror = session
+        if (syncOffsetMs != 0) {
+            context.journal(
+                CastJournal.Step.StartMirroring, CastJournal.Outcome.Started,
+                "sound sync ${SoundSync.label(syncOffsetMs)}: picture stamped ${videoDelayMs} ms later, sound ${SoundSync.plan(syncOffsetMs, videoDelayMs).audioDelayMs} ms later",
+            )
+        }
         mirrorStatsJob = context.scope.launch(Dispatchers.Default) {
             session.stats.collect { s -> _mirrorStats.value = MirrorLinkStats(latencyMs = s.playoutDelayMs) }
         }
@@ -278,5 +356,6 @@ class GoogleCastConnection internal constructor(
             return VideoMode(w, h, if (settings.quality == Quality.Smooth) 60 else 30)
         }
         const val MIN_VIDEO_BITRATE = 1_000_000
+        const val VOLUME_TIMEOUT_MS = 3_000L
     }
 }

@@ -50,6 +50,15 @@ class MirrorService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private val wifiLocks = ArrayList<WifiManager.WifiLock>()
     private var notifJob: Job? = null
+    private var volumeJob: Job? = null
+    /** The phone's volume keys on the TV while the cast carries its sound ([TvVolumeKeys]). */
+    private val keys by lazy {
+        TvVolumeKeys(
+            this,
+            onStep = { d -> capture?.onTvVolumeKey(); app.cast.adjustTvVolume(d) },
+            onSet = { v -> capture?.onTvVolumeKey(); app.cast.setTvVolumeSteps(v) },
+        )
+    }
     private var lastStartId = 0
 
     private val app get() = application as AllcastApplication
@@ -136,8 +145,11 @@ class MirrorService : Service() {
             return
         }
         capture = c
+        // Another app starting to play takes the keys' priority: they come back to the TV's session.
+        c.onSoundStart = { scope.launch { keys.reassert() } }
         locks(req.keepScreenOn)
         follow()
+        followVolume()
         if (!req.result.complete(CastResult.Ok(c))) {
             // Given up while the projection started.
             c.close()
@@ -177,6 +189,12 @@ class MirrorService : Service() {
         }
     }
 
+    /** The keys follow the TV's volume the core can drive (null: back on the phone). */
+    private fun followVolume() {
+        volumeJob?.cancel()
+        volumeJob = scope.launch { app.cast.tvVolume.collect { keys.update(it) } }
+    }
+
     private fun releaseLocks() {
         wake?.let { if (it.isHeld) it.release() }
         wake = null
@@ -186,6 +204,8 @@ class MirrorService : Service() {
 
     private fun shutdown() {
         notifJob?.cancel()
+        volumeJob?.cancel()
+        keys.release()
         capture?.close()
         capture = null
         releaseLocks()
@@ -195,6 +215,8 @@ class MirrorService : Service() {
     }
 
     override fun onDestroy() {
+        volumeJob?.cancel()
+        keys.release()
         capture?.close()
         capture = null
         wake?.let { if (it.isHeld) it.release() }

@@ -1,5 +1,6 @@
 package com.allcast.cast
 
+import com.allcast.model.SyncApply
 import android.content.Context
 import com.allcast.capture.AudioCodec
 import com.allcast.capture.AudioFormat
@@ -173,6 +174,25 @@ interface CastConnection {
     suspend fun setMirrorPaused(paused: Boolean): CastResult<Unit> = CastResult.Done
     suspend fun stopMirroring() {}
     val mirrorStats: StateFlow<MirrorLinkStats> get() = MutableStateFlow(MirrorLinkStats())
+
+    /**
+     * The TV's volume while this connection can drive it (the phone's volume keys then move it, [setTvVolume]); null
+     * when it cannot (no sound sent, a fixed volume, a protocol that has no volume control).
+     */
+    val tvVolume: StateFlow<TvVolume?> get() = MutableStateFlow(null)
+
+    /** Sets the TV's volume to [level] (0 to 1, 0 silent); false when the TV did not take it. */
+    suspend fun setTvVolume(level: Double): Boolean = false
+
+    /** Reads the TV's volume again when the protocol has to ask for it (its own remote may have changed it). */
+    suspend fun refreshTvVolume() {}
+
+    /**
+     * « Synchro du son » ([SoundSync]): [offsetMs] moves the sound against the picture. Called before
+     * [startMirroring] (the stream starts with it) and whenever the user changes it; says how the running stream took
+     * it ([SyncApply.Live] before the stream starts: it will start with it).
+     */
+    fun setSoundSync(offsetMs: Int): SyncApply = SyncApply.Unsupported
 
     /** Closes everything (the receiver app is left as the protocol sees fit). Idempotent. */
     suspend fun close()

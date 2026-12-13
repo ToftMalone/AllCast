@@ -17,6 +17,16 @@ data class SessionStats(
     val latencyMs: Int? = null,
 )
 
+/** How a sound sync offset was taken by the running stream. */
+enum class SyncApply {
+    /** In effect now. */
+    Live,
+    /** Partly or not in effect now: fully from the next (re)connection. */
+    NextConnection,
+    /** This stream cannot move its sound (AirPlay's delayed HLS stream). */
+    Unsupported,
+}
+
 /** Progress of a connection (Connexion en cours), as the protocol reports it. */
 data class ConnectState(
     val deviceId: String,
@@ -46,6 +56,8 @@ data class ScreenSession(
     val soundNeedsPermission: Boolean = false,
     /** Whether the protocol carries the sound to the TV now; null when not known. */
     val soundCarried: Boolean? = null,
+    /** How the stream took « Synchro du son » (cast/SoundControl.kt); null when not known (then nothing is said). */
+    val soundSync: SyncApply? = null,
 ) {
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false

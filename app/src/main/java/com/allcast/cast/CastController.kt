@@ -1,5 +1,6 @@
 package com.allcast.cast
 
+import com.allcast.model.SyncApply
 import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import com.allcast.R
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,6 +95,14 @@ class CastController(
 
     private val _pin = MutableStateFlow<PinRequest?>(null)
     val pin: StateFlow<PinRequest?> = _pin.asStateFlow()
+
+    private val _tvVolume = MutableStateFlow<TvVolume?>(null)
+
+    /**
+     * The TV's volume while the phone's volume keys drive it: a mirroring session whose sound goes to the TV, through
+     * a connection that can set its volume. Null otherwise (the keys then stay on the phone).
+     */
+    val tvVolume: StateFlow<TvVolume?> = _tvVolume.asStateFlow()
 
     private val _requests = MutableStateFlow<Request?>(null)
     val requests: StateFlow<Request?> = _requests.asStateFlow()
@@ -275,6 +287,21 @@ class CastController(
             set(v) { links.value = v }
         var linkJob: Job? = null
         var paused = false
+        /** « Synchro du son » (ms) for this run's streams: the setting when it started, then what the user sets. */
+        var syncMs = 0
+        /** The volume keys' requests ([VolumeAsk]), sent in order by one coroutine ([followVolume]). */
+        val volumeAsks = Channel<VolumeAsk>(Channel.UNLIMITED)
+        /** Monotonic ms of the last volume request handled, and the journal lines written about the volume. */
+        var volumeAt = Long.MIN_VALUE / 2
+        var volumeLines = 0
+        /** Journal lines about the keys moving between the TV and the phone. */
+        var keyLines = 0
+        var volumeLog: Job? = null
+        /** The burst of volume keys not noted yet: the volume it started from, its requests, whether one failed. */
+        var volumeFrom: TvVolume? = null
+        var volumePresses = 0
+        var volumeFailed = false
+        var syncLog: Job? = null
         /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
         var releasing = false
         val released = CompletableDeferred<Unit>()
@@ -351,6 +378,7 @@ class CastController(
         val id = run.device.id
         val settings = host.settings()
         val sound = settings.soundOnTv && audioGranted
+        run.syncMs = SoundSync.clamp(settings.soundSyncMs)
         if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
         log(run.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(run.device))
         run.preferred?.let { log(run.device, run.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
@@ -390,6 +418,7 @@ class CastController(
         _session.value = ScreenSession(
             id, run.impl.protocol, run.source, host.now(), soundOnTv = settings.soundOnTv,
             soundNeedsPermission = settings.soundOnTv && !audioGranted, soundCarried = capture.soundCarried?.value,
+            soundSync = run.link?.connection?.setSoundSync(run.syncMs),
         )
         emit(Event.ShowSession)
         watch(run, capture)
@@ -403,6 +432,8 @@ class CastController(
         }
         run.link = link
         _connect.update { c -> c?.copy(step = maxOf(c.step, ConnectStep.Sending.ordinal)) }
+        // The stream starts with the sound sync the user set (the picture's share of it is fixed for its life).
+        link.connection.setSoundSync(run.syncMs)
         return when (val r = link.connection.startMirroring(capture)) {
             is CastResult.Ok -> {
                 log(run.device, run.impl.protocol, CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok)
@@ -423,6 +454,7 @@ class CastController(
     private suspend fun failMirror(run: MirrorRun, error: CastError) {
         if (mirror !== run) return
         mirror = null
+        _tvVolume.value = null
         _connect.value = null
         _pin.value = null
         release(run)
@@ -491,6 +523,128 @@ class CastController(
             combine(capture.stats, linkStats) { c, l -> stats(c, l) }.collect { st -> _session.update { it?.copy(stats = st) } }
         }
         run.linkJob = run.scope.launch { followLink(run, capture, retryFirst = false) }
+        run.scope.launch {
+            // The keys drive the TV only while its sound is the phone's: a session live (or paused), its sound sent.
+            val volume = run.links.flatMapLatest { it?.connection?.tvVolume ?: flowOf(null) }
+            combine(volume, _session.map { s -> s != null && s.status != SessionStatus.Lost && s.soundToTv(true) }.distinctUntilChanged()) { v, on ->
+                if (on) v else null
+            }.collect { v ->
+                if (mirror !== run) return@collect
+                val was = _tvVolume.value
+                _tvVolume.value = v
+                if ((was == null) != (v == null) && run.keyLines++ < MAX_KEY_LINES) {
+                    log(
+                        run.device, run.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ok,
+                        detail = if (v != null) "the phone's volume keys drive the TV's volume (now ${v.describe()}); the phone's own volume is left as it is"
+                        else "the phone's volume keys are back on the phone (the TV's volume cannot be driven, or its sound is not the phone's now)",
+                    )
+                }
+            }
+        }
+        run.scope.launch { followVolume(run) }
+    }
+
+    // The TV's volume, from the phone's volume keys (capture/TvVolumeKeys.kt).
+
+    /** A volume key's request: one step up or down ([Step]), or a step the volume panel's slider was dragged to ([To]). */
+    sealed interface VolumeAsk {
+        data class Step(val direction: Int) : VolumeAsk
+        data class To(val steps: Int) : VolumeAsk
+    }
+
+    /** A volume key pressed while the keys drive the TV ([direction] −1 or 1); ignored otherwise. */
+    fun adjustTvVolume(direction: Int) {
+        if (direction == 0 || _tvVolume.value == null) return
+        mirror?.volumeAsks?.trySend(VolumeAsk.Step(direction))
+    }
+
+    /** The volume panel's TV slider moved to [steps] (of [RemoteVolume.STEPS]). */
+    fun setTvVolumeSteps(steps: Int) {
+        if (_tvVolume.value == null) return
+        mirror?.volumeAsks?.trySend(VolumeAsk.To(steps))
+    }
+
+    /**
+     * Sends the volume keys' requests to the TV, one at a time: the requests that came meanwhile are merged into one
+     * target, shown at once ([tvVolume]) and sent. The first of a burst re-reads the TV's volume when the protocol has
+     * to ask for it (its own remote may have moved it since). The journal gets one line per burst, once it settles.
+     */
+    private suspend fun followVolume(run: MirrorRun) {
+        for (first in run.volumeAsks) {
+            val conn = run.link?.connection ?: continue
+            if (host.now() - run.volumeAt > VOLUME_REFRESH_MS) conn.refreshTvVolume()
+            val before = _tvVolume.value ?: continue
+            var target = before.steps
+            var presses = 0
+            var ask: VolumeAsk? = first
+            while (ask != null) {
+                target = when (ask) {
+                    is VolumeAsk.Step -> RemoteVolume.step(target, ask.direction)
+                    is VolumeAsk.To -> ask.steps.coerceIn(0, RemoteVolume.STEPS)
+                }
+                presses++
+                ask = run.volumeAsks.tryReceive().getOrNull()
+            }
+            run.volumeAt = host.now()
+            if (target == before.steps && !before.muted) continue
+            val level = RemoteVolume.fromSteps(target)
+            _tvVolume.value = TvVolume(level, muted = before.muted && target == 0)
+            val ok = conn.setTvVolume(level)
+            if (!ok) _tvVolume.value = before
+            noteVolume(run, before, target, presses, ok)
+        }
+    }
+
+    /** One journal line per burst of volume keys, [VOLUME_SETTLE_MS] after the last, [MAX_VOLUME_LINES] per session. */
+    private fun noteVolume(run: MirrorRun, before: TvVolume, target: Int, presses: Int, ok: Boolean) {
+        if (run.volumeFrom == null) run.volumeFrom = before
+        run.volumePresses += presses
+        if (!ok) run.volumeFailed = true
+        run.volumeLog?.cancel()
+        run.volumeLog = run.scope.launch {
+            delay(VOLUME_SETTLE_MS)
+            val start = run.volumeFrom ?: before
+            val n = run.volumePresses
+            val failed = run.volumeFailed
+            run.volumeFrom = null
+            run.volumePresses = 0
+            run.volumeFailed = false
+            run.volumeLog = null
+            run.volumeLines++
+            if (run.volumeLines > MAX_VOLUME_LINES + 1) return@launch
+            val now = (_tvVolume.value ?: TvVolume(RemoteVolume.fromSteps(target))).describe()
+            log(
+                run.device, run.impl.protocol, CastJournal.Step.Status,
+                if (failed) CastJournal.Outcome.Failed else CastJournal.Outcome.Ok,
+                detail = if (run.volumeLines > MAX_VOLUME_LINES) "TV volume: further changes are not noted"
+                else "TV volume ${start.describe()} → $now by the phone's volume keys ($n ${if (n == 1) "request" else "requests"})" +
+                    if (failed) "; the TV did not take one of them" else "",
+            )
+        }
+    }
+
+    /**
+     * « Synchro du son » changed during a session ([ms], already stored as the app's setting): the running stream
+     * takes it live, or at its next (re)connection, or cannot ([SyncApply]); the page says which.
+     */
+    fun setSoundSync(ms: Int) {
+        val run = mirror ?: return
+        run.syncMs = SoundSync.clamp(ms)
+        val conn = run.link?.connection ?: return
+        val applied = conn.setSoundSync(run.syncMs)
+        _session.update { it?.copy(soundSync = applied) }
+        run.syncLog?.cancel()
+        run.syncLog = run.scope.launch {
+            delay(VOLUME_SETTLE_MS)
+            log(
+                run.device, run.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ok,
+                detail = "sound sync ${SoundSync.label(run.syncMs)}: " + when (applied) {
+                    SyncApply.Live -> "applied live"
+                    SyncApply.NextConnection -> "applied as far as this stream allows, fully at the next connection"
+                    SyncApply.Unsupported -> "not on this stream (the TV's own player times it)"
+                },
+            )
+        }
     }
 
     private fun stats(c: CaptureStats, l: MirrorLinkStats): SessionStats? {
@@ -531,8 +685,11 @@ class CastController(
             run.link?.let { l -> runCatching { l.connection.stopMirroring() }; l.close() }
             run.link = null
             val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
+            link.connection.setSoundSync(run.syncMs)
             if (link.connection.startMirroring(capture) is CastResult.Ok) {
                 run.link = link
+                val sync = link.connection.setSoundSync(run.syncMs)
+                _session.update { it?.copy(soundSync = sync) }
                 if (run.paused) link.connection.setMirrorPaused(true)
                 capture.requestKeyFrame()
                 _session.update {
@@ -555,6 +712,7 @@ class CastController(
     private suspend fun end(run: MirrorRun, @StringRes notice: Int?) {
         if (mirror !== run) return
         mirror = null
+        _tvVolume.value = null
         // The pages first: the teardown can take seconds, and a new session may start meanwhile (its state is not
         // this one's to clear).
         _session.value = null
@@ -667,6 +825,12 @@ class CastController(
     companion object {
         /** How long a new mirroring session waits for the previous one's teardown. */
         const val RELEASE_WAIT_MS = 5_000L
+        /** A volume key after this long re-reads the TV's volume first. */
+        const val VOLUME_REFRESH_MS = 10_000L
+        /** The journal notes a burst of volume keys (or of sync steps) this long after the last one. */
+        const val VOLUME_SETTLE_MS = 2_000L
+        const val MAX_VOLUME_LINES = 12
+        const val MAX_KEY_LINES = 6
     }
 }
 

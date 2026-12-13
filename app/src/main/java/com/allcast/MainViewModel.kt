@@ -330,6 +330,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cast.setSoundOnTv(on)
     }
 
+    /** « Synchro du son » (ms): kept as the app's setting, and given to the running cast. */
+    fun setSoundSync(ms: Int) {
+        val v = com.allcast.cast.SoundSync.clamp(ms)
+        updateSettings { setSoundSyncMs(v) }
+        cast.setSoundSync(v)
+    }
+
     // Onboarding unit.
 
     /**
