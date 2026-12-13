@@ -80,6 +80,26 @@ class CryptoVectorsTest {
         }
     }
 
+    /** One cipher reused for a stream's messages, sealed in place with the AAD in the same array: as the one-shot form. */
+    @Test fun reusedCipherSealsInPlace() {
+        val rnd = Random(11)
+        val key = ByteArray(32).also(rnd::nextBytes)
+        val cipher = ChaChaPoly(key)
+        for ((counter, len) in listOf(0, 1, 64, 1000, 17).withIndex()) {
+            val header = ByteArray(128).also(rnd::nextBytes)
+            val pt = ByteArray(len).also(rnd::nextBytes)
+            val frame = header + pt + ByteArray(16)
+            cipher.seal(counter.toLong(), frame, 0, 128, frame, 128, len, 128 + len)
+            val nonce = ChaCha20Poly1305.counterNonce(counter.toLong())
+            assertArrayEquals("len $len", ChaCha20Poly1305.seal(key, nonce, pt, header), frame.copyOfRange(128, frame.size))
+            val back = frame.copyOf()
+            assertTrue(cipher.open(nonce, back, 0, 128, back, 128, len, 128 + len))
+            assertArrayEquals(pt, back.copyOfRange(128, 128 + len))
+            back[3] = (back[3] + 1).toByte()
+            assertFalse(cipher.open(nonce, back, 0, 128, back, 128, len, 128 + len))
+        }
+    }
+
     @Test fun hapNonces() {
         assertEquals(12, ChaCha20Poly1305.labelNonce("PS-Msg05").size)
         assertEquals("00000000" + "PS-Msg05".toByteArray().toHex(), ChaCha20Poly1305.labelNonce("PS-Msg05").toHex())

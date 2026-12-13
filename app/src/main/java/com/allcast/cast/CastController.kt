@@ -25,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -160,6 +162,8 @@ class CastController(
         private val showProgress: Boolean,
         /** The address the device is reached at: the HTTP server binds to the phone's address on its subnet. */
         private val peer: String,
+        /** The Wi-Fi network that reaches [peer]: the connection's sockets go through it. */
+        override val network: CastNetwork?,
     ) : CastContext {
         private val deviceId = device.id
         val leases = ArrayList<HttpLease>()
@@ -233,9 +237,10 @@ class CastController(
         val p = impl.protocol
         val endpoint = device.endpoint(p) ?: return CastResult.Err(CastError.NotSupported("no endpoint"))
             .also { log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Failed, it.error) }
-        log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}")
+        val network = host.network(endpoint.host)
+        log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}${network?.let { " via $it" }.orEmpty()}")
         val connScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host)
+        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host, network)
         val r = try {
             impl.connect(device, endpoint, ctx)
         } catch (c: CancellationException) {
@@ -275,7 +280,8 @@ class CastController(
 
     /** [impl]: the protocol tried now, then the one that mirrors (it changes when a protocol fails to connect). */
     private inner class MirrorRun(
-        val device: Device,
+        /** The device as discovery listed it, updated when a reconnection finds it at another address. */
+        var device: Device,
         var impl: CastProtocol,
         val source: ScreenSource,
         /** Why [impl] goes first when it is not the recommended protocol (for the journal), else null. */
@@ -457,7 +463,7 @@ class CastController(
                 log(run.device, run.impl.protocol, CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, r.error)
                 run.link = null
                 withContext(NonCancellable) {
-                    runCatching { link.connection.stopMirroring() }
+                    quietly { link.connection.stopMirroring() }
                     link.close()
                 }
                 r.error
@@ -493,7 +499,7 @@ class CastController(
                 run.linkJob?.cancel()
                 run.link?.let { l ->
                     val t0 = host.now()
-                    runCatching { l.connection.stopMirroring() }
+                    quietly { l.connection.stopMirroring() }
                     l.close()
                     log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "closed by Allcast in ${host.now() - t0} ms")
                 }
@@ -823,35 +829,79 @@ class CastController(
         }
     }
 
-    /** « Nouvelle tentative… »: up to [backoffMs].size attempts; true once mirroring again. */
+    /**
+     * « Nouvelle tentative… »: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to the
+     * TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait before
+     * one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped while
+     * it connects) closes the connection it opened.
+     */
     private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle): Boolean {
         for ((i, wait) in backoffMs.withIndex()) {
             setLost(run, true, i + 1)
-            delay(wait)
-            run.link?.let { l -> runCatching { l.connection.stopMirroring() }; l.close() }
-            run.link = null
-            val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
-            link.connection.setSoundSync(run.syncMs)
-            // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds).
-            if (run.captureOff && run.holds.isEmpty()) {
-                run.captureOff = false
-                capture.setHeatStep(run.heatStep)
-                capture.setPaused(false)
+            withTimeoutOrNull(wait) { host.devices.first { moved(run, it) != null } }
+            run.link?.let { l ->
+                run.link = null
+                try {
+                    quietly { l.connection.stopMirroring() }
+                } finally {
+                    l.close()
+                }
             }
-            if (link.connection.startMirroring(capture) is CastResult.Ok) {
-                run.link = link
-                val sync = link.connection.setSoundSync(run.syncMs)
-                _session.update { it?.copy(soundSync = sync) }
-                // The new link is told about a pause that holds (applyHolds), and the session leaves Lost.
-                setLost(run, false, 0)
-                capture.requestKeyFrame()
-                return true
+            followAddress(run)
+            val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
+            try {
+                link.connection.setSoundSync(run.syncMs)
+                // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds).
+                if (run.captureOff && run.holds.isEmpty()) {
+                    run.captureOff = false
+                    capture.setHeatStep(run.heatStep)
+                    capture.setPaused(false)
+                }
+                if (link.connection.startMirroring(capture) is CastResult.Ok) {
+                    run.link = link
+                    val sync = link.connection.setSoundSync(run.syncMs)
+                    _session.update { it?.copy(soundSync = sync) }
+                    // The new link is told about a pause that holds (applyHolds), and the session leaves Lost.
+                    setLost(run, false, 0)
+                    capture.requestKeyFrame()
+                    return true
+                }
+            } catch (c: CancellationException) {
+                if (run.link !== link) {
+                    withContext(NonCancellable) {
+                        quietly { link.connection.stopMirroring() }
+                        link.close()
+                    }
+                }
+                throw c
             }
             link.close()
             // Still lost: encoding stops again.
             applyHolds(run)
         }
         return false
+    }
+
+    /**
+     * The device discovery lists now under [run]'s device id when it reaches [run]'s protocol at another address than
+     * the one [run] knows, else null.
+     */
+    private fun moved(run: MirrorRun, devices: List<Device>): Device? {
+        val p = run.impl.protocol
+        val now = devices.firstOrNull { it.id == run.device.id } ?: return null
+        val at = now.endpoint(p) ?: return null
+        val was = run.device.endpoint(p)
+        return now.takeIf { was == null || was.host != at.host || was.port != at.port }
+    }
+
+    /** Moves [run] to the TV's new address when discovery lists it at another one (journalled). */
+    private suspend fun followAddress(run: MirrorRun) {
+        val now = moved(run, host.devices.first()) ?: return
+        val p = run.impl.protocol
+        val was = run.device.endpoint(p)?.let { "${it.host}:${it.port}" } ?: "none"
+        val at = now.endpoint(p)?.let { "${it.host}:${it.port}" }
+        log(run.device, p, CastJournal.Step.Link, CastJournal.Outcome.Started, detail = "the TV is back at another address: $was → $at (discovery)")
+        run.device = now
     }
 
     private suspend fun end(run: MirrorRun, @StringRes notice: Int?) {
@@ -965,6 +1015,19 @@ class CastController(
     }
 
     internal fun seedJournal(entries: List<CastJournal.Entry>) = journal.seed(entries)
+
+    /**
+     * Runs [block] and ignores its failure, but not this coroutine's cancellation: that goes on to the caller (a
+     * timeout inside [block], or a cancellation in a NonCancellable teardown, is one more failure).
+     */
+    private suspend inline fun quietly(block: () -> Unit) {
+        try {
+            block()
+        } catch (c: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw c
+        } catch (_: Throwable) {
+        }
+    }
 
     companion object {
         /** How long a new mirroring session waits for the previous one's teardown. */

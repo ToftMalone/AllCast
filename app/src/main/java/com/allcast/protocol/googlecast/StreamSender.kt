@@ -203,11 +203,15 @@ class StreamSender(
 
     /** Re-sends the newest frame's last packet when the receiver seems not to know about it (`ChooseKickstartPacket`). */
     fun kickstart(nowUs: Long) {
-        if (latestExpectedFrameId >= lastEnqueuedFrameId) return
-        val p = history[lastEnqueuedFrameId] ?: return
-        val last = p.count - 1
-        val interval = maxOf(targetDelayMs * 1000L / 20, roundTripUs * 2)
-        if (nowUs >= p.sentUs[last] + interval) send(p, last, nowUs)
+        val at = nextKickstartUs() ?: return
+        if (nowUs >= at) history[lastEnqueuedFrameId]?.let { p -> send(p, p.count - 1, nowUs) }
+    }
+
+    /** When [kickstart] would next re-send a packet (µs, [nowUs]'s clock), or null while the receiver has every frame. */
+    fun nextKickstartUs(): Long? {
+        if (latestExpectedFrameId >= lastEnqueuedFrameId) return null
+        val p = history[lastEnqueuedFrameId] ?: return null
+        return p.sentUs[p.count - 1] + maxOf(targetDelayMs * 1000L / 20, roundTripUs * 2)
     }
 
     companion object {

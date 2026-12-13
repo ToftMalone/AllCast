@@ -1,5 +1,6 @@
 package com.allcast.protocol.googlecast
 
+import com.allcast.cast.CastNetwork
 import com.allcast.capture.AudioCodec
 import com.allcast.capture.EncodedFrame
 import com.allcast.capture.FrameBus
@@ -13,6 +14,8 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * - « pump »: reads the bus, stamps each frame (RTP time from its capture time), hands it to its [StreamSender];
  * - « rtcp »: reads the receiver's RTCP and gives it to each stream (NACKs → retransmissions, PLI → key frame);
  * - « clock »: Sender Reports every [SR_INTERVAL_US] (they also keep the receiver's inactivity timer at bay while
- *   paused), kickstarts, the figures for [stats], and the link check.
+ *   paused), kickstarts, the figures for [stats], and the link check; it sleeps until the next one is due.
  *
  * Paused: no frame is sent (RTCP goes on); on resume the video waits for a key frame, which is asked for.
  */
@@ -104,7 +107,10 @@ class MirrorSession(
             paused = p
             if (!p) waitingForKey = true
         }
-        if (!p) requestKeyFrame()
+        if (!p) {
+            requestKeyFrame()
+            wakeClock()
+        }
     }
 
     private fun pump(sub: FrameSubscription) {
@@ -118,6 +124,8 @@ class MirrorSession(
     internal fun onFrame(f: EncodedFrame) {
         val now = nowUs()
         var askKey = false
+        var kickAt: Long? = null
+        var wake = false
         synchronized(lock) {
             if (paused) return
             if (baseUs == Long.MIN_VALUE) baseUs = f.ptsUs
@@ -132,6 +140,7 @@ class MirrorSession(
                         waitingForKey = false
                         videoFrames++
                         firstVideo.countDown()
+                        kickAt = video.nextKickstartUs()
                     } else {
                         // Dropped (the receiver is far behind): the frames after it cannot be decoded until the
                         // next key frame.
@@ -149,10 +158,16 @@ class MirrorSession(
                         if (lastAudioRtp - rtp > a.timebase / AUDIO_SKIP_DIVISOR) return
                         rtp = lastAudioRtp + 1
                     }
-                    if (a.enqueue(Aac.withAdts(cfg, f.data), rtp, ref, true, now)) lastAudioRtp = rtp
+                    if (a.enqueue(Aac.withAdts(cfg, f.data), rtp, ref, true, now)) {
+                        lastAudioRtp = rtp
+                        kickAt = a.nextKickstartUs()
+                    }
                 }
             }
+            // This frame's kickstart comes before the clock's planned wake-up: it plans again.
+            wake = kickAt != null && kickAt < clockPlannedUs
         }
+        if (wake) wakeClock()
         if (askKey) requestKeyFrame()
     }
 
@@ -184,6 +199,11 @@ class MirrorSession(
         if (pictureLost) requestKeyFrame()
     }
 
+    /**
+     * Sender Reports, kickstarts, figures and the link check, each when due: the thread sleeps until the earliest of
+     * them (a new frame or a resume wakes it sooner), rather than waking every few milliseconds. Paused, only the
+     * reports, the figures and the link check remain: it sleeps up to [SR_INTERVAL_US] at a time.
+     */
     private fun clockLoop() {
         var nextReport = nowUs()
         var nextStats = nowUs()
@@ -204,14 +224,50 @@ class MirrorSession(
                 synchronized(lock) { video.fractionLost }?.let { l -> onBitrateHint?.invoke(l) }
                 nextStats = now + 1_000_000
             }
-            val lastRtcp = synchronized(lock) { maxOf(video.lastRtcpUs, audio?.lastRtcpUs ?: 0L, startedUs) }
-            if (now - lastRtcp > rtcpTimeoutUs) {
-                reportLost("no RTCP from the receiver for ${(now - lastRtcp) / 1000} ms")
+            // Planned under the session's lock: a frame enqueued after it compares its kickstart with the plan.
+            val wakeAt = synchronized(lock) {
+                val lastRtcp = maxOf(video.lastRtcpUs, audio?.lastRtcpUs ?: 0L, startedUs)
+                if (now - lastRtcp > rtcpTimeoutUs) {
+                    null.also { lostFor = now - lastRtcp }
+                } else {
+                    val kick = if (paused) Long.MAX_VALUE
+                    else minOf(video.nextKickstartUs() ?: Long.MAX_VALUE, audio?.nextKickstartUs() ?: Long.MAX_VALUE)
+                    minOf(nextReport, nextStats, kick, lastRtcp + rtcpTimeoutUs + 1)
+                        .coerceIn(now + MIN_CLOCK_SLEEP_US, now + SR_INTERVAL_US)
+                        .also { clockPlannedUs = it }
+                }
+            }
+            if (wakeAt == null) {
+                reportLost("no RTCP from the receiver for ${lostFor / 1000} ms")
                 return
             }
-            try { Thread.sleep(10) } catch (_: InterruptedException) { return }
+            try {
+                clockLock.withLock {
+                    var left = (wakeAt - nowUs()) * 1000
+                    while (!clockWoken && left > 0 && running.get()) left = clockSignal.awaitNanos(left)
+                    clockWoken = false
+                }
+            } catch (_: InterruptedException) {
+                return
+            }
+            synchronized(lock) { clockPlannedUs = Long.MIN_VALUE }
         }
     }
+
+    /** Wakes the clock thread before its planned time (a frame whose kickstart comes sooner, a resume). */
+    private fun wakeClock() {
+        clockLock.withLock {
+            clockWoken = true
+            clockSignal.signalAll()
+        }
+    }
+
+    private val clockLock = ReentrantLock()
+    private val clockSignal = clockLock.newCondition()
+    private var clockWoken = false
+    /** When the clock thread plans to wake ([nowUs]'s clock); Long.MIN_VALUE while it works. Guarded by [lock]. */
+    private var clockPlannedUs = Long.MIN_VALUE
+    private var lostFor = 0L
 
     /** Sends a Sender Report for each stream that has sent a frame (also called directly by tests). */
     internal fun sendReports(now: Long) {
@@ -247,6 +303,7 @@ class MirrorSession(
         }
         subscription?.close()
         runCatching { socket.close() }
+        wakeClock()
         threads.forEach { it.interrupt() }
         firstVideo.countDown()
     }
@@ -254,15 +311,27 @@ class MirrorSession(
     companion object {
         /** Open Screen `kRtcpReportInterval`. */
         const val SR_INTERVAL_US = 500_000L
+        /** The clock thread's shortest sleep (a kickstart already due is sent on the next turn). */
+        const val MIN_CLOCK_SLEEP_US = 2_000L
         /** A sound frame stamped more than 1/50 s before the last one sent (the sound moved sooner) is skipped. */
         const val AUDIO_SKIP_DIVISOR = 50
 
-        /** A UDP socket on the phone's Wi-Fi address (when known), connected to the receiver. */
-        fun openSocket(localAddress: String?, host: String, port: Int): DatagramSocket {
-            val s = if (localAddress != null) DatagramSocket(InetSocketAddress(localAddress, 0)) else DatagramSocket()
-            runCatching { s.sendBufferSize = 1 shl 20 }
-            runCatching { s.trafficClass = 0x88 } // DSCP AF41, as Open Screen marks Cast Streaming.
-            s.connect(InetSocketAddress(host, port))
+        /**
+         * A UDP socket on the phone's Wi-Fi address (when known), through [network] when given (the Wi-Fi that reaches
+         * the receiver, even when the default network is mobile data), connected to the receiver.
+         */
+        fun openSocket(localAddress: String?, host: String, port: Int, network: CastNetwork? = null): DatagramSocket {
+            val s = DatagramSocket(null as java.net.SocketAddress?)
+            try {
+                network?.bind(s)
+                s.bind(if (localAddress != null) InetSocketAddress(localAddress, 0) else InetSocketAddress(0))
+                runCatching { s.sendBufferSize = 1 shl 20 }
+                runCatching { s.trafficClass = 0x88 } // DSCP AF41, as Open Screen marks Cast Streaming.
+                s.connect(InetSocketAddress(host, port))
+            } catch (e: Exception) {
+                s.close()
+                throw e
+            }
             return s
         }
 

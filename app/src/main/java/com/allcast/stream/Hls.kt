@@ -18,13 +18,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** What HLS segments are made of. */
+/** What HLS segments are made of: MPEG-TS, which every HLS player takes (Apple TVs, AirPlay receivers, LG, Samsung). */
 enum class HlsContainer(val extension: String, val mimeType: String) {
-    /** MPEG-TS segments: every HLS player, Apple TVs, LG and Samsung players. */
     Ts("ts", MimeTypes.MPEG_TS),
-
-    /** fMP4 (CMAF) segments with an `EXT-X-MAP` init segment. */
-    Fmp4("m4s", MimeTypes.MP4),
 }
 
 /** One finished segment. */
@@ -37,8 +33,6 @@ class HlsSegment(
     val startedAtMs: Long,
     /** The first after a format change (EXT-X-DISCONTINUITY). */
     val discontinuity: Boolean,
-    /** fMP4: the init segment it needs (EXT-X-MAP). */
-    val initName: String?,
 )
 
 /**
@@ -56,18 +50,13 @@ object HlsPlaylist {
     ): String {
         val sb = StringBuilder()
         sb.append("#EXTM3U\n")
-        sb.append("#EXT-X-VERSION:").append(if (container == HlsContainer.Fmp4) 7 else 3).append('\n')
+        sb.append("#EXT-X-VERSION:3\n")
         sb.append("#EXT-X-TARGETDURATION:").append(targetDurationS).append('\n')
         sb.append("#EXT-X-MEDIA-SEQUENCE:").append(segments.firstOrNull()?.sequence ?: 0).append('\n')
         sb.append("#EXT-X-DISCONTINUITY-SEQUENCE:").append(discontinuitySequence).append('\n')
         sb.append("#EXT-X-INDEPENDENT-SEGMENTS\n")
-        var map: String? = null
         for ((i, s) in segments.withIndex()) {
             if (s.discontinuity && i > 0) sb.append("#EXT-X-DISCONTINUITY\n")
-            if (s.initName != null && s.initName != map) {
-                sb.append("#EXT-X-MAP:URI=\"").append(s.initName).append("\"\n")
-                map = s.initName
-            }
             sb.append("#EXT-X-PROGRAM-DATE-TIME:").append(isoDate(s.startedAtMs)).append('\n')
             sb.append("#EXTINF:").append(String.format(Locale.ROOT, "%.3f", s.durationS)).append(",\n")
             sb.append(s.name).append('\n')
@@ -103,9 +92,7 @@ class HlsSegmenter(
 ) {
     private var sequence = 0L
     private var generation = video?.generation ?: 0
-    private var initVersion = 0
     private var ts: TsMuxer? = null
-    private var fmp4: Fmp4Fragmenter? = null
     private val current = ByteArrayOutputStream()
     private var segStartUs = Long.MIN_VALUE
     private var segStartWall = 0L
@@ -118,25 +105,13 @@ class HlsSegmenter(
     var videoPtsBackwards = 0
         private set
 
-    /** Whether the stream carries audio (in the PMT, or an fMP4 track). */
+    /** Whether the stream carries audio (in the PMT). */
     val hasAudio: Boolean get() = audio != null
-
-    /** fMP4: the current init segment and its name. */
-    var init: Pair<String, ByteArray>? = null
-        private set
 
     init { openMuxer() }
 
     private fun openMuxer() {
-        when (container) {
-            HlsContainer.Ts -> ts = ts?.also { it.reset(video, audio) } ?: TsMuxer(video, audio)
-            HlsContainer.Fmp4 -> {
-                val m = Fmp4Muxer(video, audio)
-                fmp4 = Fmp4Fragmenter(m)
-                initVersion++
-                init = "init$initVersion.mp4" to m.initSegment()
-            }
-        }
+        ts = ts?.also { it.reset(video, audio) } ?: TsMuxer(video, audio)
     }
 
     /** Segments finished by [frame] (zero or one). */
@@ -164,18 +139,8 @@ class HlsSegmenter(
         val due = age >= targetDurationS * 1_000_000L - CUT_TOLERANCE_US
         val cutHere = if (hasVideo) frame.track == Track.Video && frame.key && due && age > 0 else due
         if (cutHere) {
-            when (container) {
-                HlsContainer.Ts -> {
-                    finish(frame.ptsUs)?.let { out += it }
-                    current.write(ts!!.write(frame))
-                }
-                HlsContainer.Fmp4 -> {
-                    // The fragmenter holds the previous frame back: writing the key frame completes it.
-                    fmp4!!.write(frame)
-                    current.write(fmp4!!.cutBefore())
-                    out += seal(frame.ptsUs)
-                }
-            }
+            finish(frame.ptsUs)?.let { out += it }
+            current.write(ts!!.write(frame))
             segStartUs = frame.ptsUs
             segStartWall = clock()
             askedThisSegment = 0
@@ -188,10 +153,7 @@ class HlsSegmenter(
                     askedThisSegment++
                 }
             }
-            when (container) {
-                HlsContainer.Ts -> current.write(ts!!.write(frame))
-                HlsContainer.Fmp4 -> fmp4!!.write(frame)
-            }
+            current.write(ts!!.write(frame))
         }
         lastPtsUs = maxOf(lastPtsUs, frame.ptsUs)
         return out
@@ -200,14 +162,12 @@ class HlsSegmenter(
     /** Ends the stream: the last, partial segment. */
     fun flush(): HlsSegment? {
         if (segStartUs == Long.MIN_VALUE) return null
-        if (container == HlsContainer.Fmp4) current.write(fmp4!!.cut())
         val end = if (lastPtsUs > segStartUs) lastPtsUs + 33_333 else segStartUs + 33_333
         return if (current.size() > 0) seal(end) else null
     }
 
     private fun finish(endUs: Long): HlsSegment? {
         if (segStartUs == Long.MIN_VALUE) return null
-        if (container == HlsContainer.Fmp4) current.write(fmp4!!.cut())
         if (current.size() == 0) return null
         return seal(endUs)
     }
@@ -221,7 +181,6 @@ class HlsSegmenter(
             current.toByteArray(),
             segStartWall,
             nextDiscontinuity,
-            init?.first,
         )
         askedThisSegment = 0
         nextDiscontinuity = false
@@ -298,8 +257,8 @@ object HlsLiveStart {
 }
 
 /**
- * A live HLS stream served by a lease (docs/cast-core.md §5): `<prefix>/index.m3u8`, its segments and (fMP4) init
- * segments, CORS on. It subscribes to [bus] itself ([start]) and keeps a window of [windowSize] segments in the
+ * A live HLS stream served by a lease (docs/cast-core.md §5): `<prefix>/index.m3u8` and its MPEG-TS segments, for
+ * the TV's own player (no browser: no CORS). It subscribes to [bus] itself ([start]) and keeps a window of [windowSize] segments in the
  * playlist (Apple asks for at least six), still serving the [keepAfter] segments that just left it for players that
  * are fetching them. [close] ends the playlist with EXT-X-ENDLIST and stops reading the bus.
  *
@@ -319,6 +278,8 @@ class HlsLiveStream(
     private val windowSize: Int = 6,
     private val keepAfter: Int = 4,
     private val onFetch: ((HlsFetch) -> Unit)? = null,
+    /** [close] also closes [lease] (the stream owns it): the local server stops once no lease is left. */
+    private val closeLease: Boolean = false,
 ) : Closeable {
     private val segmenter = HlsSegmenter(container, bus.video.value, bus.audio.value, targetDurationS, onKeyFrameNeeded = { force -> bus.requestKeyFrame(force) })
     private val window = ArrayDeque<HlsSegment>()
@@ -334,7 +295,6 @@ class HlsLiveStream(
     @Volatile private var lastSegmentFetched: String? = null
     /** True once the live start point is there or the stream ended: what [awaitLiveStart] waits for. */
     private val settled = MutableStateFlow(false)
-    private val publishedInits = HashSet<String>()
     private var generation = bus.video.value?.generation ?: 0
     private var subscription: FrameSubscription? = null
 
@@ -379,7 +339,7 @@ class HlsLiveStream(
     private fun publish(name: String, resource: HttpResource): String = lease.publish("$prefix/$name") { exchange ->
         val r = exchange.request
         if (name.endsWith(".m3u8")) playlistFetches.incrementAndGet()
-        else if (!name.startsWith("init")) { segmentFetches.incrementAndGet(); lastSegmentFetched = name }
+        else { segmentFetches.incrementAndGet(); lastSegmentFetched = name }
         val t0 = System.nanoTime()
         var error: String? = null
         try {
@@ -416,11 +376,7 @@ class HlsLiveStream(
             generation = frame.generation
             segmenter.updateFormats(bus.video.value, bus.audio.value)
         }
-        val init = segmenter.init
-        if (init != null && publishedInits.add(init.first)) publish(init.first, BytesResource(init.second, MimeTypes.MP4))
         segmenter.write(frame).forEach { add(it) }
-        // A new init segment (format change) is published before the segments that need it.
-        segmenter.init?.let { i -> if (publishedInits.add(i.first)) publish(i.first, BytesResource(i.second, MimeTypes.MP4)) }
     }
 
     private fun add(s: HlsSegment) {
@@ -447,10 +403,13 @@ class HlsLiveStream(
     @Synchronized
     override fun close() {
         subscription?.close()
-        if (ended) return
-        segmenter.flush()?.let { add(it) }
-        ended = true
-        render()
-        settled.value = true
+        if (!ended) {
+            segmenter.flush()?.let { add(it) }
+            ended = true
+            render()
+            settled.value = true
+        }
+        // The segments go with it: nothing is served under its token any more.
+        if (closeLease) runCatching { lease.close() }
     }
 }

@@ -161,12 +161,13 @@ class ServeJournalTest {
         // The same again is only counted.
         raw("GET /$other/x HTTP/1.1\r\nConnection: close\r\n\r\n")
         assertEquals(1, lines.size)
-        // `/` with no lease claiming it, a preflight on the lease, an unreadable request: each a kind of its own.
+        // `/` with no lease claiming it, a method the lease does not answer (no CORS preflight), an unreadable request:
+        // each a kind of its own.
         assertEquals(403, raw("GET / HTTP/1.1\r\nConnection: close\r\n\r\n"))
-        assertEquals(204, raw("OPTIONS /${lease.token}/airplay/index.m3u8 HTTP/1.1\r\nConnection: close\r\n\r\n"))
+        assertEquals(405, raw("OPTIONS /${lease.token}/airplay/index.m3u8 HTTP/1.1\r\nConnection: close\r\n\r\n"))
         assertEquals(400, raw("NONSENSE\r\n\r\n"))
         assertEquals(3, lines.size)
-        assertTrue(lines[1].second, lines[1].second.startsWith("127.0.0.1 OPTIONS airplay/index.m3u8 · 204"))
+        assertTrue(lines[1].second, lines[1].second.startsWith("127.0.0.1 OPTIONS airplay/index.m3u8 · 405"))
         assertTrue(lines[2].second, lines[2].second.startsWith("127.0.0.1 ? (no path of this cast) · 400 · 0 B · 0 ms · no User-Agent"))
         now = 10_000
         journal.flush()

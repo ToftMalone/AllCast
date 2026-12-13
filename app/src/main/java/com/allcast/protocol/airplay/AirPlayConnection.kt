@@ -597,9 +597,10 @@ class AirPlayConnection internal constructor(
             is CastResult.Err -> return@guard r
         }
         hls?.close()
+        // The stream owns its lease: closing it (stopMirroring, close, a stream dropped) lets the local server go.
         val stream = HlsLiveStream(
             l, source.bus, prefix = "airplay", container = HlsContainer.Ts, targetDurationS = segS,
-            onFetch = { f -> diag?.fetch(f); proof?.fetch(f) },
+            onFetch = { f -> diag?.fetch(f); proof?.fetch(f) }, closeLease = true,
         )
         diag = PlaybackDiagnostics(log, stats = { stream.stats() })
         hls = stream.start()

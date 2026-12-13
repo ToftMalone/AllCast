@@ -93,6 +93,16 @@ class VolumeKeeper(private val volume: MediaVolume, private val store: SavedVolu
     @Synchronized
     fun restoreSaved(): String? = if (holders.isEmpty()) restore() else null
 
+    /**
+     * The process is going (a crash, the mirroring service destroyed): the volume is given back now, whoever still
+     * holds it, rather than at the next start. What was done, null when nothing was.
+     */
+    @Synchronized
+    fun restoreNow(): String? {
+        holders.clear()
+        return restore()
+    }
+
     /** Whether someone holds the phone quiet. */
     @Synchronized
     fun held(): Boolean = holders.isNotEmpty()
@@ -153,6 +163,14 @@ object PhoneSilencer {
         keeper(context).restoreSaved()?.let { Log.i("AllcastSilencer", it) }
     }
 
+    /**
+     * The process is going (an uncaught exception, the mirroring service destroyed): the volume is given back at once,
+     * synchronously. Only this process's keeper: one never made here muted nothing.
+     */
+    fun restoreNow() {
+        keeper?.restoreNow()?.let { Log.i("AllcastSilencer", it) }
+    }
+
     /** Why Android may refuse Allcast's change of the media volume, plainly; null when nothing is known to stop it. */
     private fun blockedReason(context: Context, am: AudioManager?): String? {
         val why = ArrayList<String>()
@@ -167,7 +185,7 @@ object PhoneSilencer {
         }
         runCatching {
             val ops = context.getSystemService(android.app.AppOpsManager::class.java)
-            val mode = ops?.unsafeCheckOpNoThrow("android:audio_media_volume", android.os.Process.myUid(), context.packageName)
+            val mode = ops?.checkOpNoThrow("android:audio_media_volume", android.os.Process.myUid(), context.packageName)
             if (mode != null && mode != android.app.AppOpsManager.MODE_ALLOWED && mode != android.app.AppOpsManager.MODE_DEFAULT) {
                 why += "the app-op AUDIO_MEDIA_VOLUME is not allowed for Allcast (mode $mode)"
             }

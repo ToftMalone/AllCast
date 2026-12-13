@@ -130,6 +130,25 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     /** Closes every control connection (the TV's remote stopped the cast, the TV went to standby). */
     fun hangUp() = sockets.forEach { runCatching { it.close() } }
 
+    /**
+     * Resets every connection (an RST, not a clean close), as the phone sees a short Wi-Fi drop or a roam: « Connection
+     * reset » on the sender's side. [screenOnly]: the live screen's data connection alone.
+     */
+    fun reset(screenOnly: Boolean = false) = (if (screenOnly) screenSockets else sockets).forEach { s ->
+        runCatching { s.setSoLinger(true, 0) }
+        runCatching { s.close() }
+    }
+
+    private val screenSockets = CopyOnWriteArrayList<Socket>()
+    /** The pairing requests (`/pair-setup`, `/pair-verify`) are answered this late. */
+    @Volatile var pairDelayMs = 0L
+    /** Control connections the sender closed (the receiver read the end of the stream). */
+    @Volatile var sendersClosed = 0
+    /** The screen stream's SETUP resets every connection instead of answering (a Wi-Fi drop while it starts). */
+    @Volatile var resetOnScreenSetup = false
+    /** The screen stream's SETUP names a data port nothing listens on. */
+    @Volatile var screenDataPortClosed = false
+
     private fun serve(s: Socket) {
         val stream = MessageStream(s.getInputStream(), s.getOutputStream())
         try {
@@ -145,6 +164,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     return
                 }
                 if (req.method == "TEARDOWN" && silentTeardown) continue
+                if (pairDelayMs > 0 && req.uri.startsWith("/pair-")) Thread.sleep(pairDelayMs)
                 var encryptAfter: ByteArray? = null
                 val (status, body, type) = when {
                     req.uri == "/pair-pin-start" -> { acc.pinStart(); Triple(200, ByteArray(0), null) }
@@ -193,6 +213,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                 }
             }
         } catch (e: IOException) {
+            if (e is java.io.EOFException) sendersClosed++
             runCatching { s.close() }
         }
     }
@@ -231,8 +252,10 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                 }
                 110 -> {
                     if (screenSetupDelayMs > 0) Thread.sleep(screenSetupDelayMs)
+                    if (resetOnScreenSetup) { reset(); throw IOException("reset by the test") }
                     if (screenSetupStatus != 200) return Triple(screenSetupStatus, ByteArray(0), null)
-                    val port = screen((desc["streamConnectionID"] as Number).toLong())
+                    val port = if (screenDataPortClosed) ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+                    else screen((desc["streamConnectionID"] as Number).toLong())
                     mapOf("streams" to listOf(mapOf("type" to 110L, "dataPort" to port.toLong())))
                 }
                 else -> {
@@ -303,6 +326,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             val c = runCatching { ss.accept() }.getOrNull() ?: return@thread
             ss.close()
             sockets += c
+            screenSockets += c
             val input = java.io.DataInputStream(c.getInputStream())
             var counter = 0L
             try {

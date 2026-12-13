@@ -99,7 +99,6 @@ class FfprobeValidationTest {
         val sub = File(dir, "hls-${container.extension}").apply { mkdirs() }
         val s = HlsSegmenter(container, video, audio, 2)
         val segs = frames.flatMap { s.write(it) } + listOfNotNull(s.flush())
-        s.init?.let { File(sub, it.first).writeBytes(it.second) }
         segs.forEach { File(sub, it.name).writeBytes(it.bytes) }
         File(sub, "index.m3u8").writeText(HlsPlaylist.render(segs, 2, 0, true, container))
         assertTrue(segs.size >= 2)
@@ -111,6 +110,4 @@ class FfprobeValidationTest {
     }
 
     @Test fun hlsTs() = hls(HlsContainer.Ts)
-
-    @Test fun hlsFmp4() = hls(HlsContainer.Fmp4)
 }

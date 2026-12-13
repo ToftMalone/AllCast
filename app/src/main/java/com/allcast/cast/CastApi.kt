@@ -113,6 +113,13 @@ interface CastContext {
     /** The phone's Wi-Fi IPv4 address (the one the HTTP server serves on), null off Wi-Fi. */
     val localAddress: String?
 
+    /**
+     * The network the device is on, for every socket that reaches it (TCP, TLS, UDP); null when none is known (tests):
+     * plain sockets then. Bound to it, the sockets get there even when Android routes elsewhere by default (a Wi-Fi
+     * without internet while mobile data is on), as discovery's sockets do.
+     */
+    val network: CastNetwork? get() = null
+
     /** Moves « Connexion en cours » to [step]. */
     fun progress(step: ConnectStep)
 
@@ -134,6 +141,18 @@ interface CastContext {
      * a URL token. Keep it to changes, not one line per poll: the journal holds 50 lines.
      */
     fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) {}
+}
+
+/**
+ * The Wi-Fi (or Ethernet) network a device is on (Android's Network): sockets bound to it reach the device whatever
+ * network is the default one. A socket that cannot be bound stays a plain one (the default network then).
+ */
+interface CastNetwork {
+    /** A TCP socket on the network, not connected yet. */
+    fun tcp(): java.net.Socket
+
+    /** Puts [socket] (not connected yet) on the network. */
+    fun bind(socket: java.net.DatagramSocket)
 }
 
 /** Whether the link to the device is up. */

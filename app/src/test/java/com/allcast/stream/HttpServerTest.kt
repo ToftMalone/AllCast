@@ -9,11 +9,12 @@ import kotlin.random.Random
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** The local server over loopback: ranges, HEAD, tokens, keep-alive, CORS, dynamic bodies. */
+/** The local server over loopback: ranges, HEAD, tokens, keep-alive, no CORS, dynamic bodies. */
 class HttpServerTest {
     private lateinit var server: HttpServer
     private lateinit var lease: HttpLease
@@ -91,7 +92,8 @@ class HttpServerTest {
         assertEquals("video/mp4", r.header("Content-Type"))
         assertEquals("100000", r.header("Content-Length"))
         assertEquals("bytes", r.header("Accept-Ranges"))
-        assertEquals("*", r.header("Access-Control-Allow-Origin"))
+        // No CORS: only the TVs' own players fetch, never a web page.
+        assertNull(r.header("Access-Control-Allow-Origin"))
         assertEquals("Streaming", r.header("X-Test"))
         assertArrayEquals(body, r.body)
     }
@@ -168,11 +170,11 @@ class HttpServerTest {
         assertEquals(403, request("/").status)
     }
 
-    @Test fun corsPreflight() {
+    @Test fun noCorsPreflight() {
         val r = request(url("video.mp4"), "OPTIONS", mapOf("Access-Control-Request-Headers" to "range"))
-        assertEquals(204, r.status)
-        assertEquals("*", r.header("Access-Control-Allow-Origin"))
-        assertEquals("range", r.header("Access-Control-Allow-Headers"))
+        assertEquals(405, r.status)
+        assertNull(r.header("Access-Control-Allow-Origin"))
+        assertNull(r.header("Access-Control-Allow-Headers"))
     }
 
     @Test fun keepAlive() {

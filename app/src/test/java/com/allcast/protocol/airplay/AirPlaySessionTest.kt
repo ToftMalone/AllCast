@@ -179,6 +179,31 @@ class AirPlaySessionTest {
         (result as CastResult.Ok).value.close()
     }
 
+    /**
+     * Cancelled while pairing (Stop, the page left, a reconnection cancelled): the control connection is closed at
+     * once, in transient pairing and in the pair-verify of a pairing made earlier, never left open on a TV that
+     * serves one sender at a time.
+     */
+    @Test fun cancelWhilePairingClosesTheConnection() = runBlocking {
+        for (known in listOf(false, true)) {
+            val r = receiver(FakeAccessory(pin = "1234"))
+            val d = if (known) device(r, appleTv, "0x244") else device(r, lg, "0x4")
+            if (known) {
+                (connect(d, ctx("1234")) as CastResult.Ok).value.close()
+                eventually("the first session closed") { r.sendersClosed.takeIf { it > 0 } }
+                kotlinx.coroutines.delay(300)
+            }
+            val closedBefore = r.sendersClosed
+            r.pairDelayMs = 400
+            val path = if (known) "POST /pair-verify" else "POST /pair-setup"
+            val before = r.requests.count { it == path }
+            val attempt = async(Dispatchers.IO) { connect(d, ctx()) }
+            eventually(path) { r.requests.count { it == path }.takeIf { it > before } }
+            attempt.cancelAndJoin()
+            eventually("the connection closed (known pairing: $known)") { r.sendersClosed.takeIf { it > closedBefore } }
+        }
+    }
+
     @Test fun leavingTheCodeScreenCancels() = runBlocking {
         val r = receiver()
         val result = connect(device(r, appleTv, "0x244"), ctx(null))
@@ -426,6 +451,27 @@ class AirPlaySessionTest {
             conn.close()
             assertEquals(1, r.requests.count { it == "POST /stop" })
             assertTrue(r.requests.any { it.startsWith("TEARDOWN") })
+        }
+    }
+
+    /**
+     * The delayed screen's HLS stream owns its lease on the local server: stopMirroring, or close alone, lets it go,
+     * so the server stops once the cast is over and nothing is served under the old token.
+     */
+    @Test fun delayedScreenLetsItsLeaseGo() = runBlocking {
+        for (stop in listOf(true, false)) {
+            val r = receiver()
+            withServer { c ->
+                val conn = (connect(device(r, playOnly, "0x200"), c) as CastResult.Ok).value as AirPlayConnection
+                mirrored(r, conn)
+                assertEquals(1, c.server!!.leaseCount)
+                if (stop) {
+                    conn.stopMirroring()
+                    assertEquals("after stopMirroring", 0, c.server!!.leaseCount)
+                }
+                conn.close()
+                assertEquals("after close (stopMirroring first: $stop)", 0, c.server!!.leaseCount)
+            }
         }
     }
 

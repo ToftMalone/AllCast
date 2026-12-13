@@ -119,5 +119,4 @@ class SeekableResource(
 object MimeTypes {
     const val HLS_PLAYLIST = "application/vnd.apple.mpegurl"
     const val MPEG_TS = "video/mp2t"
-    const val MP4 = "video/mp4"
 }

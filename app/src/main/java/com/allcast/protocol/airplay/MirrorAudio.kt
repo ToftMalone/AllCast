@@ -5,6 +5,7 @@ import com.allcast.capture.FrameBus
 import com.allcast.capture.FrameSubscription
 import com.allcast.capture.Track
 import com.allcast.protocol.airplay.crypto.ChaCha20Poly1305
+import com.allcast.protocol.airplay.crypto.ChaChaPoly
 import java.io.Closeable
 import java.io.IOException
 import java.net.DatagramPacket
@@ -91,7 +92,10 @@ object AudioFraming {
     /** The sync packets' flags for screen mirroring (doubletake `sendSyncPacketAt`; UxPlay sees 0x0004). */
     const val SYNC_FLAGS = 4
 
-    fun header(seq: Int, rtp: Int): ByteArray = ByteArray(HEADER).also { h ->
+    fun header(seq: Int, rtp: Int): ByteArray = ByteArray(HEADER).also { header(it, seq, rtp) }
+
+    /** [header] written at the start of [h] (its SSRC bytes left as they are: zero in a new array). */
+    fun header(h: ByteArray, seq: Int, rtp: Int) {
         h[0] = 0x80.toByte()
         h[1] = PT_AUDIO.toByte()
         h[2] = (seq ushr 8).toByte(); h[3] = seq.toByte()
@@ -100,13 +104,18 @@ object AudioFraming {
     }
 
     /** A data packet: the header, [payload] sealed with [key] (AAD: header bytes 4-11), the tag, the 8-byte nonce. */
-    fun packet(key: ByteArray, seq: Int, rtp: Int, counter: Long, payload: ByteArray): ByteArray {
-        val h = header(seq, rtp)
-        val sealed = ChaCha20Poly1305.seal(key, ChaCha20Poly1305.counterNonce(counter), payload, h.copyOfRange(4, 12))
-        val out = ByteArray(HEADER + sealed.size + NONCE)
-        System.arraycopy(h, 0, out, 0, HEADER)
-        System.arraycopy(sealed, 0, out, HEADER, sealed.size)
-        for (i in 0 until 8) out[HEADER + sealed.size + i] = (counter ushr (8 * i)).toByte()
+    fun packet(key: ByteArray, seq: Int, rtp: Int, counter: Long, payload: ByteArray): ByteArray =
+        packet(ChaChaPoly(key), seq, rtp, counter, payload)
+
+    /** [packet] with the stream's [cipher] (one ChaCha20 state per stream), built and sealed in one array. */
+    fun packet(cipher: ChaChaPoly, seq: Int, rtp: Int, counter: Long, payload: ByteArray): ByteArray {
+        val tagAt = HEADER + payload.size
+        val out = ByteArray(tagAt + ChaCha20Poly1305.TAG_BYTES + NONCE)
+        header(out, seq, rtp)
+        System.arraycopy(payload, 0, out, HEADER, payload.size)
+        cipher.seal(counter, out, 4, 8, out, HEADER, payload.size, tagAt)
+        val nonceAt = tagAt + ChaCha20Poly1305.TAG_BYTES
+        for (i in 0 until 8) out[nonceAt + i] = (counter ushr (8 * i)).toByte()
         return out
     }
 
@@ -272,6 +281,8 @@ class MirrorAudio(
     private var seq = 1
     private var rtp = AudioFraming.SPF
     private var counter = 0L
+    /** The packets' cipher: one ChaCha20 state for the stream (the sending thread only). */
+    private val cipher = ChaChaPoly(key)
     @Volatile private var lastSyncNs = 0L
     private var resync = true
     /** « Synchro du son »: the sound's play times moved this much later (µs, never negative): [setShiftUs]. */
@@ -382,7 +393,7 @@ class MirrorAudio(
             ScreenAudioCodec.Alac -> AlacVerbatim.frame(pcm, 0, AudioFraming.SPF)
             ScreenAudioCodec.Pcm -> AudioFraming.bigEndian(pcm)
         }
-        val packet = AudioFraming.packet(key, seq, rtp, counter++, payload)
+        val packet = AudioFraming.packet(cipher, seq, rtp, counter++, payload)
         history.set(seq % HISTORY, packet)
         if (out(data, packet, to)) {
             packets.incrementAndGet()

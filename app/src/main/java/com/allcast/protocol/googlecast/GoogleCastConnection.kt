@@ -229,7 +229,7 @@ class GoogleCastConnection internal constructor(
 
         val session = try {
             withContext(Dispatchers.IO) {
-                val socket = MirrorSession.openSocket(context.localAddress, host, answer.udpPort)
+                val socket = MirrorSession.openSocket(context.localAddress, host, answer.udpPort, context.network)
                 val out = MirrorSession.udpSender(socket)
                 val ntp = NtpClock()
                 val video = StreamSender(

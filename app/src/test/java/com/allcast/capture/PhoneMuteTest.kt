@@ -98,6 +98,20 @@ class PhoneMuteTest {
         assertNull(next.restoreSaved())
     }
 
+    /** The process going (a crash, the service destroyed): the volume comes back at once, a hold left or not. */
+    @Test fun restoreNowGivesTheVolumeBackWhoeverHoldsIt() {
+        keeper.hold("a", PhoneQuiet.Muted)
+        keeper.hold("b", PhoneQuiet.Muted)
+        assertTrue(volume.m)
+        assertTrue(keeper.restoreNow() != null)
+        assertFalse(volume.m)
+        assertFalse(keeper.held())
+        assertNull(store.saved)
+        // A late release of a hold that is gone does nothing.
+        assertNull(keeper.release("a"))
+        assertNull(keeper.restoreNow())
+    }
+
     @Test fun fixedVolumeIsNotTouched() {
         val fixed = FakeVolume(fixed = true)
         val k = VolumeKeeper(fixed, store)

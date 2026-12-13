@@ -35,7 +35,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -267,6 +270,75 @@ class LiveScreenTest {
         assertFalse(c2.journal.toString(), c2.journal.any { it.contains("session LiveScreen") })
         assertTrue(c2.journal.toString(), c2.journal.any { it.startsWith("Connect Ok session ") })
         again.close()
+    }
+
+    /**
+     * What may pass is not remembered: a busy answer (503) to the screen stream's SETUP or to the session's own SETUP,
+     * the connections reset while the stream is set up (a Wi-Fi drop, the TV restarting), a data port that does not
+     * open. Each fails that attempt only (AirPlay's HLS stream next, here without Wi-Fi to serve it); the next cast
+     * tries the live screen again.
+     */
+    @Test fun passingFailuresAreNotRemembered() = runBlocking {
+        for (case in listOf("screen 503", "control 503", "reset", "data port")) {
+            val r = receiver()
+            when (case) {
+                "screen 503" -> r.screenSetupStatus = 503
+                "control 503" -> r.mirrorSetupStatus = 503
+                "reset" -> r.resetOnScreenSetup = true
+                "data port" -> r.screenDataPortClosed = true
+            }
+            val d = device(r, withCast = true)
+            val c = ctx()
+            val conn = (connect(d, c) as CastResult.Ok).value as AirPlayConnection
+            val result = conn.startMirroring(source())
+            assertTrue("$case: $result", (result as CastResult.Err).error is CastError.NoWifi)
+            conn.close()
+            val key = AirPlayTarget.from(d.first.id, d.second).memoryKey
+            assertNull("$case: ${c.journal}", LiveScreenMemory.refused(key))
+            assertTrue("$case: live again", AirPlayProtocol().live(d.first, d.second))
+            if (case == "control 503") {
+                assertTrue(c.journal.toString(), c.journal.any { it == "Connect Failed live screen: control SETUP 503 (not a refusal: this attempt only)" })
+            }
+        }
+    }
+
+    /** A receiver that refuses the control SETUP outright (403) is remembered, as one that refuses the screen stream. */
+    @Test fun refusedControlSetupIsRemembered() = runBlocking {
+        val r = receiver()
+        r.mirrorSetupStatus = 403
+        val d = device(r, withCast = true)
+        val c = ctx()
+        val conn = (connect(d, c) as CastResult.Ok).value
+        assertTrue(conn.capabilities.delayedMirror)
+        conn.close()
+        assertTrue(LiveScreenMemory.refused(AirPlayTarget.from(d.first.id, d.second).memoryKey) != null)
+        assertFalse(AirPlayProtocol().live(d.first, d.second))
+    }
+
+    /**
+     * A Wi-Fi drop while the live screen runs: the data connection reset (« Connection reset »), then every
+     * connection of the session. The link is lost, never closed: the core reconnects instead of saying the TV ended
+     * the cast. Only a clean close is the TV hanging up.
+     */
+    @Test fun resetConnectionsAreALostLink() = runBlocking {
+        for (screenOnly in listOf(true, false)) {
+            val r = receiver()
+            val c = ctx()
+            val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+            conn.liveProofMs = 500
+            assertTrue(conn.startMirroring(source()) is CastResult.Ok)
+            eventually("pictures") { r.screenPictures.size.takeIf { it >= 3 } }
+            val states = CopyOnWriteArrayList<LinkState>()
+            val watch = launch(Dispatchers.IO) { conn.link.collect { states += it } }
+            r.reset(screenOnly)
+            val st = withTimeout(5000) { conn.link.first { it != LinkState.Connected } }
+            assertTrue("screen only $screenOnly: $st", st is LinkState.Lost && st.error.retryable)
+            // The session's own connections reset too (event channel, /feedback): still lost, never closed.
+            kotlinx.coroutines.delay(2500)
+            watch.cancel()
+            assertFalse("screen only $screenOnly: $states", states.any { it == LinkState.Closed })
+            conn.close()
+        }
     }
 
     /** A receiver that refuses the session SETUP alone (455) gets the session's keys with the audio stream SETUP. */

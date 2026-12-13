@@ -1,5 +1,6 @@
 package com.allcast.discovery
 
+import android.os.Build
 import android.util.Log
 import java.io.Closeable
 import java.net.DatagramPacket
@@ -56,9 +57,21 @@ class LanSockets private constructor(
             bind(s)
             iface?.let { s.networkInterface = it }
             s.timeToLive = ttl
-            s.setOption(StandardSocketOptions.IP_MULTICAST_LOOP, false)
+            // Its own queries are not looped back to the phone. A refusal leaves the loopback on (the listener reads
+            // them as any other query) rather than the socket out: without it no query is sent at all.
+            runCatching { noLoopback(s) }.onFailure { Log.w(TAG, "multicast loopback: $it") }
         }
     }.onFailure { Log.w(TAG, "sender socket: $it") }.getOrNull()
+
+    /** IP_MULTICAST_LOOP off: DatagramSocket.setOption is Android 13+; before, setLoopbackMode(true) disables it. */
+    private fun noLoopback(s: MulticastSocket) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            s.setOption(StandardSocketOptions.IP_MULTICAST_LOOP, false)
+        } else {
+            @Suppress("DEPRECATION")
+            s.loopbackMode = true
+        }
+    }
 
     private fun listener(port: Int, group: InetSocketAddress, bind: (DatagramSocket) -> Unit): MulticastSocket? = runCatching {
         MulticastSocket(null as java.net.SocketAddress?).also { s ->

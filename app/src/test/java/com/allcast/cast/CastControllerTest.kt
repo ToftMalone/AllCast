@@ -103,6 +103,8 @@ class CastControllerTest {
         override suspend fun settings() = settings
         override val localAddress = "192.168.1.10"
         override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
+        /** Discovery's list. */
+        override val devices = MutableStateFlow<List<Device>>(emptyList())
         var audio = true
         override fun hasAudioPermission() = audio
         var prepared = 0
@@ -125,6 +127,8 @@ class CastControllerTest {
         val closeGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
         /** Runs once the source is open, before startMirroring answers. */
         val onMirror: (MirrorSource) -> Unit = {},
+        /** startMirroring waits for it (a TV slow to take the stream). */
+        val mirrorGate: CompletableDeferred<Unit>? = null,
     ) : CastConnection {
         override val capabilities = caps
         override val link = MutableStateFlow<LinkState>(LinkState.Connected)
@@ -136,6 +140,7 @@ class CastControllerTest {
             calls += "mirror"
             if (opened is CastResult.Err) return opened
             onMirror(source)
+            mirrorGate?.await()
             if (mirrorResult is CastResult.Ok) mirroring = source
             return mirrorResult
         }
@@ -172,9 +177,11 @@ class CastControllerTest {
         },
     ) : CastProtocol {
         val connections = ArrayList<FakeConnection>()
+        val endpoints = ArrayList<Endpoint>()
         var connects = 0
         override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
             connects++
+            endpoints += endpoint
             val r = behaviour(context)
             (r as? CastResult.Ok)?.value?.let { if (it is FakeConnection) connections += it }
             return r
@@ -381,6 +388,55 @@ class CastControllerTest {
         w.conn().link.value = LinkState.Lost(CastError.LinkLost())
         runCurrent()
         assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        w.done()
+    }
+
+    @Test fun aStopWhileReconnectingClosesTheNewConnection() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var made = 0
+        val w = World(this, FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(mirrorGate = if (made++ == 0) null else gate)) }))
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceTimeBy(1_001)
+        runCurrent()
+        // The second connection is open, its startMirroring waits for the TV: the user stops meanwhile.
+        val second = w.proto!!.connections[1]
+        assertEquals(listOf("mirror"), second.calls)
+        w.cast.stopSession()
+        advanceUntilIdle()
+        assertTrue(second.calls.toString(), "stopMirroring" in second.calls && "closed" in second.calls)
+        assertTrue(w.proto.connections[0].calls.toString(), "closed" in w.proto.connections[0].calls)
+        assertNull(w.cast.session.value)
+        assertEquals(2, w.proto.connects)
+        w.done()
+    }
+
+    @Test fun aTvBackAtAnotherAddressIsReachedThere() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        // The TV restarted and got another address: discovery hears it again before the first wait is over.
+        advanceTimeBy(300)
+        val moved = tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "192.168.1.42", 8009, setOf(Capability.Mirror))))
+        w.host.devices.value = listOf(moved)
+        runCurrent()
+        assertEquals(2, w.proto!!.connects)
+        assertEquals("192.168.1.42", w.proto.endpoints.last().host)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals("192.168.1.42", w.cast.castDevice("tv")?.address)
+        assertTrue(w.journal.entries.value.any { it.detail == "the TV is back at another address: 192.168.1.20:8009 → 192.168.1.42:8009 (discovery)" })
+        // Lost again: the list unchanged, the next attempt waits its turn and goes to the new address.
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceTimeBy(999)
+        runCurrent()
+        assertEquals(2, w.proto.connects)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(3, w.proto.connects)
+        assertEquals("192.168.1.42", w.proto.endpoints.last().host)
         w.done()
     }
 

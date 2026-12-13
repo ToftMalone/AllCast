@@ -1,10 +1,12 @@
 package com.allcast.protocol.googlecast
 
 import com.allcast.cast.CastError
+import com.allcast.cast.CastNetwork
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
+import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -46,24 +48,32 @@ object CastTls {
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
-    /** Opens the TLS socket (blocking: call it off the main thread). */
-    fun open(host: String, port: Int): CastStreams {
+    /**
+     * Opens the TLS socket (blocking: call it off the main thread), through [network] when given (the Wi-Fi that
+     * reaches the receiver, even when the phone's default network is mobile data).
+     */
+    fun open(host: String, port: Int, network: CastNetwork? = null): CastStreams {
         val tm = PinnedForConnection()
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(null, arrayOf(tm), null)
-        val socket = ctx.socketFactory.createSocket() as SSLSocket
+        val plain = network?.tcp() ?: Socket()
+        var socket: SSLSocket? = null
         try {
-            socket.tcpNoDelay = true
-            socket.keepAlive = true
-            socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-            socket.startHandshake()
-            socket.soTimeout = 0 // The heartbeat watches the link from here.
+            plain.tcpNoDelay = true
+            plain.keepAlive = true
+            plain.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            // TLS over the connected socket (closing it closes both).
+            val tls = ctx.socketFactory.createSocket(plain, host, port, true) as SSLSocket
+            socket = tls
+            tls.soTimeout = HANDSHAKE_TIMEOUT_MS
+            tls.startHandshake()
+            tls.soTimeout = 0 // The heartbeat watches the link from here.
+            return CastStreams(tls.inputStream, tls.outputStream, tls)
         } catch (e: Exception) {
-            runCatching { socket.close() }
+            runCatching { socket?.close() }
+            runCatching { plain.close() }
             throw e
         }
-        return CastStreams(socket.inputStream, socket.outputStream, socket)
     }
 
     /** What a failure to open the connection means for the user. */

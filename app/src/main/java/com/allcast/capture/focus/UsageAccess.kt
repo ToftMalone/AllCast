@@ -24,7 +24,7 @@ object UsageAccess {
         override?.let { return it }
         val ops = context.getSystemService(AppOpsManager::class.java) ?: return false
         val mode = runCatching {
-            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
         }.getOrDefault(AppOpsManager.MODE_ERRORED)
         return if (mode == AppOpsManager.MODE_DEFAULT) {
             context.checkCallingOrSelfPermission(android.Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED

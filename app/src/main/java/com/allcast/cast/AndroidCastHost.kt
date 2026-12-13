@@ -9,17 +9,24 @@ import com.allcast.capture.VideoEncoder
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
 import com.allcast.data.SettingsRepository
+import com.allcast.model.Device
 import com.allcast.model.ScreenSource
 import com.allcast.stream.HttpLease
 import com.allcast.stream.LocalServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 
-/** The controller's Android side: settings, the shared HTTP server, the mirroring service. */
+/**
+ * The controller's Android side: settings, the shared HTTP server, the mirroring service, the Wi-Fi network the
+ * sockets go through. [discovered]: discovery's list as it updates (read when first needed).
+ */
 class AndroidCastHost(
     override val android: Context,
     private val settingsRepo: SettingsRepository,
+    private val discovered: (() -> Flow<List<Device>>)? = null,
 ) : CastHost {
     private val server = LocalServer(android)
 
@@ -34,6 +41,10 @@ class AndroidCastHost(
     override suspend fun lease(peer: String?): CastResult<HttpLease> = withContext(Dispatchers.IO) {
         server.lease(peer)?.let { CastResult.Ok(it) } ?: CastResult.Err(CastError.NoWifi)
     }
+
+    override fun network(peer: String?): CastNetwork? = AndroidCastNetwork.find(android, peer)
+
+    override val devices: Flow<List<Device>> by lazy { discovered?.invoke() ?: flowOf(emptyList()) }
 
     override fun hasAudioPermission(): Boolean =
         android.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

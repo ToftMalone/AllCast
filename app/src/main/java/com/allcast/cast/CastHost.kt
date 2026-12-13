@@ -5,9 +5,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
+import com.allcast.model.Device
 import com.allcast.model.ScreenSource
 import com.allcast.stream.HttpLease
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /** The user's MediaProjection consent (the result of createScreenCaptureIntent). [data] is null only in tests. */
 class ProjectionGrant(val resultCode: Int, val data: Intent?)
@@ -65,6 +68,18 @@ interface CastHost {
      * the device that will fetch from it (the server binds to the phone's address on its subnet), null when unknown.
      */
     suspend fun lease(peer: String?): CastResult<HttpLease>
+
+    /**
+     * The Wi-Fi (or Ethernet) network that reaches [peer], for a connection's sockets to go through it rather than the
+     * phone's default network (mobile data, when the Wi-Fi has no internet). Null: the sockets are left unbound.
+     */
+    fun network(peer: String?): CastNetwork? = null
+
+    /**
+     * The devices discovery lists, as it updates them (its current list first): a reconnection finds a TV that came
+     * back at another address under the same id. Discovery searches only while the app is in the foreground.
+     */
+    val devices: Flow<List<Device>> get() = flowOf(emptyList())
 
     /** Whether RECORD_AUDIO is granted (needed to capture the phone's sound). */
     fun hasAudioPermission(): Boolean

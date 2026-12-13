@@ -29,10 +29,13 @@ class FrameCrypto(key: ByteArray, private val ivMask: ByteArray) {
         return n
     }
 
+    /** One cipher for the stream, set up again with each frame's counter block (no provider lookup per frame). */
+    private val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+
+    @Synchronized
     fun crypt(frameId: Long, data: ByteArray): ByteArray {
         if (data.isEmpty()) return data
-        val c = Cipher.getInstance("AES/CTR/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, key, IvParameterSpec(nonce(frameId)))
-        return c.doFinal(data)
+        cipher.init(Cipher.ENCRYPT_MODE, key, IvParameterSpec(nonce(frameId)))
+        return cipher.doFinal(data)
     }
 }

@@ -3,6 +3,8 @@ package com.allcast.capture
 import java.io.Closeable
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -164,7 +166,9 @@ class FrameSubscription internal constructor(
     private val maxBytes: Int,
 ) : Closeable {
     internal val wantsAudio: Boolean get() = Track.Audio in tracks
-    private val lock = Object()
+    private val lock = ReentrantLock()
+    /** Signalled when a frame comes or the subscription closes ([poll] waits on it). */
+    private val arrived = lock.newCondition()
     private val queue = ArrayDeque<EncodedFrame>()
     private var bytes = 0L
     private var waitingForKey = Track.Video in tracks
@@ -182,7 +186,7 @@ class FrameSubscription internal constructor(
     internal fun offer(f: EncodedFrame) {
         if (f.track !in tracks) return
         var overflow = false
-        synchronized(lock) {
+        lock.withLock {
             if (closed) return
             if (waitingForKey) {
                 if (f.track == Track.Video && f.key) waitingForKey = false
@@ -198,7 +202,7 @@ class FrameSubscription internal constructor(
                 waitingForKey = Track.Video in tracks
                 overflow = true
             }
-            lock.notifyAll()
+            arrived.signalAll()
         }
         if (overflow) bus.requestKeyFrame() else signal.trySend(Unit)
     }
@@ -211,12 +215,12 @@ class FrameSubscription internal constructor(
     }
 
     /** Frames waiting now. */
-    val queued: Int get() = synchronized(lock) { queue.size }
+    val queued: Int get() = lock.withLock { queue.size }
 
     /** The next frame, suspending until there is one; null once closed. */
     suspend fun receive(): EncodedFrame? {
         while (true) {
-            synchronized(lock) {
+            lock.withLock {
                 if (queue.isNotEmpty()) return take()
                 if (closed) return null
             }
@@ -226,12 +230,11 @@ class FrameSubscription internal constructor(
 
     /** The next frame, waiting at most [timeoutMs]; null on timeout or once closed (see [isClosed]). */
     fun poll(timeoutMs: Long): EncodedFrame? {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000
-        synchronized(lock) {
+        var left = timeoutMs * 1_000_000
+        lock.withLock {
             while (queue.isEmpty() && !closed) {
-                val left = (deadline - System.nanoTime()) / 1_000_000
                 if (left <= 0) return null
-                lock.wait(left)
+                left = arrived.awaitNanos(left)
             }
             return if (queue.isEmpty()) null else take()
         }
@@ -243,15 +246,15 @@ class FrameSubscription internal constructor(
         return f
     }
 
-    val isClosed: Boolean get() = synchronized(lock) { closed }
+    val isClosed: Boolean get() = lock.withLock { closed }
 
     override fun close() {
-        synchronized(lock) {
+        lock.withLock {
             if (closed) return
             closed = true
             queue.clear()
             bytes = 0
-            lock.notifyAll()
+            arrived.signalAll()
         }
         signal.trySend(Unit)
         bus.remove(this)

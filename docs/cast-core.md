@@ -10,7 +10,7 @@ app/src/main/java/com/allcast/
 ├─ cast/       CastApi.kt (the seam), CastRegistry.kt, Protocols.kt (registration), CastController.kt,
 │              CastHost.kt + AndroidCastHost.kt (the controller's Android side), CastJournal.kt (technical log)
 ├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LocalServer.kt),
-│              Bitstream.kt (H.264/AAC), TsMuxer.kt, Fmp4Muxer.kt, Hls.kt
+│              Bitstream.kt (H.264/AAC), TsMuxer.kt, Hls.kt
 ├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
 │              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt
 ├─ session/    CastNotifications.kt, CastTileService.kt
@@ -32,6 +32,10 @@ app/src/main/java/com/allcast/
   device's own words in `detail`: the technical log shows it (§7).
 - Nothing leaves the local network except what the protocol itself requires. The HTTP server only answers LAN
   clients. Allcast has no analytics and no Google Play services.
+- Every socket of a connection goes through `CastContext.network` (`CastNetwork.tcp()` for a TCP socket not yet
+  connected, `bind(datagramSocket)` for UDP): the Wi-Fi or Ethernet network whose subnet holds the TV
+  (`AndroidCastNetwork`), so a phone whose default network is mobile data (a Wi-Fi without internet) still reaches
+  the TV. The journal's `Connect · Started` line names it.
 - Allcast remembers no device. A protocol keeps nothing between sessions except what its pairing strictly needs, and
   only with the user's knowledge. (No such storage exists yet. If AirPlay pairing needs it, document it here first.)
 - Errors are typed values (`CastResult.Err(CastError…)`): nothing is thrown across the seam. The controller catches a
@@ -101,6 +105,7 @@ interface CastContext {
     val scope: CoroutineScope          // lives as long as the connection; cancelled after close()
     val settings: AppSettings          // quality, max resolution, sound on the TV (read at connect time)
     val localAddress: String?          // the phone's Wi-Fi IPv4
+    val network: CastNetwork?          // the Wi-Fi that reaches the TV: bind every socket to it (null: leave them)
     fun progress(step: ConnectStep)    // moves « Connexion en cours »
     suspend fun requestPin(attempt: Int): String?   // shows the code screen; 4 digits, or null if the user left
     suspend fun http(): CastResult<HttpLease>       // a lease on the shared server (closed with the connection)
@@ -203,8 +208,8 @@ interface MirrorSource {
   Wi-Fi or Ethernet networks (no VPN), it takes the address on the TV's subnet (`lease(peer)`, the endpoint's IPv4
   literal, never a name lookup), else the default network's, else the first.
 - `HttpServer(bindAddress, preferredPort = 0, clientFilter = LanAddress::isLocal, maxConnections = 32, idleTimeoutMs = 20000)`
-  is HTTP/1.1 on a plain `ServerSocket`, one thread per connection. It does keep-alive, GET, HEAD and OPTIONS
-  (a 204 CORS preflight), and sends `Access-Control-Allow-Origin: *`. Errors:
+  is HTTP/1.1 on a plain `ServerSocket`, one thread per connection. It does keep-alive, GET and HEAD (byte ranges
+  included); any other method gets 405. No CORS: only the TVs' own players fetch from it, never a web page. Errors:
   - a non-LAN client gets 403;
   - when over `maxConnections`, 503;
   - `/` gets 403;
@@ -243,7 +248,9 @@ interface MirrorSource {
 
 `stream/Bitstream.kt`:
 - `H264`: `nals`, `annexB`, `avcc`, `toAvccSample` (drops AUD, SPS and PPS), `isKeyFrame`,
-  `parseSps` (`width`, `height`, profile, level, chroma, bit depth), `codecString`.
+  `parseSps` (`width`, `height`, profile, level, chroma, bit depth), `codecString`; in place, without copying the
+  units: `forEachNal` (start and end offsets), `hasNal`, `avccSize` + `writeAvcc` (AVCC straight into a sized
+  array, as the AirPlay live screen seals it), `withParameterSets` (SPS and PPS in front of a key frame, one array).
 - `Aac`: `config(rate, channels)`, `parseConfig`, `adtsHeader`, `withAdts`, `splitAdts`.
 
 `stream/TsMuxer.kt`, `TsMuxer(video, audio, psiIntervalMs = 100, ptsDelayMs = 200)`:
@@ -252,23 +259,13 @@ interface MirrorSource {
 - `reset(video, audio)` re-sends the PSI after a format change;
 - PIDs: PMT 0x1000, video 0x100 (type 0x1B), audio 0x101 (type 0x0F).
 
-`stream/Fmp4Muxer.kt`:
-- `Fmp4Muxer(video, audio)`:
-  - `initSegment()`;
-  - `fragment(track, samples, baseDecodeTime)` gives `moof` + `mdat`, with default-base-is-moof, `tfdt` v1 and trun
-    flags 0x701;
-  - `mimeType` gives the codecs string.
-- `Fmp4Fragmenter(muxer)` (HLS-fMP4 segments):
-  - `write(frame)` queues samples, a video frame held back one frame so that its duration is known;
-  - `cut()` and `cutBefore()` give the fragment of a segment.
-- Decode time starts at 0 on the first frame of each fragmenter.
-
 `stream/Hls.kt`:
-- `HlsLiveStream(lease, bus, prefix = "hls", container = Ts | Fmp4, targetDurationS = 2, windowSize = 6, keepAfter = 4)`:
-  - `start()`, `playlistUrl`, `ready`, `close()` (EXT-X-ENDLIST);
+- `HlsLiveStream(lease, bus, prefix = "hls", container = Ts, targetDurationS = 2, windowSize = 6, keepAfter = 4, closeLease = false)`:
+  - `start()`, `playlistUrl`, `ready`, `close()` (EXT-X-ENDLIST; with `closeLease` the stream owns its lease and
+    closes it too, so the local server stops once no lease is left: AirPlay's delayed screen);
+  - MPEG-TS segments only (every HLS player takes them; the fMP4 path, made for a browser receiver, is gone);
   - the playlist has a fixed TARGETDURATION, PROGRAM-DATE-TIME, and DISCONTINUITY plus DISCONTINUITY-SEQUENCE after a
-    format change;
-  - fMP4 adds EXT-X-MAP.
+    format change.
 - Open the source with `keyFrameIntervalS == targetDurationS`.
 - `HlsSegmenter`, `HlsPlaylist.render(...)` are the building blocks.
 

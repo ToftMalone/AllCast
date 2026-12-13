@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -37,7 +38,8 @@ import kotlinx.coroutines.launch
  *   single-app picker brings another app to the front, and a service may not start from the background);
  * - [start]: with the consent, promoted to `mediaProjection|connectedDevice`, then the projection and the
  *   [ScreenCapture] are created (in this order, as Android 14 requires);
- * - keeps the screen on (the « Garder l’écran allumé » setting) and the Wi-Fi awake (low latency, high performance);
+ * - keeps the screen on (the « Garder l’écran allumé » setting), else the processor, and the Wi-Fi awake (low
+ *   latency, and high performance before Android 14);
  * - shows the ongoing notification, whose Pause, Arrêter and Se reconnecter drive the session through the controller;
  * - [stop]: a capture ends; the service, with the volume given back, once it runs no other capture.
  *
@@ -161,21 +163,30 @@ class MirrorService : Service() {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun locks(keepScreenOn: Boolean) {
-        if (keepScreenOn) {
-            // A dim wake lock is the only way a service keeps the screen on (the capture stops when the screen locks).
-            wake = getSystemService(PowerManager::class.java)
-                ?.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "allcast:mirror")
-                ?.apply { setReferenceCounted(false); acquire(MAX_WAKE_MS) }
-        }
+        val pm = getSystemService(PowerManager::class.java)
+        wake = runCatching {
+            if (keepScreenOn) {
+                // A dim wake lock is the only way a service keeps the screen on (the capture stops when the screen locks).
+                @Suppress("DEPRECATION")
+                pm?.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "allcast:mirror")
+            } else {
+                // The screen may go off: the processor still runs the session (the sound, the TV's link, the attempts
+                // to reach a lost TV), capped like the screen's lock.
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "allcast:mirror:cpu")
+            }?.apply { setReferenceCounted(false); acquire(MAX_WAKE_MS) }
+        }.onFailure { Log.w(TAG, "wake lock", it) }.getOrNull()
         val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
         lowLatency = runCatching {
             wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "allcast:mirror:low-latency").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
-        highPerf = runCatching {
-            wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "allcast:mirror:high-perf").apply { setReferenceCounted(false); acquire() }
-        }.getOrNull()
+        // The high-performance mode does nothing from Android 14 on (the low-latency lock is what remains there).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            highPerf = runCatching {
+                @Suppress("DEPRECATION")
+                wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "allcast:mirror:high-perf").apply { setReferenceCounted(false); acquire() }
+            }.getOrNull()
+        }
     }
 
     /**
@@ -201,9 +212,11 @@ class MirrorService : Service() {
         wifiJob?.cancel()
         wifiJob = scope.launch {
             app.cast.session.map { MirrorNotice.wifiHighPerf(it) }.distinctUntilChanged().collect { on ->
-                val lock = highPerf ?: return@collect
-                runCatching { if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release() }
-                Log.i(TAG, "Wi-Fi high-performance lock ${if (on) "held" else "let go (TV lost)"}")
+                // Every Wi-Fi lock: the low-latency one keeps the radio as busy as the high-performance one did.
+                val held = listOfNotNull(lowLatency, highPerf)
+                if (held.isEmpty()) return@collect
+                held.forEach { lock -> runCatching { if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release() } }
+                Log.i(TAG, "Wi-Fi locks ${if (on) "held" else "let go (TV lost)"}")
             }
         }
     }
@@ -235,6 +248,19 @@ class MirrorService : Service() {
         stopSelf(lastStartId)
     }
 
+    /**
+     * Allcast swiped away from the recent apps. A cast that runs goes on (the service is in the foreground, the phone
+     * stays quiet while its sound is on the TV); without one, the service ends now and gives the volume back, in case
+     * the system ends the process next.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (capture == null && pending == null) {
+            shutdown()
+            PhoneSilencer.restoreNow()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         notifJob?.cancel()
         wifiJob?.cancel()
@@ -246,6 +272,8 @@ class MirrorService : Service() {
         pending?.result?.complete(CastResult.Err(CastError.CaptureFailed("service destroyed")))
         pending = null
         scope.cancel()
+        // No capture runs any more: the volume comes back now, even one a lost hold kept quiet.
+        PhoneSilencer.restoreNow()
         super.onDestroy()
     }
 

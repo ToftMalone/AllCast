@@ -1,5 +1,6 @@
 package com.allcast.protocol.airplay
 
+import com.allcast.cast.CastNetwork
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -47,18 +48,48 @@ object SenderIdentity {
     }
 }
 
-/** Opens a TCP connection (bound to [local] when given, so it leaves through the Wi-Fi). */
+/**
+ * Opens the sockets of a session with a receiver: TCP connections (bound to [local] when given, so they leave through
+ * the Wi-Fi) and UDP sockets ([datagram]). [on] puts them on the receiver's network ([CastNetwork]).
+ */
 fun interface SocketFactory {
     fun connect(host: String, port: Int, local: InetAddress?, timeoutMs: Int): Socket
 
+    /** A UDP socket on [local] (any address when null), any port. */
+    fun datagram(local: InetAddress?): DatagramSocket = DatagramSocket(InetSocketAddress(local, 0))
+
     companion object {
-        val Default = SocketFactory { host, port, local, timeoutMs ->
-            Socket().apply {
-                tcpNoDelay = true
-                keepAlive = true
-                if (local != null) bind(InetSocketAddress(local, 0))
-                connect(InetSocketAddress(host, port), timeoutMs)
+        val Default = SocketFactory { host, port, local, timeoutMs -> open(Socket(), host, port, local, timeoutMs) }
+
+        /** Sockets on [network], the receiver's (Network.bindSocket), whatever network Android routes to by default. */
+        fun on(network: CastNetwork): SocketFactory = object : SocketFactory {
+            override fun connect(host: String, port: Int, local: InetAddress?, timeoutMs: Int): Socket =
+                open(network.tcp(), host, port, local, timeoutMs)
+
+            override fun datagram(local: InetAddress?): DatagramSocket {
+                val s = DatagramSocket(null as java.net.SocketAddress?)
+                try {
+                    network.bind(s)
+                    s.bind(InetSocketAddress(local, 0))
+                } catch (e: Exception) {
+                    s.close()
+                    throw e
+                }
+                return s
             }
+        }
+
+        private fun open(s: Socket, host: String, port: Int, local: InetAddress?, timeoutMs: Int): Socket {
+            try {
+                s.tcpNoDelay = true
+                s.keepAlive = true
+                if (local != null) s.bind(InetSocketAddress(local, 0))
+                s.connect(InetSocketAddress(host, port), timeoutMs)
+            } catch (e: Exception) {
+                runCatching { s.close() }
+                throw e
+            }
+            return s
         }
     }
 }
@@ -242,8 +273,14 @@ class EventChannel(
  * of our own, for receivers that wait for the sender to start the exchange (doubletake `mirror.go`
  * `sendNTPTimingProbes`, three requests 100 ms apart); their answers are ignored.
  */
-class TimingResponder(bind: InetAddress?, private val clock: () -> Long = { ntp(System.currentTimeMillis()) }) : Closeable {
-    private val socket = DatagramSocket(InetSocketAddress(bind, 0))
+class TimingResponder(
+    private val socket: DatagramSocket,
+    private val clock: () -> Long = { ntp(System.currentTimeMillis()) },
+) : Closeable {
+    /** A responder on [bind] (any address when null), any port. */
+    constructor(bind: InetAddress?, clock: () -> Long = { ntp(System.currentTimeMillis()) }) :
+        this(DatagramSocket(InetSocketAddress(bind, 0)), clock)
+
     val port: Int get() = socket.localPort
     @Volatile private var closed = false
 

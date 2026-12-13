@@ -31,8 +31,11 @@ import kotlinx.coroutines.selects.select
  * mirroring receiver needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
  */
 class GoogleCastProtocol(
-    /** Opens the byte streams to a receiver (TLS in the app; tests inject plain sockets). Blocking. */
-    private val opener: (host: String, port: Int) -> CastStreams = CastTls::open,
+    /**
+     * Opens the byte streams to a receiver, blocking. Null: TLS through the connection's Wi-Fi network
+     * (CastContext.network); tests inject plain sockets.
+     */
+    private val opener: ((host: String, port: Int) -> CastStreams)? = null,
     private val timing: Timing = Timing(),
     /**
      * What the receiver said about itself (standby, running app) when Allcast connected, for discovery
@@ -66,7 +69,8 @@ class GoogleCastProtocol(
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
         val port = endpoint.port.takeIf { it > 0 } ?: CastTxt.PORT
         val streams = try {
-            blocking { opener(endpoint.host, port) }
+            val network = context.network
+            blocking { opener?.invoke(endpoint.host, port) ?: CastTls.open(endpoint.host, port, network) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -312,18 +316,24 @@ class GoogleCastProtocol(
             }
         }
 
-        /** Runs a blocking call on its own thread; cancelling the caller abandons it (the result is closed). */
+        /**
+         * Runs a blocking call on its own thread; cancelling the caller abandons it: a result that comes after the
+         * cancellation, or with it, is closed (never left open with nobody to close it).
+         */
         internal suspend fun <T> blocking(block: () -> T): T = suspendCancellableCoroutine { cont ->
             val t = Thread({
                 val r = runCatching(block)
-                if (!cont.isActive) {
-                    (r.getOrNull() as? AutoCloseable)?.let { runCatching { it.close() } }
-                } else {
-                    cont.resumeWith(r)
-                }
+                r.fold(
+                    onSuccess = { value -> cont.resume(value) { _, late, _ -> closeQuietly(late) } },
+                    onFailure = { e -> cont.resumeWith(Result.failure(e)) },
+                )
             }, "cast-open")
             t.isDaemon = true
             t.start()
+        }
+
+        private fun closeQuietly(value: Any?) {
+            (value as? AutoCloseable)?.let { runCatching { it.close() } }
         }
     }
 }

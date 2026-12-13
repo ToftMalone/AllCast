@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * - Everything lives under a lease's random token (`/<token>/<name>`, [HttpLease]): an unknown token is 403, an
  *   unknown name 404.
  * - Clients outside the local network are refused ([clientFilter], LanAddress.isLocal by default).
- * - GET, HEAD and CORS preflights; keep-alive; one thread per connection, at most [maxConnections].
+ * - GET and HEAD (other methods: 405; no CORS, the TVs' own players fetch, never a web page); keep-alive; one
+ *   thread per connection, at most [maxConnections].
  */
 class HttpServer(
     val bindAddress: InetAddress,
@@ -187,18 +188,6 @@ class HttpServer(
         if (lease != null) {
             x.lease = lease
             x.leaseName = if ('/' in rest) rest.substringAfter('/') else ""
-        }
-        if (r.method == "OPTIONS") {
-            // CORS preflight (a Cast receiver's XHR with a Range header).
-            x.send(
-                204,
-                mapOf(
-                    "Access-Control-Allow-Methods" to "GET, HEAD, POST, OPTIONS",
-                    "Access-Control-Allow-Headers" to (r.header("access-control-request-headers") ?: "Range, Content-Type"),
-                    "Access-Control-Max-Age" to "600",
-                ),
-            )
-            return
         }
         if (lease == null) {
             x.send(403)

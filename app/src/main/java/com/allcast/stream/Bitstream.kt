@@ -40,6 +40,80 @@ object H264 {
         return out
     }
 
+    /**
+     * Each NAL unit of an Annex-B buffer as [start] (its first byte, after the start code) and [end] (one past its last,
+     * trailing zero bytes left out), without copying: the same units as [nals].
+     */
+    inline fun forEachNal(annexB: ByteArray, block: (start: Int, end: Int) -> Unit) {
+        val n = annexB.size
+        var prev = -1
+        var i = 0
+        while (i + 2 < n) {
+            if (annexB[i].toInt() == 0 && annexB[i + 1].toInt() == 0 && annexB[i + 2].toInt() == 1) {
+                if (prev >= 0) {
+                    var end = i
+                    while (end > prev && annexB[end - 1].toInt() == 0) end--
+                    if (end > prev) block(prev, end)
+                }
+                prev = i + 3
+                i += 3
+            } else {
+                i++
+            }
+        }
+        if (prev >= 0) {
+            var end = n
+            while (end > prev && annexB[end - 1].toInt() == 0) end--
+            if (end > prev) block(prev, end)
+        } else if (n > 0) {
+            block(0, n)
+        }
+    }
+
+    /** Whether [annexB] holds a NAL unit of [type], read in place. */
+    fun hasNal(annexB: ByteArray, type: Int): Boolean {
+        forEachNal(annexB) { s, _ -> if ((annexB[s].toInt() and 0x1F) == type) return true }
+        return false
+    }
+
+    /** [au] (Annex-B) with [sps] and [pps] in front, each after a 4-byte start code: one array, filled once. */
+    fun withParameterSets(sps: ByteArray, pps: ByteArray, au: ByteArray): ByteArray {
+        val out = ByteArray(8 + sps.size + pps.size + au.size)
+        START_CODE.copyInto(out, 0)
+        sps.copyInto(out, 4)
+        START_CODE.copyInto(out, 4 + sps.size)
+        pps.copyInto(out, 8 + sps.size)
+        au.copyInto(out, 8 + sps.size + pps.size)
+        return out
+    }
+
+    /**
+     * The size of [annexB] as AVCC (each NAL unit after a 4-byte length) without the units [skip] (a bit per NAL
+     * type), read in place.
+     */
+    fun avccSize(annexB: ByteArray, skip: Int): Int {
+        var size = 0
+        forEachNal(annexB) { s, e -> if ((skip and (1 shl (annexB[s].toInt() and 0x1F))) == 0) size += 4 + e - s }
+        return size
+    }
+
+    /** Writes [annexB] as AVCC into [out] at [off] (the size [avccSize] gives), the units [skip] left out; the end. */
+    fun writeAvcc(annexB: ByteArray, skip: Int, out: ByteArray, off: Int): Int {
+        var p = off
+        forEachNal(annexB) { s, e ->
+            if ((skip and (1 shl (annexB[s].toInt() and 0x1F))) == 0) {
+                val l = e - s
+                out[p] = (l ushr 24).toByte(); out[p + 1] = (l ushr 16).toByte(); out[p + 2] = (l ushr 8).toByte(); out[p + 3] = l.toByte()
+                System.arraycopy(annexB, s, out, p + 4, l)
+                p += 4 + l
+            }
+        }
+        return p
+    }
+
+    /** The [skip] bits of the units an MP4 or AirPlay sample leaves out: AUD, SPS and PPS. */
+    const val SKIP_PARAMETERS = (1 shl NAL_AUD) or (1 shl NAL_SPS) or (1 shl NAL_PPS)
+
     fun annexB(nals: List<ByteArray>): ByteArray {
         val out = ByteArrayOutputStream(nals.sumOf { it.size + 4 })
         for (nal in nals) { out.write(START_CODE); out.write(nal) }
@@ -59,9 +133,9 @@ object H264 {
 
     /** An Annex-B access unit as an MP4 sample: AUD, SPS and PPS dropped (they live in `avcC`). */
     fun toAvccSample(annexB: ByteArray): ByteArray =
-        avcc(nals(annexB).filter { type(it) !in setOf(NAL_AUD, NAL_SPS, NAL_PPS) })
+        ByteArray(avccSize(annexB, SKIP_PARAMETERS)).also { writeAvcc(annexB, SKIP_PARAMETERS, it, 0) }
 
-    fun isKeyFrame(annexB: ByteArray): Boolean = nals(annexB).any { type(it) == NAL_IDR }
+    fun isKeyFrame(annexB: ByteArray): Boolean = hasNal(annexB, NAL_IDR)
 
     /** `avc1.PPCCLL` (RFC 6381) from an SPS without start code. */
     fun codecString(sps: ByteArray): String =

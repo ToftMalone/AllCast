@@ -49,6 +49,8 @@ class AirPlayProtocol(
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
         val target = AirPlayTarget.from(device.id, endpoint, device.model)
         val local = context.localAddress?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+        // Every socket of the session on the receiver's network (Wi-Fi without internet, mobile data on).
+        val sockets = context.network?.let { SocketFactory.on(it) } ?: sockets
         val pins = PinSource { attempt -> context.requestPin(attempt) }
         val log = AirPlayLog { step, outcome, detail -> context.journal(step, outcome, detail) }
         suspend fun open(mirror: Boolean = false, found: () -> Unit) =
@@ -68,7 +70,8 @@ class AirPlayProtocol(
             try {
                 open(mirror = live, onFound)
             } catch (e: LiveScreenRefused) {
-                LiveScreenMemory.refuse(target.memoryKey, e.error.detail ?: e.error.toString())
+                // Remembered only when refused outright; a busy TV (453, 503) gets the live screen again next time.
+                if (e.remember) LiveScreenMemory.refuse(target.memoryKey, e.error.detail ?: e.error.toString())
                 if (!hlsAfterLive) return CastResult.Err(CastError.NotSupported("AirPlay live screen: ${e.error.detail ?: e.error}"))
                 open(mirror = false, onFound)
             }

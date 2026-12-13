@@ -17,10 +17,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
+import java.net.DatagramSocket
 import java.net.InetAddress
-import java.net.SocketException
+import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.cancellation.CancellationException
 
 /** A receiver as discovery described it, and what that says Allcast should do with it. */
 data class AirPlayTarget(
@@ -83,8 +86,13 @@ data class AirPlayTarget(
 /** A failure on the way, already in the seam's terms. */
 open class AirPlayFailure(val error: CastError) : Exception(error.toString())
 
-/** The receiver refused the screen-mirroring session itself (its control SETUP): the live screen is not for it. */
-class LiveScreenRefused(error: CastError) : AirPlayFailure(error)
+/**
+ * The receiver did not take the screen-mirroring session itself (its control SETUP): no live screen this time.
+ * [remember]: it refused it outright ([LiveScreen.refusal]: forbidden, or a request it does not take), so the live
+ * screen is not tried again on it in this app run ([LiveScreenMemory]); a busy or failing receiver (453, 503…) is
+ * only skipped for this attempt.
+ */
+class LiveScreenRefused(error: CastError, val remember: Boolean) : AirPlayFailure(error)
 
 /** How the screen's HLS stream is handed to this receiver (by URL). */
 enum class AirPlayMode {
@@ -133,6 +141,21 @@ internal object Teardowns {
         val d = pending[key] ?: return false
         withTimeoutOrNull(capMs) { d.await() }
         return true
+    }
+}
+
+/**
+ * Runs the blocking [connect] on the IO dispatcher. A socket that connects just as the caller is cancelled is closed
+ * here: withContext drops the result of a block that finishes after the cancel, and a one-sender TV would hold that
+ * connection against the next cast.
+ */
+internal suspend fun connectIo(connect: () -> Socket): Socket {
+    val made = AtomicReference<Socket?>(null)
+    try {
+        return withContext(Dispatchers.IO) { connect().also { made.set(it) } }
+    } catch (c: CancellationException) {
+        made.get()?.let { runCatching { it.close() } }
+        throw c
     }
 }
 
@@ -252,8 +275,7 @@ class AirPlaySession private constructor(
         this.local = local
         this.sockets = sockets
         if (mirror) return setUpMirror()
-        val t = withContext(Dispatchers.IO) { TimingResponder(control.localAddress).start() }
-        timing = t
+        val t = withContext(Dispatchers.IO) { TimingResponder(sockets.datagram(control.localAddress)).also { timing = it }.start() }
         val setup = control.plist(
             "SETUP", null,
             mapOf(
@@ -324,8 +346,7 @@ class AirPlaySession private constructor(
      * after the data connection, as in the media-first order ([recordOnce]).
      */
     private suspend fun setUpMirror() {
-        val t = withContext(Dispatchers.IO) { TimingResponder(control.localAddress, MirrorClock::timingNow).start() }
-        timing = t
+        val t = withContext(Dispatchers.IO) { TimingResponder(sockets.datagram(control.localAddress), MirrorClock::timingNow).also { timing = it }.start() }
         val r = control.plist(
             "SETUP", null,
             mirrorKeys(t.port) + mapOf("updateSessionRequest" to false, "combinedGetInfoWithControlSetup" to true),
@@ -346,8 +367,12 @@ class AirPlaySession private constructor(
                 log.line(CastJournal.Step.Connect, CastJournal.Outcome.Started, "live screen: control SETUP ${r.status}, the session goes with the first stream")
             }
             else -> {
-                log.line(CastJournal.Step.Connect, CastJournal.Outcome.Failed, "live screen: control SETUP ${r.status}")
-                throw LiveScreenRefused(AirPlayErrors.forStatus(r.status, "SETUP mirroring session"))
+                val remember = LiveScreen.refusal(r.status)
+                log.line(
+                    CastJournal.Step.Connect, CastJournal.Outcome.Failed,
+                    "live screen: control SETUP ${r.status}" + if (remember) "" else " (not a refusal: this attempt only)",
+                )
+                throw LiveScreenRefused(AirPlayErrors.forStatus(r.status, "SETUP mirroring session"), remember)
             }
         }
     }
@@ -386,11 +411,14 @@ class AirPlaySession private constructor(
     }
 
     /** A TCP connection to the receiver's [port] (the live screen's data connection), through the Wi-Fi. */
-    internal suspend fun connectData(port: Int): java.net.Socket = withContext(Dispatchers.IO) {
+    internal suspend fun connectData(port: Int): Socket = connectIo {
         sockets.connect(target.host, port, local, CONNECT_TIMEOUT_MS).apply {
             runCatching { sendBufferSize = 64 * 1024 }
         }
     }
+
+    /** A UDP socket of this session (the live screen's sound), on the phone's address and the receiver's network. */
+    internal fun datagram(): DatagramSocket = sockets.datagram(control.localAddress)
 
     /**
      * RECORD on the session once the data connection is open, unless the receiver said `skipRecord` or it already went
@@ -400,10 +428,14 @@ class AirPlaySession private constructor(
     internal suspend fun recordOnce(): String {
         if (skipRecord) return "skipped"
         recordNote?.let { return it }
-        val status = record()
-        recordNote = status.toString()
-        return recordNote!!
+        val status = record().toString()
+        recordNote = status
+        return status
     }
+
+    /** The last RECORD's status (null: none sent yet). */
+    @Volatile internal var recordStatus: Int? = null
+        private set
 
     /** RECORD with the session's id (doubletake `recordSession`, `mirror.go` lines 899-925): its status. */
     private suspend fun record(): Int {
@@ -412,6 +444,7 @@ class AirPlaySession private constructor(
             headers = listOf("Range" to "npt=0-", "RTP-Info" to "seq=0;rtptime=0", "Session" to sessionUuid),
         )
         if (r.ok) recordSent = true
+        recordStatus = r.status
         return r.status
     }
 
@@ -421,7 +454,7 @@ class AirPlaySession private constructor(
         repeat(5) { i ->
             if (i > 0) delay(1000)
             try {
-                val s = withContext(Dispatchers.IO) { sockets.connect(target.host, port, local, CONNECT_TIMEOUT_MS) }
+                val s = connectIo { sockets.connect(target.host, port, local, CONNECT_TIMEOUT_MS) }
                 return EventChannel(
                     s, HapCipher.events(shared),
                     onRequest = { req -> PlaybackParser.command(req.body)?.let { c -> listener?.onCommand(c) } },
@@ -458,11 +491,15 @@ class AirPlaySession private constructor(
     /** Reads `/playback-info` (the `/play` modes). */
     suspend fun playbackInfo(): RtspResponse = http("GET", "/playback-info")
 
+    /**
+     * Only a clean end (no error, or the end of the stream) is the receiver hanging up. A reset or an aborted
+     * connection (`SocketException` after a roam or a short Wi-Fi drop) is a lost link: the core reconnects.
+     */
     private fun ended(e: IOException?) {
         if (closed) return
         closed = true
-        val byReceiver = e == null || e is EOFException || e is SocketException
-        listener?.onEnded(byReceiver, if (byReceiver) null else AirPlayErrors.forIo(e!!, "link"))
+        val error = if (e == null || e is EOFException) null else AirPlayErrors.forIo(e, "link")
+        listener?.onEnded(error == null, error)
         release()
     }
 
@@ -600,10 +637,19 @@ class AirPlaySession private constructor(
     }
 
     private class Connector(val target: AirPlayTarget, val local: InetAddress?, val sockets: SocketFactory) {
-        suspend fun connect(): ControlChannel = try {
-            withContext(Dispatchers.IO) { ControlChannel(sockets.connect(target.host, target.port, local, CONNECT_TIMEOUT_MS)) }
-        } catch (e: IOException) {
-            throw AirPlayFailure(AirPlayErrors.forIo(e, "connect"))
+        /** The control connection; one that connects just as the caller is cancelled is closed, not left open. */
+        suspend fun connect(): ControlChannel {
+            val s = try {
+                connectIo { sockets.connect(target.host, target.port, local, CONNECT_TIMEOUT_MS) }
+            } catch (e: IOException) {
+                throw AirPlayFailure(AirPlayErrors.forIo(e, "connect"))
+            }
+            return try {
+                ControlChannel(s)
+            } catch (e: IOException) {
+                runCatching { s.close() }
+                throw AirPlayFailure(AirPlayErrors.forIo(e, "connect"))
+            }
         }
     }
 
@@ -637,6 +683,10 @@ class AirPlaySession private constructor(
                     ch.close() // 470, or the TV wants its code: go on with the code.
                 } catch (e: IOException) {
                     ch.close()
+                } catch (t: Throwable) {
+                    // Cancelled (Stop, the page left): a one-sender TV would hold this connection against the next cast.
+                    ch.close()
+                    throw t
                 }
             }
             val accessory = pinSetup()
@@ -650,6 +700,9 @@ class AirPlaySession private constructor(
             } catch (e: IOException) {
                 ch.close()
                 throw AirPlayFailure(AirPlayErrors.forIo(e, "pair-verify"))
+            } catch (t: Throwable) {
+                ch.close()
+                throw t
             }
         }
 
@@ -681,6 +734,10 @@ class AirPlaySession private constructor(
                     )
                     attempt++
                     delay(VERIFY_RETRY_DELAY_MS)
+                } catch (t: Throwable) {
+                    // Cancelled: the connection is not left open on the TV.
+                    ch.close()
+                    throw t
                 }
             }
         }

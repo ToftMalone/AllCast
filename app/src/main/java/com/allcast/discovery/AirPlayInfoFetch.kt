@@ -19,7 +19,8 @@ object AirPlayInfoFetch {
     fun get(socket: Socket, address: InetSocketAddress): ByteArray? {
         socket.connect(address, CONNECT_TIMEOUT_MS)
         socket.soTimeout = READ_TIMEOUT_MS
-        val host = address.address.hostAddress + ":" + address.port
+        // The literal address as given (no reverse lookup), the name when the address was never resolved.
+        val host = address.hostString + ":" + address.port
         // HTTP/1.0: the answer comes whole, never chunked (a receiver on a generic Java HTTP server would chunk a 1.1
         // answer); an RTSP server answers it the same.
         val request = "GET /info HTTP/1.0\r\nHost: $host\r\nUser-Agent: Allcast/1.0\r\nConnection: close\r\n\r\n"

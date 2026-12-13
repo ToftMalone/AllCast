@@ -41,7 +41,7 @@ class HttpRequest(
  *
  * [length] tells a body the client left early ([bytes] below it) from a whole one.
  *
- * [stray]: a request no lease answered (unknown or missing token, `/`, a CORS preflight, an unreadable request). It
+ * [stray]: a request no lease answered (unknown or missing token, `/`, an unreadable request). It
  * goes to every open lease, with an empty [name] (the path may hold another lease's token) and, for an unreadable
  * request, method `?` and no headers.
  */
@@ -163,8 +163,6 @@ class HttpExchange internal constructor(
         val all = LinkedHashMap<String, String>()
         all["Server"] = SERVER_NAME
         all["Date"] = httpDate()
-        all["Access-Control-Allow-Origin"] = "*"
-        all["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
         all.putAll(headers)
         all["Connection"] = if (close) "close" else "keep-alive"
         for ((k, v) in all) sb.append(k).append(": ").append(v).append("\r\n")

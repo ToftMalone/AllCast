@@ -122,22 +122,23 @@ class HlsTest {
     }
 
     @Test fun formatChangeStartsDiscontinuity() {
-        val s = HlsSegmenter(HlsContainer.Fmp4, MuxFixtures.video, MuxFixtures.audio, 2)
+        val s = HlsSegmenter(HlsContainer.Ts, MuxFixtures.video, MuxFixtures.audio, 2)
         val a = MuxFixtures.frames(4.0, gop = 60).flatMap { s.write(it) }
         val b = MuxFixtures.frames(4.0, gop = 60, startUs = 1_010_000_000L, generation = 1).flatMap { s.write(it) }
         assertTrue(a.isNotEmpty() && b.isNotEmpty())
-        val firstNew = b.first { it.initName == "init2.mp4" }
-        assertTrue(firstNew.discontinuity)
-        assertTrue(a.all { !it.discontinuity && it.initName == "init1.mp4" })
-        val text = HlsPlaylist.render(a + b, 2, 0, ended = true, container = HlsContainer.Fmp4)
-        assertTrue(text, text.contains("#EXT-X-MAP:URI=\"init1.mp4\"\n"))
-        assertTrue(text, text.contains("#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"init2.mp4\"\n"))
+        // The segment the format change closes is the old one's; the first of the new format follows, marked.
+        assertTrue(a.none { it.discontinuity })
+        assertEquals(1, b.count { it.discontinuity })
+        assertTrue(b.indexOfFirst { it.discontinuity } >= 1)
+        val text = HlsPlaylist.render(a + b, 2, 0, ended = true, container = HlsContainer.Ts)
+        assertTrue(text, text.contains("#EXT-X-DISCONTINUITY\n"))
+        assertTrue(text, !text.contains("#EXT-X-MAP"))
         assertTrue(text.endsWith("#EXT-X-ENDLIST\n"))
-        assertTrue(text.contains("#EXT-X-VERSION:7\n"))
+        assertTrue(text.contains("#EXT-X-VERSION:3\n"))
     }
 
     @Test fun playlistShape() {
-        val segs = (5L..10L).map { HlsSegment(it, "seg$it.ts", 2.002, ByteArray(0), 1_700_000_000_000 + it * 2000, false, null) }
+        val segs = (5L..10L).map { HlsSegment(it, "seg$it.ts", 2.002, ByteArray(0), 1_700_000_000_000 + it * 2000, false) }
         val text = HlsPlaylist.render(segs, 2, 3, ended = false, container = HlsContainer.Ts)
         val lines = text.lines()
         assertEquals("#EXTM3U", lines[0])

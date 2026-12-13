@@ -35,6 +35,27 @@ class BitstreamTest {
         assertFalse(H264.isKeyFrame(H264.annexB(listOf(byteArrayOf(0x41, 9)))))
     }
 
+    /** The in-place scan finds the same units as [H264.nals], whatever the start codes and the zeros around them. */
+    @Test fun inPlaceScanMatchesTheCopies() {
+        val cases = listOf(
+            ByteArray(0),
+            byteArrayOf(0x65, 1, 2),
+            byteArrayOf(0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3, 0, 0),
+            byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte(), 0, 0, 1, 0x41, 9, 9, 0),
+            byteArrayOf(0, 0, 1, 0, 0, 1, 0x65, 7),
+            H264.AUD + H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320, byteArrayOf(0x06, 5), byteArrayOf(0x65, 7, 7))),
+        )
+        for (c in cases) {
+            val spans = ArrayList<ByteArray>()
+            H264.forEachNal(c) { s, e -> spans += c.copyOfRange(s, e) }
+            assertEquals(H264.nals(c).map { it.toList() }, spans.map { it.toList() })
+            assertEquals(H264.nals(c).any { H264.type(it) == H264.NAL_IDR }, H264.isKeyFrame(c))
+            assertArrayEquals(H264.avcc(H264.nals(c).filter { H264.type(it) !in setOf(H264.NAL_AUD, H264.NAL_SPS, H264.NAL_PPS) }), H264.toAvccSample(c))
+        }
+        val au = H264.annexB(listOf(byteArrayOf(0x65, 1)))
+        assertArrayEquals(H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320)) + au, H264.withParameterSets(SPS_HIGH_320, PPS_HIGH_320, au))
+    }
+
     @Test fun avccDropsParameterSets() {
         val au = H264.AUD + H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320, byteArrayOf(0x06, 5), byteArrayOf(0x65, 7, 7)))
         val avcc = H264.toAvccSample(au)

@@ -2,6 +2,8 @@ package com.allcast
 
 import android.app.Application
 import com.allcast.data.SettingsRepository
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 open class AllcastApplication : Application() {
     override fun onCreate() {
@@ -10,6 +12,21 @@ open class AllcastApplication : Application() {
         startLocale = resources.configuration.locales[0]
         // A session that never ended (the process died) may have left the phone muted.
         runCatching { com.allcast.capture.PhoneSilencer.restoreAfterCrash(this) }
+        giveVolumeBackOnCrash()
+    }
+
+    /**
+     * A crash gives the phone's volume back before the process dies (synchronously, then the handler there was before,
+     * which shows the crash and ends the process), rather than leaving the phone muted until the next start.
+     * Installed once per process.
+     */
+    private fun giveVolumeBackOnCrash() {
+        if (!crashHandler.compareAndSet(false, true)) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { com.allcast.capture.PhoneSilencer.restoreNow() }
+            previous?.uncaughtException(thread, error)
+        }
     }
 
     /** Language the process started in: labels built once are in this language. */
@@ -17,6 +34,10 @@ open class AllcastApplication : Application() {
         private set
 
     open val settings by lazy { SettingsRepository(this) }
+
+    private companion object {
+        val crashHandler = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
     open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
     /** The screens around: searched while the app is in the foreground (MainActivity), forgotten when it leaves. */
     open val discovery: com.allcast.discovery.Discovery by lazy {
@@ -29,7 +50,10 @@ open class AllcastApplication : Application() {
      */
     open val cast: com.allcast.cast.CastController by lazy {
         com.allcast.cast.CastController(
-            com.allcast.cast.AndroidCastHost(this, settings),
+            // Discovery's list, for a reconnection to find a TV back at another address (read once needed).
+            com.allcast.cast.AndroidCastHost(this, settings) {
+                discovery.snapshot.map { it.devices }.distinctUntilChanged()
+            },
             com.allcast.cast.Protocols.registry(),
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
         )

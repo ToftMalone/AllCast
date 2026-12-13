@@ -5,6 +5,7 @@ import com.allcast.capture.FrameBus
 import com.allcast.capture.FrameSubscription
 import com.allcast.capture.Track
 import com.allcast.protocol.airplay.crypto.ChaCha20Poly1305
+import com.allcast.protocol.airplay.crypto.ChaChaPoly
 import com.allcast.protocol.airplay.crypto.Hkdf
 import com.allcast.stream.H264
 import java.io.ByteArrayOutputStream
@@ -78,13 +79,28 @@ object MirrorFraming {
     }
 
     /** The header of a picture whose sealed payload (AVCC + tag) is [sealedSize] bytes. */
-    fun pictureHeader(sealedSize: Int, idr: Boolean, ntp: Long): ByteArray {
-        val h = ByteArray(HEADER)
-        putInt(h, 0, sealedSize)
-        h[4] = TYPE_PICTURE.toByte()
-        h[5] = if (idr) 0x10 else 0
-        putLong(h, 8, ntp)
-        return h
+    fun pictureHeader(sealedSize: Int, idr: Boolean, ntp: Long): ByteArray =
+        ByteArray(HEADER).also { pictureHeader(it, sealedSize, idr, ntp) }
+
+    /** [pictureHeader] written at the start of [frame] (zeros elsewhere in its first [HEADER] bytes). */
+    fun pictureHeader(frame: ByteArray, sealedSize: Int, idr: Boolean, ntp: Long) {
+        putInt(frame, 0, sealedSize)
+        frame[4] = TYPE_PICTURE.toByte()
+        frame[5] = if (idr) 0x10 else 0
+        putLong(frame, 8, ntp)
+    }
+
+    /**
+     * A whole picture packet in one array: the header, then the access unit [annexB] as AVCC ([avccSize] bytes, its
+     * SPS, PPS and AUD left out) sealed in place by [cipher] for frame [counter], the header as additional data, then
+     * the tag. Nothing copied but the units themselves, once.
+     */
+    fun picture(cipher: ChaChaPoly, counter: Long, annexB: ByteArray, avccSize: Int, idr: Boolean, ntp: Long): ByteArray {
+        val frame = ByteArray(HEADER + avccSize + ChaCha20Poly1305.TAG_BYTES)
+        pictureHeader(frame, avccSize + ChaCha20Poly1305.TAG_BYTES, idr, ntp)
+        H264.writeAvcc(annexB, H264.SKIP_PARAMETERS, frame, HEADER)
+        cipher.seal(counter, frame, 0, HEADER, frame, HEADER, avccSize, HEADER + avccSize)
+        return frame
     }
 
     fun heartbeat(): ByteArray = ByteArray(HEADER).also { it[4] = TYPE_HEARTBEAT.toByte(); it[6] = 0x1E }
@@ -144,6 +160,8 @@ class MirrorStream(
     @Volatile private var closed = false
     private var sub: FrameSubscription? = null
 
+    /** The pictures' cipher: one ChaCha20 state for the stream (the pump's thread only). */
+    private val cipher = ChaChaPoly(key)
     private var counter = 0L
     private var lastNtp = 0L
     private var sentSps: ByteArray? = null
@@ -198,17 +216,25 @@ class MirrorStream(
 
     /** Writes one access unit: the codec packet first when its SPS/PPS are new, then the sealed picture. */
     internal fun send(f: EncodedFrame) {
-        val nals = H264.nals(f.data)
+        val data = f.data
+        // Read in place: only an SPS or a PPS in the unit (key frames) is copied out.
+        var spsAt = -1; var spsEnd = 0; var ppsAt = -1; var ppsEnd = 0
+        H264.forEachNal(data) { st, e ->
+            when (data[st].toInt() and 0x1F) {
+                H264.NAL_SPS -> { spsAt = st; spsEnd = e }
+                H264.NAL_PPS -> { ppsAt = st; ppsEnd = e }
+            }
+        }
         val format = bus.video.value
-        val sps = nals.lastOrNull { H264.type(it) == H264.NAL_SPS } ?: format?.sps?.takeIf { f.key }
-        val pps = nals.lastOrNull { H264.type(it) == H264.NAL_PPS } ?: format?.pps?.takeIf { f.key }
+        val sps = (if (spsAt >= 0) data.copyOfRange(spsAt, spsEnd) else null) ?: format?.sps?.takeIf { f.key }
+        val pps = (if (ppsAt >= 0) data.copyOfRange(ppsAt, ppsEnd) else null) ?: format?.pps?.takeIf { f.key }
         val ntp = stamp(f.ptsUs)
         if (f.key && sps != null && pps != null && (!sps.contentEquals(sentSps) || !pps.contentEquals(sentPps))) {
             val parsed = H264.parseSps(sps)
             val w = parsed?.width ?: format?.width ?: 0
             val h = parsed?.height ?: format?.height ?: 0
             val config = MirrorFraming.avcC(sps, pps)
-            write(MirrorFraming.codecHeader(config.size, ntp, w, h), config)
+            write(MirrorFraming.codecHeader(config.size, ntp, w, h) + config)
             sentSps = sps
             sentPps = pps
             size = w to h
@@ -216,11 +242,9 @@ class MirrorStream(
         }
         // Nothing decodable before the first codec packet.
         if (sentSps == null) return
-        val avcc = H264.avcc(nals.filter { H264.type(it) !in PARAMETER_NALS })
-        if (avcc.isEmpty()) return
-        val header = MirrorFraming.pictureHeader(avcc.size + ChaCha20Poly1305.TAG_BYTES, f.key, ntp)
-        val sealed = MirrorFraming.seal(key, counter++, header, avcc)
-        write(header, sealed)
+        val avccSize = H264.avccSize(data, H264.SKIP_PARAMETERS)
+        if (avccSize == 0) return
+        write(MirrorFraming.picture(cipher, counter++, data, avccSize, f.key, ntp))
         if (pictures.get() < AGE_PICTURES) {
             val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
             ageMax = maxOf(ageMax, ageMs)
@@ -239,8 +263,7 @@ class MirrorStream(
         return ntp
     }
 
-    private fun write(header: ByteArray, payload: ByteArray?) {
-        val buf = if (payload == null) header else header + payload
+    private fun write(buf: ByteArray) {
         synchronized(writeLock) {
             if (closed) throw IOException("closed")
             out.write(buf)
@@ -255,7 +278,7 @@ class MirrorStream(
                 Thread.sleep(HEARTBEAT_MS)
                 if (closed) break
                 if (firstPictureAtNs == 0L) continue
-                write(MirrorFraming.heartbeat(), null)
+                write(MirrorFraming.heartbeat())
                 heartbeats.incrementAndGet()
             }
         } catch (e: IOException) {
@@ -323,6 +346,5 @@ class MirrorStream(
         const val MAX_LAG_MS = 500L
         /** Pictures whose capture-to-send age the journal gives. */
         const val AGE_PICTURES = 30L
-        private val PARAMETER_NALS = setOf(H264.NAL_AUD, H264.NAL_SPS, H264.NAL_PPS)
     }
 }

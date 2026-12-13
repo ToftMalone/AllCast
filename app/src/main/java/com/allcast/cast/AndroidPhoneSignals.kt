@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.PowerManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -52,7 +53,8 @@ class AndroidPhoneSignals(private val context: Context) : PhoneSignals {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        val ok = runCatching { context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) }
+        // System broadcasts only: not exported (ContextCompat gives the flag its meaning on every API level).
+        val ok = runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
             .onFailure { Log.w(TAG, "screen receiver", it) }.isSuccess
         awaitClose { if (ok) runCatching { context.unregisterReceiver(receiver) } }
     }.distinctUntilChanged()
