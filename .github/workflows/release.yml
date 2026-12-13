@@ -55,7 +55,11 @@ jobs:
 
       - name: Construire l'APK signé
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          # Espaces, retours à la ligne (y compris Windows) et guillemets ajoutés en collant le secret sont ignorés.
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]"' | base64 -d > "$RUNNER_TEMP/release.jks" \
+            || { echo "::error::Le secret KEYSTORE_BASE64 n'est pas un base64 valide : collez tout le contenu de allcast.jks.base64, rien d'autre."; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null \
+            || { echo "::error::Le keystore ne s'ouvre pas avec KEYSTORE_PASSWORD et KEY_ALIAS : vérifiez ces deux secrets."; exit 1; }
           ./gradlew :app:assembleRelease --no-daemon \
             -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.jks" \
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
