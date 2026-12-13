@@ -317,9 +317,10 @@ class CastController(
         var locked = false
         /** The TV is lost (SessionStatus.Lost): nothing is encoded until it is back. */
         var lost = false
-        /** What the capture and the receiver were last told (paused or not). */
+        /** What the capture and the receiver were last told (paused or not, encoding nothing at all or not). */
         var captureOff = false
         var receiverPaused = false
+        var idle = false
         val heat = ThermalGovernor()
         var heatStep = 0
         /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
@@ -514,7 +515,19 @@ class CastController(
 
     /** Follows a live session: stats, preview, protected content, the end of the capture, the link. */
     private fun watch(run: MirrorRun, capture: CaptureHandle) {
-        run.scope.launch { capture.preview.collect { _preview.value = it } }
+        run.scope.launch {
+            // Only while the session page shows it: the capture makes no preview picture that nobody looks at.
+            _preview.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { watched ->
+                if (watched) capture.preview.collect { _preview.value = it }
+            }
+        }
+        capture.contentHidden?.let { hidden ->
+            run.scope.launch {
+                hidden.collect { h ->
+                    hold(run, PauseReason.Hidden, h, if (h) "the shared app went out of sight (single app)" else "the shared app is in sight again")
+                }
+            }
+        }
         capture.soundCarried?.let { carried ->
             run.scope.launch { carried.collect { c -> _session.update { it?.copy(soundCarried = c) } } }
         }
@@ -647,6 +660,11 @@ class CastController(
     private fun applyHolds(run: MirrorRun) {
         if (mirror !== run) return
         val captureOff = run.holds.isNotEmpty() || run.lost
+        // Nothing at all is encoded when nobody takes the paused stream: the TV is lost or the phone too hot, or the
+        // receiver takes nothing while paused. Lifted before the pictures flow again, set once they stopped.
+        val idle = captureOff && (run.lost || PauseReason.Heat in run.holds ||
+            run.link?.connection?.capabilities?.framesWhilePaused == false)
+        if (!idle) setIdle(run, false)
         if (captureOff != run.captureOff) {
             run.captureOff = captureOff
             // A heat step taken while it was off, before the frames flow again (a no-op when unchanged).
@@ -654,6 +672,7 @@ class CastController(
             run.capture?.setPaused(captureOff)
             if (!captureOff) run.capture?.requestKeyFrame()
         }
+        if (idle) setIdle(run, true)
         val receiverPaused = run.holds.isNotEmpty()
         if (!run.lost && receiverPaused != run.receiverPaused) {
             run.receiverPaused = receiverPaused
@@ -676,6 +695,13 @@ class CastController(
                 pausedTotalMs = if (reason == null && since != null) s.pausedTotalMs + now - since else s.pausedTotalMs,
             )
         }
+    }
+
+    /** Tells [run]'s capture to encode nothing at all ([idle]) or to encode again, when that changes. */
+    private fun setIdle(run: MirrorRun, idle: Boolean) {
+        if (run.idle == idle) return
+        run.idle = idle
+        run.capture?.setIdle(idle)
     }
 
     /** The TV is lost ([lost]) or back: encoding stops while it is lost, and starts again once it is back. */
@@ -851,7 +877,9 @@ class CastController(
             val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
             try {
                 link.connection.setSoundSync(run.syncMs)
-                // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds).
+                // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds). The
+                // encoder runs while it starts, whatever holds: it waits for a first frame.
+                setIdle(run, false)
                 if (run.captureOff && run.holds.isEmpty()) {
                     run.captureOff = false
                     capture.setHeatStep(run.heatStep)

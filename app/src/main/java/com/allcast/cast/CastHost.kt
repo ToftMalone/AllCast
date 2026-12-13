@@ -32,8 +32,21 @@ interface CaptureHandle : MirrorSource {
     /** Whether a protocol carries the phone's sound to the TV now; null when the capture does not say. */
     val soundCarried: StateFlow<Boolean>? get() = null
 
+    /**
+     * Single app (Android 14+): the shared app is out of sight (another app in front, the home screen), so it draws
+     * nothing for the TV; null when the capture does not say. The controller holds it as a pause (PauseReason.Hidden).
+     */
+    val contentHidden: StateFlow<Boolean>? get() = null
+
     /** Stops sending new pictures (the encoder repeats the last one, the sound is silenced), or starts again. */
     fun setPaused(paused: Boolean)
+
+    /**
+     * While paused or lost, encodes nothing at all ([idle]) rather than repeats and silence: the TV is gone or too hot,
+     * or its protocol takes nothing while paused (ConnectionCapabilities.framesWhilePaused). The video encoder is
+     * suspended, the sound is not encoded; lifted, the next picture is a key frame. Told before [setPaused] (false).
+     */
+    fun setIdle(idle: Boolean) {}
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)
 

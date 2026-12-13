@@ -24,13 +24,16 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Sits between the VirtualDisplay and the video encoder, on its own GL thread:
- * - the display renders into [inputSurface] (a SurfaceTexture); each new frame is drawn into the encoder's surface at
- *   the content rectangle of the frame (black around it: the pillar boxes of a portrait phone on a landscape canvas),
- *   with the frame's own timestamp;
- * - [paused]: frames are not drawn, so the encoder repeats the last one (the TV keeps the paused picture);
- * - a few times a second, a small copy is read back: the session page's preview ([onPreview]) and the protected
- *   content detection ([BlackFrameDetector]); with [steadyReadback], also while the screen does not change (the
- *   gallery's photo detection needs to see a still photo);
+ * - the display renders into [inputSurface] (a SurfaceTexture); each new frame is taken at once (updateTexImage, so
+ *   the display never waits), and drawn into the encoder's surface at the content rectangle of the frame (black around
+ *   it: the pillar boxes of a portrait phone on a landscape canvas), with the frame's own timestamp, at most at the
+ *   encoder's rate ([setOutput]'s fps): a 120 Hz screen sending to a 30 fps stream is drawn 30 times a second, a
+ *   frame that comes too soon being drawn once its turn comes if no newer one did (so the last picture always goes);
+ * - [paused]: frames are not drawn, so the encoder repeats the last one (the TV keeps the paused picture); resumed,
+ *   the newest frame is drawn at once;
+ * - once a second (four times with [steadyReadback]), a small copy is read back into one of two reused arrays: the
+ *   session page's preview and the protected content detection ([BlackFrameDetector]); with [steadyReadback], also
+ *   while the screen does not change (the gallery's photo detection needs to see a still photo);
  * - [setCrop]: only a part of the screen is drawn, as large as the frame allows (a gallery's photo, PhotoFrame.kt),
  *   with a short eased move from the full screen and back. The frame's size never changes: the encoder, its parameter
  *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike.
@@ -60,17 +63,49 @@ class GlRelay private constructor(
     private var cropTo = NormRect.FULL
     private var cropStart = 0L
     private val cropTex = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val cropCoords = FloatArray(8)
+    // The program's attribute and uniform locations, looked up once.
+    private var aPos = 0
+    private var aTex = 0
+    private var uTex = 0
     private var frames = 0L
     private var lastPtsNs = 0L
+    /** The encoder's rate: frames are drawn at least this far apart (ns, by their timestamps). */
+    private var frameIntervalNs = 1_000_000_000L / 30
+    /** The newest frame's timestamp, and whether it has not been drawn yet (it came too soon after the last one). */
+    private var newestTs = 0L
+    private var pending = false
     private val matrix = FloatArray(16)
     private var readFbo = 0
     private var readTex = 0
     private var readW = 0
     private var readH = 0
     private var readBuf: ByteBuffer? = null
+    // The readbacks, by turns into one of two arrays (made again when the read size changes).
+    private val readArrays = arrayOfNulls<ByteArray>(2)
+    private var readTurn = 0
     private var lastRead = 0L
-    @Volatile var paused = false
     @Volatile private var closed = false
+
+    /** Frames are not drawn (the TV keeps the last picture); set back to false, the newest frame is drawn at once. */
+    @Volatile var paused = false
+        set(value) {
+            val resume = field && !value
+            field = value
+            if (resume) handler.post(drawResumed)
+        }
+
+    /** Draws the newest frame, which came too soon after the last one drawn, at its turn. */
+    private val drawNewest = Runnable {
+        if (closed || frames == 0L) return@Runnable
+        runCatching { drawOutput(maxOf(newestTs, lastPtsNs + frameIntervalNs)) }.onFailure { Log.w(TAG, "newest frame", it) }
+    }
+
+    /** The pause ended: the screen as it is now goes at once, even if it does not change (a still screen sends none). */
+    private val drawResumed = Runnable {
+        if (closed || frames == 0L) return@Runnable
+        runCatching { drawOutput(System.nanoTime()) }.onFailure { Log.w(TAG, "resumed frame", it) }
+    }
 
     /** Readbacks go on a few times a second even when the screen sends no new frame. */
     @Volatile var steadyReadback = false
@@ -84,11 +119,11 @@ class GlRelay private constructor(
         override fun run() {
             if (closed || !steadyReadback) return
             val now = SystemClock.elapsedRealtime()
-            if (frames > 0 && now - lastRead >= READ_INTERVAL_MS && onReadback != null) {
+            if (frames > 0 && now - lastRead >= STEADY_READ_MS && onReadback != null) {
                 lastRead = now
                 runCatching { readback(now) }.onFailure { Log.w(TAG, "steady readback", it) }
             }
-            handler.postDelayed(this, READ_INTERVAL_MS)
+            handler.postDelayed(this, STEADY_READ_MS)
         }
     }
 
@@ -97,7 +132,8 @@ class GlRelay private constructor(
         override fun run() {
             if (closed) return
             if (frames > 0) runCatching { drawOutput(System.nanoTime()) }.onFailure { Log.w(TAG, "crop frame", it) }
-            if (progress(SystemClock.elapsedRealtime()) < 1f) handler.postDelayed(this, FRAME_MS)
+            // At the encoder's rate, not faster: the frames past it would be dropped.
+            if (progress(SystemClock.elapsedRealtime()) < 1f) handler.postDelayed(this, maxOf(FRAME_MS, frameIntervalNs / 1_000_000))
             else onCropSettled?.invoke(cropTo.takeIf { it != NormRect.FULL })
         }
     }
@@ -128,6 +164,9 @@ class GlRelay private constructor(
         pbuffer = EGL14.eglCreatePbufferSurface(display, eglConfig, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) { "eglMakeCurrent" }
         program = buildProgram()
+        aPos = GLES20.glGetAttribLocation(program, "aPos")
+        aTex = GLES20.glGetAttribLocation(program, "aTex")
+        uTex = GLES20.glGetUniformLocation(program, "uTex")
         val t = IntArray(1)
         GLES20.glGenTextures(1, t, 0)
         texture = t[0]
@@ -167,10 +206,14 @@ class GlRelay private constructor(
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, readTex, 0)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         readBuf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        readArrays.fill(null)
     }
 
-    /** Draws into [surface] (the encoder's input) from now on, as a [width] × [height] frame with the picture at [rect]. */
-    fun setOutput(surface: Surface, width: Int, height: Int, rect: ContentRect) = runOnGl {
+    /**
+     * Draws into [surface] (the encoder's input) from now on, as a [width] × [height] frame with the picture at [rect],
+     * at most [fps] frames a second (the encoder's rate, a hot phone's lower one included).
+     */
+    fun setOutput(surface: Surface, width: Int, height: Int, rect: ContentRect, fps: Int) = runOnGl {
         if (encoderSurface != EGL14.EGL_NO_SURFACE) {
             EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
             EGL14.eglDestroySurface(display, encoderSurface)
@@ -179,6 +222,7 @@ class GlRelay private constructor(
         frameWidth = width
         frameHeight = height
         content = rect
+        frameIntervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
     }
 
     /** The display's size changed (rotation): the input buffers follow, and the picture's place in the frame. */
@@ -224,16 +268,27 @@ class GlRelay private constructor(
     private fun onFrame() {
         if (closed) return
         try {
+            // Every frame is taken, drawn or not: the display's buffers go back to it at once.
             surfaceTexture.updateTexImage()
             surfaceTexture.getTransformMatrix(matrix)
             val ts = surfaceTexture.timestamp
             val now = SystemClock.elapsedRealtime()
-            if (now - lastRead >= READ_INTERVAL_MS && onReadback != null) {
+            if (now - lastRead >= (if (steadyReadback) STEADY_READ_MS else READ_MS) && onReadback != null) {
                 lastRead = now
                 readback(now)
             }
             frames++
-            drawOutput(ts)
+            newestTs = ts
+            if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
+            // Paced by the frames' own times, as the encoder drops them (KEY_MAX_FPS_TO_ENCODER), a little early allowed.
+            val due = lastPtsNs + frameIntervalNs - PACE_SLACK_NS
+            if (ts >= due) {
+                drawOutput(ts)
+            } else if (!pending) {
+                // Too soon: drawn at its turn unless a newer frame comes first (which is then drawn instead).
+                pending = true
+                handler.postDelayed(drawNewest, ((due - ts) / 1_000_000).coerceAtLeast(1))
+            }
         } catch (e: RuntimeException) {
             Log.w(TAG, "relay frame", e)
         }
@@ -241,10 +296,14 @@ class GlRelay private constructor(
 
     /** Draws the current texture into the encoder's surface, with the crop as it is now, at [ts] (ns, monotonic). */
     private fun drawOutput(ts: Long) {
+        if (pending) {
+            pending = false
+            handler.removeCallbacks(drawNewest)
+        }
         if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
         val now = SystemClock.elapsedRealtime()
         val t = CropMath.ease(progress(now))
-        val src = CropMath.lerp(cropFrom, cropTo, t)
+        val src = if (t >= 1f) cropTo else CropMath.lerp(cropFrom, cropTo, t)
         val dst = if (t >= 1f) placement(cropTo) else CropMath.lerp(placement(cropFrom), placement(cropTo), t)
         EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
         GLES20.glViewport(0, 0, frameWidth, frameHeight)
@@ -253,7 +312,7 @@ class GlRelay private constructor(
         // GL's origin is bottom-left: the content rectangle's y counts from the bottom.
         GLES20.glViewport(dst.x, frameHeight - dst.y - dst.height, dst.width, dst.height)
         cropTex.clear()
-        cropTex.put(CropMath.texCoords(src))
+        cropTex.put(CropMath.texCoords(src, cropCoords))
         cropTex.position(0)
         draw(flip = false, texCoords = cropTex)
         // Redraws between the screen's frames: the times only go forward.
@@ -273,7 +332,9 @@ class GlRelay private constructor(
         buf.clear()
         GLES20.glReadPixels(0, 0, readW, readH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        val bytes = ByteArray(readW * readH * 4)
+        val size = readW * readH * 4
+        readTurn = 1 - readTurn
+        val bytes = readArrays[readTurn]?.takeIf { it.size == size } ?: ByteArray(size).also { readArrays[readTurn] = it }
         buf.rewind()
         buf.get(bytes)
         onReadback?.invoke(bytes, readW, readH, now)
@@ -281,13 +342,11 @@ class GlRelay private constructor(
 
     private fun draw(flip: Boolean, texCoords: FloatBuffer = TEX) {
         GLES20.glUseProgram(program)
-        val pos = GLES20.glGetAttribLocation(program, "aPos")
-        val tex = GLES20.glGetAttribLocation(program, "aTex")
-        GLES20.glEnableVertexAttribArray(pos)
-        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, if (flip) QUAD_FLIPPED else QUAD)
-        GLES20.glEnableVertexAttribArray(tex)
-        GLES20.glVertexAttribPointer(tex, 2, GLES20.GL_FLOAT, false, 0, texCoords)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, matrix, 0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, if (flip) QUAD_FLIPPED else QUAD)
+        GLES20.glEnableVertexAttribArray(aTex)
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texCoords)
+        GLES20.glUniformMatrix4fv(uTex, 1, false, matrix, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -321,6 +380,8 @@ class GlRelay private constructor(
             closed = true
             handler.removeCallbacks(steadyTick)
             handler.removeCallbacks(cropTick)
+            handler.removeCallbacks(drawNewest)
+            handler.removeCallbacks(drawResumed)
             runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
             runCatching { inputSurface.release() }
             runCatching { surfaceTexture.release() }
@@ -338,7 +399,12 @@ class GlRelay private constructor(
         private const val TAG = "AllcastGl"
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val READ_LONG_SIDE = 240
-        private const val READ_INTERVAL_MS = 250L
+        /** A readback a second: the preview and the protected content's detection need no more. */
+        private const val READ_MS = 1_000L
+        /** A gallery in front: four a second, for its photo's detection. */
+        private const val STEADY_READ_MS = 250L
+        /** A frame may come this much before its turn and be drawn (the screen's timing jitters). */
+        private const val PACE_SLACK_NS = 2_000_000L
         /** The crop's move. */
         private const val CROP_MS = 350L
         private const val FRAME_MS = 16L

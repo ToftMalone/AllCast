@@ -115,6 +115,7 @@ sealed interface LinkState { Connected; Lost(error: CastError); Closed }
 
 data class ConnectionCapabilities(
     val delayedMirror: Boolean = false,   // the screen reaches the TV late (AirPlay's HLS stream)
+    val framesWhilePaused: Boolean = true, // false: the receiver takes nothing while paused (Google Cast)
 )
 
 data class MirrorLinkStats(val latencyMs: Int? = null)   // only what the protocol measured
@@ -166,7 +167,10 @@ interface MirrorSource {
      `connect()` again (no progress shown) and `startMirroring()` again with the **same** capture. `Closed` ends the
      session (« La TV a arrêté la diffusion »). « Réessayer » on the lost page restarts the retries.
   6. Pause: the capture stops drawing new frames (the encoder repeats the last one), and audio turns to silence. The
-     controller then calls `setMirrorPaused(true)`.
+     controller then calls `setMirrorPaused(true)`. When nobody takes the paused stream (the TV lost, the phone too
+     hot, or `framesWhilePaused` false), the capture is also told `setIdle(true)`: the encoder is suspended
+     (`PARAMETER_KEY_SUSPEND`) and the sound is not encoded. A reconnection lifts it while the new link starts (it
+     waits for a first frame); a resume lifts it before the pictures flow again, from a key frame.
   7. Stop: the run's own capture first (`CastHost.stopCapture(capture)`, local and instant), then `stopMirroring()`
      and `close()` (which can take seconds on a TV slow to answer its TEARDOWN), then the run's coroutines; the
      pages leave before the network teardown. The service stops and the volume is given back once it runs no other
@@ -283,15 +287,24 @@ interface MirrorSource {
     the service only when it is the one running (null: a run with no capture, which lets the service go when it runs
     none and no start is pending); `stopSelf(startId)` never cuts a start asked meanwhile; a run cancelled while its
     start is pending gets no projection (or has the one just started closed).
-- `ScreenCapture : CaptureHandle (MirrorSource + preview, protectedContent, ended, setPaused, setSoundOnTv, setQuality)`:
+- `ScreenCapture : CaptureHandle (MirrorSource + preview, protectedContent, contentHidden, ended, setPaused, setIdle,
+  setSoundOnTv, setQuality)`:
   - The projection callback is registered before the single VirtualDisplay (`AUTO_MIRROR`), as Android 14 requires.
     Rotations resize the display. `onStop` sets `ended`, and the controller then ends the session (« La duplication
-    de l’écran s’est arrêtée »).
-  - `GlRelay` (EGL, OES texture) draws each display frame into the encoder's surface at the content rectangle, black
-    around it: a portrait phone on a landscape canvas is pillar-boxed. Without EGL, the display feeds the encoder
-    directly (no preview, no protected detection).
-  - The relay also takes a 240 px readback every 250 ms. It feeds the session page's preview (1 per second) and
-    `BlackFrameDetector`: at least 97 % of pixels at or below 2/255 for 2 s means `SessionStatus.Protected`.
+    de l’écran s’est arrêtée »). `onCapturedContentVisibilityChanged` (Android 14+, « Une seule appli ») sets
+    `contentHidden` while the shared app is out of sight; the controller holds it as a pause (`PauseReason.Hidden`:
+    « La TV attend l’appli partagée », the app not named), its black is not taken for protected content, and its
+    return resumes from a key frame.
+  - `GlRelay` (EGL, OES texture) takes every display frame (`updateTexImage`) and draws it into the encoder's surface
+    at the content rectangle, black around it: a portrait phone on a landscape canvas is pillar-boxed. It draws at
+    the encoder's rate at most (its fps, a hot phone's lower one included), by the frames' timestamps: a frame that
+    comes too soon is drawn at its turn unless a newer one came, so the last picture always goes. The end of a pause
+    draws the screen at once. Without EGL, the display feeds the encoder directly (no preview, no protected
+    detection).
+  - The relay also takes a 240 px readback once a second (four times with a gallery in front), into one of two reused
+    arrays. It feeds `BlackFrameDetector` (at least 97 % of pixels at or below 2/255 for 2 s means
+    `SessionStatus.Protected`) and, only while the session page shows it, its preview (1 per second); the controller
+    follows the capture's preview only while its own has a collector.
   - « Photos en plein écran sur la TV » (a setting, on by default; Smart View-like): while a gallery app is in front,
     the photo (or video) it shows between black bars fills the TV.
     - `capture/focus/`: with usage access (`PACKAGE_USAGE_STATS`, granted by the user in Android's settings;
@@ -309,8 +322,11 @@ interface MirrorSource {
       pause bring the whole screen back. The technical journal gets one line per change (gallery in front or left,
       crop on with its rectangle, off).
   - `VideoEncoder` is the hardware H.264 encoder fed by a Surface. Settings: priority 0, no B-frames, CBR when
-    supported, previous frame repeated after 100 ms, IDR every `keyFrameIntervalS`, SPS and PPS before every IDR. It
-    falls back to simpler settings, then to 3/4 of the size. `requestKeyFrame` and `setBitrate` act at once.
+    supported, previous frame repeated after 100 ms (ten times at most, as Android does), IDR every
+    `keyFrameIntervalS`, SPS and PPS before every IDR. It falls back to simpler settings, then to 3/4 of the size.
+    `requestKeyFrame`, `setBitrate` and `suspend` act at once. Each output buffer is copied once, straight into the
+    access unit (the parameter sets in front of a key frame included); a key frame is told by its flag or its first
+    units. Its figures (`stats()`) come from a ring of the last 2 s, worked out when the capture reads them.
   - `QualityPolicy` sets the size and rate:
 
     | Qualité | Lines | Frame rate | Bits per pixel |
@@ -321,7 +337,8 @@ interface MirrorSource {
 
     Everything is capped by the `StreamRequest`.
   - `AudioCapture` uses AudioPlaybackCapture (USAGE_MEDIA, GAME, UNKNOWN) at 48 kHz stereo, encoded to AAC-LC or kept
-    as PCM. The track always runs: silence when « Son sur la TV » is off, when paused, or without RECORD_AUDIO.
+    as PCM. The track always runs: silence when « Son sur la TV » is off, when paused, or without RECORD_AUDIO. Once
+    its format is known, nothing is encoded while no protocol takes the sound or while the capture is idle.
   - `PhoneSilencer` mutes STREAM_MUSIC while the sound goes to the TV (« Le téléphone reste silencieux ») and gives it
     back at the end. The saved volume is kept in preferences until it is given back, so that a crash cannot leave the
     phone muted (`AllcastApplication.onCreate`).
@@ -339,7 +356,8 @@ interface MirrorSource {
     snackbar notices).
 - Notification (`session/CastNotifications.kt`):
   - « Diffusion de l’écran en cours », « Sur <TV> » with the running time, with Pause or Reprendre, and Arrêter; paused
-    by a call, the lock screen or the heat, it says so (no Reprendre for the lock screen and the heat); the TV lost:
+    by a call, the lock screen, the heat or the shared app out of sight, it says so (no Reprendre for the lock screen,
+    the heat and the hidden app); the TV lost:
     Se reconnecter and Arrêter; a tap opens the session page.
 - Quick Settings tile (`session/CastTileService.kt`, « Allcast »):
   - « Connexion… » while connecting, and a tap cancels;
@@ -354,7 +372,9 @@ interface MirrorSource {
     the call lifts it until the next call;
   - the screen off or the lock screen up pauses it until USER_PRESENT (`PauseReason.Locked`); on Android 15 QPR1 and
     later the projection stops on lock, and the notice then says the phone locked (`cast_stopped_locked`);
-  - the TV lost: the capture stops encoding (the same path as a pause) until a reconnection attempt has a link;
+  - the shared app out of sight (« Une seule appli », `PauseReason.Hidden`), until the user goes back to it;
+  - the TV lost: the capture stops encoding (the same path as a pause, the encoder suspended) until a reconnection
+    attempt has a link;
   - `ThermalGovernor`: at THERMAL_STATUS_SEVERE the encoder steps down at once to half the frame rate (15 fps at
     least, KEY_MAX_FPS_TO_ENCODER), 30 s later to two thirds of the lines; at CRITICAL it pauses (`PauseReason.Heat`);
     after each minute at MODERATE or below it steps back up one step. Through `CaptureHandle.setHeatStep`, the

@@ -12,13 +12,14 @@ enum class SessionStatus { Live, Paused, Lost, Protected }
  *   show on the TV; the user may resume during the call all the same.
  * - [Locked]: the screen is off or the lock screen is up (Android 15 QPR1 and later stop the projection instead).
  * - [Heat]: the phone reached THERMAL_STATUS_CRITICAL; it resumes once the phone cools down.
+ * - [Hidden]: single app (Android 14+), the shared app is out of sight; it resumes once the user goes back to it.
  */
 enum class PauseReason {
-    User, Call, Locked, Heat;
+    User, Call, Locked, Heat, Hidden;
 
     companion object {
         /** The reason the session shows when several hold: the one the user cannot lift first. */
-        fun shown(reasons: Set<PauseReason>): PauseReason? = listOf(Heat, Call, Locked, User).firstOrNull { it in reasons }
+        fun shown(reasons: Set<PauseReason>): PauseReason? = listOf(Heat, Call, Locked, Hidden, User).firstOrNull { it in reasons }
     }
 }
 

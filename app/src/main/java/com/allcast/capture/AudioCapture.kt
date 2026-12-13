@@ -17,8 +17,10 @@ import java.io.Closeable
  * The phone's sound for the TV: what apps play (AudioPlaybackCapture, through the session's MediaProjection; apps
  * may opt out, and the microphone is never recorded), encoded to AAC-LC, or raw PCM 16-bit for receivers that take it.
  * The track always runs, so that TVs get a steady stream: with « Son sur la TV » off, when paused, or when capture is
- * not possible, it carries silence. Timestamps follow the samples (CLOCK_MONOTONIC µs, re-anchored when the clock and
- * the samples drift apart by more than 100 ms).
+ * not possible, it carries silence. Nothing is encoded nor published, once the format is known, while no protocol
+ * takes the sound ([FrameBus.audioConsumers]) or the capture is [idle] and silenced (the TV lost, too hot, or taking
+ * nothing while paused). Timestamps follow the samples (CLOCK_MONOTONIC µs, re-anchored when the clock and the samples
+ * drift apart by more than 100 ms).
  */
 class AudioCapture(
     private val projection: MediaProjection,
@@ -40,6 +42,8 @@ class AudioCapture(
     @Volatile private var running = false
     @Volatile private var capture = false
     @Volatile var silenced = false
+    /** The capture encodes nothing at all (ScreenCapture.setIdle): silenced blocks are dropped, not encoded. */
+    @Volatile var idle = false
     private var thread: Thread? = null
     private var record: AudioRecord? = null
     /** The last state told to [listener] (null: nothing yet), and when the AudioRecord may be tried again. */
@@ -166,6 +170,9 @@ class AudioCapture(
                     pts = anchorUs
                 }
                 samples += Aac.FRAME_SAMPLES
+                // Nobody to hear it: the block is dropped (the format, which a protocol's start waits for, comes first).
+                val unheard = bus.audio.value != null && (bus.audioConsumers.value == 0 || (idle && data === silence))
+                if (unheard) continue
                 if (encoder != null) encode(encoder, data, pts) else bus.publish(EncodedFrame(Track.Audio, data.copyOf(), pts, true))
             }
         } catch (e: InterruptedException) {

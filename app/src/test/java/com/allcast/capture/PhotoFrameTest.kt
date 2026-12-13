@@ -227,5 +227,9 @@ class PhotoFrameTest {
             floatArrayOf(0.25f, 0.25f, 0.75f, 0.25f, 0.25f, 0.9f, 0.75f, 0.9f),
             CropMath.texCoords(NormRect(0.25f, 0.1f, 0.75f, 0.75f)), 1e-6f,
         )
+        // The relay's own array, written again for each frame.
+        val out = FloatArray(8)
+        assertTrue(CropMath.texCoords(NormRect(0.25f, 0.1f, 0.75f, 0.75f), out) === out)
+        assertArrayEquals(CropMath.texCoords(NormRect.FULL), CropMath.texCoords(NormRect.FULL, out), 0f)
     }
 }

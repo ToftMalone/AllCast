@@ -79,12 +79,81 @@ object H264 {
     /** [au] (Annex-B) with [sps] and [pps] in front, each after a 4-byte start code: one array, filled once. */
     fun withParameterSets(sps: ByteArray, pps: ByteArray, au: ByteArray): ByteArray {
         val out = ByteArray(8 + sps.size + pps.size + au.size)
+        au.copyInto(out, putParameterSets(sps, pps, out))
+        return out
+    }
+
+    /**
+     * Writes [sps] and [pps] at the start of [out], each after a 4-byte start code; returns where the access unit goes
+     * (8 + both sizes).
+     */
+    fun putParameterSets(sps: ByteArray, pps: ByteArray, out: ByteArray): Int {
         START_CODE.copyInto(out, 0)
         sps.copyInto(out, 4)
         START_CODE.copyInto(out, 4 + sps.size)
         pps.copyInto(out, 8 + sps.size)
-        au.copyInto(out, 8 + sps.size + pps.size)
-        return out
+        return 8 + sps.size + pps.size
+    }
+
+    /** [head]'s bits: the access unit's first slice is an IDR one; an SPS comes before it. */
+    const val HEAD_IDR = 1
+    const val HEAD_SPS = 2
+
+    /**
+     * What the Annex-B access unit in [buf] (from [off], [len] bytes) starts with, read in place up to its first slice
+     * ([HEAD_IDR], [HEAD_SPS]): the units before it (AUD, SEI, SPS, PPS) are short, so a frame is told from its first
+     * bytes, never scanned whole nor copied.
+     */
+    fun head(buf: java.nio.ByteBuffer, off: Int, len: Int): Int {
+        var bits = 0
+        var i = off
+        val end = off + len
+        while (i + 3 < end) {
+            if (buf.get(i).toInt() == 0 && buf.get(i + 1).toInt() == 0 && buf.get(i + 2).toInt() == 1) {
+                when (val t = buf.get(i + 3).toInt() and 0x1F) {
+                    NAL_SPS -> bits = bits or HEAD_SPS
+                    in NAL_SLICE..NAL_IDR -> return if (t == NAL_IDR) bits or HEAD_IDR else bits
+                }
+                i += 3
+            } else {
+                i++
+            }
+        }
+        return bits
+    }
+
+    /**
+     * The SPS and PPS of [annexB] that come before its first slice (null when absent), read in place up to there: a
+     * key frame's slices, nearly all of it, are not scanned.
+     */
+    fun leadingParameterSets(annexB: ByteArray): Pair<ByteArray?, ByteArray?> {
+        var sps: ByteArray? = null
+        var pps: ByteArray? = null
+        var prev = -1 // the first byte of the unit being read
+        fun finish(next: Int) {
+            if (prev < 0) return
+            var e = next
+            while (e > prev && annexB[e - 1].toInt() == 0) e--
+            if (e <= prev) return
+            when (annexB[prev].toInt() and 0x1F) {
+                NAL_SPS -> sps = annexB.copyOfRange(prev, e)
+                NAL_PPS -> pps = annexB.copyOfRange(prev, e)
+            }
+        }
+        val n = annexB.size
+        var i = 0
+        while (i + 2 < n) {
+            if (annexB[i].toInt() == 0 && annexB[i + 1].toInt() == 0 && annexB[i + 2].toInt() == 1) {
+                finish(i)
+                prev = i + 3
+                if (prev < n && (annexB[prev].toInt() and 0x1F) in NAL_SLICE..NAL_IDR) return sps to pps
+                i += 3
+            } else {
+                i++
+            }
+        }
+        finish(n)
+        return sps to pps
     }
 
     /**

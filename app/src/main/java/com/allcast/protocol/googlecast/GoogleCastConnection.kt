@@ -50,7 +50,8 @@ class GoogleCastConnection internal constructor(
 
     override val protocol: Protocol = Protocol.GoogleCast
 
-    override val capabilities: ConnectionCapabilities = ConnectionCapabilities(delayedMirror = false)
+    // Paused, MirrorSession sends nothing: the capture need not encode then.
+    override val capabilities: ConnectionCapabilities = ConnectionCapabilities(delayedMirror = false, framesWhilePaused = false)
 
     private val _link = MutableStateFlow<LinkState>(LinkState.Connected)
     override val link: StateFlow<LinkState> = _link.asStateFlow()

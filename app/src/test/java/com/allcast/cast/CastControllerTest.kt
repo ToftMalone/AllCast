@@ -66,16 +66,29 @@ class CastControllerTest {
             ended.value?.let { return CastResult.Err(it) }
             return CastResult.Ok(StreamFormat(MuxFixtures.video, MuxFixtures.audio))
         }
-        override fun requestKeyFrame() = Unit
+        override fun requestKeyFrame() { keyFrames++ }
         override fun setBitrate(bitsPerSecond: Int) = Unit
         /** setPaused and the heat steps that restart the encoder, in order. */
         val ops = ArrayList<String>()
         override fun setPaused(paused: Boolean) {
-            if (paused != pausedNow) ops += if (paused) "pause" else "resume"
+            if (paused != pausedNow) {
+                ops += if (paused) "pause" else "resume"
+                encoding += if (paused) "pause" else "resume"
+            }
             pausedNow = paused
         }
         override fun setSoundOnTv(on: Boolean) { sound = on }
         override fun setQuality(quality: Quality) = Unit
+        /** setIdle and setPaused, in order, each time it changes ("idle", "active", "pause", "resume"). */
+        val encoding = ArrayList<String>()
+        var idleNow = false
+        override fun setIdle(idle: Boolean) {
+            if (idle != idleNow) encoding += if (idle) "idle" else "active"
+            idleNow = idle
+        }
+        /** Single app: the shared app out of sight. */
+        override val contentHidden = MutableStateFlow(false)
+        var keyFrames = 0
         /** The heat steps that restarted the encoder (ScreenCapture ignores an unchanged step). */
         val heatSteps = ArrayList<Int>()
         private var heat = 0
@@ -1322,6 +1335,124 @@ class CastControllerTest {
         runCurrent()
         assertEquals(listOf("pause", "heat 1", "resume", "pause", "heat 2", "resume"), capture.ops)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    @Test fun aReceiverThatTakesNothingWhilePausedGetsNothingEncoded() = runTest {
+        // Google Cast: nothing is sent while paused, so nothing is encoded.
+        val proto = FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(ConnectionCapabilities(framesWhilePaused = false))) })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.cast.togglePause()
+        runCurrent()
+        // Paused first, then idle; on resume, encoding first, then the pictures, from a key frame.
+        assertEquals(listOf("pause", "idle"), capture.encoding)
+        val keys = capture.keyFrames
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(listOf("pause", "idle", "active", "resume"), capture.encoding)
+        assertTrue(capture.keyFrames > keys)
+        w.done()
+    }
+
+    @Test fun aReceiverThatTakesRepeatsWhilePausedKeepsThemButNotWhenLostOrHot() = runTest {
+        // AirPlay: the stream goes on while paused (the last picture repeated, silence).
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(listOf("pause"), capture.encoding)
+        assertFalse(capture.idleNow)
+        // Too hot: nothing at all, even for that receiver.
+        w.host.phone.thermal.value = ThermalGovernor.CRITICAL
+        runCurrent()
+        assertTrue(capture.idleNow)
+        w.host.phone.thermal.value = ThermalGovernor.NONE
+        runCurrent()
+        // Still paused by the user: the repeats again.
+        assertFalse(capture.idleNow)
+        assertTrue(capture.pausedNow)
+        w.cast.togglePause()
+        runCurrent()
+        // Lost: nothing is encoded until the TV is back; it starts again for the new link.
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        assertTrue(capture.idleNow && capture.pausedNow)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(capture.idleNow || capture.pausedNow)
+        assertEquals(listOf("pause", "idle", "active", "resume", "pause", "idle", "active", "resume"), capture.encoding)
+        w.done()
+    }
+
+    @Test fun aLostTvReconnectsWithTheEncoderRunningWhileAPauseHolds() = runTest {
+        // Google Cast, paused by the user, then lost: the new link waits for a first frame, so the encoder runs while
+        // it starts; once it is up, the pause holds again and nothing is encoded.
+        val proto = FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(ConnectionCapabilities(framesWhilePaused = false))) })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.cast.togglePause()
+        runCurrent()
+        var idleWhileStarting: Boolean? = null
+        proto.behaviour = { CastResult.Ok(FakeConnection(ConnectionCapabilities(framesWhilePaused = false), onMirror = { idleWhileStarting = capture.idleNow })) }
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceUntilIdle()
+        assertEquals(false, idleWhileStarting)
+        assertEquals(SessionStatus.Paused, w.cast.session.value?.status)
+        assertTrue(capture.idleNow && capture.pausedNow)
+        assertEquals(listOf("mirror", "paused true"), w.conn().calls)
+        w.done()
+    }
+
+    @Test fun aHiddenSharedAppPausesUntilItIsBack() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        capture.contentHidden.value = true
+        runCurrent()
+        val s = w.cast.session.value!!
+        assertEquals(SessionStatus.Paused, s.status)
+        assertEquals(PauseReason.Hidden, s.pauseReason)
+        assertTrue(capture.pausedNow)
+        assertEquals(listOf("mirror", "paused true"), w.conn().calls)
+        assertTrue(w.pauses().any { it.startsWith("Started Hidden") })
+        // The lock screen says more than the hidden app.
+        w.host.phone.locked.value = true
+        runCurrent()
+        assertEquals(PauseReason.Locked, w.cast.session.value?.pauseReason)
+        w.host.phone.locked.value = false
+        runCurrent()
+        assertEquals(PauseReason.Hidden, w.cast.session.value?.pauseReason)
+        val keys = capture.keyFrames
+        capture.contentHidden.value = false
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(capture.pausedNow)
+        assertTrue(capture.keyFrames > keys)
+        assertEquals(listOf("mirror", "paused true", "paused false"), w.conn().calls)
+        w.done()
+    }
+
+    @Test fun thePreviewIsFollowedOnlyWhileShown() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        assertEquals(0, capture.preview.subscriptionCount.value)
+        val page = w.scope.launch { w.cast.preview.collect {} }
+        runCurrent()
+        assertEquals(1, capture.preview.subscriptionCount.value)
+        page.cancel()
+        runCurrent()
+        assertEquals(0, capture.preview.subscriptionCount.value)
         w.done()
     }
 }

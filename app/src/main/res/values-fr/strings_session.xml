@@ -25,6 +25,8 @@
     <string name="session_paused_call_body">La TV garde la dernière image tant que l’appel sonne ou dure. La diffusion reprend quelques secondes après la fin de l’appel.</string>
     <string name="session_paused_heat_title">En pause : le téléphone est trop chaud</string>
     <string name="session_paused_heat_body">La diffusion reprend dès que le téléphone a refroidi.</string>
+    <string name="session_paused_hidden_title">La TV attend l’appli partagée</string>
+    <string name="session_paused_hidden_body">Revenez-y : la diffusion reprend d’elle-même.</string>
     <string name="session_heat_title">Qualité réduite : le téléphone chauffe</string>
     <string name="session_heat_body_fps">Allcast envoie moins d’images par seconde pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
     <string name="session_heat_body_lines">Allcast envoie moins d’images par seconde et une image plus petite pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>

@@ -56,6 +56,42 @@ class BitstreamTest {
         assertArrayEquals(H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320)) + au, H264.withParameterSets(SPS_HIGH_320, PPS_HIGH_320, au))
     }
 
+    /** The encoder's output is told from its first units: key frame or not, parameter sets in front or not. */
+    @Test fun headReadsOnlyTheUnitsBeforeTheFirstSlice() {
+        fun head(b: ByteArray, pad: Int = 0): Int {
+            // At an offset in a larger buffer, as MediaCodec hands it.
+            val buf = java.nio.ByteBuffer.allocateDirect(pad + b.size + 5)
+            buf.position(pad); buf.put(b)
+            return H264.head(buf, pad, b.size)
+        }
+        val idrWithSets = H264.AUD + H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320, byteArrayOf(0x06, 5), byteArrayOf(0x65, 7, 7)))
+        assertEquals(H264.HEAD_IDR or H264.HEAD_SPS, head(idrWithSets, 3))
+        assertEquals(H264.HEAD_IDR, head(H264.annexB(listOf(byteArrayOf(0x65, 1, 2)))))
+        assertEquals(0, head(H264.annexB(listOf(byteArrayOf(0x41, 1, 2)))))
+        // A P-frame whose slice data happens to hold an IDR unit's pattern: only the first slice counts.
+        assertEquals(0, head(H264.annexB(listOf(byteArrayOf(0x41, 0, 0, 1, 0x65)))))
+        assertEquals(0, head(ByteArray(0)))
+
+        val (sps, pps) = H264.leadingParameterSets(idrWithSets)
+        assertArrayEquals(SPS_HIGH_320, sps)
+        assertArrayEquals(PPS_HIGH_320, pps)
+        // The codec config buffer: both, nothing after them.
+        H264.leadingParameterSets(H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320)) + byteArrayOf(0, 0)).let {
+            assertArrayEquals(SPS_HIGH_320, it.first)
+            assertArrayEquals(PPS_HIGH_320, it.second)
+        }
+        // Units after the first slice are not looked at.
+        H264.leadingParameterSets(H264.annexB(listOf(byteArrayOf(0x65, 1), SPS_HIGH_320))).let {
+            assertEquals(null, it.first)
+            assertEquals(null, it.second)
+        }
+        val idr = H264.annexB(listOf(byteArrayOf(0x65, 1)))
+        val out = ByteArray(8 + SPS_HIGH_320.size + PPS_HIGH_320.size + idr.size)
+        val at = H264.putParameterSets(SPS_HIGH_320, PPS_HIGH_320, out)
+        idr.copyInto(out, at)
+        assertArrayEquals(H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320, byteArrayOf(0x65, 1))), out)
+    }
+
     @Test fun avccDropsParameterSets() {
         val au = H264.AUD + H264.annexB(listOf(SPS_HIGH_320, PPS_HIGH_320, byteArrayOf(0x06, 5), byteArrayOf(0x65, 7, 7)))
         val avcc = H264.toAvccSample(au)

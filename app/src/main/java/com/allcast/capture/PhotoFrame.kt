@@ -274,10 +274,14 @@ object CropMath {
      * The texture coordinates of [src] for a quad drawn bottom-left, bottom-right, top-left, top-right (GL's texture
      * space has its origin at the bottom: the screen's top is v = 1).
      */
-    fun texCoords(src: NormRect): FloatArray = floatArrayOf(
-        src.left, 1f - src.bottom,
-        src.right, 1f - src.bottom,
-        src.left, 1f - src.top,
-        src.right, 1f - src.top,
-    )
+    fun texCoords(src: NormRect): FloatArray = texCoords(src, FloatArray(8))
+
+    /** [texCoords] written into [out] (8 floats), for a frame drawn without allocating; returns [out]. */
+    fun texCoords(src: NormRect, out: FloatArray): FloatArray {
+        out[0] = src.left; out[1] = 1f - src.bottom
+        out[2] = src.right; out[3] = 1f - src.bottom
+        out[4] = src.left; out[5] = 1f - src.top
+        out[6] = src.right; out[7] = 1f - src.top
+        return out
+    }
 }

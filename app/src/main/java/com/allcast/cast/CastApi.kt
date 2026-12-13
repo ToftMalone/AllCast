@@ -168,6 +168,12 @@ sealed interface LinkState {
 data class ConnectionCapabilities(
     /** Mirroring arrives several seconds late (HLS, MPEG-TS over HTTP). */
     val delayedMirror: Boolean = false,
+    /**
+     * The receiver keeps taking the stream while the cast is paused (the encoder's repeats of the last picture, the
+     * sound's silence), as AirPlay's do. False: it takes nothing then (Google Cast sends nothing while paused), so the
+     * capture encodes nothing at all (CaptureHandle.setIdle).
+     */
+    val framesWhilePaused: Boolean = true,
 )
 
 /** Figures the protocol measured for a mirroring session (null: not measured). */

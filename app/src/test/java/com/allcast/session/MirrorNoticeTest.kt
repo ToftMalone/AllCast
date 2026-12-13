@@ -59,7 +59,7 @@ class MirrorNoticeTest {
         for (r in listOf(PauseReason.User, PauseReason.Call)) {
             assertTrue(MirrorNotice.of(live.copy(status = SessionStatus.Paused, pauseReason = r, pausedSince = 2_000), "TV").canToggle)
         }
-        for (r in listOf(PauseReason.Locked, PauseReason.Heat)) {
+        for (r in listOf(PauseReason.Locked, PauseReason.Heat, PauseReason.Hidden)) {
             assertFalse(MirrorNotice.of(live.copy(status = SessionStatus.Paused, pauseReason = r, pausedSince = 2_000), "TV").canToggle)
         }
         assertFalse(MirrorNotice.of(live.copy(status = SessionStatus.Lost), "TV").canToggle)

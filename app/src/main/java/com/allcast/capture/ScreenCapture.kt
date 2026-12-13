@@ -84,6 +84,8 @@ class ScreenCapture(
     override val notes: Flow<String> = _notes.receiveAsFlow()
     private val _soundCarried = MutableStateFlow(false)
     override val soundCarried: StateFlow<Boolean> = _soundCarried.asStateFlow()
+    private val _hidden = MutableStateFlow(false)
+    override val contentHidden: StateFlow<Boolean> = _hidden.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var display: VirtualDisplay? = null
@@ -98,6 +100,8 @@ class ScreenCapture(
     private var screenH = 0
     private var dpi = 0
     @Volatile private var paused = false
+    /** Nothing at all is encoded ([setIdle]): the video encoder suspended, the sound not encoded. */
+    @Volatile private var idle = false
     /** ThermalGovernor's step: the encode lightened for the phone's heat (QualityPolicy). */
     private var heat = 0
     private var sound = soundOnTv
@@ -161,6 +165,11 @@ class ScreenCapture(
         override fun onCapturedContentResize(width: Int, height: Int) {
             // Single app: the shared app's window changed size.
             control.post { resize(width, height) }
+        }
+
+        // Android 14+: called once the capture starts, then whenever the shared app goes out of sight or comes back.
+        override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+            control.post { setHidden(!isVisible) }
         }
     }
 
@@ -232,6 +241,7 @@ class ScreenCapture(
                 )
                 audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels, listener = audioListener).also {
                     it.silenced = paused
+                    it.idle = idle
                     it.start(sound && permission)
                 }
                 updateMute()
@@ -268,6 +278,8 @@ class ScreenCapture(
             return false
         }
         enc.onFailure = { control.post { if (!closed) end(CastError.CaptureFailed("encoder: $it")) } }
+        // A new encoder (the quality or the screen changed) while idle encodes nothing either.
+        if (idle) enc.suspend(true)
         encoder = enc
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
             r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
@@ -276,7 +288,7 @@ class ScreenCapture(
         }
         val r = relay
         if (r != null) {
-            r.setOutput(enc.inputSurface, enc.config.width, enc.config.height, enc.config.content)
+            r.setOutput(enc.inputSurface, enc.config.width, enc.config.height, enc.config.content, enc.config.fps)
             if (display == null) display = createDisplay(screenW, screenH, r.inputSurface)
         } else {
             // No GL: the display draws into the encoder itself, letterboxed by the system to the frame's size.
@@ -299,8 +311,13 @@ class ScreenCapture(
         ).also { displays?.registerDisplayListener(displayListener, control) }
     }.onFailure { Log.w(TAG, "virtual display", it) }.getOrNull()
 
+    /** Whether the session page shows the preview, as the last readback saw it (the GL thread). */
+    private var previewWatched = false
+
     private fun onReadback(relay: GlRelay, rgba: ByteArray, w: Int, h: Int, now: Long) {
-        val prot = detector.offer(rgba, now)
+        val length = w * h * 4
+        // The shared app out of sight may draw black: that is not protected content.
+        val prot = if (_hidden.value) { detector.reset(); false } else detector.offer(rgba, now, length)
         if (prot != _protected.value) _protected.value = prot
         val found = if (gallery != null && !paused && !prot) {
             val held = cropTracker.crop?.let { bars.barsHold(rgba, w, h, it) } ?: false
@@ -308,10 +325,26 @@ class ScreenCapture(
         } else null
         if (found == null && gallery == null) cropTracker.reset()
         applyCrop(relay, found)
-        // A small picture (the readback's 240 px), made here on the GL thread, at most once a second: the page only
-        // draws a bitmap that is ready.
-        if (previewThrottle.due(now)) {
+        // A small picture (the readback's 240 px), made here on the GL thread, at most once a second and only while the
+        // session page shows it (at once when it comes back): the page only draws a bitmap that is ready.
+        val watched = _preview.subscriptionCount.value > 0
+        val back = watched && !previewWatched
+        previewWatched = watched
+        if (watched && (previewThrottle.due(now) || back)) {
             _preview.value = runCatching { GlRelay.bitmap(rgba, w, h) }.getOrNull()
+        }
+    }
+
+    /**
+     * Single app: the shared app went out of sight ([hidden]) or came back (the capture's thread). The controller holds
+     * it as a pause (PauseReason.Hidden); its black is not taken for protected content meanwhile.
+     */
+    private fun setHidden(hidden: Boolean) {
+        if (closed || hidden == _hidden.value) return
+        _hidden.value = hidden
+        if (hidden) relay?.post {
+            detector.reset()
+            if (_protected.value) _protected.value = false
         }
     }
 
@@ -415,7 +448,7 @@ class ScreenCapture(
         val tick = object : Runnable {
             override fun run() {
                 if (closed) return
-                encoder?.let { _stats.value = if (paused) it.stats.copy(fps = 0, bitrate = null) else it.stats }
+                encoder?.let { e -> _stats.value = e.stats().let { if (paused) it.copy(fps = 0, bitrate = null) else it } }
                 phoneMute.tick()
                 control.postDelayed(this, 1_000)
             }
@@ -438,6 +471,16 @@ class ScreenCapture(
             audio?.silenced = paused
             updateMute()
             if (!paused) encoder?.requestKeyFrame()
+        }
+    }
+
+    override fun setIdle(idle: Boolean) {
+        control.post {
+            if (closed || idle == this.idle) return@post
+            this.idle = idle
+            encoder?.suspend(idle)
+            audio?.idle = idle
+            Log.i(TAG, "encoder: ${if (idle) "suspended" else "running"}")
         }
     }
 

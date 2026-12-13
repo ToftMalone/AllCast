@@ -192,7 +192,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             )
         }
         PauseBanner(session)
-        // The lock screen's and the heat's pauses end on their own: no Reprendre for them.
+        // The lock screen's, the heat's and the hidden app's pauses end on their own: no Reprendre for them.
         val canToggle = session.pauseReason.let { it == null || it == PauseReason.User || it == PauseReason.Call }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canToggle) OutlinedPillButton(
@@ -229,8 +229,8 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
 }
 
 /**
- * Why the picture is paused when it is not the user's doing (a call, the heat), or that the quality was lowered for
- * the heat; nothing otherwise.
+ * Why the picture is paused when it is not the user's doing (a call, the heat, the shared app out of sight), or that
+ * the quality was lowered for the heat; nothing otherwise.
  */
 @Composable
 private fun PauseBanner(session: ScreenSession) {
@@ -240,6 +240,8 @@ private fun PauseBanner(session: ScreenSession) {
             TintedBanner(Sym.Pause, S(R.string.session_paused_call_title), S(R.string.session_paused_call_body), AllcastTheme.accent.accent)
         session.pauseReason == PauseReason.Heat ->
             TintedBanner(Sym.Pause, S(R.string.session_paused_heat_title), S(R.string.session_paused_heat_body), warning)
+        session.pauseReason == PauseReason.Hidden ->
+            TintedBanner(Sym.Pause, S(R.string.session_paused_hidden_title), S(R.string.session_paused_hidden_body), AllcastTheme.accent.accent)
         session.heatStep > 0 ->
             TintedBanner(
                 Sym.Speed,

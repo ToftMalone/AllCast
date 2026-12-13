@@ -25,6 +25,9 @@
     <string name="session_paused_call_body">The TV keeps the last picture while the call rings or runs. Casting resumes a few seconds after the call ends.</string>
     <string name="session_paused_heat_title">Paused: the phone is too hot</string>
     <string name="session_paused_heat_body">Casting resumes once the phone has cooled down.</string>
+    <!-- Single app (Android 14+): the shared app went out of sight. The app is not named. -->
+    <string name="session_paused_hidden_title">The TV waits for the shared app</string>
+    <string name="session_paused_hidden_body">Go back to it: casting resumes on its own.</string>
     <string name="session_heat_title">Quality lowered: the phone is hot</string>
     <string name="session_heat_body_fps">Allcast sends fewer frames per second to cool the phone. The quality goes back up once it has cooled down.</string>
     <string name="session_heat_body_lines">Allcast sends fewer frames per second and a smaller picture to cool the phone. The quality goes back up once it has cooled down.</string>

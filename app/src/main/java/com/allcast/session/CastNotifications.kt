@@ -88,6 +88,7 @@ object CastNotifications {
                 PauseReason.Call -> context.getString(R.string.cast_notif_paused_call, name)
                 PauseReason.Locked -> context.getString(R.string.cast_notif_paused_locked, name)
                 PauseReason.Heat -> context.getString(R.string.cast_notif_paused_heat, name)
+                PauseReason.Hidden -> context.getString(R.string.cast_notif_paused_hidden, name)
                 else -> context.getString(R.string.settings_notif_text, name, clock(notice.frozenMs ?: 0))
             }
             else -> context.getString(R.string.cast_notif_on, name)
@@ -150,7 +151,7 @@ data class MirrorNotice(
     /** The time shown, frozen, while paused; else null. */
     val frozenMs: Long?,
 ) {
-    /** Pause / Reprendre is offered: not while lost, nor while the lock screen or the heat holds the pause. */
+    /** Pause / Reprendre is offered: not while lost, nor while the lock screen, the heat or a hidden app holds the pause. */
     val canToggle: Boolean
         get() = status != SessionStatus.Lost && (status != SessionStatus.Paused || reason == PauseReason.User || reason == PauseReason.Call)
 
