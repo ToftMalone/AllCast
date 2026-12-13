@@ -1,6 +1,6 @@
 name: CI
 
-# À chaque push sur main : les tests unitaires et l'APK de debug (rien n'est signé ni publié).
+# À chaque push sur main : les tests unitaires, lint et l'APK de debug (rien n'est signé ni publié).
 on:
   push:
     branches: ['main']
@@ -32,8 +32,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      # Les tests JVM purs (protocoles, flux, découverte, cœur) dans leur propre JVM, sans Robolectric : CastTlsTest y
+      # parle CASTV2 sur le vrai TLS du JDK. Puis les tests Robolectric (écrans et captures).
       - name: Tests unitaires et APK de debug
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        run: ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest :app:assembleDebug --continue --no-daemon
 
       - name: Rapports de tests
         if: failure()
@@ -41,4 +43,17 @@ jobs:
         with:
           name: test-reports
           path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      # Une erreur de lint fait échouer la CI ; la base (app/lint-baseline.xml) ne tait que les « nouvelle version
+      # disponible » des dépendances.
+      - name: Lint
+        run: ./gradlew :app:lintDebug --no-daemon
+
+      - name: Rapport de lint
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore

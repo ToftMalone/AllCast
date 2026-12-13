@@ -12,7 +12,11 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- Wi-Fi Direct scans need the location on Android 12/12L. Allcast never asks for it: it is used only if the user
-         granted it in Android's settings (and then also shows the Wi-Fi network's name). -->
+         granted it in Android's settings (and then also shows the Wi-Fi network's name). Android 12+ wants the coarse
+         location declared with the fine one (the user may grant only the approximate location). -->
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+        android:maxSdkVersion="32" />
     <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="32" />
@@ -82,10 +86,12 @@
         <package android:name="com.samsung.android.smartmirroring" />
     </queries>
 
-    <!-- Plain HTTP stays on the local network: TVs fetch the screen's stream over http:// (AirPlay's HLS). -->
+    <!-- Plain HTTP stays on the local network: TVs fetch the screen's stream over http:// (AirPlay's HLS).
+         No backup, and no transfer to a new phone either (res/xml/data_extraction_rules.xml). -->
     <application
         android:name=".AllcastApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"

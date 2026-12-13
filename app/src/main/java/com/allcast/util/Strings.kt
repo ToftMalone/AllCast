@@ -1,5 +1,6 @@
 package com.allcast.util
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
@@ -11,7 +12,11 @@ import javax.xml.parsers.DocumentBuilderFactory
 /**
  * The app's texts, in the phone's language (values/ English by default, values-fr/ French…). Reachable from anywhere,
  * composables or not, so labels built in the data layer translate too. The application sets [context] at start-up.
+ *
+ * StaticFieldLeak is a false positive here: [context] is only ever the Application (AllcastApplication.onCreate), which
+ * lives as long as the process; no activity or view is kept.
  */
+@SuppressLint("StaticFieldLeak")
 object Res {
     @Volatile var context: Context? = null
 

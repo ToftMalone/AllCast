@@ -91,6 +91,8 @@ class CastTileService : TileService() {
         if (Build.VERSION.SDK_INT >= 34) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         } else {
+            // Lint flags the Intent form whatever the version: before Android 14 it is the only one there is.
+            @Suppress("StartActivityAndCollapseDeprecated")
             startActivityAndCollapse(intent)
         }
     }

@@ -57,7 +57,14 @@ class HlsTest {
             val bus = com.allcast.capture.FrameBus()
             bus.setVideoFormat(MuxFixtures.video); bus.setAudioFormat(MuxFixtures.audio)
             val fetches = ArrayList<HlsFetch>()
-            val hls = HlsLiveStream(server.lease(), bus, targetDurationS = 4, onFetch = { synchronized(fetches) { fetches += it } })
+            // The server reports a fetch after the body is flushed, so the client can read it all before the report:
+            // wait for both (the playlist and a segment) before looking at them. Each connection has its own server
+            // thread, so the two reports may come in either order.
+            val reported = java.util.concurrent.CountDownLatch(2)
+            val hls = HlsLiveStream(server.lease(), bus, targetDurationS = 4, onFetch = {
+                synchronized(fetches) { fetches += it }
+                reported.countDown()
+            })
             val frames = MuxFixtures.frames(30.0, gop = 120)
             var i = 0
             // One segment, then two: there is media, but no legal start point yet.
@@ -84,8 +91,9 @@ class HlsTest {
             // Requests are seen, with their user agent.
             val seg = get(hls.playlistUrl.replace("index.m3u8", later.uris.last()))
             assertEquals(200, seg.first)
+            assertTrue("both fetches reported", reported.await(5, java.util.concurrent.TimeUnit.SECONDS))
             synchronized(fetches) {
-                assertEquals(listOf("index.m3u8", later.uris.last()), fetches.map { it.name })
+                assertEquals(listOf("index.m3u8", later.uris.last()).sorted(), fetches.map { it.name }.sorted())
                 assertTrue(fetches.all { it.client == "127.0.0.1" && it.error == null })
             }
             assertEquals(1, hls.stats().playlistFetches)

@@ -43,8 +43,13 @@ class CastTlsTest {
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, "changeit".toCharArray()) }
         // A Robolectric test run earlier in this JVM installs Conscrypt as the first provider, and its server side cannot
         // run on a desktop JVM's module system (nor can the JDK's own once Conscrypt is first): the test needs a JVM
-        // that only has the JDK's TLS, as when it runs on its own.
-        assumeTrue("Conscrypt installed by Robolectric", SSLContext.getDefault().provider.name == "SunJSSE")
+        // that only has the JDK's TLS. testDebugJvmTest is that JVM (app/build.gradle.kts, plainJvmTests): there,
+        // Conscrypt means a Robolectric test slipped in, and the test fails rather than skips.
+        val provider = SSLContext.getDefault().provider.name
+        if (System.getProperty("allcast.jvmTests") == "true") {
+            assertEquals("a Robolectric test ran in testDebugJvmTest and installed Conscrypt", "SunJSSE", provider)
+        }
+        assumeTrue("Conscrypt installed by Robolectric", provider == "SunJSSE")
         val ctx = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
         val server = ctx.serverSocketFactory.createServerSocket(0, 1, InetAddress.getLoopbackAddress()) as SSLServerSocket
         val fake = FakeCastReceiver()

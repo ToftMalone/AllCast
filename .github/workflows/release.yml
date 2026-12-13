@@ -67,7 +67,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Tests unitaires
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest --no-daemon
 
       - name: Construire l'APK signé
         run: |

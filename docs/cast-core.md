@@ -412,12 +412,39 @@ interface MirrorSource {
 
 ## 8. Tests
 
+Two Gradle tasks, each in its own JVM (`app/build.gradle.kts`, `plainJvmTests`):
+
+- `./gradlew :app:testDebugJvmTest`: the plain-JVM tests of `cast/`, `discovery/`, `protocol/`, `session/` and
+  `stream/`, in a JVM where Robolectric never runs. None of them may use Robolectric; `testDebugUnitTest` leaves
+  them out.
+- `./gradlew :app:testDebugUnitTest`: the rest, that is the Robolectric tests (screens, screenshots,
+  `TvVolumeKeysTest`, `GalleryFocusTest`…) and the plain tests of `capture/`, `ui/` and the root package.
+
+`check`, the CI and the release run both. Why apart: a Robolectric test installs Conscrypt as the JVM's first security
+provider, after which neither Conscrypt's TLS server nor the JDK's can run on a desktop JVM. So
+`protocol/googlecast/CastTlsTest`'s `acceptsASelfSignedReceiverAndSpeaksCastv2`, the only test of CASTV2 over real
+TLS (a self-signed receiver certificate made with the JDK's keytool, accepted and pinned by `CastTls`), was always
+skipped when everything ran in one JVM. In `testDebugJvmTest` it runs, and it fails, rather than skips, if Conscrypt
+is there (a Robolectric test slipped into those packages). The loopback tests (HTTP server, Google Cast and AirPlay
+against their simulated receivers) also stay away from the threads Robolectric tests leave behind. To run one test,
+give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest --tests 'com.allcast.stream.HlsTest'`.
+
 - `stream/`:
   - `HttpServerTest`: ranges, HEAD, tokens, CORS, keep-alive, HTTP/1.0, LAN filter, root forbidden;
   - `BitstreamTest`, `TsMuxerTest`, `Fmp4MuxerTest`, `HlsTest` (structure, packet by packet and box by box);
   - `FfprobeValidationTest`: real x264 and AAC streams made by ffmpeg at test time, muxed to TS, fMP4 and HLS (TS and
     fMP4 segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.
-- `capture/`: `FrameBusTest`, `QualityPolicyTest`, `BlackFrameDetectorTest`.
+- `capture/`: `FrameBusTest`, `QualityPolicyTest`, `BlackFrameDetectorTest`;
+  - `PhoneMuteTest`: the phone's mute while its sound goes to the TV (`VolumeKeeper`, `PhoneMute`): saved then given
+    back, muted only once the capture hears real sound and a protocol carries it, the lowest step when a mute
+    silences the capture or is refused, a volume Android brings back muted again, the user's own change kept, the
+    restore after a crash, a fixed volume left alone, the journal's reasons;
+  - `TvVolumeKeysTest` (Robolectric): the volume keys reach the TV through the session's `VolumeProvider` callback;
+  - `PhotoFrameTest`: gallery photos fullscreen (the bars found in a readback, the hysteresis, where the crop goes);
+  - `PreviewThrottleTest`: the session page's preview at most once per interval;
+  - `FormatWaitTest`: waiting for the encoder's format answers at once when the capture ends, and times out;
+  - `focus/GalleryFocusTest` (Robolectric): which app is in front, and whether it is a gallery, only with usage
+    access.
 - `cast/`: `CastControllerTest`. A fake protocol and host drive consent, PIN, cancel, failure, loss and backoff,
   retry by hand, end by the TV or the system, pause, protected content, stats and sound permission. Fake
   Google Cast and AirPlay on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
@@ -432,4 +459,10 @@ interface MirrorSource {
   never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each
   kind in full, then summaries; a live body when it opens and ends. `stream/LocalServerTest`: the address picked.
+  `SoundControlTest`: the volume keys on each protocol's scale (AirPlay's in dB) and « Sound sync »'s offsets.
+  `ThermalGovernorTest`: the heat's quality steps with hysteresis, the pause at the critical level, the call modes.
+- `session/`: `MirrorNoticeTest`: the notification posted only when what it shows changes, its actions by state, the
+  tile's modes, the Wi-Fi high-performance lock only once the attempts are over.
+- `protocol/`: each protocol's tests against its simulated receiver (`FakeCastReceiver`, `FakeReceiver`,
+  `FakeAccessory`); `googlecast/CastTlsTest` is the one over real TLS (above).
 - Screenshots: `SettingsScreenshotTest` adds the « Journal technique » page (seeded, light and dark, and empty).

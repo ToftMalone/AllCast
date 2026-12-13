@@ -3,6 +3,21 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+/**
+ * The plain-JVM tests of these packages (no Robolectric in them) run in their own task and JVM, testDebugJvmTest, and
+ * testDebugUnitTest leaves them out. A Robolectric test installs Conscrypt as the JVM's first security provider, which
+ * keeps CastTlsTest from speaking CASTV2 over the JDK's real TLS, and the threads its tests leave behind jostle the
+ * timing of the loopback tests (HTTP server, Google Cast and AirPlay against their simulated receivers).
+ * A test in these packages must not use Robolectric: CastTlsTest fails in testDebugJvmTest if Conscrypt is there.
+ */
+val plainJvmTests = listOf(
+    "com/allcast/cast/**",
+    "com/allcast/discovery/**",
+    "com/allcast/protocol/**",
+    "com/allcast/session/**",
+    "com/allcast/stream/**",
+)
+
 android {
     namespace = "com.allcast"
     compileSdk {
@@ -44,6 +59,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                if (it.name == "testDebugUnitTest") it.exclude(plainJvmTests)
                 it.systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.path)
                 // Plain JVM tests read the French texts (Robolectric ones get them from their locale qualifier).
                 it.systemProperty("allcast.strings", file("src/main/res/values-fr").path)
@@ -54,12 +70,38 @@ android {
     androidResources {
         // Lists the app's languages for Android 13+'s per-app language setting.
         generateLocaleConfig = true
+        // Only the app's languages: the libraries' texts in some 85 others (about 260 KB) stay out of the APK, and
+        // TalkBack never mixes a library's Spanish with Allcast's English on a Spanish phone.
+        localeFilters += listOf("en", "fr")
+    }
+    lint {
+        // Lint errors fail the build (CI runs :app:lintDebug). The baseline holds only the "newer version available"
+        // warnings of the dependencies, which change with every library release; anything else is fixed or suppressed
+        // where it is, with the reason.
+        abortOnError = true
+        baseline = file("lint-baseline.xml")
     }
     buildFeatures {
         compose = true
         buildConfig = true
     }
 }
+
+// The plain-JVM tests (see plainJvmTests): same classes and classpath as testDebugUnitTest, in a JVM of their own.
+val testDebugJvmTest = tasks.register<Test>("testDebugJvmTest") {
+    description = "Runs the plain-JVM unit tests (casting core, discovery, protocols, session, streams) without Robolectric."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    val unitTest = tasks.named<Test>("testDebugUnitTest").get()
+    testClassesDirs = unitTest.testClassesDirs
+    classpath = unitTest.classpath
+    javaLauncher.set(unitTest.javaLauncher)
+    include(plainJvmTests)
+    // Plain JVM tests read the French texts, as in testDebugUnitTest.
+    systemProperty("allcast.strings", file("src/main/res/values-fr").path)
+    systemProperty("allcast.jvmTests", "true")
+    jvmArgs("-Duser.language=fr", "-Duser.country=FR")
+}
+tasks.named("check") { dependsOn(testDebugJvmTest) }
 
 kotlin {
     compilerOptions {
