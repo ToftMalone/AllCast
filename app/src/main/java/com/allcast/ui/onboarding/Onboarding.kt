@@ -275,6 +275,8 @@ private fun PermissionsPage(vm: MainViewModel) {
     val networkPermissions = remember { DiscoveryPermissions.requested() }
     val network = remember(refresh) { if (networkPermissions.all { context.has(it) }) Access.Granted else Access.Request }
     val notifications = remember(refresh) { if (notificationsAllowed(context)) Access.Granted else Access.Request }
+    // Granted at an earlier cast (the introduction replayed from Help): the row says so instead of « 1re diffusion ».
+    val sound = remember(refresh) { context.has(Manifest.permission.RECORD_AUDIO) }
 
     // After a second denial Android no longer shows its dialog (no rationale for a permission asked before): from
     // then on « Autoriser » opens the app's page in Android's settings.
@@ -325,8 +327,10 @@ private fun PermissionsPage(vm: MainViewModel) {
             }
             // RECORD_AUDIO, which Android names « microphone »: asked at the first cast with « Son sur la TV » on, for the
             // playback capture only (the microphone is never recorded).
-            PermissionRow(3, Sym.VolumeUp, Protocol.GoogleCast, S(R.string.onboarding_perm_sound), S(R.string.onboarding_perm_sound_body)) {
-                Badge(S(R.string.onboarding_perm_first_cast), cs.surfaceContainerHighest, cs.onSurfaceVariant)
+            val soundTitle = S(R.string.onboarding_perm_sound)
+            PermissionRow(3, Sym.VolumeUp, Protocol.GoogleCast, soundTitle, S(R.string.onboarding_perm_sound_body)) {
+                if (sound) AccessPill(Access.Granted, Protocol.GoogleCast, soundTitle) {}
+                else Badge(S(R.string.onboarding_perm_first_cast), cs.surfaceContainerHighest, cs.onSurfaceVariant)
             }
         }
         TintedBanner(

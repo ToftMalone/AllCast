@@ -12,6 +12,7 @@ import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
 import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
+import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStats
 import com.allcast.model.SessionStatus
@@ -244,6 +245,8 @@ class CastControllerTest {
         assertEquals(SessionStatus.Live, s.status)
         assertEquals("tv", s.deviceId)
         assertEquals(Protocol.GoogleCast, s.protocol)
+        // The session's information says Allcast recommended it.
+        assertEquals(ProtocolOrigin.Recommended, s.origin)
         assertEquals(false, s.soundOnTv)
         assertNull(w.cast.connect.value)
         assertEquals(listOf("mirror"), w.conn().calls)
@@ -629,6 +632,8 @@ class CastControllerTest {
         advanceUntilIdle()
         assertEquals(Protocol.AirPlay, w.cast.session.value?.protocol)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // « Utilisé parce que Google Cast a échoué avec cette TV ».
+        assertEquals(ProtocolOrigin.Fallback(Protocol.GoogleCast), w.cast.session.value?.origin)
         assertEquals(1, cast.connects)
         assertEquals(1, airplay.connects)
         assertTrue(w.notices().isEmpty())
@@ -663,6 +668,7 @@ class CastControllerTest {
         advanceUntilIdle()
         // AirPlay, picked although Google Cast is recommended, mirrors; Google Cast is never tried.
         assertEquals(Protocol.AirPlay, w.cast.session.value?.protocol)
+        assertEquals(ProtocolOrigin.Picked, w.cast.session.value?.origin)
         assertEquals(1, airplay.connects)
         assertEquals(0, cast.connects)
         val note = w.journal.entries.value.single { it.step == CastJournal.Step.Begin && it.protocol == Protocol.AirPlay }
@@ -679,6 +685,8 @@ class CastControllerTest {
         assertEquals(1, airplay.connects)
         assertEquals(1, cast.connects)
         assertEquals(Protocol.GoogleCast, w.cast.session.value?.protocol)
+        // The user's pick failed: the session says so, not « recommended ».
+        assertEquals(ProtocolOrigin.Fallback(Protocol.AirPlay), w.cast.session.value?.origin)
         assertTrue(w.journal.entries.value.any { it.step == CastJournal.Step.Fallback && it.protocol == Protocol.GoogleCast })
         assertTrue(w.notices().isEmpty())
         w.done()
@@ -691,6 +699,7 @@ class CastControllerTest {
         w.mirrorWith(philips, Protocol.GoogleCast)
         advanceUntilIdle()
         assertEquals(Protocol.GoogleCast, w.cast.session.value?.protocol)
+        assertEquals(ProtocolOrigin.Recommended, w.cast.session.value?.origin)
         assertTrue(w.journal.entries.value.none { it.detail?.startsWith("preferred") == true })
         w.done()
     }

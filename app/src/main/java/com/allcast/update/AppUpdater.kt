@@ -213,9 +213,14 @@ open class AppUpdater(
     /** The download running, so that « Annuler » can stop it. */
     @Volatile private var download: Job? = null
 
-    /** Downloads the APK (verifying its SHA-256 when GitHub announced one) then starts the install. */
+    /**
+     * Downloads the APK (verifying its SHA-256 when GitHub announced one) then starts the install. The banner shows the
+     * download, with « Annuler », from the start: while GitHub answers too, not only once the first bytes arrive.
+     */
     open suspend fun downloadAndInstall(info: UpdateInfo) {
-        download = currentCoroutineContext()[Job]
+        val job = currentCoroutineContext()[Job]
+        download = job
+        _state.value = UpdateState.Downloading(info, 0f)
         val file = try {
             withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
@@ -256,18 +261,36 @@ open class AppUpdater(
                 out
             }
         } catch (e: CancellationException) {
-            // « Annuler »: nothing is left behind.
-            runCatching { File(context.cacheDir, "updates").deleteRecursively() }
-            if (_state.value is UpdateState.Downloading) _state.value = UpdateState.Idle
+            cancelled()
             throw e
         } catch (e: Exception) {
-            _state.value = UpdateState.Failed(S(R.string.update_download_failed, failure("download", e)), info)
+            // Cancelled while it connected or read: the connection's own error says nothing the user needs to see.
+            if (job?.isActive == false) {
+                cancelled()
+                throw CancellationException("Download cancelled").apply { initCause(e) }
+            }
+            downloadFailed(e, info)
             return
         } finally {
-            download = null
+            if (download === job) download = null
         }
         pending = file to info
         install()
+    }
+
+    /** « Annuler »: nothing is left behind, and the banner goes. */
+    private fun cancelled() {
+        runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+        if (_state.value is UpdateState.Downloading) _state.value = UpdateState.Idle
+    }
+
+    private fun downloadFailed(e: Exception, info: UpdateInfo) {
+        _state.value = when (e) {
+            // Already a whole sentence (« Empreinte SHA-256 incorrecte : … »), not one more after « Téléchargement
+            // impossible : ».
+            is RejectedApk -> UpdateState.Failed(failure("download", e), info)
+            else -> UpdateState.Failed(S(R.string.update_download_failed, failure("download", e)), info)
+        }
     }
 
     private var pending: Pair<File, UpdateInfo>? = null

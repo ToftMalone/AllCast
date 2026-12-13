@@ -39,7 +39,7 @@
     <!-- AirPlay code -->
     <string name="castflow_pin_tv_caption">%1$s code</string>
     <string name="castflow_pin_title">Enter the code shown on the TV</string>
-    <string name="castflow_pin_body">It appears on %1$s. It is asked again only once Allcast has been closed.</string>
+    <string name="castflow_pin_body">It appears on %1$s. It is asked again only after Allcast has been closed.</string>
     <string name="castflow_pin_group">4-digit code</string>
     <plurals name="castflow_pin_typed">
         <item quantity="one">%1$d of 4 digits entered</item>

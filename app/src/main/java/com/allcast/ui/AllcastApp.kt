@@ -87,6 +87,8 @@ import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.DockLeading
 import com.allcast.ui.components.FloatingDock
 import com.allcast.ui.device.ConnectingScreen
+import com.allcast.ui.device.nameInSentence
+import com.allcast.ui.device.shortName
 import com.allcast.ui.device.DeviceScreenTab
 import com.allcast.ui.device.PinScreen
 import com.allcast.ui.session.SessionScreen
@@ -309,7 +311,8 @@ private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
     Page.Home -> S(R.string.app_title)
     Page.Search -> S(R.string.a11y_search)
     is Page.Device -> vm.device(p.id)?.name ?: S(R.string.mirror_device_gone)
-    is Page.Connecting -> S(R.string.castflow_connecting_title, vm.device(p.id)?.name.orEmpty())
+    // As the page's own title says it (« Connexion à la TV du salon… »).
+    is Page.Connecting -> S(R.string.castflow_connecting_title, nameInSentence(shortName(vm.device(p.id)?.name.orEmpty())))
     is Page.Pin -> S(R.string.castflow_pin_title)
     Page.Session -> S(R.string.session_subtitle_live)
     Page.Settings -> S(R.string.settings_title)
