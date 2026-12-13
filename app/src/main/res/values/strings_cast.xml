@@ -18,4 +18,14 @@
     <!-- Notification texts (with settings_notif_* in strings_settings.xml). -->
     <string name="cast_notif_connecting">Connecting…</string>
     <string name="cast_notif_lost">Connection to %1$s lost</string>
+    <!-- The live notification: the running time is the notification's own chronometer. -->
+    <string name="cast_notif_on">On %1$s</string>
+    <string name="cast_notif_paused_call">On %1$s · Paused during the call</string>
+    <string name="cast_notif_paused_locked">On %1$s · Paused while the phone is locked</string>
+    <string name="cast_notif_paused_heat">On %1$s · Paused: the phone is too hot</string>
+    <string name="cast_notif_reconnect">Reconnect</string>
+    <!-- The capture stopped because the phone locked (Android 15 QPR1 and later stop screen capture then). -->
+    <string name="cast_stopped_locked">The cast stopped: the phone locked</string>
+    <!-- The Quick Settings tile's subtitle. -->
+    <string name="cast_tile_lost">Connection lost</string>
 </resources>

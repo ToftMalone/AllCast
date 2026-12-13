@@ -19,6 +19,8 @@ data class EncoderConfig(
     val keyFrameIntervalS: Int,
     /** The phone's picture inside the frame. */
     val content: ContentRect,
+    /** The encoder drops frames beyond [fps] (KEY_MAX_FPS_TO_ENCODER): set when the phone's heat lowers the rate. */
+    val capFps: Boolean = false,
 ) {
     /** The same, smaller (the encoder refused the size): [factor] of each side, aligned. */
     fun scaled(factor: Double, screenWidth: Int, screenHeight: Int): EncoderConfig {
@@ -53,12 +55,17 @@ fun interface EncoderCaps {
  * (but for « Fluide », which keeps its rate and loses lines), then the lines, by steps (1440, 1080, 720, 540).
  * Landscape canvas: a 16:9 frame with the phone's picture fitted inside (a portrait phone is pillar-boxed); native
  * canvas: the phone's own aspect. Sides are aligned (width to 16, height to 8) as hardware encoders want.
+ *
+ * [heat] (ThermalGovernor's step) lightens it for a hot phone: 1 halves the frame rate (15 fps at least, enforced by
+ * the encoder), 2 also takes a third of the lines off. The bitrate follows from the smaller figures.
  */
 object QualityPolicy {
     const val MIN_BITRATE = 1_000_000
     const val HD_LINES = 1080
     const val SMOOTH_FPS = 60
     const val BASE_FPS = 30
+    /** The lowest frame rate the heat steps down to. */
+    const val HEAT_MIN_FPS = 15
     private val STEPS = intArrayOf(1440, 1080, 720, 540)
 
     fun config(
@@ -68,6 +75,7 @@ object QualityPolicy {
         quality: Quality,
         maxLines: Int,
         caps: EncoderCaps = EncoderCaps.Any,
+        heat: Int = 0,
     ): EncoderConfig {
         val (qualityLines, qualityFps, bitsPerPixel) = when (quality) {
             Quality.Smooth -> Triple(720, SMOOTH_FPS, 0.08)
@@ -85,10 +93,14 @@ object QualityPolicy {
         }
         // Then the lines, by steps; when none fits, the encoder's own refusal decides (VideoEncoder.create scales down).
         if (!fits(lines, fps)) lines = smaller(lines).firstOrNull { fits(it, fps) } ?: lines
-        val size = frame(screenWidth, screenHeight, request, lines)
+        var size = frame(screenWidth, screenHeight, request, lines)
+        // The heat steps lighten what was negotiated (quality, ceiling, receiver, encoder), never replace it: the rate
+        // is halved from the negotiated one, and a third of the lines the frame really has (its short side) goes.
+        if (heat >= 1) fps = minOf(fps, maxOf(HEAT_MIN_FPS, fps / 2))
+        if (heat >= 2) size = frame(screenWidth, screenHeight, request, minOf(size.first, size.second) * 2 / 3)
         val (w, h) = size
         val bitrate = (w.toDouble() * h * fps * bitsPerPixel).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
-        return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(screenWidth, screenHeight, w, h))
+        return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(screenWidth, screenHeight, w, h), capFps = heat >= 1)
     }
 
     /**

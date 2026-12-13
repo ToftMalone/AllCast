@@ -9,13 +9,20 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import com.allcast.MainActivity
 import com.allcast.R
+import com.allcast.model.PauseReason
 import com.allcast.model.ScreenSession
 import com.allcast.model.SessionStatus
 import com.allcast.util.clock
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 
 /**
- * The ongoing cast notification (design/spec/04 §5.4): « Diffusion de l’écran en cours », « Sur <TV> · 12:47 », Pause
- * (Reprendre) and Arrêter. It stays until « Arrêter ». Tapping it opens Allcast on the session.
+ * The ongoing cast notification (design/spec/04 §5.4): « Diffusion de l’écran en cours », « Sur <TV> » with the running
+ * time (the notification's chronometer), Pause (Reprendre) and Arrêter; paused for a call, the lock screen or the
+ * heat, it says so; once the TV is lost, Se reconnecter and Arrêter. It stays until « Arrêter ». Tapping it opens
+ * Allcast on the session.
  */
 object CastNotifications {
     const val CHANNEL = "cast"
@@ -23,6 +30,7 @@ object CastNotifications {
 
     const val ACTION_PAUSE = "com.allcast.action.PAUSE"
     const val ACTION_STOP = "com.allcast.action.STOP"
+    const val ACTION_RECONNECT = "com.allcast.action.RECONNECT"
 
     /** MainActivity opens this page when started from the notification or the tile. */
     const val EXTRA_OPEN = "com.allcast.extra.OPEN"
@@ -67,21 +75,43 @@ object CastNotifications {
             .addAction(Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notif_stop), context.getString(R.string.settings_notif_stop), action(context, service, ACTION_STOP)).build())
             .build()
 
-    /** A mirroring session, [now] elapsedRealtime. */
-    fun mirroring(context: Context, service: Class<*>, session: ScreenSession, deviceName: String, now: Long): Notification {
-        val paused = session.status == SessionStatus.Paused
-        val text = when (session.status) {
-            SessionStatus.Lost -> context.getString(R.string.cast_notif_lost, deviceName)
-            else -> context.getString(R.string.settings_notif_text, deviceName, clock(session.elapsed(now)))
+    /**
+     * A mirroring session, as [notice] says. [nowRealtime] (elapsedRealtime) and [nowWall] (currentTimeMillis) place the
+     * notification's own chronometer, which runs the clock while the session is live: the notification is posted
+     * again only when [notice] changes, never once a second.
+     */
+    fun mirroring(context: Context, service: Class<*>, notice: MirrorNotice, nowRealtime: Long, nowWall: Long): Notification {
+        val name = notice.deviceName
+        val text = when (notice.status) {
+            SessionStatus.Lost -> context.getString(R.string.cast_notif_lost, name)
+            SessionStatus.Paused -> when (notice.reason) {
+                PauseReason.Call -> context.getString(R.string.cast_notif_paused_call, name)
+                PauseReason.Locked -> context.getString(R.string.cast_notif_paused_locked, name)
+                PauseReason.Heat -> context.getString(R.string.cast_notif_paused_heat, name)
+                else -> context.getString(R.string.settings_notif_text, name, clock(notice.frozenMs ?: 0))
+            }
+            else -> context.getString(R.string.cast_notif_on, name)
         }
-        val pause = Notification.Action.Builder(
-            Icon.createWithResource(context, if (paused) R.drawable.ic_notif_play else R.drawable.ic_notif_pause),
-            context.getString(if (paused) R.string.settings_notif_resume else R.string.settings_notif_pause),
-            action(context, service, ACTION_PAUSE),
-        ).build()
         val stop = Notification.Action.Builder(
             Icon.createWithResource(context, R.drawable.ic_notif_stop), context.getString(R.string.settings_notif_stop), action(context, service, ACTION_STOP),
         ).build()
+        val first = when {
+            notice.status == SessionStatus.Lost -> Notification.Action.Builder(
+                Icon.createWithResource(context, R.drawable.ic_notif_play),
+                context.getString(R.string.cast_notif_reconnect),
+                action(context, service, ACTION_RECONNECT),
+            ).build()
+            !notice.canToggle -> null
+            else -> {
+                val paused = notice.status == SessionStatus.Paused
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, if (paused) R.drawable.ic_notif_play else R.drawable.ic_notif_pause),
+                    context.getString(if (paused) R.string.settings_notif_resume else R.string.settings_notif_pause),
+                    action(context, service, ACTION_PAUSE),
+                ).build()
+            }
+        }
+        val base = notice.clockBase
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_cast)
             .setColor(color(context))
@@ -89,11 +119,62 @@ object CastNotifications {
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
+            .apply {
+                if (base != null) {
+                    setShowWhen(true)
+                    setUsesChronometer(true)
+                    setWhen(nowWall - (nowRealtime - base))
+                } else {
+                    setShowWhen(false)
+                }
+            }
             .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(openApp(context, OPEN_SESSION))
-            .apply { if (session.status != SessionStatus.Lost) addAction(pause) }
+            .apply { first?.let { addAction(it) } }
             .addAction(stop)
             .build()
+    }
+}
+
+/**
+ * What the mirroring notification shows of a session, and nothing else: the service posts it again only when this
+ * changes (a pause, a loss, the TV's name), not when the figures or the reconnection attempt do.
+ */
+data class MirrorNotice(
+    val deviceName: String,
+    /** Live (Protected shows the same), Paused or Lost. */
+    val status: SessionStatus,
+    val reason: PauseReason?,
+    /** elapsedRealtime the running clock counts from, null when it does not run (paused, lost). */
+    val clockBase: Long?,
+    /** The time shown, frozen, while paused; else null. */
+    val frozenMs: Long?,
+) {
+    /** Pause / Reprendre is offered: not while lost, nor while the lock screen or the heat holds the pause. */
+    val canToggle: Boolean
+        get() = status != SessionStatus.Lost && (status != SessionStatus.Paused || reason == PauseReason.User || reason == PauseReason.Call)
+
+    companion object {
+        fun of(session: ScreenSession, deviceName: String): MirrorNotice {
+            val status = if (session.status == SessionStatus.Protected) SessionStatus.Live else session.status
+            val since = session.pausedSince
+            return MirrorNotice(
+                deviceName,
+                status,
+                if (status == SessionStatus.Paused) session.pauseReason else null,
+                if (status == SessionStatus.Live && since == null) session.startedAt + session.pausedTotalMs else null,
+                if (status == SessionStatus.Paused && since != null) session.elapsed(since) else null,
+            )
+        }
+
+        /** The notices to post for [sessions]: one per change, none while there is no session. */
+        fun follow(sessions: Flow<ScreenSession?>, name: (ScreenSession) -> String): Flow<MirrorNotice> =
+            sessions.filterNotNull().map { of(it, name(it)) }.distinctUntilChanged()
+
+        /**
+         * Whether the Wi-Fi high-performance lock is worth holding for [session]: not once the reconnection attempts
+         * after a loss are over (nothing is encoded or sent until the user reconnects).
+         */
+        fun wifiHighPerf(session: ScreenSession?): Boolean = !(session?.status == SessionStatus.Lost && session.retry == 0)
     }
 }

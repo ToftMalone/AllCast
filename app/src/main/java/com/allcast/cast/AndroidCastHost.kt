@@ -25,6 +25,8 @@ class AndroidCastHost(
 
     override fun now(): Long = SystemClock.elapsedRealtime()
 
+    override val phone: PhoneSignals = AndroidPhoneSignals(android)
+
     override suspend fun settings(): AppSettings = settingsRepo.settings.first()
 
     override val localAddress: String? get() = server.address

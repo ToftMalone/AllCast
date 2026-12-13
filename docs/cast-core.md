@@ -278,8 +278,10 @@ interface MirrorSource {
   - `prepare()` starts it as `connectedDevice` before the consent;
   - `start(grant, …)` promotes it to `mediaProjection|connectedDevice`, then calls `getMediaProjection`, then creates
     the `ScreenCapture`;
-  - it holds a dim wake lock when « Garder l’écran allumé » is on, and Wi-Fi low-latency and high-performance locks;
-  - the notification's Pause and Arrêter call the controller;
+  - it holds a dim wake lock when « Garder l’écran allumé » is on, and Wi-Fi low-latency and high-performance locks
+    (the high-performance one let go while the TV is lost and no attempt runs, taken again on reconnection);
+  - the notification's Pause, Arrêter and Se reconnecter call the controller; the notification is posted again only
+    when what it shows changes (`MirrorNotice`), its running time being the notification's own chronometer;
   - one capture at a time: a new `start` closes the capture before it; `stop(capture)` closes that capture, and stops
     the service only when it is the one running (null: a run with no capture, which lets the service go when it runs
     none and no start is pending); `stopSelf(startId)` never cuts a start asked meanwhile; a run cancelled while its
@@ -339,12 +341,26 @@ interface MirrorSource {
   - `pin: StateFlow<PinRequest?>`, `requests` (for `MainActivity`), `events` (navigation and
     snackbar notices).
 - Notification (`session/CastNotifications.kt`):
-  - « Diffusion de l’écran en cours », « Sur <TV> · mm:ss », with Pause or Reprendre, and Arrêter; a tap opens the
-    session page.
+  - « Diffusion de l’écran en cours », « Sur <TV> » with the running time, with Pause or Reprendre, and Arrêter; paused
+    by a call, the lock screen or the heat, it says so (no Reprendre for the lock screen and the heat); the TV lost:
+    Se reconnecter and Arrêter; a tap opens the session page.
 - Quick Settings tile (`session/CastTileService.kt`, « Allcast »):
+  - « Connexion… » while connecting, and a tap cancels;
   - active with the TV's short name during a cast, and a tap stops the cast;
+  - « Connexion perdue » once the TV is lost, and a tap reconnects;
   - inactive otherwise, and a tap opens Allcast on its home screen (there is no « last TV » to resume, since nothing is
     remembered).
+- What pauses or lightens a live session (`cast/SessionGuards.kt`, `CastHost.phone`, `CastController.guard`):
+  - a call (AudioManager's mode: ringing, in a call or a VoIP call; no READ_PHONE_STATE) pauses the picture
+    (`PauseReason.Call`), its end resumes it; Reprendre during the call lifts it until the next call;
+  - the screen off or the lock screen up pauses it until USER_PRESENT (`PauseReason.Locked`); on Android 15 QPR1 and
+    later the projection stops on lock, and the notice then says the phone locked (`cast_stopped_locked`);
+  - the TV lost: the capture stops encoding (the same path as a pause) until a reconnection attempt has a link;
+  - `ThermalGovernor`: at THERMAL_STATUS_SEVERE the encoder steps down at once to half the frame rate (15 fps at
+    least, KEY_MAX_FPS_TO_ENCODER), 30 s later to two thirds of the lines; at CRITICAL it pauses (`PauseReason.Heat`);
+    after each minute at MODERATE or below it steps back up one step. Through `CaptureHandle.setHeatStep`, the
+    Qualité change's encoder restart. The session page says so;
+  - every pause, resume and step is a `Pause` or `Thermal` line of the technical log.
 - Technical log (`cast/CastJournal.kt`, `CastController.journal`): the last 150 steps of the core, newest first. Each
   entry has the wall-clock time, the device's name, the protocol, the step (`Begin` with the device's
   endpoints, `Connect`, `StartMirroring`, `Capture`, `Serve`, `Link`, `Status`, `Fallback`), the outcome

@@ -9,6 +9,7 @@ import com.allcast.data.Quality
 import com.allcast.model.Capability
 import com.allcast.model.ConnectState
 import com.allcast.model.Device
+import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -286,7 +288,6 @@ class CastController(
             get() = links.value
             set(v) { links.value = v }
         var linkJob: Job? = null
-        var paused = false
         /** « Synchro du son » (ms) for this run's streams: the setting when it started, then what the user sets. */
         var syncMs = 0
         /** The volume keys' requests ([VolumeAsk]), sent in order by one coroutine ([followVolume]). */
@@ -302,6 +303,19 @@ class CastController(
         var volumePresses = 0
         var volumeFailed = false
         var syncLog: Job? = null
+        /** Why the picture is paused (several may hold at once); empty when it runs. */
+        val holds = HashSet<PauseReason>()
+        /** The user resumed during the call that runs: it does not pause again until the next one. */
+        var callOverridden = false
+        /** The phone is locked or its screen off, as last heard. */
+        var locked = false
+        /** The TV is lost (SessionStatus.Lost): nothing is encoded until it is back. */
+        var lost = false
+        /** What the capture and the receiver were last told (paused or not). */
+        var captureOff = false
+        var receiverPaused = false
+        val heat = ThermalGovernor()
+        var heatStep = 0
         /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
         var releasing = false
         val released = CompletableDeferred<Unit>()
@@ -514,8 +528,10 @@ class CastController(
             val e = capture.ended.first { it != null }
             // Closed by this run's own teardown: not news.
             if (mirror !== run) return@launch
-            log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ended, e)
-            end(run, R.string.cast_capture_stopped)
+            // Android 15 QPR1 and later stop the projection when the phone locks: say so, rather than a bare « stopped ».
+            val locked = run.locked || host.phone.lockedNow()
+            log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ended, e, if (locked) "the phone locked (${e?.detail})" else null)
+            end(run, if (locked) R.string.cast_stopped_locked else R.string.cast_capture_stopped)
         }
         run.scope.launch {
             // The connection changes on reconnection: follow the current one's figures.
@@ -542,6 +558,118 @@ class CastController(
             }
         }
         run.scope.launch { followVolume(run) }
+        guard(run, capture)
+    }
+
+    // What pauses or lightens a live session besides the user: a call, the lock screen, the heat, a lost TV.
+
+    /** Follows the phone's call, lock and heat for [run] (host.phone), as long as it runs. */
+    private fun guard(run: MirrorRun, capture: CaptureHandle) {
+        val phone = host.phone
+        run.scope.launch {
+            phone.inCall.collect { inCall ->
+                if (inCall) {
+                    if (!run.callOverridden) hold(run, PauseReason.Call, true, "a call rings or runs")
+                } else {
+                    run.callOverridden = false
+                    hold(run, PauseReason.Call, false, "the call ended")
+                }
+            }
+        }
+        run.scope.launch {
+            phone.locked.collect { locked ->
+                run.locked = locked
+                hold(run, PauseReason.Locked, locked, if (locked) "the phone locked or its screen went off" else "the phone was unlocked")
+            }
+        }
+        run.scope.launch {
+            phone.thermal.collectLatest { status ->
+                run.heat.onStatus(status, host.now())
+                heat(run, capture)
+                while (true) {
+                    val at = run.heat.nextCheckAt() ?: break
+                    delay((at - host.now()).coerceAtLeast(0))
+                    run.heat.onTick(host.now())
+                    heat(run, capture)
+                }
+            }
+        }
+    }
+
+    /** Follows [run]'s ThermalGovernor: the encoder's step, and the pause at CRITICAL. */
+    private fun heat(run: MirrorRun, capture: CaptureHandle) {
+        if (mirror !== run) return
+        val g = run.heat
+        if (g.step != run.heatStep) {
+            val what = when (g.step) {
+                0 -> "back to the Quality setting"
+                1 -> "fewer frames per second"
+                else -> "fewer frames per second and fewer lines"
+            }
+            log(run.device, run.impl.protocol, CastJournal.Step.Thermal, CastJournal.Outcome.Ok, detail = "thermal status ${g.status}: quality step ${run.heatStep} → ${g.step} ($what)")
+            run.heatStep = g.step
+            capture.setHeatStep(g.step)
+            _session.update { it?.copy(heatStep = g.step) }
+        }
+        hold(run, PauseReason.Heat, g.critical, "thermal status ${g.status}")
+    }
+
+    /** Adds or lifts the pause [reason] of [run] (journalled when it changes). */
+    private fun hold(run: MirrorRun, reason: PauseReason, on: Boolean, why: String) {
+        if (mirror !== run || (reason in run.holds) == on) return
+        if (on) run.holds += reason else run.holds -= reason
+        log(run.device, run.impl.protocol, CastJournal.Step.Pause, if (on) CastJournal.Outcome.Started else CastJournal.Outcome.Ended, detail = "${reason.name}: $why")
+        applyHolds(run)
+    }
+
+    /**
+     * Puts the capture, the receiver and the session in step with [run]'s pauses and its loss: the capture stops
+     * encoding while any pause holds or the TV is lost; the receiver is told about pauses (not about a loss, it is
+     * gone); the session says the first reason (PauseReason.shown) and counts the paused time out of its clock.
+     */
+    private fun applyHolds(run: MirrorRun) {
+        if (mirror !== run) return
+        val captureOff = run.holds.isNotEmpty() || run.lost
+        if (captureOff != run.captureOff) {
+            run.captureOff = captureOff
+            run.capture?.setPaused(captureOff)
+            if (!captureOff) run.capture?.requestKeyFrame()
+        }
+        val receiverPaused = run.holds.isNotEmpty()
+        if (!run.lost && receiverPaused != run.receiverPaused) {
+            run.receiverPaused = receiverPaused
+            run.link?.connection?.let { c -> run.scope.launch { c.setMirrorPaused(receiverPaused) } }
+        }
+        val now = host.now()
+        val reason = PauseReason.shown(run.holds)
+        _session.update { s ->
+            if (s == null) return@update null
+            val since = s.pausedSince
+            s.copy(
+                status = when {
+                    run.lost -> SessionStatus.Lost
+                    reason != null -> SessionStatus.Paused
+                    run.capture?.protectedContent?.value == true -> SessionStatus.Protected
+                    else -> SessionStatus.Live
+                },
+                pauseReason = reason,
+                pausedSince = if (reason == null) null else since ?: now,
+                pausedTotalMs = if (reason == null && since != null) s.pausedTotalMs + now - since else s.pausedTotalMs,
+            )
+        }
+    }
+
+    /** The TV is lost ([lost]) or back: encoding stops while it is lost, and starts again once it is back. */
+    private fun setLost(run: MirrorRun, lost: Boolean, retry: Int) {
+        if (run.lost != lost) {
+            run.lost = lost
+            // A new link starts unpaused: tell it again.
+            if (!lost) run.receiverPaused = false
+            log(run.device, run.impl.protocol, CastJournal.Step.Pause, if (lost) CastJournal.Outcome.Started else CastJournal.Outcome.Ended,
+                detail = if (lost) "Lost: encoding stopped until the TV is back" else "Lost: the TV is back, encoding again")
+        }
+        applyHolds(run)
+        _session.update { it?.copy(retry = retry) }
     }
 
     // The TV's volume, from the phone's volume keys (capture/TvVolumeKeys.kt).
@@ -668,7 +796,7 @@ class CastController(
                 when (st) {
                     LinkState.Closed -> { end(run, R.string.cast_ended_by_tv); return }
                     is LinkState.Lost -> {
-                        _session.update { it?.copy(status = SessionStatus.Lost, retry = 0) }
+                        setLost(run, true, 0)
                         if (!st.error.retryable) return
                     }
                     else -> return
@@ -676,7 +804,7 @@ class CastController(
             }
             retry = false
             if (!reconnect(run, capture)) {
-                _session.update { it?.copy(status = SessionStatus.Lost, retry = 0) }
+                setLost(run, true, 0)
                 return
             }
         }
@@ -685,31 +813,29 @@ class CastController(
     /** « Nouvelle tentative… »: up to [backoffMs].size attempts; true once mirroring again. */
     private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle): Boolean {
         for ((i, wait) in backoffMs.withIndex()) {
-            _session.update { it?.copy(status = SessionStatus.Lost, retry = i + 1) }
+            setLost(run, true, i + 1)
             delay(wait)
             run.link?.let { l -> runCatching { l.connection.stopMirroring() }; l.close() }
             run.link = null
             val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
             link.connection.setSoundSync(run.syncMs)
+            // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds).
+            if (run.captureOff && run.holds.isEmpty()) {
+                run.captureOff = false
+                capture.setPaused(false)
+            }
             if (link.connection.startMirroring(capture) is CastResult.Ok) {
                 run.link = link
                 val sync = link.connection.setSoundSync(run.syncMs)
                 _session.update { it?.copy(soundSync = sync) }
-                if (run.paused) link.connection.setMirrorPaused(true)
+                // The new link is told about a pause that holds (applyHolds), and the session leaves Lost.
+                setLost(run, false, 0)
                 capture.requestKeyFrame()
-                _session.update {
-                    it?.copy(
-                        status = when {
-                            run.paused -> SessionStatus.Paused
-                            capture.protectedContent.value -> SessionStatus.Protected
-                            else -> SessionStatus.Live
-                        },
-                        retry = 0,
-                    )
-                }
                 return true
             }
             link.close()
+            // Still lost: encoding stops again.
+            applyHolds(run)
         }
         return false
     }
@@ -752,21 +878,20 @@ class CastController(
         return true
     }
 
+    /**
+     * Pause / Reprendre. Resuming lifts the user's own pause and a call's (the user chose to show the call on the TV:
+     * it does not pause again until the next call); the lock screen's and the heat's hold until they end.
+     */
     fun togglePause() {
         val run = mirror ?: return
-        val s = _session.value ?: return
-        val now = host.now()
-        val pause = s.pausedSince == null
-        if (s.status == SessionStatus.Lost) return
-        run.paused = pause
-        run.capture?.setPaused(pause)
-        _session.value = if (pause) s.copy(status = SessionStatus.Paused, pausedSince = now)
-        else s.copy(
-            status = if (run.capture?.protectedContent?.value == true) SessionStatus.Protected else SessionStatus.Live,
-            pausedTotalMs = s.pausedTotalMs + now - s.pausedSince,
-            pausedSince = null,
-        )
-        run.link?.connection?.let { c -> run.scope.launch { c.setMirrorPaused(pause) } }
+        if (_session.value == null || run.lost) return
+        if (run.holds.isEmpty()) {
+            hold(run, PauseReason.User, true, "by the user")
+            return
+        }
+        if (PauseReason.Call in run.holds) run.callOverridden = true
+        hold(run, PauseReason.Call, false, "resumed by the user during the call")
+        hold(run, PauseReason.User, false, "resumed by the user")
     }
 
     /** « Arrêter »: the session ends (the notification, the tile and the page all call this). */

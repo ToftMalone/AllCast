@@ -20,6 +20,15 @@
     <string name="session_resume">Resume</string>
     <string name="session_stop">Stop</string>
 
+    <!-- Paused by a call, or by the phone's heat; the quality lowered for the heat. -->
+    <string name="session_paused_call_title">Paused during the call</string>
+    <string name="session_paused_call_body">The TV keeps the last picture, so the call never shows on it. Casting resumes when the call ends.</string>
+    <string name="session_paused_heat_title">Paused: the phone is too hot</string>
+    <string name="session_paused_heat_body">Casting resumes once the phone has cooled down.</string>
+    <string name="session_heat_title">Quality lowered: the phone is hot</string>
+    <string name="session_heat_body_fps">Allcast sends fewer frames per second to cool the phone. The quality goes back up once it has cooled down.</string>
+    <string name="session_heat_body_lines">Allcast sends fewer frames per second and a smaller picture to cool the phone. The quality goes back up once it has cooled down.</string>
+
     <string name="session_quality">Quality</string>
     <string name="session_quality_hint">Auto adapts to your Wi-Fi</string>
     <string name="session_quality_hint_smooth">60 fps when the TV takes it, else 30 fps</string>

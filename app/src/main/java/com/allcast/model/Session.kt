@@ -6,6 +6,23 @@ enum class ScreenSource { WholeScreen, SingleApp }
 enum class SessionStatus { Live, Paused, Lost, Protected }
 
 /**
+ * Why a session is paused (SessionStatus.Paused). Several can hold at once; the session shows the first of [shown].
+ * - [User]: Pause, on the page, the notification or the tile.
+ * - [Call]: a phone or VoIP call rings or runs (AudioManager's mode), so that the dialer and the caller's name never
+ *   show on the TV; the user may resume during the call all the same.
+ * - [Locked]: the screen is off or the lock screen is up (Android 15 QPR1 and later stop the projection instead).
+ * - [Heat]: the phone reached THERMAL_STATUS_CRITICAL; it resumes once the phone cools down.
+ */
+enum class PauseReason {
+    User, Call, Locked, Heat;
+
+    companion object {
+        /** The reason the session shows when several hold: the one the user cannot lift first. */
+        fun shown(reasons: Set<PauseReason>): PauseReason? = listOf(Heat, Call, Locked, User).firstOrNull { it in reasons }
+    }
+}
+
+/**
  * Live figures of a mirroring session (Infos techniques), as measured: each one null until something measured it (the
  * screen shows « — »). Resolution, frame rate and bitrate are the encoder's output; the latency is what the protocol
  * measured (Cast Streaming's RTCP reports), never an estimate.
@@ -58,6 +75,10 @@ data class ScreenSession(
     val soundCarried: Boolean? = null,
     /** How the stream took « Synchro du son » (cast/SoundControl.kt); null when not known (then nothing is said). */
     val soundSync: SyncApply? = null,
+    /** Why it is paused (PauseReason.shown), null when it is not. */
+    val pauseReason: PauseReason? = null,
+    /** How far the quality was stepped down for the phone's heat: 0 not, 1 fewer frames, 2 fewer lines too. */
+    val heatStep: Int = 0,
 ) {
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false

@@ -54,6 +54,13 @@ class CastJournal(
          * that none did, and the ones tried before it.
          */
         HandOff,
+        /**
+         * The picture paused or resumed, and why (PauseReason: the user, a call, the lock screen, the heat), or encoding
+         * stopped while the TV is lost.
+         */
+        Pause,
+        /** The phone's heat (THERMAL_STATUS_*) stepped the quality down or back up. */
+        Thermal,
     }
 
     /** [Ignored]: something discovery saw and left out on purpose (a Wi-Fi Direct peer that is not a screen). */

@@ -112,4 +112,38 @@ class QualityPolicyTest {
         // A 720 × 1600 screen: 4K would be an upscale.
         assertEquals(false, QualityPolicy.canMake4k(720, 1600, caps(2160) { 60 }))
     }
+
+    @Test fun heatTakesFramesFirstThenLines() {
+        val base = QualityPolicy.config(1080, 2400, StreamRequest(), Quality.Smooth, 1080)
+        val one = QualityPolicy.config(1080, 2400, StreamRequest(), Quality.Smooth, 1080, heat = 1)
+        val two = QualityPolicy.config(1080, 2400, StreamRequest(), Quality.Smooth, 1080, heat = 2)
+        assertEquals(60, base.fps)
+        assertEquals(false, base.capFps)
+        assertEquals(30, one.fps)
+        assertEquals(true, one.capFps)
+        assertEquals(base.height, one.height)
+        assertTrue(one.bitrate < base.bitrate)
+        assertEquals(30, two.fps)
+        assertEquals(480, two.height)
+        assertTrue(two.bitrate < one.bitrate)
+        // Never below 15 fps.
+        assertEquals(15, QualityPolicy.config(1080, 2400, StreamRequest(), Quality.Auto, 1080, heat = 1).fps)
+        assertEquals(15, QualityPolicy.config(1080, 2400, StreamRequest(maxFps = 20), Quality.Auto, 1080, heat = 2).fps)
+        assertEquals(720, QualityPolicy.config(1080, 2400, StreamRequest(), Quality.Auto, 1080, heat = 2).height)
+    }
+
+    @Test fun heatLowersWhatWasNegotiatedNotTheSetting() {
+        // 4K negotiated (receiver, setting, encoder, screen): heat 2 takes a third of its 2160 lines.
+        val uhd = StreamRequest(maxWidth = 3840, maxHeight = 2160)
+        val all = caps(2160) { 60 }
+        val hot = QualityPolicy.config(1440, 3200, uhd, Quality.High, 2160, all, heat = 2)
+        assertEquals(2560 to 1440, hot.width to hot.height)
+        assertEquals(15, hot.fps)
+        // A receiver capped at 720 lines (protocol limits): the heat cuts from its 720, not from the setting's 1080.
+        val small = StreamRequest(maxWidth = 1280, maxHeight = 720)
+        assertEquals(480, QualityPolicy.config(1080, 2400, small, Quality.Auto, 1080, heat = 2).height)
+        // An encoder that falls back to 30 fps for « Fluide »: the heat halves that 30, down to 15.
+        val smooth30 = QualityPolicy.config(1080, 2400, StreamRequest(maxFps = 60), Quality.Smooth, 1080, caps(2160) { 30 }, heat = 1)
+        assertEquals(15, smooth30.fps)
+    }
 }

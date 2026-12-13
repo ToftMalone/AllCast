@@ -10,6 +10,7 @@ import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
+import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStats
@@ -70,11 +71,22 @@ class CastControllerTest {
         override fun setPaused(paused: Boolean) { pausedNow = paused }
         override fun setSoundOnTv(on: Boolean) { sound = on }
         override fun setQuality(quality: Quality) = Unit
+        val heatSteps = ArrayList<Int>()
+        override fun setHeatStep(step: Int) { heatSteps += step }
+    }
+
+    /** The phone's call, lock and heat, set by the test. */
+    private class FakePhone : PhoneSignals {
+        override val inCall = MutableStateFlow(false)
+        override val locked = MutableStateFlow(false)
+        override val thermal = MutableStateFlow(ThermalGovernor.NONE)
+        override fun lockedNow() = locked.value
     }
 
     private class FakeHost(val clock: () -> Long) : CastHost {
         override val android: Context get() = error("no Android here")
         override fun now() = clock()
+        override val phone = FakePhone()
         var settings = AppSettings(soundOnTv = false)
         override suspend fun settings() = settings
         override val localAddress = "192.168.1.10"
@@ -968,6 +980,192 @@ class CastControllerTest {
         advanceTimeBy(CastController.VOLUME_SETTLE_MS + 1)
         val lines = w.journal.entries.value.filter { it.detail?.startsWith("sound sync") == true }
         assertEquals(listOf("sound sync \u2212220 ms: applied as far as this stream allows, fully at the next connection"), lines.map { it.detail })
+        w.done()
+    }
+
+    // A call, the lock screen, a lost TV and the heat (SessionGuards.kt).
+
+    private fun World.pauses() = journal.entries.value.filter { it.step == CastJournal.Step.Pause }.map { "${it.outcome} ${it.detail}" }
+
+    @Test fun aCallPausesThePictureAndItsEndResumesIt() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        advanceTimeBy(10_000)
+        w.host.phone.inCall.value = true
+        runCurrent()
+        var s = w.cast.session.value!!
+        assertEquals(SessionStatus.Paused, s.status)
+        assertEquals(PauseReason.Call, s.pauseReason)
+        assertTrue(capture.pausedNow)
+        assertTrue("paused true" in w.conn().calls)
+        assertTrue(w.pauses().toString(), w.pauses().any { it.startsWith("Started Call") })
+        advanceTimeBy(5_000)
+        w.host.phone.inCall.value = false
+        runCurrent()
+        s = w.cast.session.value!!
+        assertEquals(SessionStatus.Live, s.status)
+        assertNull(s.pauseReason)
+        assertFalse(capture.pausedNow)
+        assertEquals(5_000, s.pausedTotalMs)
+        assertEquals(listOf("mirror", "paused true", "paused false"), w.conn().calls)
+        assertTrue(w.pauses().any { it.startsWith("Ended Call") })
+        w.done()
+    }
+
+    @Test fun theUsersPauseOutlastsACall() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        w.cast.togglePause()
+        w.host.phone.inCall.value = true
+        runCurrent()
+        assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
+        w.host.phone.inCall.value = false
+        runCurrent()
+        assertEquals(SessionStatus.Paused, w.cast.session.value?.status)
+        assertEquals(PauseReason.User, w.cast.session.value?.pauseReason)
+        assertTrue(w.host.capture!!.pausedNow)
+        // The receiver was told once, not again for the call.
+        assertEquals(listOf("mirror", "paused true"), w.conn().calls)
+        w.done()
+    }
+
+    @Test fun resumingDuringACallLastsUntilTheNextCall() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        w.host.phone.inCall.value = true
+        runCurrent()
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(w.host.capture!!.pausedNow)
+        w.host.phone.inCall.value = false
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.host.phone.inCall.value = true
+        runCurrent()
+        assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
+        w.done()
+    }
+
+    @Test fun theLockScreenPausesAndALockThatStopsTheCaptureSaysSo() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        w.host.phone.locked.value = true
+        runCurrent()
+        assertEquals(PauseReason.Locked, w.cast.session.value?.pauseReason)
+        assertTrue(w.host.capture!!.pausedNow)
+        // Reprendre does not lift it: the lock screen would show on the TV.
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(PauseReason.Locked, w.cast.session.value?.pauseReason)
+        w.host.phone.locked.value = false
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // Android 15 QPR1+: the projection stops as the phone locks.
+        w.host.phone.locked.value = true
+        w.host.capture!!.ended.value = CastError.CaptureFailed("projection stopped")
+        advanceUntilIdle()
+        assertNull(w.cast.session.value)
+        assertEquals(listOf(R.string.cast_stopped_locked), w.notices())
+        w.done()
+    }
+
+    @Test fun aLostTvStopsEncodingUntilItIsBack() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        assertTrue(capture.pausedNow)
+        assertTrue(w.pauses().any { it.startsWith("Started Lost") })
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(capture.pausedNow)
+        assertTrue(w.pauses().any { it.startsWith("Ended Lost") })
+        // The new link was not told to pause.
+        assertEquals(listOf("mirror"), w.conn().calls)
+        w.done()
+    }
+
+    @Test fun aLostTvGivenUpStaysQuietThenReconnectsByHandStillPaused() = runTest {
+        val proto = FakeProtocol()
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        w.cast.togglePause()
+        runCurrent()
+        proto.behaviour = { CastResult.Err(CastError.Unreachable()) }
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        assertEquals(0, w.cast.session.value?.retry)
+        assertTrue(capture.pausedNow)
+        // Pause does nothing while lost.
+        w.cast.togglePause()
+        assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        proto.behaviour = { CastResult.Ok(FakeConnection()) }
+        w.cast.reconnect()
+        advanceUntilIdle()
+        val s = w.cast.session.value!!
+        assertEquals(SessionStatus.Paused, s.status)
+        assertEquals(PauseReason.User, s.pauseReason)
+        assertTrue(capture.pausedNow)
+        // The new receiver is told the session is paused.
+        assertEquals(listOf("mirror", "paused true"), w.conn().calls)
+        w.done()
+    }
+
+    @Test fun heatStepsTheQualityDownPausesAndStepsBackUp() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        val heat = w.host.phone.thermal
+        heat.value = ThermalGovernor.SEVERE
+        runCurrent()
+        assertEquals(listOf(1), capture.heatSteps)
+        assertEquals(1, w.cast.session.value?.heatStep)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(listOf(1, 2), capture.heatSteps)
+        heat.value = ThermalGovernor.CRITICAL
+        runCurrent()
+        assertEquals(PauseReason.Heat, w.cast.session.value?.pauseReason)
+        assertTrue(capture.pausedNow)
+        // Reprendre does not lift the heat's pause.
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(PauseReason.Heat, w.cast.session.value?.pauseReason)
+        heat.value = ThermalGovernor.SEVERE
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(capture.pausedNow)
+        assertEquals(2, w.cast.session.value?.heatStep)
+        // Cooler: one step back up a minute later, the next one a minute after.
+        heat.value = ThermalGovernor.MODERATE
+        runCurrent()
+        advanceTimeBy(59_000)
+        runCurrent()
+        assertEquals(listOf(1, 2), capture.heatSteps)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(listOf(1, 2, 1), capture.heatSteps)
+        advanceUntilIdle()
+        assertEquals(listOf(1, 2, 1, 0), capture.heatSteps)
+        assertEquals(0, w.cast.session.value?.heatStep)
+        val thermal = w.journal.entries.value.filter { it.step == CastJournal.Step.Thermal }
+        assertEquals(4, thermal.size)
+        assertTrue(w.pauses().any { it.startsWith("Started Heat") } && w.pauses().any { it.startsWith("Ended Heat") })
         w.done()
     }
 }

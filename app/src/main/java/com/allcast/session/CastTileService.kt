@@ -9,19 +9,27 @@ import android.service.quicksettings.TileService
 import com.allcast.AllcastApplication
 import com.allcast.MainActivity
 import com.allcast.R
+import com.allcast.model.ConnectState
+import com.allcast.model.ScreenSession
+import com.allcast.model.SessionStatus
 import com.allcast.ui.device.shortName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
- * The « Allcast » Quick Settings tile (design/spec/04 §5.3): active with the TV's name while a cast runs (a tap stops
- * it), inactive otherwise (a tap opens Allcast on its home screen). Allcast remembers no TV, so there is no « last TV »
- * to resume. A long press opens Allcast (QS_TILE_PREFERENCES on MainActivity).
+ * The « Allcast » Quick Settings tile (design/spec/04 §5.3), after [TileMode]:
+ * - connecting: active, « Connexion… »; a tap cancels;
+ * - live or paused: active with the TV's name; a tap stops the cast;
+ * - the TV lost: active, « Connexion perdue »; a tap reconnects;
+ * - otherwise inactive; a tap opens Allcast on its home screen.
+ * Allcast remembers no TV, so there is no « last TV » to resume. A long press opens Allcast (QS_TILE_PREFERENCES on
+ * MainActivity).
  */
 class CastTileService : TileService() {
     private var scope: CoroutineScope? = null
@@ -33,7 +41,9 @@ class CastTileService : TileService() {
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = s
         job = s.launch {
-            app.cast.session.map { it?.deviceId }.collect { render(it) }
+            combine(app.cast.connect, app.cast.session) { c, s -> TileView(TileMode.of(c, s), s?.deviceId ?: c?.deviceId) }
+                .distinctUntilChanged()
+                .collect { render(it) }
         }
     }
 
@@ -43,30 +53,33 @@ class CastTileService : TileService() {
         super.onStopListening()
     }
 
-    private fun deviceName(id: String): String? =
-        app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
+    private data class TileView(val mode: TileMode, val deviceId: String?)
 
-    private fun render(deviceId: String?) {
+    private fun deviceName(id: String): String? =
+        app.cast.castDevice(id)?.name ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
+
+    private fun render(view: TileView) {
         val tile = qsTile ?: return
         tile.label = getString(R.string.settings_tile_label)
-        if (deviceId != null) {
-            tile.state = Tile.STATE_ACTIVE
-            tile.subtitle = deviceName(deviceId)?.let(::shortName)
-            tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_cast_connected)
-        } else {
-            tile.state = Tile.STATE_INACTIVE
-            tile.subtitle = null
-            tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_cast)
+        tile.state = if (view.mode == TileMode.Idle) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+        tile.subtitle = when (view.mode) {
+            TileMode.Idle -> null
+            TileMode.Connecting -> getString(R.string.cast_notif_connecting)
+            TileMode.Casting -> view.deviceId?.let(::deviceName)?.let(::shortName)
+            TileMode.Lost -> getString(R.string.cast_tile_lost)
         }
+        tile.icon = Icon.createWithResource(this, if (view.mode == TileMode.Casting) R.drawable.ic_tile_cast_connected else R.drawable.ic_stat_cast)
         tile.updateTile()
     }
 
     override fun onClick() {
         super.onClick()
         val cast = app.cast
-        when {
-            cast.session.value != null -> cast.stopSession()
-            else -> unlockAndRun { openApp() }
+        when (TileMode.of(cast.connect.value, cast.session.value)) {
+            TileMode.Connecting -> cast.cancelConnect()
+            TileMode.Casting -> cast.stopSession()
+            TileMode.Lost -> cast.reconnect()
+            TileMode.Idle -> unlockAndRun { openApp() }
         }
     }
 
@@ -79,6 +92,20 @@ class CastTileService : TileService() {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         } else {
             startActivityAndCollapse(intent)
+        }
+    }
+}
+
+/** What the tile shows and what a tap does, from the core's connection and session. */
+enum class TileMode {
+    Idle, Connecting, Casting, Lost;
+
+    companion object {
+        fun of(connect: ConnectState?, session: ScreenSession?): TileMode = when {
+            session?.status == SessionStatus.Lost -> Lost
+            session != null -> Casting
+            connect != null -> Connecting
+            else -> Idle
         }
     }
 }

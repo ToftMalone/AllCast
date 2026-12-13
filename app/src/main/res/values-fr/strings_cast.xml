@@ -18,4 +18,14 @@
     <!-- Textes de la notification (avec settings_notif_* dans strings_settings.xml). -->
     <string name="cast_notif_connecting">Connexion…</string>
     <string name="cast_notif_lost">Connexion à %1$s perdue</string>
+    <!-- La notification en direct : la durée est le chronomètre de la notification. -->
+    <string name="cast_notif_on">Sur %1$s</string>
+    <string name="cast_notif_paused_call">Sur %1$s · En pause pendant l’appel</string>
+    <string name="cast_notif_paused_locked">Sur %1$s · En pause tant que le téléphone est verrouillé</string>
+    <string name="cast_notif_paused_heat">Sur %1$s · En pause : le téléphone est trop chaud</string>
+    <string name="cast_notif_reconnect">Se reconnecter</string>
+    <!-- La capture s’est arrêtée parce que le téléphone s’est verrouillé (Android 15 QPR1 et suivants l’arrêtent alors). -->
+    <string name="cast_stopped_locked">La diffusion s’est arrêtée : le téléphone s’est verrouillé</string>
+    <!-- Le sous-titre de la tuile des Réglages rapides. -->
+    <string name="cast_tile_lost">Connexion perdue</string>
 </resources>

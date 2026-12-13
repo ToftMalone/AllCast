@@ -192,7 +192,8 @@ class VideoEncoder private constructor(
                 setInteger(MediaFormat.KEY_BIT_RATE, c.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, c.fps)
                 // The screen gives as many frames as it draws (up to its refresh rate, 90 or 120 Hz): the receiver
-                // gets no more than the negotiated rate (frames past it are dropped before the encoder).
+                // gets no more than the negotiated rate (frames past it are dropped before the encoder). A hot phone's
+                // lower rate (QualityPolicy's heat step, EncoderConfig.capFps) is enforced the same way.
                 setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, c.fps.toFloat())
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, c.keyFrameIntervalS)
                 // A still screen keeps sending frames (receivers time out without them), 10 per second.

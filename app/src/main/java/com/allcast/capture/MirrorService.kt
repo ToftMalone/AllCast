@@ -18,6 +18,7 @@ import com.allcast.cast.ProjectionGrant
 import com.allcast.data.Quality
 import com.allcast.model.ScreenSource
 import com.allcast.session.CastNotifications
+import com.allcast.session.MirrorNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -26,8 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * - [start]: with the consent, promoted to `mediaProjection|connectedDevice`, then the projection and the
  *   [ScreenCapture] are created (in this order, as Android 14 requires);
  * - keeps the screen on (the « Garder l’écran allumé » setting) and the Wi-Fi awake (low latency, high performance);
- * - shows the ongoing notification, whose Pause and Arrêter drive the session through the controller;
+ * - shows the ongoing notification, whose Pause, Arrêter and Se reconnecter drive the session through the controller;
  * - [stop]: a capture ends; the service, with the volume given back, once it runs no other capture.
  *
  * One capture at a time (Android runs one projection per app): a new one closes the one before. A stop names the
@@ -48,7 +48,10 @@ class MirrorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var capture: ScreenCapture? = null
     private var wake: PowerManager.WakeLock? = null
-    private val wifiLocks = ArrayList<WifiManager.WifiLock>()
+    private var lowLatency: WifiManager.WifiLock? = null
+    /** Held while the session sends; let go once the TV is lost and the attempts to reach it are over. */
+    private var highPerf: WifiManager.WifiLock? = null
+    private var wifiJob: Job? = null
     private var notifJob: Job? = null
     private var volumeJob: Job? = null
     /** The phone's volume keys on the TV while the cast carries its sound ([TvVolumeKeys]). */
@@ -71,6 +74,7 @@ class MirrorService : Service() {
             ACTION_PREPARE -> foreground(projection = false)
             ACTION_START -> begin()
             CastNotifications.ACTION_PAUSE -> app.cast.togglePause()
+            CastNotifications.ACTION_RECONNECT -> app.cast.reconnect()
             CastNotifications.ACTION_STOP -> {
                 app.cast.cancelConnect()
                 app.cast.stopSession()
@@ -166,25 +170,40 @@ class MirrorService : Service() {
                 ?.apply { setReferenceCounted(false); acquire(MAX_WAKE_MS) }
         }
         val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
-        for (mode in intArrayOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)) {
-            runCatching { wm.createWifiLock(mode, "allcast:mirror:$mode").apply { setReferenceCounted(false); acquire() } }
-                .onSuccess { wifiLocks += it }
-        }
+        lowLatency = runCatching {
+            wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "allcast:mirror:low-latency").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+        highPerf = runCatching {
+            wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "allcast:mirror:high-perf").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
     }
 
-    /** Keeps the notification in step with the session (once a second while it shows a running clock). */
+    /**
+     * Keeps the notification in step with the session: posted when what it shows changes (MirrorNotice), its running
+     * time being the notification's own chronometer. The Wi-Fi high-performance lock is let go while the TV is lost
+     * for good (no attempt running), and taken again once the user reconnects.
+     */
     private fun follow() {
         notifJob?.cancel()
         notifJob = scope.launch {
-            app.cast.session.collectLatest { s ->
-                if (s == null) return@collectLatest
-                val name = app.discovery.snapshot.value.devices.firstOrNull { it.id == s.deviceId }?.name ?: s.protocol.label
-                val nm = getSystemService(android.app.NotificationManager::class.java)
-                while (true) {
-                    nm?.notify(CastNotifications.ID_MIRROR, CastNotifications.mirroring(this@MirrorService, MirrorService::class.java, s, name, SystemClock.elapsedRealtime()))
-                    if (s.pausedSince != null) break
-                    delay(1_000)
-                }
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            MirrorNotice.follow(app.cast.session) { s ->
+                app.cast.castDevice(s.deviceId)?.name
+                    ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == s.deviceId }?.name
+                    ?: s.protocol.label
+            }.collect { n ->
+                nm?.notify(
+                    CastNotifications.ID_MIRROR,
+                    CastNotifications.mirroring(this@MirrorService, MirrorService::class.java, n, SystemClock.elapsedRealtime(), System.currentTimeMillis()),
+                )
+            }
+        }
+        wifiJob?.cancel()
+        wifiJob = scope.launch {
+            app.cast.session.map { MirrorNotice.wifiHighPerf(it) }.distinctUntilChanged().collect { on ->
+                val lock = highPerf ?: return@collect
+                runCatching { if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release() }
+                Log.i(TAG, "Wi-Fi high-performance lock ${if (on) "held" else "let go (TV lost)"}")
             }
         }
     }
@@ -198,12 +217,14 @@ class MirrorService : Service() {
     private fun releaseLocks() {
         wake?.let { if (it.isHeld) it.release() }
         wake = null
-        wifiLocks.forEach { runCatching { if (it.isHeld) it.release() } }
-        wifiLocks.clear()
+        listOfNotNull(lowLatency, highPerf).forEach { runCatching { if (it.isHeld) it.release() } }
+        lowLatency = null
+        highPerf = null
     }
 
     private fun shutdown() {
         notifJob?.cancel()
+        wifiJob?.cancel()
         volumeJob?.cancel()
         keys.release()
         capture?.close()
@@ -215,12 +236,13 @@ class MirrorService : Service() {
     }
 
     override fun onDestroy() {
+        notifJob?.cancel()
+        wifiJob?.cancel()
         volumeJob?.cancel()
         keys.release()
         capture?.close()
         capture = null
-        wake?.let { if (it.isHeld) it.release() }
-        wifiLocks.forEach { runCatching { if (it.isHeld) it.release() } }
+        releaseLocks()
         pending?.result?.complete(CastResult.Err(CastError.CaptureFailed("service destroyed")))
         pending = null
         scope.cancel()

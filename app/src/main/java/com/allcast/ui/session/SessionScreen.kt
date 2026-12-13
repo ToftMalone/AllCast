@@ -48,6 +48,7 @@ import com.allcast.data.Quality
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
+import com.allcast.model.PauseReason
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
@@ -190,8 +191,11 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 AllcastTheme.protocols.warning,
             )
         }
+        PauseBanner(session)
+        // The lock screen's and the heat's pauses end on their own: no Reprendre for them.
+        val canToggle = session.pauseReason.let { it == null || it == PauseReason.User || it == PauseReason.Call }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedPillButton(
+            if (canToggle) OutlinedPillButton(
                 S(if (paused) R.string.session_resume else R.string.session_pause),
                 onClick = { haptics.tick(); vm.togglePause() },
                 modifier = Modifier.weight(1f),
@@ -221,6 +225,28 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             )
         }
         SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
+    }
+}
+
+/**
+ * Why the picture is paused when it is not the user's doing (a call, the heat), or that the quality was lowered for
+ * the heat; nothing otherwise.
+ */
+@Composable
+private fun PauseBanner(session: ScreenSession) {
+    val warning = AllcastTheme.protocols.warning
+    when {
+        session.pauseReason == PauseReason.Call ->
+            TintedBanner(Sym.Pause, S(R.string.session_paused_call_title), S(R.string.session_paused_call_body), AllcastTheme.accent.accent)
+        session.pauseReason == PauseReason.Heat ->
+            TintedBanner(Sym.Pause, S(R.string.session_paused_heat_title), S(R.string.session_paused_heat_body), warning)
+        session.heatStep > 0 ->
+            TintedBanner(
+                Sym.Speed,
+                S(R.string.session_heat_title),
+                S(if (session.heatStep >= 2) R.string.session_heat_body_lines else R.string.session_heat_body_fps),
+                warning,
+            )
     }
 }
 

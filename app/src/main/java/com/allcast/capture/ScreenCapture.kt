@@ -98,6 +98,8 @@ class ScreenCapture(
     private var screenH = 0
     private var dpi = 0
     @Volatile private var paused = false
+    /** ThermalGovernor's step: the encode lightened for the phone's heat (QualityPolicy). */
+    private var heat = 0
     private var sound = soundOnTv
     /** The AudioRecord is open: the phone's real sound is captured. */
     @Volatile private var recordOpen = false
@@ -258,7 +260,7 @@ class ScreenCapture(
     /** (Re)starts the encoder for the current request, size and quality: a new generation. */
     private fun startEncoder(): Boolean {
         val req = request ?: return false
-        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, VideoEncoder.caps)
+        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, VideoEncoder.caps, heat)
         val old = encoder
         generation++
         val enc = VideoEncoder.create(config, bus, generation, screenW, screenH) ?: run {
@@ -385,7 +387,7 @@ class ScreenCapture(
         val req = request ?: return
         val r = relay
         val enc = encoder ?: return
-        val config = QualityPolicy.config(w, h, req, quality, maxLines, VideoEncoder.caps)
+        val config = QualityPolicy.config(w, h, req, quality, maxLines, VideoEncoder.caps, heat)
         if (r != null) {
             display?.resize(w, h, dpi)
             if (config.width == enc.config.width && config.height == enc.config.height) {
@@ -452,6 +454,16 @@ class ScreenCapture(
         control.post {
             if (quality == this.quality) return@post
             this.quality = quality
+            if (request != null && !closed) startEncoder()
+        }
+    }
+
+    override fun setHeatStep(step: Int) {
+        control.post {
+            if (step == heat) return@post
+            heat = step
+            Log.i(TAG, "encoder: heat step $step")
+            // The same path as a Qualité change: a new encoder, a new generation.
             if (request != null && !closed) startEncoder()
         }
     }

@@ -29,9 +29,16 @@ interface CaptureHandle : MirrorSource {
     /** Whether a protocol carries the phone's sound to the TV now; null when the capture does not say. */
     val soundCarried: StateFlow<Boolean>? get() = null
 
+    /** Stops sending new pictures (the encoder repeats the last one, the sound is silenced), or starts again. */
     fun setPaused(paused: Boolean)
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)
+
+    /**
+     * Lightens the encode for the phone's heat (ThermalGovernor.step): 0 as the Qualité setting says, 1 fewer frames
+     * per second, 2 fewer lines too. Restarts the encoder as a quality change does.
+     */
+    fun setHeatStep(step: Int) {}
 }
 
 /**
@@ -43,6 +50,9 @@ interface CastHost {
 
     /** elapsedRealtime. */
     fun now(): Long
+
+    /** A call, the lock screen, the heat: what pauses or lightens a running session. */
+    val phone: PhoneSignals get() = PhoneSignals.Quiet
 
     /** The settings now. */
     suspend fun settings(): AppSettings
