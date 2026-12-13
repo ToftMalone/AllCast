@@ -32,6 +32,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile private var eventStream: MessageStream? = null
     @Volatile var rate = 0.0
     @Volatile private var closed = false
+    @Volatile private var acceptor: Thread? = null
 
     /** Answer to the type-130 SETUP (a receiver without the play queue says 404 or 501). */
     @Volatile var streamSetupStatus = 200
@@ -117,7 +118,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var playbackInfo: Map<String, Any?> = mapOf("duration" to 120.0, "position" to 5.0, "readyToPlay" to true)
 
     fun start(): FakeReceiver {
-        thread(isDaemon = true, name = "fake-airplay") {
+        acceptor = thread(isDaemon = true, name = "fake-airplay") {
             while (!closed) {
                 val s = try { server.accept() } catch (e: IOException) { break }
                 sockets += s
@@ -566,6 +567,10 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
         closed = true
         udp.forEach { it.close() }
         runCatching { server.close() }
+        // The JDK only pre-closes a server socket a thread is blocked in accept() on: the kernel's listening socket
+        // lives (and takes connections) until that accept() returns. Once the thread is gone the port is really shut,
+        // so a connection after close() is refused, as by a TV that is off; one taken meanwhile is closed below.
+        acceptor?.join(5000)
         hangUp()
         events.shutdownNow()
     }
