@@ -7,9 +7,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The application of the Robolectric tests: nothing reaches the network. */
 open class FakeApp : AllcastApplication() {
+    /** The update checks asked for, as (autoInstall, force): none reaches GitHub. */
+    val updateChecks = mutableListOf<Pair<Boolean, Boolean>>()
+
     override val updater by lazy {
         object : AppUpdater(this@FakeApp, BuildConfig.VERSION_NAME) {
-            override suspend fun check(autoInstall: Boolean, force: Boolean) = Unit
+            override suspend fun check(autoInstall: Boolean, force: Boolean) { updateChecks += autoInstall to force }
         }
     }
 
@@ -33,7 +36,7 @@ class FakeDiscovery : Discovery {
 
 /**
  * The application with no protocol registered: what the pages say while a device has no protocol Allcast can cast
- * with (« arrive dans une prochaine version »), instead of pretending.
+ * with (« Aucun protocole de cet appareil ne peut recevoir l’écran »), instead of pretending.
  */
 class NoProtocolApp : FakeApp() {
     override val cast by lazy {
