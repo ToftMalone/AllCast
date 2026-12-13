@@ -122,8 +122,8 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, top = 4.dp, end = 16.dp)
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                // Clears the shell's dock (64 + 24 above the navigation bar).
-                .padding(bottom = 120.dp),
+                // Clears the shell's dock (All Radio Tools' 128 dp dock space).
+                .padding(bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             HeroCard {
@@ -198,7 +198,7 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 PillButton(
                     S(R.string.castflow_mirror),
                     // Its protocol does not mirror yet (it lands in a later version): say so rather than pretend.
-                    onClick = { if (!vm.startMirroring(d.id)) toaster.show(unavailable) },
+                    onClick = { haptics.confirm(); if (!vm.startMirroring(d.id)) toaster.show(unavailable) },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Sym.Cast,
                     bg = accent.accent,

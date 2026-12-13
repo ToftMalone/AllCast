@@ -168,7 +168,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     vm.updateSettings { setSoundOnTv(v) }
                 }
                 GalleryRow(3, 5, settings.galleryFullscreen) { v -> vm.updateSettings { setGalleryFullscreen(v) } }
-                SwitchRow(4, 5, Sym.MobileLockPortrait, S(R.string.settings_awake), S(R.string.settings_awake_sub), settings.keepScreenOn) { v ->
+                SwitchRow(4, 5, Sym.ScreenLock, S(R.string.settings_awake), S(R.string.settings_awake_sub), settings.keepScreenOn) { v ->
                     vm.updateSettings { setKeepScreenOn(v) }
                 }
             }
@@ -176,10 +176,10 @@ fun SettingsScreen(vm: MainViewModel) {
             // Application.
             SettingsSectionHeader(S(R.string.settings_section_app))
             SettingsGroup {
-                SwitchRow(0, 4, Sym.MobileVibrate, S(R.string.settings_haptics), S(R.string.settings_haptics_sub), settings.haptics) { v ->
+                SwitchRow(0, 4, Sym.Vibration, S(R.string.settings_haptics), S(R.string.settings_haptics_sub), settings.haptics) { v ->
                     vm.updateSettings { setHaptics(v) }
                 }
-                LinkRow(1, 4, Sym.ReleaseAlert, S(R.string.settings_changelog)) { dialog = SettingsDialog.Changelog }
+                LinkRow(1, 4, Sym.NewReleases, S(R.string.settings_changelog)) { dialog = SettingsDialog.Changelog }
                 LinkRow(2, 4, Sym.Info, S(R.string.settings_about)) { dialog = SettingsDialog.About }
                 // Not in the mockup: the casting core's steps, for the owner of a device that does not cast.
                 LinkRow(3, 4, Sym.BugReport, S(R.string.settings_journal), S(R.string.settings_journal_sub)) { vm.open(Page.Journal) }
@@ -285,10 +285,10 @@ internal fun SwitchRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
-    val haptics = AllcastTheme.haptics
+    // No haptic on a switch row, as in All Radio Tools' settings.
     SettingsRow(
         index, count, icon, title, subtitle,
-        interaction = Modifier.toggleable(checked, role = Role.Switch) { v -> haptics.tick(); onChange(v) },
+        interaction = Modifier.toggleable(checked, role = Role.Switch) { v -> onChange(v) },
         trailing = { AllcastSwitch(checked, onCheckedChange = null) },
     )
 }
@@ -306,13 +306,11 @@ private fun GalleryRow(index: Int, count: Int, checked: Boolean, onChange: (Bool
         granted = UsageAccess.granted(context)
         onPauseOrDispose { }
     }
-    val haptics = AllcastTheme.haptics
     val missing = checked && !granted
     SettingsRow(
         index, count, Sym.PhotoLibrary, S(R.string.settings_gallery),
         S(if (missing) R.string.settings_gallery_access_sub else R.string.settings_gallery_sub),
         interaction = Modifier.toggleable(checked, role = Role.Switch) { v ->
-            haptics.tick()
             onChange(v)
             if (v && !granted) UsageAccess.openSettings(context)
         },

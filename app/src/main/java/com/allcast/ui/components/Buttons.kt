@@ -31,15 +31,16 @@ import com.allcast.ui.theme.cs
 
 /** Height of the large and medium pill buttons. */
 enum class PillSize(val height: Dp, val padding: Dp, val icon: Dp) {
-    /** 56: padding 0 × 28, RF 16/20 600, icon 22. */
-    Large(56.dp, 28.dp, 22.dp),
+    /** 56: padding 0 × 28, RF 16/20 600, icon 20 (All Radio Tools' pill: 20 dp at every height). */
+    Large(56.dp, 28.dp, 20.dp),
     /** 48: padding 0 × 18, RF 15/20 600, icon 20. */
     Medium(48.dp, 18.dp, 20.dp),
 }
 
 /**
  * Filled pill button (`PrimaryPillButton` / `AccentButton` / `CtaPill`): primary colours on app screens, the protocol
- * accent on device screens. [icon] leads, [trailingIcon] follows the label (onboarding).
+ * accent on device screens. [icon] leads (filled), [trailingIcon] follows the label (onboarding: 22 dp, outlined). No
+ * haptic of its own, as in All Radio Tools: the start actions add their confirm.
  */
 @Composable
 fun PillButton(
@@ -55,13 +56,12 @@ fun PillButton(
     enabled: Boolean = true,
 ) {
     val shape = RoundedCornerShape(size.height / 2)
-    val haptics = AllcastTheme.haptics
     Row(
         modifier
             .height(size.height)
             .clip(shape)
             .background(if (enabled) bg else cs.onSurface.copy(alpha = 0.12f))
-            .clickable(enabled = enabled, role = Role.Button) { haptics.confirm(); onClick() }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = size.padding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -73,7 +73,7 @@ fun PillButton(
             style = if (size == PillSize.Large) Txt.buttonLarge else Txt.buttonMedium,
             color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
         )
-        if (trailingIcon != null) Symbol(trailingIcon, size = size.icon, filled = iconFilled, tint = color, description = null)
+        if (trailingIcon != null) Symbol(trailingIcon, size = 22.dp, tint = color, description = null)
     }
 }
 

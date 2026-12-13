@@ -183,11 +183,10 @@ fun AllcastSwitch(
     accent: Color = cs.primary,
     onAccent: Color = cs.onPrimary,
 ) {
-    val haptics = AllcastTheme.haptics
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 44.dp) {
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange?.let { cb -> { v: Boolean -> haptics.tick(); cb(v) } },
+            onCheckedChange = onCheckedChange,
             modifier = modifier,
             thumbContent = if (checked) {
                 { Symbol(Sym.Check, size = 16.dp, tint = accent, description = null) }
@@ -203,23 +202,18 @@ fun AllcastSwitch(
 }
 
 /**
- * Fixed-length arc spinner: radius 9/24 and stroke 3/24 of [size], track in the accent at 20 %, arc ≈ 32 % of the
- * circumference with round caps, one turn per second.
+ * All Radio Tools' spinner: a 90° arc in [color] with round caps over a `surfaceContainerHighest` track, 3 dp stroke,
+ * one turn per 800 ms.
  */
 @Composable
 fun CircularSpinner(size: Dp = 24.dp, color: Color = AllcastTheme.accent.accent, modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "spinner")
-    val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "spinner")
-    Canvas(modifier.size(size).graphicsLayer { rotationZ = angle }) {
-        val u = this.size.minDimension / 24f
-        val r = 9f * u
-        val stroke = 3f * u
-        drawCircle(color.copy(alpha = 0.2f), r, style = Stroke(stroke))
-        drawArc(
-            color, startAngle = -90f, sweepAngle = 360f * 18f / 56.55f, useCenter = false,
-            topLeft = Offset(center.x - r, center.y - r), size = Size(2 * r, 2 * r),
-            style = Stroke(stroke, cap = StrokeCap.Round),
-        )
+    val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "spinner")
+    val track = cs.surfaceContainerHighest
+    Canvas(modifier.size(size)) {
+        val sw = 3.dp.toPx()
+        drawCircle(track, size.toPx() / 2 - sw / 2, style = Stroke(sw))
+        drawArc(color, a, 90f, false, Offset(sw / 2, sw / 2), Size(this.size.width - sw, this.size.height - sw), style = Stroke(sw, cap = StrokeCap.Round))
     }
 }
 
@@ -347,8 +341,8 @@ fun PageIndicator(count: Int, current: Int, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { i ->
             val active = i == current
-            val w by animateDpAsState(if (active) 28.dp else 8.dp, Motion.standard(), label = "dotW")
-            val c by animateColorAsState(if (active) cs.primary else cs.outlineVariant, tween(250), label = "dotC")
+            val w by animateDpAsState(if (active) 28.dp else 8.dp, spring(0.7f, 450f), label = "dotW")
+            val c by animateColorAsState(if (active) cs.primary else cs.outlineVariant, tween(250, easing = Motion.Emphasized), label = "dotC")
             Box(Modifier.width(w).height(8.dp).clip(RoundedCornerShape(4.dp)).background(c))
         }
     }

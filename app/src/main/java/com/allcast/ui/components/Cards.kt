@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +79,9 @@ fun Modifier.selectionRing(color: Color, radius: Dp, width: Dp = 3.dp, gap: Dp =
     )
 }
 
+/** Set by a scrolling page: its cards rise in when they appear (All Radio Tools' entrance). */
+val LocalCardEntrance = staticCompositionLocalOf { false }
+
 /** `surfaceContainerLow` card with 24 dp corners. */
 @Composable
 fun SectionCard(
@@ -91,6 +94,8 @@ fun SectionCard(
 ) {
     Column(
         modifier
+            // On a page, a card that comes in (a page opened, a section that appears) rises into place.
+            .then(if (LocalCardEntrance.current) Modifier.fadeUp() else Modifier)
             .fillMaxWidth()
             .clip(shape)
             .background(color)
@@ -100,7 +105,7 @@ fun SectionCard(
     )
 }
 
-/** r32 card in the protocol container, content in on-container (padding 20/20/16 by default). */
+/** r32 card in the protocol container, rising into place when it appears, content in on-container (padding 20/20/16 by default). */
 @Composable
 fun HeroCard(
     modifier: Modifier = Modifier,
@@ -111,7 +116,7 @@ fun HeroCard(
 ) {
     CompositionLocalProvider(LocalContentColor provides onContainer) {
         Column(
-            modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(container).padding(padding),
+            modifier.fadeUp().fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(container).padding(padding),
             content = content,
         )
     }
@@ -119,7 +124,7 @@ fun HeroCard(
 
 /**
  * Banner tinted at 12 % (`TintedBanner` / `TipCard` / `InfoNote`): r24, padding 12/4/12/16, icon 22 in [tint], title
- * RF 14/20 600, body RF 13/18, optional 44 dp dismiss button.
+ * RF 14/20 600, body RF 13/18, optional 36 dp dismiss button (All Radio Tools' AdviceCard).
  */
 @Composable
 fun TintedBanner(
@@ -141,16 +146,13 @@ fun TintedBanner(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        // The glyph's line is taller than the icon: a 22 dp box keeps the glyph 2 dp below the top, as in the mockups.
-        Box(Modifier.padding(top = 2.dp).size(22.dp), contentAlignment = Alignment.Center) {
-            Symbol(icon, Modifier.wrapContentSize(unbounded = true), size = 22.dp, filled = iconFilled, tint = tint, description = null)
-        }
+        Symbol(icon, Modifier.padding(top = 2.dp), size = 22.dp, filled = iconFilled, tint = tint, description = null)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = Txt.sectionHeader.cssLineBox(), color = cs.onSurface)
             Text(body, style = Txt.supporting.cssLineBox(), color = cs.onSurfaceVariant)
         }
         if (onDismiss != null) {
-            IconCircleButton(Sym.Close, onDismiss, Modifier.offset(y = (-4).dp), size = 44.dp, iconSize = 22.dp, tint = cs.onSurface, label = dismissLabel)
+            IconCircleButton(Sym.Close, onDismiss, size = 36.dp, tint = cs.onSurface, label = dismissLabel)
         }
     }
 }

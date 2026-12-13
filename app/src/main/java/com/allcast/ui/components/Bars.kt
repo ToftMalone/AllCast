@@ -1,14 +1,22 @@
 package com.allcast.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.allcast.R
-import com.allcast.model.Protocol
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.Sym
@@ -152,90 +158,121 @@ fun PulseDot(color: Color, size: Dp = 12.dp, live: Boolean = true, periodMs: Int
 enum class DockLeading { Deselect, AllDevices }
 
 /**
- * Per-device floating dock: h64, padding 8, gap 6, r32 on the protocol container, floating shadow. Leading 48 dp
- * circle (`close` « Désélectionner » or `grid_view` « Tous les appareils »), then the Écran tab (Allcast casts only the
- * screen; a photo goes to the TV by mirroring): selected, an accent pill (min-w 128, h48, r24, FILL 1 icon + RF 14/20
- * 600 label), else a 48 dp icon. On the home screen with a device picked, it is not selected ([screenSelected] false,
- * as in All Radio Tools): the user then picks what to do.
+ * Per-device floating dock, ported from All Radio Tools: h64, padding 8, gap 6, r32 on the accent container, 14 dp
+ * elevation shadow. It squashes when it appears and each time [key] (the device) changes. Leading 48 dp circle
+ * (`close` « Désélectionner » or `grid_view` « Tous les appareils »), its glyph popping when it switches, then the
+ * Écran tab (Allcast casts only the screen; a photo goes to the TV by mirroring). On the home screen with a device
+ * picked, the tab is not selected ([screenSelected] false): the user then picks what to do. Colours come from
+ * LocalAccent, which cross-fades with the device's protocol.
  */
 @Composable
 fun FloatingDock(
-    protocol: Protocol,
+    key: Any,
     screenSelected: Boolean,
     onScreen: () -> Unit,
     leading: DockLeading,
     onLeading: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val roles = AllcastTheme.protocols[protocol]
+    val acc = AllcastTheme.accent
+    val shadow = AllcastTheme.protocols.shadow
     val shape = RoundedCornerShape(32.dp)
     val dockLabel = S(R.string.dock_semantics)
+    val squash = remember { Animatable(0f) }
+    LaunchedEffect(key) {
+        squash.snapTo(1f)
+        launch { squash.animateTo(0f, spring(0.5f, 500f)) }
+    }
     Row(
         modifier
+            .graphicsLayer {
+                scaleX = 1f + 0.06f * squash.value
+                scaleY = 1f - 0.1f * squash.value
+            }
             .semantics { paneTitle = dockLabel; isTraversalGroup = true }
-            .floatingShadow(shape, 8.dp, 22.dp)
+            .shadow(14.dp, shape, ambientColor = shadow, spotColor = shadow)
             .clip(shape)
-            .background(roles.container)
-            .padding(8.dp)
-            .height(48.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .background(acc.container)
+            .height(64.dp)
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        IconCircleButton(
-            if (leading == DockLeading.Deselect) Sym.Close else Sym.GridView,
-            onLeading,
-            tint = roles.onContainer,
-            label = S(if (leading == DockLeading.Deselect) R.string.dock_deselect else R.string.dock_all_devices),
-        )
-        DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), screenSelected, roles.accent, roles.onAccent, roles.onContainer, onScreen)
+        val deselect = leading == DockLeading.Deselect
+        val leadingLabel = S(if (deselect) R.string.dock_deselect else R.string.dock_all_devices)
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onLeading),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.pop(key = deselect)) {
+                Symbol(if (deselect) Sym.Close else Sym.GridView, size = 24.dp, tint = acc.onContainer, description = leadingLabel)
+            }
+        }
+        DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), screenSelected, onScreen)
     }
 }
 
+/**
+ * A tab of the dock (All Radio Tools' TabButton): its icon alone, or opened into a pill with its label. Opening and
+ * closing, the pill's own colour fades in and out, the icon fills, and the icon and label slide with the pill's width,
+ * clipped by it rather than squeezed into an ellipsis.
+ */
 @Composable
-private fun DockTabButton(
-    icon: String,
-    label: String,
-    active: Boolean,
-    accent: Color,
-    onAccent: Color,
-    onContainer: Color,
-    onClick: () -> Unit,
-) {
-    val haptics = AllcastTheme.haptics
-    val bg by animateColorAsState(if (active) accent else accent.copy(alpha = 0f), tween(250, easing = Motion.Emphasized), label = "tabBg")
-    val fg by animateColorAsState(if (active) onAccent else onContainer, tween(250, easing = Motion.Emphasized), label = "tabFg")
-    val minW by animateDpAsState(if (active) 128.dp else 48.dp, spring(0.7f, 420f), label = "tabW")
-    Row(
+private fun DockTabButton(icon: String, label: String, active: Boolean, onClick: () -> Unit) {
+    val acc = AllcastTheme.accent
+    val style = Txt.sectionHeader
+    // Open, the tab is as wide as its label needs (longer in some languages), never under 128 dp.
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelW = remember(label) { with(density) { measurer.measure(label, style).size.width.toDp() } }
+    val open = maxOf(128.dp, TabIcon + TabGap + labelW + 32.dp)
+    val width by animateDpAsState(if (active) open else TabClosed, Motion.standard(), label = "tabW")
+    val shown by animateFloatAsState(if (active) 1f else 0f, tween(250, easing = Motion.Emphasized), label = "tabOn")
+    // How far open the pill is: the content (icon, then the label at its full width) stays centred as it grows.
+    val opened = ((width - TabClosed) / (open - TabClosed)).coerceIn(0f, 1f)
+    val fg = lerp(acc.onContainer, acc.onAccent, shown)
+    Box(
         Modifier
-            .widthIn(min = minW)
+            .width(width)
             .height(48.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(bg)
-            .semantics { this.selected = active; if (!active) contentDescription = label }
-            .clickable(enabled = !active, role = Role.Tab) { haptics.segment(); onClick() }
-            .padding(horizontal = if (active) 20.dp else 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(acc.accent.copy(alpha = acc.accent.alpha * shown))
+            .semantics { this.selected = active; contentDescription = label }
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Symbol(icon, size = 24.dp, filled = active, tint = fg, description = null)
-        AnimatedVisibility(
-            active,
-            enter = fadeIn(tween(200, 80)) + expandHorizontally(spring(0.8f, 420f)),
-            exit = fadeOut(tween(100)) + shrinkHorizontally(spring(0.8f, 420f)),
+        Row(
+            Modifier
+                .offset { IntOffset(((width - TabIcon - (TabGap + labelW) * opened) / 2).roundToPx(), 0) }
+                .wrapContentWidth(Alignment.Start, unbounded = true),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = Txt.sectionHeader, color = fg, maxLines = 1, softWrap = false)
+            Box {
+                Symbol(icon, Modifier.graphicsLayer { alpha = 1f - shown }, size = TabIcon, tint = fg, description = null)
+                Symbol(icon, Modifier.graphicsLayer { alpha = shown }, size = TabIcon, filled = true, tint = fg, description = null)
+            }
+            if (shown > 0.01f) {
+                Text(
+                    label, Modifier.padding(start = TabGap).graphicsLayer { alpha = shown }.clearAndSetSemantics {},
+                    style = style, color = fg, maxLines = 1, softWrap = false,
+                )
+            }
         }
     }
 }
 
-/** 150 dp scrim behind the dock: `surface` from transparent to 92 % to opaque. */
+private val TabClosed = 48.dp
+private val TabIcon = 24.dp
+private val TabGap = 6.dp
+
+/** 150 dp scrim behind the dock: `background` from transparent to 92 % to opaque, as in All Radio Tools. */
 @Composable
 fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 150.dp) {
-    val s = cs.surface
+    val bg = cs.background
     Box(
         modifier
             .fillMaxWidth()
             .height(height)
-            .background(Brush.verticalGradient(0f to s.copy(alpha = 0f), 0.5f to s.copy(alpha = 0.92f), 1f to s)),
+            .background(Brush.verticalGradient(listOf(Color.Transparent, bg.copy(alpha = 0.92f), bg))),
     )
 }

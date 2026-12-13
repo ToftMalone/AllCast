@@ -56,7 +56,7 @@ fun UpdateDialog(updater: AppUpdater) {
     val s = state as? UpdateState.Available ?: return
     AlertDialog(
         onDismissRequest = { updater.postpone() },
-        icon = { Symbol(Sym.SystemUpdate, size = 28.dp, tint = cs.primary, description = null) },
+        icon = { Symbol(Sym.Update, size = 28.dp, tint = cs.primary, description = null) },
         title = { Text(S(R.string.update_version_available, s.info.version)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -155,10 +155,10 @@ fun UpdateBanner(updater: AppUpdater, modifier: Modifier = Modifier) {
                     LevelTrack(s.progress, cs.inversePrimary, track = fg.copy(alpha = 0.25f))
                 }
                 is UpdateState.NeedsPermission -> {
-                    Line(Sym.ShieldLock, S(R.string.update_allow_install), S(R.string.update_allow_install_body, s.info.version))
+                    Line(Sym.Shield, S(R.string.update_allow_install), S(R.string.update_allow_install_body, s.info.version))
                     PillButton(S(R.string.update_open_setting), { updater.openInstallPermissionSettings() }, Modifier.fillMaxWidth(), bg = cs.inversePrimary, fg = cs.onSurface, size = PillSize.Medium)
                 }
-                is UpdateState.Installing -> Line(Sym.SystemUpdate, S(R.string.update_installing, s.info.version), S(R.string.update_confirm_in_android))
+                is UpdateState.Installing -> Line(Sym.Update, S(R.string.update_installing, s.info.version), S(R.string.update_confirm_in_android))
                 is UpdateState.Failed -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Symbol(Sym.Error, size = 24.dp, tint = fg, description = null)

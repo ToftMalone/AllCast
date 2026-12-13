@@ -1,5 +1,10 @@
 package com.allcast.ui.onboarding
 
+import com.allcast.ui.theme.Motion
+import com.allcast.ui.components.rise
+import com.allcast.ui.components.pop
+import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.animateColorAsState
 import android.Manifest
 import com.allcast.discovery.DiscoveryPermissions
 import com.allcast.ui.home.rememberNetworkAccessRequest
@@ -13,13 +18,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -234,14 +236,15 @@ private fun WelcomePage() {
 @Composable
 private fun ProtocolShapes(modifier: Modifier = Modifier) {
     @Composable
-    fun cell(p: Protocol, kind: ShapeKind, periodMs: Int, reverse: Boolean) =
-        ProtocolShape(p, size = 137.dp, kind = kind, glyphSize = 52.dp, periodMs = periodMs, reverse = reverse)
+    fun cell(i: Int, p: Protocol, kind: ShapeKind, periodMs: Int, reverse: Boolean) =
+        // Each shape pops in after the one before (All Radio Tools' welcome page).
+        ProtocolShape(p, Modifier.pop(i * 90), size = 137.dp, kind = kind, glyphSize = 52.dp, periodMs = periodMs, reverse = reverse)
     Column(modifier.width(288.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            cell(Protocol.GoogleCast, ShapeKind.Cookie9, 24_000, false)
-            cell(Protocol.AirPlay, ShapeKind.Clover4, 30_000, true)
+            cell(0, Protocol.GoogleCast, ShapeKind.Cookie9, 24_000, false)
+            cell(1, Protocol.AirPlay, ShapeKind.Clover4, 30_000, true)
         }
-        cell(Protocol.Miracast, ShapeKind.Cookie12, 36_000, false)
+        cell(2, Protocol.Miracast, ShapeKind.Cookie12, 36_000, false)
     }
 }
 
@@ -299,14 +302,14 @@ private fun PermissionsPage(vm: MainViewModel) {
             val networkTitle = S(R.string.onboarding_perm_network)
             PermissionRow(0, Sym.Lan, Protocol.GoogleCast, networkTitle, S(R.string.onboarding_perm_network_body)) {
                 AccessPill(network, Protocol.GoogleCast, networkTitle) {
-                    haptics.tick()
+                    haptics.confirm()
                     requestNetwork()
                 }
             }
             val notificationsTitle = S(R.string.onboarding_perm_notifications)
             PermissionRow(1, Sym.Notifications, Protocol.AirPlay, notificationsTitle, S(R.string.onboarding_perm_notifications_body)) {
                 AccessPill(notifications, Protocol.AirPlay, notificationsTitle) {
-                    haptics.tick()
+                    haptics.confirm()
                     if (Build.VERSION.SDK_INT < 33 || blocked(ASKED_NOTIFICATIONS, listOf(Manifest.permission.POST_NOTIFICATIONS))) {
                         context.openNotificationSettings()
                     } else {
@@ -345,6 +348,8 @@ private fun PermissionRow(
 ) {
     SegmentedListItem(
         index, 3,
+        // The rows rise in one after the other (All Radio Tools' permissions page).
+        Modifier.rise(index, 60),
         inner = 8.dp,
         padding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
     ) {
@@ -359,64 +364,47 @@ private fun PermissionRow(
     }
 }
 
-/** « Accordée » once granted, « Autoriser » (in the row's accent) until then; the change cross-fades. */
+/**
+ * « Autoriser » (a 36 dp filled pill, padding 0 × 14, r18, in the row's accent) until granted, then « Accordée »
+ * (padding 0 12 0 8, 1 dp `outlineVariant` stroke, `check` 18 popping in and RF 13/18 700 in the success green). One
+ * pill whose fill fades out, as in All Radio Tools; a 44 dp touch target around it.
+ */
 @Composable
 private fun AccessPill(access: Access, tint: Protocol, title: String, onRequest: () -> Unit) {
-    AnimatedContent(
-        access,
-        transitionSpec = { (fadeIn(tween(220, 90)) + scaleIn(tween(220, 90), initialScale = 0.85f)).togetherWith(fadeOut(tween(90))) },
-        contentAlignment = Alignment.CenterEnd,
-        label = "access",
-    ) { a ->
-        when (a) {
-            Access.Granted -> GrantedPill()
-            Access.Request -> RequestButton(tint, title, onRequest)
-        }
-    }
-}
-
-/** h36, padding 0 12 0 8, r18, 1 dp `outlineVariant` stroke; `check` 18 and RF 13/18 700 in the success green. */
-@Composable
-private fun GrantedPill() {
-    val success = AllcastTheme.protocols.success
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier.height(36.dp).border(1.dp, cs.outlineVariant, shape).padding(start = 8.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Symbol(Sym.Check, size = 18.dp, tint = success, description = null)
-        Text(S(R.string.onboarding_perm_granted), style = Txt.pillLabel.css(), color = success, maxLines = 1, softWrap = false)
-    }
-}
-
-/** « Autoriser »: a 36 dp filled pill (padding 0 × 14, r18) in the [tint] accent, inside a 44 dp touch target. */
-@Composable
-private fun RequestButton(tint: Protocol, title: String, onClick: () -> Unit) {
     val roles = AllcastTheme.protocols[tint]
+    val success = AllcastTheme.protocols.success
+    val granted = access == Access.Granted
+    val shape = RoundedCornerShape(18.dp)
+    val bg by animateColorAsState(if (granted) Color.Transparent else roles.accent, tween(250, easing = Motion.Emphasized), label = "permBg")
     val interaction = remember { MutableInteractionSource() }
     val label = S(R.string.onboarding_perm_allow_a11y, title)
     Box(
         Modifier
             .height(44.dp)
-            .semantics { contentDescription = label }
-            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick),
+            .then(
+                if (granted) Modifier
+                else Modifier.semantics { contentDescription = label }
+                    .clickable(interaction, indication = null, role = Role.Button, onClick = onRequest),
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Row(
             Modifier
                 .height(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(roles.accent)
+                .clip(shape)
+                .background(bg)
+                .then(if (granted) Modifier.border(1.dp, cs.outlineVariant, shape) else Modifier)
                 .indication(interaction, ripple(color = roles.onAccent))
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
+                .padding(start = if (granted) 8.dp else 14.dp, end = if (granted) 12.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (granted) Box(Modifier.pop(key = true)) { Symbol(Sym.Check, size = 18.dp, tint = success, description = null) }
             Text(
-                S(R.string.onboarding_perm_allow),
-                Modifier.clearAndSetSemantics {},
+                S(if (granted) R.string.onboarding_perm_granted else R.string.onboarding_perm_allow),
+                if (granted) Modifier else Modifier.clearAndSetSemantics {},
                 style = Txt.pillLabel.css(),
-                color = roles.onAccent,
+                color = if (granted) success else roles.onAccent,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -466,7 +454,7 @@ private fun ReadyPage(vm: MainViewModel) {
     val devices by vm.devices.collectAsStateWithLifecycle()
     val discovery by vm.discovery.collectAsStateWithLifecycle()
     PageColumn(Arrangement.Center, Alignment.CenterHorizontally) {
-        ExpressiveShape(ShapeKind.Cookie9, 160.dp, cs.primary, periodMs = 30_000, reverse = false) {
+        ExpressiveShape(ShapeKind.Cookie9, 160.dp, cs.primary, Modifier.pop(), periodMs = 30_000, reverse = false) {
             Symbol(Sym.Check, size = 72.dp, tint = cs.onPrimary, description = null)
         }
         Text(

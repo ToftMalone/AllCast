@@ -1,5 +1,7 @@
 package com.allcast.ui.settings
 
+import com.allcast.ui.components.rise
+import androidx.compose.runtime.key
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.animateColorAsState
@@ -106,7 +108,7 @@ fun JournalScreen(vm: MainViewModel) {
                 )
             } else {
                 SettingsGroup {
-                    entries.forEachIndexed { i, e -> JournalRow(i, entries.size, e) }
+                    entries.forEachIndexed { i, e -> key(e) { JournalRow(i, entries.size, e, Modifier.rise(i)) } }
                 }
             }
         }
@@ -118,8 +120,8 @@ fun JournalScreen(vm: MainViewModel) {
  * monospace (in `error` when the step failed). Technical words, untranslated: they are for the developer.
  */
 @Composable
-private fun JournalRow(index: Int, count: Int, e: CastJournal.Entry) {
-    SegmentedListItem(index, count, inner = 6.dp) {
+private fun JournalRow(index: Int, count: Int, e: CastJournal.Entry, modifier: Modifier = Modifier) {
+    SegmentedListItem(index, count, modifier, inner = 6.dp) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("${CastJournal.time(e.at)}  ${e.device}", style = Txt.rowTitle, color = cs.onSurface)
             Text(

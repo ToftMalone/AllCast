@@ -32,8 +32,9 @@ fun PulseRings(color: Color, size: Dp, modifier: Modifier = Modifier, count: Int
 
 /**
  * Empty or error state (`EmptyState` / `StateMessage`): a 120 dp Cookie 9 in `surfaceContainerHighest` spinning in
- * 40 s with a 52 dp icon, title GSF 26/32 (mt 28), body RF 15/22 max 300 wide in balanced lines (mt 10), optional
- * [status] (mt 16), then the [primary] button (mt 28) and the [secondary] one (mt 8).
+ * 40 s with a filled 52 dp icon, title GSF 26/32 (mt 28), body RF 15/22 max 300 wide in balanced lines (mt 10), optional
+ * [status] (mt 16), then the [primary] button (mt 28) and the [secondary] one (mt 8). It rises into place
+ * (All Radio Tools' StatePanel).
  */
 @Composable
 fun EmptyState(
@@ -46,13 +47,13 @@ fun EmptyState(
     secondary: (@Composable () -> Unit)? = null,
     shape: @Composable () -> Unit = {
         ExpressiveShape(ShapeKind.Cookie9, 120.dp, cs.surfaceContainerHighest, periodMs = 40_000, reverse = false) {
-            Symbol(icon, size = 52.dp, tint = cs.onSurfaceVariant, description = null)
+            Symbol(icon, size = 52.dp, filled = true, tint = cs.onSurfaceVariant, description = null)
         }
     },
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
 ) {
     Column(
-        modifier.fillMaxWidth().padding(contentPadding),
+        modifier.fillMaxWidth().padding(contentPadding).fadeUp(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

@@ -442,10 +442,8 @@ ProvideAccent(lastNet) {
 ```
 - The dock is visible **on Home whenever a card is selected**. That is the spec's "Accueil-selection" state: its leading icon is `close` and it deselects. It stays visible on the Dashboard and Tools pages, where the icon is `grid_view` and closes the page.
 - The scrim matches the spec exactly: 150 dp, transparent → background at 92 % → background. Note that both the scrim and the dock receive the same `modifier` (aligned BottomCenter).
-- Allcast:
-  - Visible when `device != null && page in {Home, Screen, Media}` and on `Sub(Miracast)` (spec 03 shows the dock there).
-  - Hidden on other `Sub` pages, Settings and Changelog.
-  - Tab mapping: `Screen` and `Media`.
+- Allcast (now): visible on Home once a device is picked and on its device page (the Miracast page included); one
+  « Écran » tab, never selected on Home. Ported line for line otherwise; see `theme.md` §8.
 - The spec says the dock sits "bottom 44 dp" from the frame. ART uses 28 dp above the navigation-bar inset; keep ART's value.
 
 ### 4.6 `private fun Snackbar(toaster: Toaster, inTool: Boolean, modifier: Modifier)`
@@ -457,7 +455,7 @@ ProvideAccent(lastNet) {
   - `.fillMaxWidth().graphicsLayer { translationY = y * 20.dp.toPx(); alpha = 1f - y }.clip(RoundedCornerShape(8.dp)).background(cs.inverseSurface)`
   - `.clickable(enabled = msg != null) { toaster.dismiss(serial) }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp)`
 - Text: `Modifier.weight(1f)`, `rf(14, 20)`, `inverseOnSurface`. Action: `S(R.string.snackbar_ok)` ("OK"), `Modifier.padding(start = 12.dp)`, `rf(14, 20, 600)`, `inversePrimary`.
-- Allcast: `inTool` becomes "dock hidden" (`page is Page.Sub`).
+- Allcast: `inTool` becomes "no dock": 108 dp where the dock shows, 24 dp elsewhere.
 
 ---
 

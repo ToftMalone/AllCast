@@ -1226,3 +1226,34 @@ private const val SPLASH_MAX_WAIT_MS = 1_200L; internal const val SPLASH_EXIT_MS
 - **`rise`, `pop`, `fadeUp` and `fresh` are `@Composable` modifier functions.** They are fine at call sites but cannot be used from non-composable modifier chains.
 - **Splash attributes are platform API 31+.** If Allcast's minSdk is below 31, use `core-splashscreen`. Dynamic colour also needs 31+, hence the Rose fallback.
 - **License.** All Radio Tools is **GPL-3.0** (`LICENSE`). Copying these files makes Allcast a derivative unless the copyright holder (the same studio) licenses it otherwise. Confirm before publishing. `ADDITIONAL-TERMS.md` (OnAir attribution) covers only the ported decoders, not this UI code.
+
+## 8. Allcast today: dock, icons and motion aligned on All Radio Tools
+
+The owner asked for the floating dock, the icons and the animations to be exactly All Radio Tools'. Where Allcast's
+mockup differed, ART won. What that changed in Allcast:
+
+- **Icon font**: `fetch_fonts.py` asks for `opsz 24` again (it had moved to `opsz 48` to match the mockup's thinner SVG
+  paths), so every glyph has ART's stroke. `Symbol` no longer forces a size × size box: it is ART's plain `Text`.
+  Glyphs taken from ART: `update` and `shield` in the update window, `new_releases` for the release notes, and the
+  names `vibration` / `screen_lock_portrait`.
+- **Dock** (`components/Bars.kt` `FloatingDock`, `AllcastApp.kt` `DockLayer`): ART's `Dock.kt` ported line for line.
+  It has a 14 dp elevation shadow and squashes when it appears and when the device changes. Its leading glyph pops
+  when it switches. The tab's width springs (`standard()`), and the outlined icon fades into the filled one while the
+  label, clipped by the pill, slides with it. Its colours follow the cross-fading `LocalAccent`. A tab press fires no
+  haptic. The dock sits 28 dp above the navigation bar, hidden at 180 dp, and enters with `Motion.bouncy()`. The
+  device is kept, so the dock still animates out when its device drops off the list. The scrim fades to `background`.
+  The snackbar sits at 108 dp above the dock, 24 dp without it. Pages keep 128 dp clear under their content.
+  Allcast keeps its single « Écran » tab, never selected on Home.
+- **Motion**: `Motion.bouncy()` / `emphasized()`, `rise` and `fadeUp` are ART's. The cards of every page rise
+  (`LocalCardEntrance`, `HeroCard`, `EmptyState`). List rows rise: the technical log, search results (once), the
+  onboarding permissions and the release notes. Inside an open page, pages fade through, sliding up by 1/60. Settings,
+  the log and search slide in 25 % from the right. Opening a page fires `confirm`. Home cards use ART's
+  `standard()` scale, 250 ms alpha, 200 ms ring and 0 → 10 dp elevation shadow. A dimmed card takes the selection
+  (`segment`). The onboarding shapes and badge pop, and the access pill fades its fill, with its check popping in.
+  The page dots use `spring(0.7, 450)`. The spinner is ART's (90° arc, 800 ms). `BlinkDot` and `PulseRing` default to
+  1 600 ms. Switch rows and `PillButton` fire no haptic of their own; the start actions fire `confirm`.
+- **Launcher and splash**: the cookie is drawn at ART's biscuit size, and the splash follows ART's timings, ring
+  included.
+- Left as they were: the classic-icon notification glyphs (Allcast keeps Rounded Symbols there, like everywhere in the
+  app); ART's update row in Settings (a feature, not a style: Allcast checks from « À propos »); the 6 extra roles
+  Allcast's scheme cross-fade animates.

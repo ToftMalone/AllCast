@@ -1,5 +1,6 @@
 package com.allcast.ui.home
 
+import com.allcast.ui.components.rise
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +66,8 @@ fun SearchScreen(vm: MainViewModel) {
             fieldLabel = S(R.string.home_search_hint),
         )
         val insets = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues()
+        // A row rises once, the first time it shows: scrolling back to it does not replay its entrance.
+        val shown = remember { HashSet<String>() }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 24.dp + insets.calculateBottomPadding()),
@@ -72,7 +75,11 @@ fun SearchScreen(vm: MainViewModel) {
             if (deviceHits.isNotEmpty()) {
                 item(key = "h:devices") { SectionHeader(S(R.string.home_section_devices)) }
                 itemsIndexed(deviceHits, key = { _, d -> "d:" + d.id }) { i, d ->
-                    DeviceResult(vm, d, i, deviceHits.size, Modifier.padding(top = if (i == 0) 8.dp else 4.dp))
+                    val enter = remember { shown.add(d.id) }
+                    DeviceResult(
+                        vm, d, i, deviceHits.size,
+                        Modifier.padding(top = if (i == 0) 8.dp else 4.dp).then(if (enter) Modifier.rise(i, 25) else Modifier),
+                    )
                 }
             }
             if (q.isNotEmpty() && deviceHits.isEmpty()) {

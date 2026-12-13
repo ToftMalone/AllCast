@@ -59,6 +59,7 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
     val protocol = Protocol.Miracast
     // Samsung phones mirror to Miracast TVs with Smart View; elsewhere the tool, if any, is in the cast settings.
     val smartView = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
@@ -82,8 +83,8 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
             onTrailing = { help = true },
         )
         Column(
-            // The last item clears the dock (64 + 24 above the navigation bar).
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 120.dp),
+            // The last item clears the dock (All Radio Tools' 128 dp dock space).
+            Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             HeroCard {
@@ -116,6 +117,7 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
             PillButton(
                 action,
                 onClick = {
+                    haptics.confirm()
                     when (openSystemCast(context) { opened, detail -> vm.journalHandOff(device.name, opened, detail) }) {
                         HandOff.Opened -> Unit
                         HandOff.SmartViewFailed -> toaster.show(smartViewFailed)

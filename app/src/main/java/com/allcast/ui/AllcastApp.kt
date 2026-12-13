@@ -8,7 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.allcast.ui.components.LocalCardEntrance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -135,7 +136,8 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 }
                 com.allcast.ui.update.UpdateBanner(vm.updater, Modifier.align(Alignment.TopCenter))
                 if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater)
-                Snackbar(toaster, Modifier.align(Alignment.BottomCenter))
+                val dock = settings.onboardingDone && dockVisible(vm.nav.collectAsStateWithLifecycle().value)
+                Snackbar(toaster, dock, Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -160,7 +162,8 @@ private fun MainShell(vm: MainViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    // Container transform: a device page grows out of its card, the other pages rise over the home screen.
+    // Container transform: a device page grows out of its card, the other pages slide in from the right over the home
+    // screen (All Radio Tools' settings page).
     val progress = remember { Animatable(0f) }
     val contentAlpha = remember { Animatable(0f) }
     val back = remember { Animatable(0f) }
@@ -176,6 +179,7 @@ private fun MainShell(vm: MainViewModel) {
                 progress.snapTo(0f)
                 contentAlpha.snapTo(0f)
             }
+            haptics.confirm()
             launch { contentAlpha.animateTo(1f, tween(300, if (closing) 0 else 120, Motion.Emphasized)) }
             progress.animateTo(1f, tween(520, easing = Motion.Emphasized))
         } else if (shown != null) {
@@ -232,7 +236,7 @@ private fun MainShell(vm: MainViewModel) {
                                 val sc = 1f - 0.1f * b
                                 scaleX = sc; scaleY = sc
                                 if (origin == null) {
-                                    translationY = (1f - p) * 48.dp.toPx()
+                                    translationX = (1f - p) * size.width * 0.25f
                                     alpha = p
                                 }
                                 clip = true
@@ -262,32 +266,38 @@ private fun PageHost(vm: MainViewModel, page: Page) {
         targetState = page,
         contentKey = { if (it is Page.Device) "device:${it.id}" else it::class },
         transitionSpec = {
-            (fadeIn(tween(220, 90, Motion.Emphasized)) + scaleIn(tween(300, easing = Motion.Emphasized), initialScale = 0.92f))
+            (fadeIn(tween(400, 90, Motion.Emphasized)) + slideInVertically(tween(400, 90, Motion.Emphasized)) { it / 60 })
                 .togetherWith(fadeOut(tween(90)))
         },
         label = "page",
     ) { p ->
-        when (p) {
-            Page.Home -> Box(Modifier.fillMaxSize())
-            Page.Search -> SearchScreen(vm)
-            is Page.Device -> {
-                // Recomposes with discovery's list; a device a cast holds stays drawn while the list is rebuilt.
-                vm.devices.collectAsStateWithLifecycle().value
-                vm.pick.collectAsStateWithLifecycle().value
-                val d = vm.device(p.id)
-                when {
-                    d == null -> Box(Modifier.fillMaxSize())
-                    // Miracast picked on the home screen, or no other protocol mirrors: the phone's own cast panel.
-                    d.mirrorsThroughSystem || vm.chosen(d)?.throughSystem == true -> MiracastScreen(vm, d)
-                    else -> DeviceScreenTab(vm, d)
-                }
+        // On a page, the cards rise into place as they appear (All Radio Tools' PageColumn).
+        CompositionLocalProvider(LocalCardEntrance provides true) { PageContent(vm, p) }
+    }
+}
+
+@Composable
+private fun PageContent(vm: MainViewModel, p: Page) {
+    when (p) {
+        Page.Home -> Box(Modifier.fillMaxSize())
+        Page.Search -> SearchScreen(vm)
+        is Page.Device -> {
+            // Recomposes with discovery's list; a device a cast holds stays drawn while the list is rebuilt.
+            vm.devices.collectAsStateWithLifecycle().value
+            vm.pick.collectAsStateWithLifecycle().value
+            val d = vm.device(p.id)
+            when {
+                d == null -> Box(Modifier.fillMaxSize())
+                // Miracast picked on the home screen, or no other protocol mirrors: the phone's own cast panel.
+                d.mirrorsThroughSystem || vm.chosen(d)?.throughSystem == true -> MiracastScreen(vm, d)
+                else -> DeviceScreenTab(vm, d)
             }
-            is Page.Connecting -> ConnectingScreen(vm, p.id)
-            is Page.Pin -> PinScreen(vm, p.id)
-            Page.Session -> SessionScreen(vm)
-            Page.Settings -> SettingsScreen(vm)
-            Page.Journal -> JournalScreen(vm)
         }
+        is Page.Connecting -> ConnectingScreen(vm, p.id)
+        is Page.Pin -> PinScreen(vm, p.id)
+        Page.Session -> SessionScreen(vm)
+        Page.Settings -> SettingsScreen(vm)
+        Page.Journal -> JournalScreen(vm)
     }
 }
 
@@ -299,48 +309,45 @@ private fun PageHost(vm: MainViewModel, page: Page) {
 private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     val page = nav.page
     val onDevicePage = page is Page.Device
-    val visible = (page == Page.Home && nav.selected != null) || onDevicePage
-    val id = (page as? Page.Device)?.id ?: nav.selected
-    var lastId by remember { mutableStateOf(id) }
-    if (id != null) lastId = id
+    val visible = dockVisible(nav)
     vm.devices.collectAsStateWithLifecycle().value
-    val device = vm.device(lastId) ?: return
-    val protocol = device.primary
+    // The last device shown is kept, so the dock still leaves with its animation when the device drops off the list.
+    val current = vm.device((page as? Page.Device)?.id ?: nav.selected)
+    var last by remember { mutableStateOf(current) }
+    if (current != null) last = current
+    val device = last ?: return
     val density = LocalDensity.current
-    val hidden = with(density) { 200.dp.toPx() }
+    val hidden = with(density) { 180.dp.toPx() }
     val offset = remember { Animatable(hidden) }
     LaunchedEffect(visible) {
-        if (visible) offset.animateTo(0f, spring(0.6f, 500f))
+        if (visible) offset.animateTo(0f, Motion.bouncy())
         else offset.animateTo(hidden, tween(350, easing = Motion.EmphasizedAccelerate))
     }
     if (!visible && offset.value >= hidden) return
     val haptics = AllcastTheme.haptics
-    Box(modifier.fillMaxWidth()) {
-        BottomFadeScrim(Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = offset.value * 0.8f })
-        ProvideAccent(protocol) {
-            androidx.compose.foundation.layout.Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(bottom = 24.dp)
-                    .graphicsLayer { translationY = offset.value },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                FloatingDock(
-                    protocol = protocol,
-                    // On the home screen nothing is selected yet: the user picks what to do (« Écran »).
-                    screenSelected = onDevicePage,
-                    onScreen = { vm.openDevice(device.id) },
-                    leading = if (onDevicePage) DockLeading.AllDevices else DockLeading.Deselect,
-                    onLeading = { haptics.tick(); if (onDevicePage) vm.home() else vm.select(null) },
-                )
-            }
-        }
+    // The page fades out under the dock instead of running into it; it leaves with the dock. It takes no touches.
+    BottomFadeScrim(modifier.graphicsLayer { translationY = offset.value * 0.8f })
+    ProvideAccent(device.primary) {
+        FloatingDock(
+            key = device.id,
+            // On the home screen nothing is selected yet: the user picks what to do (« Écran »).
+            screenSelected = onDevicePage,
+            onScreen = { vm.openDevice(device.id) },
+            leading = if (onDevicePage) DockLeading.AllDevices else DockLeading.Deselect,
+            onLeading = { haptics.tick(); if (onDevicePage) vm.home() else vm.select(null) },
+            modifier = modifier
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 28.dp)
+                .graphicsLayer { translationY = offset.value },
+        )
     }
 }
 
+/** Whether the dock shows: on the home screen once a device is picked, and on its pages. */
+private fun dockVisible(nav: NavState) = (nav.page == Page.Home && nav.selected != null) || nav.page is Page.Device
+
 @Composable
-private fun Snackbar(toaster: Toaster, modifier: Modifier) {
+private fun Snackbar(toaster: Toaster, dock: Boolean, modifier: Modifier) {
     val msg = toaster.message
     val serial = toaster.serial
     val y = remember { Animatable(1f) }
@@ -359,7 +366,8 @@ private fun Snackbar(toaster: Toaster, modifier: Modifier) {
     Row(
         modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(start = 16.dp, end = 16.dp, bottom = 120.dp)
+            // Above the dock, or near the bottom where the dock is hidden.
+            .padding(start = 16.dp, end = 16.dp, bottom = if (dock) 108.dp else 24.dp)
             .fillMaxWidth()
             .graphicsLayer {
                 translationY = y.value * 20.dp.toPx()

@@ -1,5 +1,6 @@
 package com.allcast.ui.settings
 
+import com.allcast.ui.components.rise
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,9 +29,7 @@ import com.allcast.R
 import com.allcast.ui.components.AllcastTextField
 import com.allcast.ui.components.Badge
 import com.allcast.ui.components.CircularSpinner
-import com.allcast.ui.components.Symbol
 import com.allcast.ui.theme.AllcastTheme
-import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 import com.allcast.ui.update.ChangelogList
@@ -52,7 +51,6 @@ import kotlinx.coroutines.CancellationException
 internal fun HelpDialog(onReplayIntro: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Symbol(Sym.Help, size = 24.dp, tint = cs.primary, description = null) },
         title = { Text(S(R.string.settings_help_title)) },
         text = { Text(S(R.string.settings_help_body), style = Txt.body, color = cs.onSurfaceVariant) },
         confirmButton = { TextButton(onDismiss) { Text(S(R.string.settings_ok)) } },
@@ -83,7 +81,6 @@ internal fun ChangelogDialog(updater: AppUpdater, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Symbol(Sym.ReleaseAlert, size = 24.dp, tint = cs.primary, description = null) },
         title = { Text(S(R.string.settings_changelog)) },
         text = {
             Column(
@@ -98,7 +95,7 @@ internal fun ChangelogDialog(updater: AppUpdater, onDismiss: () -> Unit) {
                     is Notes.Failed -> Text(S(R.string.settings_changelog_failed, n.message), style = Txt.body, color = cs.onSurfaceVariant)
                     is Notes.Loaded -> {
                         if (n.releases.isEmpty()) Text(S(R.string.settings_changelog_empty), style = Txt.body, color = cs.onSurfaceVariant)
-                        n.releases.forEach { ReleaseBlock(it) }
+                        n.releases.forEachIndexed { i, r -> ReleaseBlock(r, Modifier.rise(i)) }
                     }
                 }
             }
@@ -111,9 +108,9 @@ internal fun ChangelogDialog(updater: AppUpdater, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ReleaseBlock(r: ReleaseNote) {
+private fun ReleaseBlock(r: ReleaseNote, modifier: Modifier = Modifier) {
     val installed = !isNewerVersion(r.tag, BuildConfig.VERSION_NAME) && !isNewerVersion(BuildConfig.VERSION_NAME, r.tag)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(S(R.string.settings_changelog_version, r.tag.removePrefix("v").removePrefix("V")), style = Txt.listTitle, color = cs.onSurface)
@@ -141,7 +138,6 @@ internal fun AboutDialog(updater: AppUpdater, onCheck: () -> Unit, onDismiss: ()
     LaunchedEffect(state, asked) { if (asked && state is UpdateState.Available) onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Symbol(Sym.Info, size = 24.dp, tint = cs.primary, description = null) },
         title = { Text(S(R.string.settings_version, BuildConfig.VERSION_NAME)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

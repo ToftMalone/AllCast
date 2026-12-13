@@ -1,7 +1,10 @@
 package com.allcast.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -47,7 +50,6 @@ import com.allcast.ui.components.Badge
 import com.allcast.ui.components.ExpressButton
 import com.allcast.ui.components.ProtocolShape
 import com.allcast.ui.components.Symbol
-import com.allcast.ui.components.floatingShadow
 import com.allcast.ui.components.selectionRing
 import com.allcast.ui.theme.AccentRoles
 import com.allcast.ui.theme.AllcastTheme
@@ -63,22 +65,24 @@ private val CardShape = RoundedCornerShape(28.dp)
 enum class CardState { Normal, Selected, Dimmed }
 
 /**
- * Spring of a card into its [state]: scale 1.03 when selected, 0.96 and alpha 0.5 when dimmed. Returns the modifier
- * and the lift progress (0 → 1) that fades the selection ring and the shadow in.
+ * Motion of a card into its [state], as All Radio Tools' network cards: scale 1.03 when selected, 0.96 and alpha 0.5
+ * when dimmed (spring(0.8, 380)). Returns the modifier, the selection ring's progress (tween 200) and the shadow's
+ * elevation (0 → 10 dp, tween 300).
  */
 @Composable
-private fun cardMotion(state: CardState): Pair<Modifier, Float> {
+private fun cardMotion(state: CardState): Triple<Modifier, Float, Dp> {
     val scale by animateFloatAsState(
         when (state) {
             CardState.Selected -> 1.03f
             CardState.Dimmed -> 0.96f
             CardState.Normal -> 1f
         },
-        if (state == CardState.Selected) spring(0.55f, 500f) else spring(0.8f, 420f),
+        Motion.standard(),
         label = "cardScale",
     )
-    val alpha by animateFloatAsState(if (state == CardState.Dimmed) 0.5f else 1f, tween(260, easing = Motion.Emphasized), label = "cardAlpha")
-    val lift by animateFloatAsState(if (state == CardState.Selected) 1f else 0f, tween(260, easing = Motion.Emphasized), label = "cardLift")
+    val alpha by animateFloatAsState(if (state == CardState.Dimmed) 0.5f else 1f, tween(250, easing = Motion.Emphasized), label = "cardAlpha")
+    val ring by animateFloatAsState(if (state == CardState.Selected) 1f else 0f, tween(200, easing = Motion.Emphasized), label = "cardRing")
+    val elevation by animateDpAsState(if (state == CardState.Selected) 10.dp else 0.dp, tween(300, easing = Motion.Emphasized), label = "cardElev")
     val m = Modifier
         .zIndex(if (state == CardState.Selected) 1f else 0f)
         .graphicsLayer {
@@ -88,7 +92,7 @@ private fun cardMotion(state: CardState): Pair<Modifier, Float> {
             // Per-draw alpha: an offscreen layer would clip the selection ring drawn outside the bounds.
             compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-    return m to lift
+    return Triple(m, ring, elevation)
 }
 
 /**
@@ -96,7 +100,7 @@ private fun cardMotion(state: CardState): Pair<Modifier, Float> {
  * title) or a grid tile (min-h 164, RF 17/22 title), in its accent's container colours ([protocol]: the design's
  * colour of the device, never named on the card). [subtitle]: its state, when it says. Selected, it lifts with a 3 dp
  * accent ring and a floating shadow, and opens on the device's protocols ([choices], the recommended one marked and
- * preselected, [chosen] the one picked) and the express button; dimmed, it fades and does nothing. Its bounds go to
+ * preselected, [chosen] the one picked) and the express button; dimmed, it fades; tapped, it takes the selection. Its bounds go to
  * [LocalCardBounds] so the device's page grows out of it.
  */
 @Composable
@@ -117,34 +121,30 @@ fun DeviceCard(
     val roles = AllcastTheme.protocols[protocol]
     val bounds = LocalCardBounds.current
     val haptics = AllcastTheme.haptics
-    val (motion, lift) = cardMotion(state)
+    val (motion, ring, elevation) = cardMotion(state)
+    val shadow = AllcastTheme.protocols.shadow
     val selected = state == CardState.Selected
     Box(
         modifier
             .then(motion)
             .onGloballyPositioned { bounds[device.id] = it.boundsInRoot() },
     ) {
-        if (lift > 0f) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .graphicsLayer { alpha = lift; compositingStrategy = CompositingStrategy.ModulateAlpha }
-                    .floatingShadow(CardShape, 10.dp, 24.dp),
-            )
+        if (elevation > 0.dp) {
+            Box(Modifier.matchParentSize().shadow(elevation, CardShape, ambientColor = shadow, spotColor = shadow))
         }
         Column(
             Modifier
                 .fillMaxWidth()
-                .then(if (lift > 0f) Modifier.selectionRing(roles.accent.copy(alpha = roles.accent.alpha * lift), 28.dp) else Modifier)
+                .then(if (ring > 0f) Modifier.selectionRing(roles.accent.copy(alpha = roles.accent.alpha * ring), 28.dp) else Modifier)
                 .clip(CardShape)
                 .background(roles.container)
                 .semantics { this.selected = selected }
+                // A dimmed card stays clickable: tapping it moves the selection to it.
                 .clickable(
-                    enabled = state != CardState.Dimmed,
                     role = Role.Button,
                     onClickLabel = S(if (selected) R.string.home_a11y_open else R.string.home_a11y_select),
                 ) {
-                    if (selected) onOpen() else { haptics.tick(); onSelect() }
+                    if (selected) onOpen() else { if (state == CardState.Dimmed) haptics.segment() else haptics.tick(); onSelect() }
                 }
                 .heightIn(min = if (hero) 156.dp else 164.dp)
                 .padding(16.dp),
