@@ -142,11 +142,12 @@ class GoogleCastConnection internal constructor(
         )
         if (set !is CastChannel.Reply.Got) return false
         // A muted receiver stays silent at any level: a key that turns it up unmutes it (as Google's senders do).
-        if (before.muted && l > 0.0) {
+        val unmute = if (before.muted && l > 0.0) {
             channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "SET_VOLUME", "volume" to mapOf("muted" to false)), VOLUME_TIMEOUT_MS)
-        }
-        // The answer is a RECEIVER_STATUS, read by onInbound; until then, what was asked.
-        ReceiverStatus.of(set.inbound)?.let { onVolume(it) } ?: run { _tvVolume.value = TvVolume(l, before.muted && l <= 0.0) }
+        } else null
+        // The answer is a RECEIVER_STATUS (the last one sent wins); without one, what was asked.
+        val answer = (unmute as? CastChannel.Reply.Got) ?: set
+        ReceiverStatus.of(answer.inbound)?.let { onVolume(it) } ?: run { _tvVolume.value = TvVolume(l, before.muted && l <= 0.0) }
         return true
     }
 

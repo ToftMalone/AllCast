@@ -16,6 +16,7 @@ import com.allcast.model.SessionStats
 import com.allcast.model.SessionStatus
 import com.allcast.stream.HttpLease
 import com.allcast.stream.MuxFixtures
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -121,10 +122,14 @@ class CastControllerTest {
         val volumes = ArrayList<Double>()
         val syncs = ArrayList<Int>()
         var syncAnswer = com.allcast.model.SyncApply.Live
+        /** Holds a volume request until completed (the TV slow to answer), and whether the TV takes it. */
+        var volumeGate: CompletableDeferred<Unit>? = null
+        var volumeOk = true
         override suspend fun setTvVolume(level: Double): Boolean {
             volumes += level
-            tvVolume.value = TvVolume(level)
-            return true
+            volumeGate?.await()
+            if (volumeOk) tvVolume.value = TvVolume(level)
+            return volumeOk
         }
         override fun setSoundSync(offsetMs: Int): com.allcast.model.SyncApply { syncs += offsetMs; return syncAnswer }
         override suspend fun close() {
@@ -900,6 +905,35 @@ class CastControllerTest {
         advanceUntilIdle()
         assertNotNull(w.cast.tvVolume.value)
         w.cast.stopSession()
+        advanceUntilIdle()
+        assertNull(w.cast.tvVolume.value)
+        w.done()
+    }
+
+    /** A volume request still waiting for the TV when the session ends leaves the keys on the phone. */
+    @Test fun volumeAnswerAfterTheEndLeavesTheKeysOnThePhone() = runTest {
+        // The TV takes its time to answer the teardown: the session's coroutines live on meanwhile.
+        val teardown = CompletableDeferred<Unit>()
+        val w = World(this, FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(closeGate = teardown)) }))
+        w.host.settings = AppSettings(soundOnTv = true)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().tvVolume.value = TvVolume(0.5)
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        w.conn().volumeGate = gate
+        w.conn().volumeOk = false
+        w.cast.adjustTvVolume(1)
+        runCurrent()
+        assertEquals(1, w.conn().volumes.size)
+        w.cast.stopSession()
+        runCurrent()
+        assertNull(w.cast.tvVolume.value)
+        // The TV refuses it now: the volume shown before the request must not come back.
+        gate.complete(Unit)
+        runCurrent()
+        assertNull(w.cast.tvVolume.value)
+        teardown.complete(Unit)
         advanceUntilIdle()
         assertNull(w.cast.tvVolume.value)
         w.done()

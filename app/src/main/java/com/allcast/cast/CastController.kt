@@ -573,7 +573,9 @@ class CastController(
         for (first in run.volumeAsks) {
             val conn = run.link?.connection ?: continue
             if (host.now() - run.volumeAt > VOLUME_REFRESH_MS) conn.refreshTvVolume()
-            val before = _tvVolume.value ?: continue
+            if (mirror !== run) continue
+            // What the TV said last (a refresh just read it); what the keys show otherwise.
+            val before = conn.tvVolume.value?.takeIf { _tvVolume.value != null } ?: _tvVolume.value ?: continue
             var target = before.steps
             var presses = 0
             var ask: VolumeAsk? = first
@@ -587,10 +589,13 @@ class CastController(
             }
             run.volumeAt = host.now()
             if (target == before.steps && !before.muted) continue
+            // The session may have ended meanwhile (its teardown takes seconds): the keys are the phone's again.
+            if (mirror !== run || _tvVolume.value == null) continue
             val level = RemoteVolume.fromSteps(target)
             _tvVolume.value = TvVolume(level, muted = before.muted && target == 0)
             val ok = conn.setTvVolume(level)
-            if (!ok) _tvVolume.value = before
+            if (mirror !== run) continue
+            if (!ok && _tvVolume.value != null) _tvVolume.value = before
             noteVolume(run, before, target, presses, ok)
         }
     }

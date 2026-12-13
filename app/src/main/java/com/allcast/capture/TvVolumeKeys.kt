@@ -5,6 +5,8 @@ import android.media.AudioManager
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.allcast.cast.RemoteVolume
 import com.allcast.cast.TvVolume
@@ -64,6 +66,10 @@ class TvVolumeKeys(
         }
         val s = runCatching { MediaSession(context, "allcast-tv-volume") }.onFailure { Log.w(TAG, "media session", it) }.getOrNull() ?: return
         runCatching {
+            // Android hands the provider its key presses through the session's callback handler: a session without a
+            // callback drops them (MediaSession.postToCallback), so the TV would never hear the keys. The callback
+            // itself does nothing (no transport actions are declared, so media buttons are not taken).
+            s.setCallback(object : MediaSession.Callback() {}, Handler(Looper.getMainLooper()))
             s.setPlaybackToRemote(p)
             s.setPlaybackState(playing())
             s.isActive = true
@@ -89,7 +95,7 @@ class TvVolumeKeys(
     private fun playing() = PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).setActions(0).build()
 
     fun release() {
-        session?.let { s -> runCatching { s.isActive = false; s.release() } }
+        session?.let { s -> runCatching { s.setCallback(null); s.isActive = false; s.release() } }
         session = null
         provider = null
     }
