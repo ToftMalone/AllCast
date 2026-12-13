@@ -24,9 +24,17 @@
     <string name="cast_notif_paused_locked">On %1$s · Paused while the phone is locked</string>
     <string name="cast_notif_paused_heat">On %1$s · Paused: the phone is too hot</string>
     <string name="cast_notif_paused_hidden">On %1$s · The TV waits for the shared app: go back to it</string>
+    <!-- Paused by the user, with the time cast so far (the chronometer is hidden while paused). -->
+    <string name="cast_notif_paused_user">On %1$s · Paused after %2$s</string>
+    <!-- The notification's title, after the state (live: settings_notif_title_screen). -->
+    <string name="cast_notif_title_paused">Casting paused</string>
+    <string name="cast_notif_title_reconnecting">Reconnecting…</string>
+    <string name="cast_notif_title_lost">Casting interrupted</string>
     <string name="cast_notif_reconnect">Reconnect</string>
     <!-- The capture stopped because the phone locked (Android 15 QPR1 and later stop screen capture then). -->
     <string name="cast_stopped_locked">The cast stopped: the phone locked</string>
     <!-- The Quick Settings tile's subtitle. -->
     <string name="cast_tile_lost">Connection lost</string>
+    <string name="cast_tile_paused">Paused</string>
+    <string name="cast_tile_paused_on">Paused · %1$s</string>
 </resources>

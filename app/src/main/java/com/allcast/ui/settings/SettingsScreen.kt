@@ -24,6 +24,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,8 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -86,8 +85,10 @@ fun SettingsScreen(vm: MainViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         // Pinned top bar, on `surfaceContainer` once the page scrolls under it (M3 small top app bar).
+        // Read through derivedStateOf: the page recomposes when it starts or stops being scrolled, not on every frame.
+        val scrolled by remember { derivedStateOf { scroll.value > 0 } }
         val barColor by animateColorAsState(
-            if (scroll.value > 0) cs.surfaceContainer else cs.surface,
+            if (scrolled) cs.surfaceContainer else cs.surface,
             tween(250, easing = Motion.Emphasized), label = "settingsBar",
         )
         Column(Modifier.background(barColor)) {
@@ -123,6 +124,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             selected = settings.theme,
                             onSelect = { v -> vm.updateSettings { setTheme(v) } },
                             modifier = Modifier.fillMaxWidth(),
+                            label = S(R.string.settings_theme),
                         )
                     },
                 )
@@ -154,6 +156,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             onSelect = { v -> vm.updateSettings { setQuality(v) } },
                             modifier = Modifier.fillMaxWidth(),
                             equalWidths = false,
+                            label = S(R.string.settings_quality),
                         )
                     },
                 )
@@ -173,6 +176,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             selected = if (!can4k && settings.maxResolution == MaxResolution.P2160) MaxResolution.P1080 else settings.maxResolution,
                             onSelect = { v -> vm.updateSettings { setMaxResolution(v) } },
                             modifier = Modifier.fillMaxWidth(),
+                            label = S(R.string.settings_resolution),
                         )
                     },
                 )
@@ -227,12 +231,11 @@ fun SettingsScreen(vm: MainViewModel) {
     }
 }
 
-/** Section header of Réglages: RF 14/20 600 `primary`, padding 16 4 4 (40 dp tall), a heading for TalkBack. */
+/** Section header of Réglages: RF 14/20 600 `primary`, padding 16 4 4 (40 dp tall), a heading for TalkBack (SectionHeader). */
 @Composable
 internal fun SettingsSectionHeader(text: String) =
     SectionHeader(
         text,
-        Modifier.semantics { heading() },
         padding = PaddingValues(start = 4.dp, top = 16.dp, end = 4.dp, bottom = 4.dp),
     )
 

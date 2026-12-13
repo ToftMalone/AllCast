@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -68,12 +70,8 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
     val smartViewFailed = S(R.string.other_miracast_smart_view_failed)
     var help by rememberSaveable { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .windowInsetsPadding(WindowInsets.navigationBars),
-    ) {
+    // The status bar's space and the top bar stay put; the page scrolls under them (as the device's Écran tab).
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
         StatusBarSpace()
         DeviceTopBar(
             title = device.name,
@@ -83,8 +81,13 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
             onTrailing = { help = true },
         )
         Column(
-            // The last item clears the dock (All Radio Tools' 128 dp dock space).
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 128.dp),
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                // The last item clears the dock (All Radio Tools' 128 dp dock space).
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             HeroCard {

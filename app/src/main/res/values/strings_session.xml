@@ -33,9 +33,9 @@
     <string name="session_heat_body_lines">Allcast sends fewer frames per second and a smaller picture to cool the phone. The quality goes back up once it has cooled down.</string>
 
     <string name="session_quality">Quality</string>
-    <string name="session_quality_hint">Auto adapts to your Wi-Fi</string>
-    <string name="session_quality_hint_smooth">60 fps when the TV takes it, else 30 fps</string>
-    <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
+    <string name="session_quality_hint">Up to 1080p at 30 fps</string>
+    <string name="session_quality_hint_smooth">60 fps when the TV takes it, else 30 fps</string>
+    <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Smooth</string>
     <string name="session_quality_high">High quality</string>
@@ -52,7 +52,7 @@
     <string name="session_sync_later">Sound later</string>
 
     <string name="session_info_title">Technical info</string>
-    <string name="session_info_summary">%1$s · %2$dp · %3$d fps</string>
+    <string name="session_info_summary">%1$s · %2$dp · %3$d fps</string>
     <string name="session_info_expanded">Expanded</string>
     <string name="session_info_collapsed">Collapsed</string>
     <string name="session_metric_resolution">Resolution</string>
@@ -64,12 +64,18 @@
     <string name="session_metric_latency">Latency</string>
     <!-- A figure the protocol has not measured yet. -->
     <string name="session_metric_unknown" translatable="false">—</string>
+    <!-- How TalkBack reads a figure not measured yet (%1$s: « Latency »). -->
+    <string name="session_metric_unknown_spoken">%1$s, unknown</string>
     <string name="session_unit_latency">ms</string>
     <string name="session_connection">Connection</string>
     <string name="session_protocol">Protocol</string>
     <string name="session_also_compatible">Also compatible</string>
     <string name="session_tv_address">TV address</string>
-    <string name="session_protocol_note">Picked by Allcast on its own: it is the smoothest for this TV.</string>
+    <!-- Why the protocol in use is that one: recommended, picked on the selected card, or the next after a failure. -->
+    <string name="session_protocol_note">Recommended by Allcast: it is the smoothest for this TV.</string>
+    <string name="session_protocol_note_picked">Picked by you on the device’s card.</string>
+    <!-- %1$s: the protocol tried first (« Google Cast »). -->
+    <string name="session_protocol_note_fallback">Used because %1$s failed with this TV.</string>
 
     <string name="session_lost_title">Connection lost</string>
     <!-- %1$s: the device's short name ("Living room TV"). French needs a second form before a vowel. -->
@@ -81,5 +87,5 @@
 
     <string name="session_protected_preview">The TV gets a black picture</string>
     <string name="session_protected_title">Protected content</string>
-    <string name="session_protected_body">This app does not allow copying its screen: the TV gets a black picture. Play the video from the TV\'s own app instead, or with the app\'s Cast button.</string>
+    <string name="session_protected_body">This app does not allow copying its screen: the TV gets a black picture. Play the video from the TV’s own app instead, or with the app’s Cast button.</string>
 </resources>

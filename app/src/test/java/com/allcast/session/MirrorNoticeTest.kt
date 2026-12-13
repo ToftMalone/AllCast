@@ -45,12 +45,14 @@ class MirrorNoticeTest {
         sessions.emit(live.copy(pausedTotalMs = 5_000))
         assertEquals(3, posted.size)
         assertEquals(6_000L, posted[2].clockBase)
-        // Lost, then each reconnection attempt: one post.
+        // Lost: one post; then the reconnection attempts (« Reconnexion… »): one more, whatever their number.
         for (r in 0..5) sessions.emit(live.copy(status = SessionStatus.Lost, retry = r, pausedTotalMs = 5_000))
-        assertEquals(4, posted.size)
+        assertEquals(5, posted.size)
+        assertFalse(posted[3].retrying)
+        assertTrue(posted[4].retrying)
         // No session: nothing posted (the service takes the notification down).
         sessions.emit(null)
-        assertEquals(4, posted.size)
+        assertEquals(5, posted.size)
         job.cancel()
     }
 

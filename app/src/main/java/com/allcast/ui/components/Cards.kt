@@ -29,20 +29,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.allcast.R
+import com.allcast.util.S
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
@@ -55,16 +61,6 @@ fun groupShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 8.dp): Sha
     index == 0 -> RoundedCornerShape(outer, outer, inner, inner)
     index == count - 1 -> RoundedCornerShape(inner, inner, outer, outer)
     else -> RoundedCornerShape(inner)
-}
-
-/**
- * The mockups' floating shadow (`0 y blur rgba(70,20,35,.28)` light, `rgba(0,0,0,.6)` dark): dock, selected card.
- */
-@Composable
-fun Modifier.floatingShadow(shape: Shape, offsetY: Dp, blur: Dp): Modifier {
-    val color = AllcastTheme.protocols.shadow
-    // CSS blur b is a Gaussian of sigma b/2; Compose's radius r is one of sigma ≈ 0.58 r.
-    return dropShadow(shape, Shadow(radius = blur * 0.86f, color = color, offset = DpOffset(0.dp, offsetY)))
 }
 
 /** 3 dp ring drawn [gap] outside the bounds, following [radius] (selected cards). */
@@ -167,7 +163,7 @@ fun SectionHeader(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth().padding(padding), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), style = Txt.sectionHeader, color = color)
+        Text(text, Modifier.weight(1f).semantics { heading() }, style = Txt.sectionHeader, color = color)
         trailing?.invoke(this)
     }
 }
@@ -210,7 +206,7 @@ fun InfoListCard(
 ) {
     SectionCard(modifier, padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
-            Text(title, style = Txt.sectionHeader, color = titleColor)
+            Text(title, Modifier.semantics { heading() }, style = Txt.sectionHeader, color = titleColor)
         }
         rows()
         if (footnote != null) {
@@ -231,15 +227,20 @@ fun InfoRow(label: String, value: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Metric tile (r20, `surfaceContainerLow`, padding 14/16): icon 16 + RF 12/16 label, value GSF 28/32 tnum with its
- * unit RF 12/16 on the baseline.
+ * Metric tile (r20, `surfaceContainerLow`, padding 14/16): icon 16 + RF 12/16 label (two lines with a large font),
+ * value GSF 28/32 tnum with its unit RF 12/16 on the baseline. TalkBack reads it as one « label, value unit », or
+ * « label, unknown » when nothing is measured yet ([known] false: the value shows « — »).
  */
 @Composable
-fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, unit: String = "", icon: String? = null) {
+fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, unit: String = "", icon: String? = null, known: Boolean = true) {
+    val spoken = if (known) listOf(label, "$value $unit".trim()).joinToString(", ") else S(R.string.session_metric_unknown_spoken, label)
+    // The value's 32 sp line box, as in the mockup (32 dp at the default font size), growing with a larger font.
+    val valueLine = with(LocalDensity.current) { 32.sp.toDp() }
     Column(
         modifier
             .clip(RoundedCornerShape(20.dp))
             .background(cs.surfaceContainerLow)
+            .clearAndSetSemantics { contentDescription = spoken }
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -249,11 +250,11 @@ fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, unit
                     Symbol(icon, Modifier.wrapContentSize(unbounded = true), size = 16.dp, tint = cs.onSurfaceVariant, description = null)
                 }
             }
-            Text(label, style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant, maxLines = 1)
+            Text(label, style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        // The value's 32 dp line box, as in the mockup: Google Sans Flex is taller than that (35 dp at 28 sp), so it
-        // overflows it evenly instead of growing the tile (82 dp).
-        Row(Modifier.padding(top = 6.dp).height(32.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // The value's line box: Google Sans Flex is taller than that (35 dp at 28 sp), so it overflows it evenly instead
+        // of growing the tile (82 dp).
+        Row(Modifier.padding(top = 6.dp).height(valueLine), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(value, Modifier.alignByBaseline().wrapContentHeight(unbounded = true), style = Txt.metric, color = cs.onSurface, maxLines = 1)
             if (unit.isNotEmpty()) Text(unit, Modifier.alignByBaseline(), style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
         }

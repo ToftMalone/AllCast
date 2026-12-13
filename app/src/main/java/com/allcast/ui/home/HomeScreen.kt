@@ -164,65 +164,68 @@ private fun DevicesHome(
         )
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    // The status bar's space stays put: the list scrolls under it, clipped, never behind the status bar.
+    Column(Modifier.fillMaxSize()) {
         StatusBarSpace()
-        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
-        Column(
-            Modifier
-                .padding(start = 16.dp, top = 20.dp, end = 16.dp)
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                .padding(bottom = bottom),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val ssid = discovery.ssid
-            DiscoveryStatusRow(
-                label = when {
-                    discovery.live && ssid != null -> S(R.string.home_discovery_searching, ssid)
-                    discovery.live -> S(R.string.home_discovery_searching_unnamed)
-                    ssid != null -> S(R.string.home_discovery_done, ssid)
-                    else -> S(R.string.home_discovery_done_unnamed)
-                },
-                live = discovery.live,
-                count = devices.size.takeIf { it > 0 }?.let { P(R.plurals.device_count, it, it) },
-            )
-            if (hero != null) Card(hero, true, Modifier.fillMaxWidth())
-            tiles.chunked(2).forEach { row ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .zIndex(if (row.any { it.id == selected }) 1f else 0f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    row.forEach { d -> Card(d, false, Modifier.weight(1f).fillMaxHeight()) }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            // Wi-Fi Direct not searched (no permission): the TVs listed are not all there may be (a Miracast-only screen,
-            // a console's Wireless Display app). Same notice as on « Aucun appareil trouvé », below the devices.
-            val miracastOff = when (discovery.wifiDirect) {
-                WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
-                WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
-                else -> null
-            }
-            var noticeHidden by rememberSaveable { mutableStateOf(false) }
-            // All Radio Tools' AdviceCard: it unfolds and folds away on the default springs.
-            AnimatedVisibility(
-                miracastOff != null && !noticeHidden,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+            HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+            Column(
+                Modifier
+                    .padding(start = 16.dp, top = 20.dp, end = 16.dp)
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    .padding(bottom = bottom),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    TintedBanner(
-                        icon = Sym.Info,
-                        title = S(R.string.home_miracast_off_title),
-                        body = miracastOff.orEmpty(),
-                        tint = cs.primary,
-                        onDismiss = { noticeHidden = true },
-                        dismissLabel = S(R.string.home_tip_dismiss),
-                    )
-                    if (discovery.wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
-                        SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby)
+                val ssid = discovery.ssid
+                DiscoveryStatusRow(
+                    label = when {
+                        discovery.live && ssid != null -> S(R.string.home_discovery_searching, ssid)
+                        discovery.live -> S(R.string.home_discovery_searching_unnamed)
+                        ssid != null -> S(R.string.home_discovery_done, ssid)
+                        else -> S(R.string.home_discovery_done_unnamed)
+                    },
+                    live = discovery.live,
+                    count = devices.size.takeIf { it > 0 }?.let { P(R.plurals.device_count, it, it) },
+                )
+                if (hero != null) Card(hero, true, Modifier.fillMaxWidth())
+                tiles.chunked(2).forEach { row ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .zIndex(if (row.any { it.id == selected }) 1f else 0f),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        row.forEach { d -> Card(d, false, Modifier.weight(1f).fillMaxHeight()) }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                // Wi-Fi Direct not searched (no permission): the TVs listed are not all there may be (a Miracast-only screen,
+                // a console's Wireless Display app). Same notice as on « Aucun appareil trouvé », below the devices.
+                val miracastOff = when (discovery.wifiDirect) {
+                    WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
+                    WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
+                    else -> null
+                }
+                var noticeHidden by rememberSaveable { mutableStateOf(false) }
+                // All Radio Tools' AdviceCard: it unfolds and folds away on the default springs.
+                AnimatedVisibility(
+                    miracastOff != null && !noticeHidden,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        TintedBanner(
+                            icon = Sym.Info,
+                            title = S(R.string.home_miracast_off_title),
+                            body = miracastOff.orEmpty(),
+                            tint = cs.primary,
+                            onDismiss = { noticeHidden = true },
+                            dismissLabel = S(R.string.home_tip_dismiss),
+                        )
+                        if (discovery.wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
+                            SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby)
+                        }
                     }
                 }
             }
@@ -231,15 +234,18 @@ private fun DevicesHome(
 }
 
 /**
- * A full-height page that still scrolls when the window is too short: [content] gets at least the viewport's height,
- * so a weighted region can centre what it holds.
+ * A full-height page under the status bar's space that still scrolls when the window is too short (clipped below the
+ * status bar): [content] gets at least the viewport's height, so a weighted region can centre what it holds.
  */
 @Composable
 private fun FullHeightColumn(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val min = maxHeight
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Column(Modifier.fillMaxWidth().heightIn(min = min), content = content)
+    Column(Modifier.fillMaxSize()) {
+        StatusBarSpace()
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val min = maxHeight
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().heightIn(min = min), content = content)
+            }
         }
     }
 }
@@ -258,7 +264,6 @@ private fun NoDeviceHome(
 ) {
     var tipHidden by rememberSaveable { mutableStateOf(false) }
     FullHeightColumn {
-        StatusBarSpace()
         HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
         DiscoveryStatusRow(
             label = if (ssid != null) S(R.string.home_discovery_done, ssid) else S(R.string.home_discovery_done_unnamed),
@@ -303,7 +308,6 @@ private fun NoDeviceHome(
 @Composable
 private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: () -> Unit) {
     FullHeightColumn {
-        StatusBarSpace()
         HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
         Box(
             Modifier
@@ -327,7 +331,6 @@ private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: 
 private fun WifiOffHome(onSearch: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     FullHeightColumn {
-        StatusBarSpace()
         HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
         // Raised above the centre (padding-bottom 72 in the mockup, its navigation bar included).
         Box(

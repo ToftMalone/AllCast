@@ -15,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -59,7 +61,7 @@ fun EmptyState(
     ) {
         shape()
         Spacer(Modifier.height(28.dp))
-        Text(title, style = Txt.stateTitle, color = cs.onSurface, textAlign = TextAlign.Center)
+        Text(title, Modifier.semantics { heading() }, style = Txt.stateTitle, color = cs.onSurface, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
         Text(
             body, Modifier.widthIn(max = 300.dp),

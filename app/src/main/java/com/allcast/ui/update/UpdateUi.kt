@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.BuildConfig
 import com.allcast.R
+import com.allcast.ui.components.IconCircleButton
 import com.allcast.ui.components.LevelTrack
 import com.allcast.ui.components.OutlinedPillButton
 import com.allcast.ui.components.PillButton
@@ -124,7 +125,10 @@ internal fun ChangelogList(notes: String, size: Int = 14) {
     }
 }
 
-/** Progress of an app update: download, permission to install, result. Hidden when nothing is going on. */
+/**
+ * Progress of an app update (All Radio Tools' banner): download (with « Annuler »), permission to install (with « Plus
+ * tard »), result. Hidden when nothing is going on; every state can be closed, so it never covers the page for good.
+ */
 @Composable
 fun UpdateBanner(updater: AppUpdater, modifier: Modifier = Modifier) {
     val state by updater.state.collectAsStateWithLifecycle()
@@ -151,12 +155,17 @@ fun UpdateBanner(updater: AppUpdater, modifier: Modifier = Modifier) {
             val fg = cs.inverseOnSurface
             when (val s = state) {
                 is UpdateState.Downloading -> {
-                    Line(Sym.Download, S(R.string.update_updating_to, s.info.version), S(R.string.update_downloading, (s.progress * 100).toInt()))
+                    Line(Sym.Download, S(R.string.update_updating_to, s.info.version), S(R.string.update_downloading, (s.progress * 100).toInt())) {
+                        IconCircleButton(Sym.Close, { updater.cancelDownload() }, size = 36.dp, tint = fg, label = S(R.string.update_cancel_download))
+                    }
                     LevelTrack(s.progress, cs.inversePrimary, track = fg.copy(alpha = 0.25f))
                 }
                 is UpdateState.NeedsPermission -> {
                     Line(Sym.Shield, S(R.string.update_allow_install), S(R.string.update_allow_install_body, s.info.version))
-                    PillButton(S(R.string.update_open_setting), { updater.openInstallPermissionSettings() }, Modifier.fillMaxWidth(), bg = cs.inversePrimary, fg = cs.onSurface, size = PillSize.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(S(R.string.update_open_setting), { updater.openInstallPermissionSettings() }, Modifier.weight(1f), bg = cs.inversePrimary, fg = cs.onSurface, size = PillSize.Medium)
+                        OutlinedPillButton(S(R.string.update_later), { updater.dismiss() }, Modifier.weight(1f), fg = fg, stroke = fg, size = PillSize.Medium)
+                    }
                 }
                 is UpdateState.Installing -> Line(Sym.Update, S(R.string.update_installing, s.info.version), S(R.string.update_confirm_in_android))
                 is UpdateState.Failed -> {
@@ -175,8 +184,9 @@ fun UpdateBanner(updater: AppUpdater, modifier: Modifier = Modifier) {
     }
 }
 
+/** The banner's icon, title and body, then an optional [trailing] action (the download's « Annuler »). */
 @Composable
-private fun Line(icon: String, title: String, body: String) {
+private fun Line(icon: String, title: String, body: String, trailing: (@Composable () -> Unit)? = null) {
     val fg = cs.inverseOnSurface
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Symbol(icon, size = 24.dp, tint = fg, description = null)
@@ -184,5 +194,6 @@ private fun Line(icon: String, title: String, body: String) {
             Text(title, style = Txt.buttonMedium, color = fg)
             Text(body, style = Txt.caption, color = fg)
         }
+        trailing?.invoke()
     }
 }

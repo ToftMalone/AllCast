@@ -63,7 +63,6 @@ object Sym {
     const val Speed = "speed"
     const val Star = "star"
     const val Stop = "stop"
-    const val SystemUpdate = "system_update"
     const val Timer = "timer"
     const val Tv = "tv"
     const val Update = "update"

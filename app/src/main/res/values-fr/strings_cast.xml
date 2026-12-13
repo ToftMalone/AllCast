@@ -24,9 +24,17 @@
     <string name="cast_notif_paused_locked">Sur %1$s · En pause tant que le téléphone est verrouillé</string>
     <string name="cast_notif_paused_heat">Sur %1$s · En pause : le téléphone est trop chaud</string>
     <string name="cast_notif_paused_hidden">Sur %1$s · La TV attend l’appli partagée : revenez-y</string>
+    <!-- Mise en pause par l’utilisateur, avec la durée diffusée jusque-là (le chronomètre est masqué pendant la pause). -->
+    <string name="cast_notif_paused_user">Sur %1$s · En pause après %2$s</string>
+    <!-- Le titre de la notification, selon l’état (en direct : settings_notif_title_screen). -->
+    <string name="cast_notif_title_paused">Diffusion en pause</string>
+    <string name="cast_notif_title_reconnecting">Reconnexion…</string>
+    <string name="cast_notif_title_lost">Diffusion interrompue</string>
     <string name="cast_notif_reconnect">Se reconnecter</string>
     <!-- La capture s’est arrêtée parce que le téléphone s’est verrouillé (Android 15 QPR1 et suivants l’arrêtent alors). -->
     <string name="cast_stopped_locked">La diffusion s’est arrêtée : le téléphone s’est verrouillé</string>
     <!-- Le sous-titre de la tuile des Réglages rapides. -->
     <string name="cast_tile_lost">Connexion perdue</string>
+    <string name="cast_tile_paused">En pause</string>
+    <string name="cast_tile_paused_on">En pause · %1$s</string>
 </resources>

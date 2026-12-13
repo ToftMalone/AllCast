@@ -13,7 +13,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +26,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,7 +57,15 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -64,6 +79,11 @@ import com.allcast.NavState
 import com.allcast.Page
 import com.allcast.R
 import com.allcast.ui.components.BottomFadeScrim
+import com.allcast.ui.components.DeviceTopBar
+import com.allcast.ui.components.EmptyState
+import com.allcast.ui.components.PillButton
+import com.allcast.ui.components.SmallTextButton
+import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.DockLeading
 import com.allcast.ui.components.FloatingDock
 import com.allcast.ui.device.ConnectingScreen
@@ -79,6 +99,7 @@ import com.allcast.ui.settings.SettingsScreen
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.ProvideAccent
+import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 import com.allcast.util.S
@@ -212,7 +233,9 @@ private fun MainShell(vm: MainViewModel) {
     CompositionLocalProvider(LocalCardBounds provides cardBounds) {
         Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
             val homeVisible = shown == null || progress.value < 1f || back.value > 0f || progress.isRunning
-            if (homeVisible) HomeScreen(vm)
+            // A pane of its own: TalkBack names the home screen when it comes back.
+            val homeTitle = S(R.string.app_title)
+            if (homeVisible) Box(Modifier.fillMaxSize().semantics { paneTitle = homeTitle }) { HomeScreen(vm) }
 
             val s = shown
             if (s != null) {
@@ -271,9 +294,26 @@ private fun PageHost(vm: MainViewModel, page: Page) {
         },
         label = "page",
     ) { p ->
-        // On a page, the cards rise into place as they appear (All Radio Tools' PageColumn).
-        CompositionLocalProvider(LocalCardEntrance provides true) { PageContent(vm, p) }
+        // On a page, the cards rise into place as they appear (All Radio Tools' PageColumn). Each page is a pane:
+        // TalkBack says its name when it opens.
+        val title = paneTitleOf(vm, p)
+        Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+            CompositionLocalProvider(LocalCardEntrance provides true) { PageContent(vm, p) }
+        }
     }
+}
+
+/** What TalkBack calls a page when it opens: its title, or the device it is about. */
+@Composable
+private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
+    Page.Home -> S(R.string.app_title)
+    Page.Search -> S(R.string.a11y_search)
+    is Page.Device -> vm.device(p.id)?.name ?: S(R.string.mirror_device_gone)
+    is Page.Connecting -> S(R.string.castflow_connecting_title, vm.device(p.id)?.name.orEmpty())
+    is Page.Pin -> S(R.string.castflow_pin_title)
+    Page.Session -> S(R.string.session_subtitle_live)
+    Page.Settings -> S(R.string.settings_title)
+    Page.Journal -> S(R.string.settings_journal)
 }
 
 @Composable
@@ -286,8 +326,11 @@ private fun PageContent(vm: MainViewModel, p: Page) {
             vm.devices.collectAsStateWithLifecycle().value
             vm.pick.collectAsStateWithLifecycle().value
             val d = vm.device(p.id)
+            // The name it had, for the page that says it left the network.
+            var name by remember(p.id) { mutableStateOf<String?>(null) }
+            if (d != null) name = d.name
             when {
-                d == null -> Box(Modifier.fillMaxSize())
+                d == null -> DeviceGonePage(vm, name)
                 // Miracast picked on the home screen, or no other protocol mirrors: the phone's own cast panel.
                 d.mirrorsThroughSystem || vm.chosen(d)?.throughSystem == true -> MiracastScreen(vm, d)
                 else -> DeviceScreenTab(vm, d)
@@ -298,6 +341,40 @@ private fun PageContent(vm: MainViewModel, p: Page) {
         Page.Session -> SessionScreen(vm)
         Page.Settings -> SettingsScreen(vm)
         Page.Journal -> JournalScreen(vm)
+    }
+}
+
+/**
+ * A device's page once the device has left the network (a TV gone to standby, no cast holding it): its name and Back,
+ * then why, « Relancer la recherche » (the page comes back if it is found) and « Tous les appareils ».
+ */
+@Composable
+private fun DeviceGonePage(vm: MainViewModel, name: String?) {
+    Column(Modifier.fillMaxSize()) {
+        StatusBarSpace()
+        DeviceTopBar(title = name.orEmpty(), subtitle = null, onBack = { vm.back() }, trailingIcon = null)
+        // Centred in the page, and still scrolling when the text is too large for it.
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val viewport = maxHeight
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = viewport)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    // Clears the shell's dock (All Radio Tools' 128 dp dock space).
+                    .padding(top = 24.dp, bottom = 128.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyState(
+                    icon = Sym.LinkOff,
+                    title = S(R.string.mirror_device_gone),
+                    body = S(R.string.castflow_gone_body),
+                    primary = { PillButton(S(R.string.home_action_rescan), { vm.refreshDiscovery() }, icon = Sym.Refresh) },
+                    secondary = { SmallTextButton(S(R.string.dock_all_devices), { vm.home() }) },
+                )
+            }
+        }
     }
 }
 
@@ -346,23 +423,31 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
 /** Whether the dock shows: on the home screen once a device is picked, and on its pages. */
 private fun dockVisible(nav: NavState) = (nav.page == Page.Home && nav.selected != null) || nav.page is Page.Device
 
+/**
+ * The shell's snackbar (All Radio Tools' look): every message and error of the app. TalkBack hears it (a polite live
+ * region, with a dismiss action) and it stays as long as Android's accessibility timeout asks for a text with a button,
+ * from a base that grows with the text (4 s for a short one, up to 10 s for the longest).
+ */
 @Composable
 private fun Snackbar(toaster: Toaster, dock: Boolean, modifier: Modifier) {
     val msg = toaster.message
     val serial = toaster.serial
     val y = remember { Animatable(1f) }
     var text by remember { mutableStateOf("") }
+    val a11y = LocalAccessibilityManager.current
     LaunchedEffect(serial, msg) {
         if (msg != null) {
             text = msg
             y.animateTo(0f, Motion.standard())
-            delay(2400)
+            val base = snackbarBaseMs(msg)
+            delay(a11y?.calculateRecommendedTimeoutMillis(base, containsIcons = false, containsText = true, containsControls = true) ?: base)
             toaster.dismiss(serial)
         } else {
             y.animateTo(1f, tween(200, easing = Motion.Emphasized))
         }
     }
     if (y.value >= 1f && msg == null) return
+    val dismissLabel = S(R.string.snackbar_dismiss)
     Row(
         modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
@@ -375,15 +460,33 @@ private fun Snackbar(toaster: Toaster, dock: Boolean, modifier: Modifier) {
             }
             .clip(RoundedCornerShape(8.dp))
             .background(cs.inverseSurface)
-            .clickable(enabled = msg != null) { toaster.dismiss(serial) }
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                dismiss(dismissLabel) { toaster.dismiss(serial); true }
+            }
+            // A tap anywhere closes it too (no node of its own: « OK » is the button).
+            .pointerInput(serial) { detectTapGestures { toaster.dismiss(serial) } }
             .heightIn(min = 48.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.weight(1f), style = Txt.body, color = cs.inverseOnSurface)
-        Text(S(R.string.snackbar_ok), Modifier.padding(start = 12.dp), style = Txt.sectionHeader, color = cs.inversePrimary)
+        Text(text, Modifier.weight(1f).padding(vertical = 12.dp), style = Txt.body, color = cs.inverseOnSurface)
+        Spacer(Modifier.width(4.dp))
+        Box(
+            Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(enabled = msg != null, role = Role.Button, onClickLabel = dismissLabel) { toaster.dismiss(serial) }
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(S(R.string.snackbar_ok), style = Txt.sectionHeader, color = cs.inversePrimary)
+        }
     }
 }
+
+/** How long a message stays before Android's accessibility timeout: 4 s, and 50 ms more per character past 40, 10 s at most. */
+private fun snackbarBaseMs(text: String): Long = (4_000L + (text.length - 40).coerceAtLeast(0) * 50L).coerceAtMost(10_000L)
 
 private fun lerpRect(a: Rect, b: Rect, t: Float) = Rect(
     lerp(a.left, b.left, t), lerp(a.top, b.top, t), lerp(a.right, b.right, t), lerp(a.bottom, b.bottom, t),

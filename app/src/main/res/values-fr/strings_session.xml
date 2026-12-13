@@ -32,9 +32,9 @@
     <string name="session_heat_body_lines">Allcast envoie moins d’images par seconde et une image plus petite pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
 
     <string name="session_quality">Qualité</string>
-    <string name="session_quality_hint">Auto s’adapte à votre Wi-Fi</string>
-    <string name="session_quality_hint_smooth">60 i/s si la TV l’accepte, sinon 30 i/s</string>
-    <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i/s</string>
+    <string name="session_quality_hint">Jusqu’à 1080p à 30 i/s</string>
+    <string name="session_quality_hint_smooth">60 i/s si la TV l’accepte, sinon 30 i/s</string>
+    <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i/s</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Fluide</string>
     <string name="session_quality_high">Haute qualité</string>
@@ -51,7 +51,7 @@
     <string name="session_sync_later">Son plus tard</string>
 
     <string name="session_info_title">Infos techniques</string>
-    <string name="session_info_summary">%1$s · %2$dp · %3$d i/s</string>
+    <string name="session_info_summary">%1$s · %2$dp · %3$d i/s</string>
     <string name="session_info_expanded">Développé</string>
     <string name="session_info_collapsed">Réduit</string>
     <string name="session_metric_resolution">Résolution</string>
@@ -62,11 +62,17 @@
     <string name="session_unit_bitrate">Mb/s</string>
     <string name="session_metric_latency">Latence</string>
     <string name="session_unit_latency">ms</string>
+    <!-- Ce que lit TalkBack pour un chiffre pas encore mesuré (%1$s : « Latence »). -->
+    <string name="session_metric_unknown_spoken">%1$s, valeur inconnue</string>
     <string name="session_connection">Connexion</string>
     <string name="session_protocol">Protocole</string>
     <string name="session_also_compatible">Aussi compatible</string>
     <string name="session_tv_address">Adresse de la TV</string>
-    <string name="session_protocol_note">Choisi seul par Allcast : c’est le plus fluide pour cette TV.</string>
+    <!-- Pourquoi ce protocole : recommandé, choisi sur la carte sélectionnée, ou le suivant après un échec. -->
+    <string name="session_protocol_note">Recommandé par Allcast : c’est le plus fluide pour cette TV.</string>
+    <string name="session_protocol_note_picked">Choisi par vous sur la carte de l’appareil.</string>
+    <!-- %1$s : le protocole essayé d’abord (« Google Cast »). -->
+    <string name="session_protocol_note_fallback">Utilisé parce que %1$s a échoué avec cette TV.</string>
 
     <string name="session_lost_title">Connexion perdue</string>
     <!-- %1$s : le nom court de l’appareil (« TV du salon »). La variante « vowel » sert devant une voyelle (élision). -->

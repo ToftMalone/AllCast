@@ -6,22 +6,34 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.Icon
+import androidx.compose.ui.graphics.toArgb
+import com.allcast.AllcastApplication
 import com.allcast.MainActivity
 import com.allcast.R
 import com.allcast.model.PauseReason
+import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.SessionStatus
+import com.allcast.ui.components.glyph
+import com.allcast.ui.home.deviceGlyph
+import com.allcast.ui.theme.ProtocolColorsDark
+import com.allcast.ui.theme.ProtocolColorsLight
 import com.allcast.util.clock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlin.math.roundToInt
 
 /**
  * The ongoing cast notification (design/spec/04 §5.4): « Diffusion de l’écran en cours », « Sur <TV> » with the running
- * time (the notification's chronometer), Pause (Reprendre) and Arrêter; paused for a call, the lock screen or the
- * heat, it says so; once the TV is lost, Se reconnecter and Arrêter. It stays until « Arrêter ». Tapping it opens
+ * time (the notification's chronometer), Pause (Reprendre) and Arrêter, and the device's glyph on its protocol's
+ * container as the large icon. Its title follows the state: paused (by the user, a call, the lock screen or the heat,
+ * which the text says), reconnecting, lost (Se reconnecter and Arrêter). It stays until « Arrêter ». Tapping it opens
  * Allcast on the session.
  */
 object CastNotifications {
@@ -82,6 +94,12 @@ object CastNotifications {
      */
     fun mirroring(context: Context, service: Class<*>, notice: MirrorNotice, nowRealtime: Long, nowWall: Long): Notification {
         val name = notice.deviceName
+        val title = when {
+            notice.status == SessionStatus.Lost && notice.retrying -> R.string.cast_notif_title_reconnecting
+            notice.status == SessionStatus.Lost -> R.string.cast_notif_title_lost
+            notice.status == SessionStatus.Paused -> R.string.cast_notif_title_paused
+            else -> R.string.settings_notif_title_screen
+        }
         val text = when (notice.status) {
             SessionStatus.Lost -> context.getString(R.string.cast_notif_lost, name)
             SessionStatus.Paused -> when (notice.reason) {
@@ -89,7 +107,7 @@ object CastNotifications {
                 PauseReason.Locked -> context.getString(R.string.cast_notif_paused_locked, name)
                 PauseReason.Heat -> context.getString(R.string.cast_notif_paused_heat, name)
                 PauseReason.Hidden -> context.getString(R.string.cast_notif_paused_hidden, name)
-                else -> context.getString(R.string.settings_notif_text, name, clock(notice.frozenMs ?: 0))
+                else -> context.getString(R.string.cast_notif_paused_user, name, clock(notice.frozenMs ?: 0))
             }
             else -> context.getString(R.string.cast_notif_on, name)
         }
@@ -113,11 +131,16 @@ object CastNotifications {
             }
         }
         val base = notice.clockBase
+        val large = notice.protocol?.let { p ->
+            val device = (context.applicationContext as? AllcastApplication)?.cast?.castDevice(notice.deviceId)
+            largeIcon(context, device?.let { deviceGlyph(it, p) } ?: p.glyph, p)
+        }
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_cast)
             .setColor(color(context))
-            .setContentTitle(context.getString(R.string.settings_notif_title_screen))
+            .setContentTitle(context.getString(title))
             .setContentText(text)
+            .apply { if (large != null) setLargeIcon(large) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .apply {
@@ -135,11 +158,36 @@ object CastNotifications {
             .addAction(stop)
             .build()
     }
+
+    /**
+     * The large icon (spec 04 §5.4): [glyph] (FILL 1, 26 dp) in the on-container colour of [protocol], on its container,
+     * 48 dp with radius 14, in the system's light or dark scheme. Null if the bitmap cannot be drawn.
+     */
+    private fun largeIcon(context: Context, glyph: String, protocol: Protocol): Icon? = runCatching {
+        val d = context.resources.displayMetrics.density
+        val size = (48 * d).roundToInt()
+        val roles = (if (context.resources.configuration.isNightModeActive) ProtocolColorsDark else ProtocolColorsLight)[protocol]
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = roles.container.toArgb() }
+        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), 14 * d, 14 * d, fill)
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = roles.onContainer.toArgb()
+            typeface = context.resources.getFont(R.font.material_symbols_rounded)
+            fontVariationSettings = "'FILL' 1"
+            textSize = 26 * d
+            textAlign = Paint.Align.CENTER
+        }
+        // A Material Symbols glyph fills the em square above the baseline: the baseline goes half an em below the centre.
+        canvas.drawText(glyph, size / 2f, (size + ink.textSize) / 2f, ink)
+        Icon.createWithBitmap(bitmap)
+    }.getOrNull()
 }
 
 /**
  * What the mirroring notification shows of a session, and nothing else: the service posts it again only when this
- * changes (a pause, a loss, the TV's name), not when the figures or the reconnection attempt do.
+ * changes (a pause, a loss, the attempts to reconnect starting or ending, the TV's name), not when the figures or the
+ * attempt's number do.
  */
 data class MirrorNotice(
     val deviceName: String,
@@ -150,6 +198,11 @@ data class MirrorNotice(
     val clockBase: Long?,
     /** The time shown, frozen, while paused; else null. */
     val frozenMs: Long?,
+    /** Lost while Allcast tries to reconnect on its own (« Reconnexion… »). */
+    val retrying: Boolean = false,
+    /** The device and protocol of the session, for the large icon. */
+    val deviceId: String? = null,
+    val protocol: Protocol? = null,
 ) {
     /** Pause / Reprendre is offered: not while lost, nor while the lock screen, the heat or a hidden app holds the pause. */
     val canToggle: Boolean
@@ -165,6 +218,9 @@ data class MirrorNotice(
                 if (status == SessionStatus.Paused) session.pauseReason else null,
                 if (status == SessionStatus.Live && since == null) session.startedAt + session.pausedTotalMs else null,
                 if (status == SessionStatus.Paused && since != null) session.elapsed(since) else null,
+                retrying = status == SessionStatus.Lost && session.retry > 0,
+                deviceId = session.deviceId,
+                protocol = session.protocol,
             )
         }
 

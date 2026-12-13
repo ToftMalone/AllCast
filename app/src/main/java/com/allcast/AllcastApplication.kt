@@ -39,7 +39,13 @@ open class AllcastApplication : Application() {
     private companion object {
         val crashHandler = java.util.concurrent.atomic.AtomicBoolean(false)
     }
-    open val updater by lazy { com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) }
+
+    /** Its failures' technical detail goes to the technical log (the screen says it in a few words). */
+    open val updater by lazy {
+        com.allcast.update.AppUpdater(this, BuildConfig.VERSION_NAME) { detail ->
+            cast.journal.record("GitHub", null, com.allcast.cast.CastJournal.Step.Update, com.allcast.cast.CastJournal.Outcome.Failed, detail = detail)
+        }
+    }
     /** The screens around: searched while the app is in the foreground (MainActivity), forgotten when it leaves. */
     open val discovery: com.allcast.discovery.Discovery by lazy {
         // The Wi-Fi Direct scans go to the casting core's technical journal (read when written: cast stays lazy).

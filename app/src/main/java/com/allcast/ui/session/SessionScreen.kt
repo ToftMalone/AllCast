@@ -38,7 +38,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
@@ -85,6 +97,7 @@ import com.allcast.ui.theme.cssLineBox
 import com.allcast.util.S
 import com.allcast.util.clock
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * Session active (design/spec/02-cast-flow.md §5–8): the live preview with Pause / Arrêter, quality and sound settings
@@ -147,6 +160,8 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
             onBack = onBack,
             trailingIcon = if (lost) null else Sym.MoreVert,
             onTrailing = { menu = true },
+            // Paused, resumed, lost: TalkBack says the new state.
+            subtitleLive = true,
         )
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp)) {
             DropdownMenu(menu && !lost, onDismissRequest = { menu = false }) {
@@ -230,24 +245,26 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
 
 /**
  * Why the picture is paused when it is not the user's doing (a call, the heat, the shared app out of sight), or that
- * the quality was lowered for the heat; nothing otherwise.
+ * the quality was lowered for the heat; nothing otherwise. TalkBack says it when it shows or changes.
  */
 @Composable
 private fun PauseBanner(session: ScreenSession) {
     val warning = AllcastTheme.protocols.warning
+    val live = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
     when {
         session.pauseReason == PauseReason.Call ->
-            TintedBanner(Sym.Pause, S(R.string.session_paused_call_title), S(R.string.session_paused_call_body), AllcastTheme.accent.accent)
+            TintedBanner(Sym.Pause, S(R.string.session_paused_call_title), S(R.string.session_paused_call_body), AllcastTheme.accent.accent, live)
         session.pauseReason == PauseReason.Heat ->
-            TintedBanner(Sym.Pause, S(R.string.session_paused_heat_title), S(R.string.session_paused_heat_body), warning)
+            TintedBanner(Sym.Pause, S(R.string.session_paused_heat_title), S(R.string.session_paused_heat_body), warning, live)
         session.pauseReason == PauseReason.Hidden ->
-            TintedBanner(Sym.Pause, S(R.string.session_paused_hidden_title), S(R.string.session_paused_hidden_body), AllcastTheme.accent.accent)
+            TintedBanner(Sym.Pause, S(R.string.session_paused_hidden_title), S(R.string.session_paused_hidden_body), AllcastTheme.accent.accent, live)
         session.heatStep > 0 ->
             TintedBanner(
                 Sym.Speed,
                 S(R.string.session_heat_title),
                 S(if (session.heatStep >= 2) R.string.session_heat_body_lines else R.string.session_heat_body_fps),
                 warning,
+                live,
             )
     }
 }
@@ -347,6 +364,7 @@ private fun CastSettingsCard(
                 equalWidths = false,
                 selectedColor = accent.accent,
                 onSelectedColor = accent.onAccent,
+                label = S(R.string.session_quality),
             )
         }
         Hairline()
@@ -380,39 +398,73 @@ private fun CastSettingsCard(
     }
 }
 
-/** « Synchro du son »: sooner / the offset / later, and what the running stream does with it. */
+/**
+ * « Synchro du son »: sooner / the offset / later, and what the running stream does with it. TalkBack reads one
+ * adjustable control (« Synchro du son, +120 ms »), moved by 20 ms with its adjust gestures or its two actions.
+ */
 @Composable
 private fun SoundSyncRow(sync: Int, applied: SyncApply?, onSync: (Int) -> Unit) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     val unsupported = applied == SyncApply.Unsupported
+    val title = S(R.string.session_sync)
+    val hint = S(
+        when (applied) {
+            SyncApply.NextConnection -> R.string.session_sync_next
+            SyncApply.Unsupported -> R.string.session_sync_unsupported
+            else -> R.string.session_sync_hint
+        },
+    )
+    val value = S(R.string.session_sync_value, signed(sync))
+    val earlier = S(R.string.session_sync_earlier)
+    val later = S(R.string.session_sync_later)
+    fun move(ms: Int): Boolean {
+        val next = SoundSync.clamp(ms)
+        if (unsupported || next == sync) return false
+        haptics.tick()
+        onSync(next)
+        return true
+    }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clearAndSetSemantics {
+                contentDescription = title
+                stateDescription = "$value, $hint"
+                if (unsupported) {
+                    disabled()
+                } else {
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        sync.toFloat(),
+                        SoundSync.MIN_MS.toFloat()..SoundSync.MAX_MS.toFloat(),
+                        steps = (SoundSync.MAX_MS - SoundSync.MIN_MS) / SoundSync.STEP_MS - 1,
+                    )
+                    setProgress { target -> move(target.roundToInt()) }
+                    customActions = listOf(
+                        CustomAccessibilityAction(earlier) { move(sync - SoundSync.STEP_MS) },
+                        CustomAccessibilityAction(later) { move(sync + SoundSync.STEP_MS) },
+                    )
+                }
+            }
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(S(R.string.session_sync), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
-            Text(
-                S(
-                    when (applied) {
-                        SyncApply.NextConnection -> R.string.session_sync_next
-                        SyncApply.Unsupported -> R.string.session_sync_unsupported
-                        else -> R.string.session_sync_hint
-                    },
-                ),
-                style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant,
-            )
+            Text(title, style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
+            Text(hint, style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
         }
+        // Drawn 40 dp, 48 dp to the touch (IconCircleButton).
         IconCircleButton(
             Sym.ChevronLeft,
             onClick = { haptics.tick(); onSync(sync - SoundSync.STEP_MS) },
             bg = cs.surfaceContainerHigh, tint = accent.accent, size = 40.dp,
             enabled = !unsupported && sync > SoundSync.MIN_MS,
-            label = S(R.string.session_sync_earlier),
+            label = earlier,
         )
         Text(
-            S(R.string.session_sync_value, signed(sync)),
+            value,
             Modifier.widthIn(min = 72.dp),
             style = Txt.rowTitle.cssLineBox(),
             color = if (unsupported) cs.onSurfaceVariant else cs.onSurface,
@@ -424,7 +476,7 @@ private fun SoundSyncRow(sync: Int, applied: SyncApply?, onSync: (Int) -> Unit) 
             onClick = { haptics.tick(); onSync(sync + SoundSync.STEP_MS) },
             bg = cs.surfaceContainerHigh, tint = accent.accent, size = 40.dp,
             enabled = !unsupported && sync < SoundSync.MAX_MS,
-            label = S(R.string.session_sync_later),
+            label = later,
         )
     }
 }
@@ -452,7 +504,12 @@ private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device)
             body = lostBody(device),
             status = if (session.retry > 0) {
                 {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // TalkBack says it when an attempt starts.
+                    Row(
+                        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         CircularSpinner(20.dp, accent.accent)
                         Text(S(R.string.session_lost_retrying), style = Txt.statusLabel.cssLineBox(), color = cs.onSurfaceVariant)
                     }

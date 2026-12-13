@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -42,9 +43,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -66,7 +70,8 @@ fun StatusBarSpace() = Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBa
 /**
  * Top app bar of the device and settings pages: h64, padding start 4 / end 8, gap 4; 48 dp leading button
  * ([leadingIcon] in `onSurface`), title GSF 22/28 over subtitle RF 12/16, both on one line; trailing 48 dp button in
- * `onSurfaceVariant`, or a 48 dp spacer when [trailingIcon] is null.
+ * `onSurfaceVariant`, or a 48 dp spacer when [trailingIcon] is null. [subtitleLive]: TalkBack says each change of the
+ * subtitle (a state, as on the session page).
  */
 @Composable
 fun DeviceTopBar(
@@ -79,16 +84,24 @@ fun DeviceTopBar(
     trailingIcon: String? = Sym.MoreVert,
     trailingLabel: String? = trailingIcon?.let { symbolLabel(it) },
     onTrailing: () -> Unit = {},
+    subtitleLive: Boolean = false,
 ) {
     Row(
-        modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 8.dp),
+        // 64 dp, taller rather than cutting the subtitle with a large font.
+        modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         IconCircleButton(leadingIcon, onBack, tint = cs.onSurface, label = leadingLabel)
         Column(Modifier.weight(1f)) {
-            Text(title, style = Txt.topBarTitle, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.semantics { heading() }, style = Txt.topBarTitle, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    if (subtitleLive) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+                    style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (trailingIcon != null) IconCircleButton(trailingIcon, onTrailing, tint = cs.onSurfaceVariant, label = trailingLabel)
         else Spacer(Modifier.width(48.dp))
@@ -120,7 +133,7 @@ fun HomeHeader(
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(S(R.string.app_title), style = Txt.brandTitle, color = cs.onSurface)
+            Text(S(R.string.app_title), Modifier.semantics { heading() }, style = Txt.brandTitle, color = cs.onSurface)
             Text(greeting, Modifier.padding(top = 4.dp), style = Txt.body, color = cs.onSurfaceVariant)
         }
         TonalIconButton(Sym.Search, onSearch)
@@ -140,7 +153,8 @@ fun DiscoveryStatusRow(label: String, live: Boolean, modifier: Modifier = Modifi
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         PulseDot(if (live) cs.primary else cs.outline, size = 10.dp, live = live)
-        Text(label, Modifier.weight(1f), style = Txt.statusLabel, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // TalkBack says when the search starts and ends (not each device counted meanwhile).
+        Text(label, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = Txt.statusLabel, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (count != null) Text(count, style = Txt.countLabel, color = cs.onSurfaceVariant)
     }
 }

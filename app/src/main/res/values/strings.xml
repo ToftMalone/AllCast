@@ -25,6 +25,11 @@
     <string name="a11y_edit">Rename</string>
     <string name="a11y_history">History</string>
     <string name="a11y_backspace">Delete digit</string>
+    <!-- An option of a segmented control, as TalkBack reads it: the control, the option, its place (« Quality, Auto, 1 of 3 »). -->
+    <string name="a11y_segment">%1$s, %2$s, %3$d of %4$d</string>
+    <string name="a11y_segment_unlabelled">%1$s, %2$d of %3$d</string>
+    <!-- The onboarding's page dots. -->
+    <string name="a11y_page_of">Page %1$d of %2$d</string>
 
     <string name="dock_semantics">Selected device</string>
     <string name="dock_deselect">Deselect</string>
@@ -32,13 +37,15 @@
     <string name="dock_tab_screen">Screen</string>
 
     <string name="snackbar_ok">OK</string>
+    <!-- What TalkBack offers on a snackbar (« double-tap to dismiss »). -->
+    <string name="snackbar_dismiss">Dismiss</string>
 
     <plurals name="device_count">
         <item quantity="one">%d device</item>
         <item quantity="other">%d devices</item>
     </plurals>
 
-    <!-- Why « Mirror screen » or a typed code went nowhere, in a snackbar. -->
+    <!-- Why « Mirror the screen » or a typed code went nowhere, in a snackbar. -->
     <string name="mirror_device_gone">This device is no longer on the network</string>
     <string name="mirror_not_receivable">None of this device’s protocols can receive the screen</string>
     <string name="pin_not_awaited">The TV no longer waits for a code: the connection has stopped</string>

@@ -17,6 +17,11 @@
     <string name="a11y_copy">Copier</string>
     <string name="a11y_edit">Renommer</string>
     <string name="a11y_history">Historique</string>
+    <!-- Une option d’un sélecteur segmenté, lue par TalkBack : le sélecteur, l’option, sa place (« Qualité, Auto, 1 sur 3 »). -->
+    <string name="a11y_segment">%1$s, %2$s, %3$d sur %4$d</string>
+    <string name="a11y_segment_unlabelled">%1$s, %2$d sur %3$d</string>
+    <!-- Les points de page de la présentation. -->
+    <string name="a11y_page_of">Page %1$d sur %2$d</string>
     <string name="a11y_backspace">Effacer le chiffre</string>
 
     <string name="dock_semantics">Appareil sélectionné</string>
@@ -25,6 +30,8 @@
     <string name="dock_tab_screen">Écran</string>
 
     <string name="snackbar_ok">OK</string>
+    <!-- Ce que TalkBack propose sur un message éphémère (« appuyez deux fois pour fermer »). -->
+    <string name="snackbar_dismiss">Fermer</string>
 
     <plurals name="device_count">
         <item quantity="one">%d appareil</item>

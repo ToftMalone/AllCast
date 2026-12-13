@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineBreak
@@ -90,6 +91,7 @@ import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
 import com.allcast.ui.components.TintedBanner
 import com.allcast.ui.components.glyph
+import com.allcast.ui.components.touchArea
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
@@ -177,14 +179,18 @@ private fun OnboardingScaffold(
     }
 }
 
-/** « Passer »: text button h44 (2 dp above and below the 40 dp row), padding 0 × 16, ripple radius 22. */
+/** « Passer »: text button h44 (2 dp above and below the 40 dp row; 48 dp to the touch), padding 0 × 16, ripple radius 22. */
 @Composable
 private fun SkipLink(onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
         Modifier
             .requiredHeight(44.dp)
+            .touchArea(vertical = 2.dp)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(22.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .indication(source, ripple())
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -217,7 +223,7 @@ private fun WelcomePage() {
     PageColumn(Arrangement.SpaceBetween) {
         ProtocolShapes(Modifier.align(Alignment.CenterHorizontally).padding(top = 32.dp))
         Column(Modifier.padding(top = 32.dp)) {
-            Text(S(R.string.onboarding_welcome_title), style = Txt.onboardingTitle.css(), color = cs.onSurface)
+            Text(S(R.string.onboarding_welcome_title), Modifier.semantics { heading() }, style = Txt.onboardingTitle.css(), color = cs.onSurface)
             Text(
                 S(R.string.onboarding_welcome_body),
                 Modifier.padding(top = 12.dp),
@@ -283,7 +289,7 @@ private fun PermissionsPage(vm: MainViewModel) {
     PageColumn(Arrangement.Top) {
         Text(
             S(R.string.onboarding_permissions_title),
-            Modifier.padding(top = 8.dp),
+            Modifier.padding(top = 8.dp).semantics { heading() },
             style = Txt.pageTitle.css(),
             color = cs.onSurface,
         )
@@ -317,6 +323,11 @@ private fun PermissionsPage(vm: MainViewModel) {
             PermissionRow(2, Sym.ScreenShare, Protocol.Miracast, S(R.string.onboarding_perm_capture), S(R.string.onboarding_perm_capture_body)) {
                 Badge(S(R.string.onboarding_perm_each_time), cs.surfaceContainerHighest, cs.onSurfaceVariant)
             }
+            // RECORD_AUDIO, which Android names « microphone »: asked at the first cast with « Son sur la TV » on, for the
+            // playback capture only (the microphone is never recorded).
+            PermissionRow(3, Sym.VolumeUp, Protocol.GoogleCast, S(R.string.onboarding_perm_sound), S(R.string.onboarding_perm_sound_body)) {
+                Badge(S(R.string.onboarding_perm_first_cast), cs.surfaceContainerHighest, cs.onSurfaceVariant)
+            }
         }
         TintedBanner(
             icon = Sym.VerifiedUser,
@@ -342,7 +353,7 @@ private fun PermissionRow(
     trailing: @Composable () -> Unit,
 ) {
     SegmentedListItem(
-        index, 3,
+        index, PERMISSION_ROWS,
         // The rows rise in one after the other (All Radio Tools' permissions page).
         Modifier.rise(index, 60),
         inner = 8.dp,
@@ -362,7 +373,7 @@ private fun PermissionRow(
 /**
  * « Autoriser » (a 36 dp filled pill, padding 0 × 14, r18, in the row's accent) until granted, then « Accordée »
  * (padding 0 12 0 8, 1 dp `outlineVariant` stroke, `check` 18 popping in and RF 13/18 700 in the success green). One
- * pill whose fill fades out, as in All Radio Tools; a 44 dp touch target around it.
+ * pill whose fill fades out, as in All Radio Tools; a 44 dp box around it, 48 dp to the touch.
  */
 @Composable
 private fun AccessPill(access: Access, tint: Protocol, title: String, onRequest: () -> Unit) {
@@ -378,8 +389,10 @@ private fun AccessPill(access: Access, tint: Protocol, title: String, onRequest:
             .height(44.dp)
             .then(
                 if (granted) Modifier
-                else Modifier.semantics { contentDescription = label }
-                    .clickable(interaction, indication = null, role = Role.Button, onClick = onRequest),
+                else Modifier.touchArea(vertical = 2.dp)
+                    .semantics { contentDescription = label }
+                    .clickable(interaction, indication = null, role = Role.Button, onClick = onRequest)
+                    .padding(vertical = 2.dp),
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -411,6 +424,9 @@ private fun AccessPill(access: Access, tint: Protocol, title: String, onRequest:
  * « Réseau local » is backed by DiscoveryPermissions.requested(): the local network access of Android 17 and, from
  * Android 13, the nearby Wi-Fi devices (Wi-Fi Direct screens, without location). Nothing to ask before Android 13.
  */
+
+/** The rows of the permissions page. */
+private const val PERMISSION_ROWS = 4
 
 /** Permission group recorded in AppSettings.askedPermissions once requested (the network's: DiscoveryPermissions). */
 private const val ASKED_NOTIFICATIONS = "notifications"
@@ -454,14 +470,18 @@ private fun ReadyPage(vm: MainViewModel) {
         }
         Text(
             S(R.string.onboarding_ready_title),
-            Modifier.padding(top = 28.dp),
+            Modifier.padding(top = 28.dp).semantics { heading() },
             style = Txt.pageTitle.css(),
             color = cs.onSurface,
             textAlign = TextAlign.Center,
         )
         val ssid = discovery.ssid
+        // With nothing found, « still looking » only while the search runs; otherwise what keeps it from finding any.
         val body = when {
-            devices.isEmpty() -> S(R.string.onboarding_ready_searching)
+            devices.isEmpty() && !discovery.wifiOn -> S(R.string.onboarding_ready_wifi_off)
+            devices.isEmpty() && !discovery.localNetwork -> S(R.string.onboarding_ready_no_access)
+            devices.isEmpty() && discovery.live -> S(R.string.onboarding_ready_searching)
+            devices.isEmpty() -> S(R.string.onboarding_ready_none)
             ssid != null -> P(R.plurals.onboarding_ready_body, devices.size, devices.size, ssid)
             else -> P(R.plurals.onboarding_ready_body_no_ssid, devices.size, devices.size)
         }

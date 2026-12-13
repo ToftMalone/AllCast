@@ -61,6 +61,8 @@ class CastJournal(
         Pause,
         /** The phone's heat (THERMAL_STATUS_*) stepped the quality down or back up. */
         Thermal,
+        /** The update check, the release notes or an update's download failed (update/AppUpdater.kt): the exception. */
+        Update,
     }
 
     /** [Ignored]: something discovery saw and left out on purpose (a Wi-Fi Direct peer that is not a screen). */

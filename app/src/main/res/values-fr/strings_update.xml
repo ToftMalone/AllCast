@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Mise à jour intégrée depuis les releases GitHub. -->
 <resources>
-    <string name="update_network_unavailable">réseau indisponible</string>
-    <string name="update_github_answered">GitHub a répondu %1$s</string>
+    <!-- Pourquoi une demande à GitHub a échoué, après « Vérification impossible : »… (le détail va au journal technique). -->
+    <string name="update_error_offline">pas de connexion réseau</string>
+    <string name="update_error_timeout">GitHub ne répond pas</string>
+    <string name="update_error_limit">la limite de GitHub est atteinte, réessayez plus tard</string>
+    <string name="update_error_generic">erreur inattendue</string>
     <string name="update_check_failed">Vérification impossible : %1$s</string>
-    <string name="update_download_refused">Téléchargement refusé (%1$s)</string>
     <string name="update_wrong_sha256">Empreinte SHA-256 incorrecte : fichier corrompu ou altéré</string>
-    <string name="update_network_error">erreur réseau</string>
     <string name="update_download_failed">Téléchargement impossible : %1$s</string>
     <string name="update_install_failed">Installation impossible : %1$s</string>
     <string name="update_install_cancelled">Installation annulée</string>
@@ -22,6 +23,7 @@
     <string name="update_later">Plus tard</string>
     <string name="update_updating_to">Mise à jour vers la %1$s</string>
     <string name="update_downloading">Téléchargement… %1$d %%</string>
+    <string name="update_cancel_download">Annuler le téléchargement</string>
     <string name="update_allow_install">Autoriser l’installation</string>
     <string name="update_allow_install_body">La version %1$s est téléchargée : Android vous demande d’autoriser Allcast à installer des applis.</string>
     <string name="update_open_setting">Ouvrir le réglage</string>

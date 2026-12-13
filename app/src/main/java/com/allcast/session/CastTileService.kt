@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 /**
  * The « Allcast » Quick Settings tile (design/spec/04 §5.3), after [TileMode]:
  * - connecting: active, « Connexion… »; a tap cancels;
- * - live or paused: active with the TV's name; a tap stops the cast;
+ * - live: active with the TV's name; paused: « En pause · <TV> »; a tap stops the cast;
  * - the TV lost: active, « Connexion perdue »; a tap reconnects;
  * - otherwise inactive; a tap opens Allcast on its home screen.
  * Allcast remembers no TV, so there is no « last TV » to resume. A long press opens Allcast (QS_TILE_PREFERENCES on
@@ -41,7 +41,7 @@ class CastTileService : TileService() {
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = s
         job = s.launch {
-            combine(app.cast.connect, app.cast.session) { c, s -> TileView(TileMode.of(c, s), s?.deviceId ?: c?.deviceId) }
+            combine(app.cast.connect, app.cast.session) { c, s -> TileView(TileMode.of(c, s), s?.deviceId ?: c?.deviceId, s?.status == SessionStatus.Paused) }
                 .distinctUntilChanged()
                 .collect { render(it) }
         }
@@ -53,7 +53,7 @@ class CastTileService : TileService() {
         super.onStopListening()
     }
 
-    private data class TileView(val mode: TileMode, val deviceId: String?)
+    private data class TileView(val mode: TileMode, val deviceId: String?, val paused: Boolean = false)
 
     private fun deviceName(id: String): String? =
         app.cast.castDevice(id)?.name ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
@@ -65,7 +65,14 @@ class CastTileService : TileService() {
         tile.subtitle = when (view.mode) {
             TileMode.Idle -> null
             TileMode.Connecting -> getString(R.string.cast_notif_connecting)
-            TileMode.Casting -> view.deviceId?.let(::deviceName)?.let(::shortName)
+            TileMode.Casting -> {
+                val name = view.deviceId?.let(::deviceName)?.let(::shortName)
+                when {
+                    !view.paused -> name
+                    name != null -> getString(R.string.cast_tile_paused_on, name)
+                    else -> getString(R.string.cast_tile_paused)
+                }
+            }
             TileMode.Lost -> getString(R.string.cast_tile_lost)
         }
         tile.icon = Icon.createWithResource(this, if (view.mode == TileMode.Casting) R.drawable.ic_tile_cast_connected else R.drawable.ic_stat_cast)

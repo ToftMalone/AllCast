@@ -7,23 +7,31 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
@@ -112,7 +120,7 @@ fun OutlinedPillButton(
     }
 }
 
-/** Small text button: h44, r22, padding 0 × 12, gap 2, RF 13/18 600, transparent. */
+/** Small text button: h44 (48 dp to the touch), r22, padding 0 × 12, gap 2, RF 13/18 600, transparent. */
 @Composable
 fun SmallTextButton(
     text: String,
@@ -121,11 +129,15 @@ fun SmallTextButton(
     color: Color = cs.primary,
     icon: String? = null,
 ) {
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier
-            .height(44.dp)
+            .heightIn(min = 44.dp)
+            .touchArea(vertical = 2.dp)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(22.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .indication(source, ripple())
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
@@ -135,28 +147,35 @@ fun SmallTextButton(
     }
 }
 
-/** « Dupliquer l’écran » in the selected card: full width, h40, r20, accent, `cast` 18 + RF 14/20 600. */
+/**
+ * « Dupliquer l’écran » in the selected card: full width, h40 (48 dp to the touch), r20, accent, `cast` 18 + RF 14/20
+ * 600. With a large font it grows over two lines rather than cutting its label.
+ */
 @Composable
 fun ExpressButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: String = Sym.Cast) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .heightIn(min = 40.dp)
+            .touchArea(vertical = 4.dp)
+            .clickable(source, indication = null, role = Role.Button) { haptics.confirm(); onClick() }
+            .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(accent.accent)
-            .clickable(role = Role.Button) { haptics.confirm(); onClick() }
-            .padding(horizontal = 16.dp),
+            .indication(source, ripple())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         Symbol(icon, size = 18.dp, filled = true, tint = accent.onAccent, description = null)
-        Text(text, style = Txt.sectionHeader, color = accent.onAccent, maxLines = 1, softWrap = false)
+        Text(text, style = Txt.sectionHeader, color = accent.onAccent, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** 48 dp circular icon button with a 24 dp glyph. */
+/** 48 dp circular icon button with a 24 dp glyph; drawn smaller ([size]), it still takes 48 dp of touch around it. */
 @Composable
 fun IconCircleButton(
     icon: String,
@@ -170,15 +189,35 @@ fun IconCircleButton(
     enabled: Boolean = true,
     label: String? = symbolLabel(icon),
 ) {
+    val inset = ((MinTouch - size) / 2).coerceAtLeast(0.dp)
+    val source = remember { MutableInteractionSource() }
     Box(
         modifier
+            .touchArea(inset, inset)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(inset)
             .size(size)
             .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
             .background(bg)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .indication(source, ripple()),
         contentAlignment = Alignment.Center,
     ) { Symbol(icon, size = iconSize, tint = tint, filled = filled, description = label) }
+}
+
+/** The smallest touch target (Material, Android's accessibility guidelines). */
+val MinTouch: Dp = 48.dp
+
+/**
+ * Touch area larger than what is drawn, without taking room in the layout: what follows (the clickable) gets
+ * [horizontal] and [vertical] more on each side, and the layout keeps the drawn size. Put the same padding after the
+ * clickable, then what is drawn: `touchArea(v = 4).clickable(…).padding(v = 4).clip(…)`.
+ */
+fun Modifier.touchArea(horizontal: Dp = 0.dp, vertical: Dp = 0.dp): Modifier = layout { measurable, constraints ->
+    val dx = horizontal.roundToPx()
+    val dy = vertical.roundToPx()
+    val p = measurable.measure(constraints.offset(2 * dx, 2 * dy))
+    layout((p.width - 2 * dx).coerceAtLeast(0), (p.height - 2 * dy).coerceAtLeast(0)) { p.place(-dx, -dy) }
 }
 
 /** Home header button: 48 circle on `surfaceContainerHigh`, 24 icon in `onSurfaceVariant`. */

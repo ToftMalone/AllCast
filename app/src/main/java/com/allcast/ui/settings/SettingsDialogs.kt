@@ -2,6 +2,7 @@ package com.allcast.ui.settings
 
 import com.allcast.ui.components.rise
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +22,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.BuildConfig
@@ -52,7 +55,14 @@ internal fun HelpDialog(onReplayIntro: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(S(R.string.settings_help_title)) },
-        text = { Text(S(R.string.settings_help_body), style = Txt.body, color = cs.onSurfaceVariant) },
+        // Scrolls when a large font makes it taller than the dialog (as the notes do).
+        text = {
+            Text(
+                S(R.string.settings_help_body),
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                style = Txt.body, color = cs.onSurfaceVariant,
+            )
+        },
         confirmButton = { TextButton(onDismiss) { Text(S(R.string.settings_ok)) } },
         dismissButton = { TextButton(onReplayIntro) { Text(S(R.string.settings_help_replay)) } },
     )
@@ -76,7 +86,8 @@ internal fun ChangelogDialog(updater: AppUpdater, onDismiss: () -> Unit) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Notes.Failed(e.message ?: S(R.string.update_network_unavailable))
+            // A few words in the phone's language; the exception itself goes to the technical log.
+            Notes.Failed(updater.failure("release notes", e))
         }
     }
     AlertDialog(
@@ -140,11 +151,15 @@ internal fun AboutDialog(updater: AppUpdater, onCheck: () -> Unit, onDismiss: ()
         onDismissRequest = onDismiss,
         title = { Text(S(R.string.settings_version, BuildConfig.VERSION_NAME)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(S(R.string.settings_about_body), style = Txt.body, color = cs.onSurfaceVariant)
                 Text(S(R.string.settings_about_privacy), style = Txt.body, color = cs.onSurfaceVariant)
                 Text(S(R.string.settings_about_license), style = Txt.body, color = cs.onSurfaceVariant)
-                if (asked) {
+                // TalkBack says the check's progress and its result.
+                if (asked) Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                     when (val s = state) {
                         UpdateState.Checking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             CircularSpinner(20.dp, cs.primary)

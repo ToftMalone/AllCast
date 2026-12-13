@@ -45,6 +45,18 @@ enum class SyncApply {
     Unsupported,
 }
 
+/** Why a session's protocol is the one in use (the Connection card's footnote). */
+sealed interface ProtocolOrigin {
+    /** The protocol Allcast recommends for the device (the first of its ranking). */
+    data object Recommended : ProtocolOrigin
+
+    /** The user picked it on the selected card, over the recommended one. */
+    data object Picked : ProtocolOrigin
+
+    /** Used because [failed], the protocol tried first, did not mirror to the device. */
+    data class Fallback(val failed: Protocol) : ProtocolOrigin
+}
+
 /** Progress of a connection (Connexion en cours), as the protocol reports it. */
 data class ConnectState(
     val deviceId: String,
@@ -80,6 +92,8 @@ data class ScreenSession(
     val pauseReason: PauseReason? = null,
     /** How far the quality was stepped down for the phone's heat: 0 not, 1 fewer frames, 2 fewer lines too. */
     val heatStep: Int = 0,
+    /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */
+    val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
 ) {
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false

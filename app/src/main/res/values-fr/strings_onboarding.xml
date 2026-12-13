@@ -8,13 +8,16 @@
     <string name="onboarding_start">Commencer</string>
 
     <string name="onboarding_permissions_title">Autorisations</string>
-    <string name="onboarding_permissions_lead">Trois accès, et c’est tout. Vous pourrez changer d’avis à tout moment dans les réglages.</string>
+    <string name="onboarding_permissions_lead">Seulement ce que la diffusion demande. Les photos en plein écran demandent aussi l’accès aux données d’utilisation, que les Réglages proposent. Vous pourrez changer d’avis à tout moment.</string>
     <string name="onboarding_perm_network">Réseau local</string>
     <string name="onboarding_perm_network_body">Trouver les TV et box de la maison</string>
     <string name="onboarding_perm_notifications">Notifications</string>
     <string name="onboarding_perm_notifications_body">Garder la diffusion sous la main</string>
     <string name="onboarding_perm_capture">Capture d’écran</string>
     <string name="onboarding_perm_capture_body">Android la demande à chaque duplication</string>
+    <string name="onboarding_perm_sound">Son sur la TV</string>
+    <string name="onboarding_perm_sound_body">Android l’appelle « micro » : seul le son du téléphone est capté, jamais le micro</string>
+    <string name="onboarding_perm_first_cast">1re diffusion</string>
     <string name="onboarding_perm_granted">Accordée</string>
     <string name="onboarding_perm_allow">Autoriser</string>
     <string name="onboarding_perm_allow_a11y">Autoriser : %1$s</string>
@@ -25,14 +28,18 @@
 
     <string name="onboarding_ready_title">C’est prêt</string>
     <plurals name="onboarding_ready_body">
-        <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi « %2$s ». Touchez-le pour commencer.</item>
-        <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi « %2$s ». Touchez-en un pour commencer.</item>
+        <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi « %2$s ». Ouvrez l’app pour le choisir.</item>
+        <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi « %2$s ». Ouvrez l’app pour en choisir un.</item>
     </plurals>
     <plurals name="onboarding_ready_body_no_ssid">
-        <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi. Touchez-le pour commencer.</item>
-        <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi. Touchez-en un pour commencer.</item>
+        <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi. Ouvrez l’app pour le choisir.</item>
+        <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi. Ouvrez l’app pour en choisir un.</item>
     </plurals>
+    <!-- Page 3 sans appareil : la recherche continue, ou ce qui l’empêche d’en trouver. -->
     <string name="onboarding_ready_searching">Allcast cherche encore les écrans de votre Wi-Fi. Ils apparaîtront sur l’écran d’accueil.</string>
+    <string name="onboarding_ready_wifi_off">Le Wi-Fi est désactivé : Allcast trouve vos écrans sur le Wi-Fi de la maison. Activez-le, et ils apparaîtront sur l’écran d’accueil.</string>
+    <string name="onboarding_ready_no_access">Sans l’accès au réseau local, Allcast ne peut pas trouver vos écrans. L’écran d’accueil permet de l’autoriser.</string>
+    <string name="onboarding_ready_none">Aucun écran trouvé pour l’instant. Vérifiez que la TV est allumée et sur le même Wi-Fi que ce téléphone : l’écran d’accueil peut relancer la recherche.</string>
     <string name="onboarding_found_devices">Appareils trouvés\u00A0: %1$s</string>
     <string name="onboarding_more_devices">+%1$d</string>
     <string name="onboarding_open_app">Ouvrir l’app</string>

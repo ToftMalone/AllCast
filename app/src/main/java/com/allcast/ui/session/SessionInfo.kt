@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.allcast.R
 import com.allcast.model.Device
+import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSession
 import com.allcast.ui.components.InfoListCard
 import com.allcast.ui.components.InfoRow
@@ -104,22 +105,30 @@ private fun MetricGrid(session: ScreenSession) {
     val none = S(R.string.session_metric_unknown)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(S(R.string.session_metric_resolution), s?.resolutionLines?.toString() ?: none, Modifier.weight(1f), S(R.string.session_unit_resolution), Sym.AspectRatio)
-            MetricTile(S(R.string.session_metric_fps), s?.fps?.let { fmt(it) } ?: none, Modifier.weight(1f), S(R.string.session_unit_fps), Sym.Movie)
+            MetricTile(S(R.string.session_metric_resolution), s?.resolutionLines?.toString() ?: none, Modifier.weight(1f), S(R.string.session_unit_resolution), Sym.AspectRatio, known = s?.resolutionLines != null)
+            MetricTile(S(R.string.session_metric_fps), s?.fps?.let { fmt(it) } ?: none, Modifier.weight(1f), S(R.string.session_unit_fps), Sym.Movie, known = s?.fps != null)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(S(R.string.session_metric_bitrate), s?.bitrateMbps?.let { fmt(it, 1) } ?: none, Modifier.weight(1f), S(R.string.session_unit_bitrate), Sym.Speed)
-            MetricTile(S(R.string.session_metric_latency), s?.latencyMs?.let { fmt(it) } ?: none, Modifier.weight(1f), S(R.string.session_unit_latency), Sym.Timer)
+            MetricTile(S(R.string.session_metric_bitrate), s?.bitrateMbps?.let { fmt(it, 1) } ?: none, Modifier.weight(1f), S(R.string.session_unit_bitrate), Sym.Speed, known = s?.bitrateMbps != null)
+            MetricTile(S(R.string.session_metric_latency), s?.latencyMs?.let { fmt(it) } ?: none, Modifier.weight(1f), S(R.string.session_unit_latency), Sym.Timer, known = s?.latencyMs != null)
         }
     }
 }
 
-/** « Connexion »: the protocol in use, the device's other protocols and its address. */
+/**
+ * « Connexion »: the protocol in use, the device's other protocols and its address, then why that protocol: recommended
+ * by Allcast, picked by the user on the selected card, or used because the one tried first failed.
+ */
 @Composable
 private fun ConnectionCard(session: ScreenSession, device: Device) {
     val others = device.protocols.filter { it != session.protocol }
     val address = device.endpoint(session.protocol)?.host?.takeIf { it.isNotEmpty() } ?: device.address
-    InfoListCard(S(R.string.session_connection), footnote = S(R.string.session_protocol_note)) {
+    val note = when (val o = session.origin) {
+        ProtocolOrigin.Recommended -> S(R.string.session_protocol_note)
+        ProtocolOrigin.Picked -> S(R.string.session_protocol_note_picked)
+        is ProtocolOrigin.Fallback -> S(R.string.session_protocol_note_fallback, o.failed.label)
+    }
+    InfoListCard(S(R.string.session_connection), footnote = note) {
         InfoRow(S(R.string.session_protocol), session.protocol.label)
         if (others.isNotEmpty()) InfoRow(S(R.string.session_also_compatible), others.joinToString(", ") { it.label })
         if (address != null) InfoRow(S(R.string.session_tv_address), address)

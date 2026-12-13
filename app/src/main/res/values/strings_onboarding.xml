@@ -8,13 +8,16 @@
     <string name="onboarding_start">Get started</string>
 
     <string name="onboarding_permissions_title">Permissions</string>
-    <string name="onboarding_permissions_lead">Three permissions, and that’s all. You can change your mind at any time in the settings.</string>
+    <string name="onboarding_permissions_lead">Only what casting needs. Gallery photos fullscreen also needs usage access, which Settings asks for. You can change your mind at any time.</string>
     <string name="onboarding_perm_network">Local network</string>
     <string name="onboarding_perm_network_body">Find the TVs and boxes at home</string>
     <string name="onboarding_perm_notifications">Notifications</string>
     <string name="onboarding_perm_notifications_body">Keep casting at hand</string>
     <string name="onboarding_perm_capture">Screen capture</string>
     <string name="onboarding_perm_capture_body">Android asks for it each time you mirror</string>
+    <string name="onboarding_perm_sound">Sound on the TV</string>
+    <string name="onboarding_perm_sound_body">Android calls it “microphone”: only the phone’s own sound is captured, never the mic</string>
+    <string name="onboarding_perm_first_cast">First cast</string>
     <string name="onboarding_perm_granted">Granted</string>
     <string name="onboarding_perm_allow">Allow</string>
     <string name="onboarding_perm_allow_a11y">Allow: %1$s</string>
@@ -25,14 +28,18 @@
 
     <string name="onboarding_ready_title">All set</string>
     <plurals name="onboarding_ready_body">
-        <item quantity="one">%1$d device found on your Wi-Fi “%2$s”. Tap it to start.</item>
-        <item quantity="other">%1$d devices found on your Wi-Fi “%2$s”. Tap one to start.</item>
+        <item quantity="one">%1$d device found on your Wi-Fi “%2$s”. Open the app to pick it.</item>
+        <item quantity="other">%1$d devices found on your Wi-Fi “%2$s”. Open the app to pick one.</item>
     </plurals>
     <plurals name="onboarding_ready_body_no_ssid">
-        <item quantity="one">%1$d device found on your Wi-Fi. Tap it to start.</item>
-        <item quantity="other">%1$d devices found on your Wi-Fi. Tap one to start.</item>
+        <item quantity="one">%1$d device found on your Wi-Fi. Open the app to pick it.</item>
+        <item quantity="other">%1$d devices found on your Wi-Fi. Open the app to pick one.</item>
     </plurals>
+    <!-- Page 3 with no device: still searching, or what keeps the search from finding any. -->
     <string name="onboarding_ready_searching">Allcast is still looking for the screens on your Wi-Fi. They will show up on the home screen.</string>
+    <string name="onboarding_ready_wifi_off">Wi-Fi is off: Allcast finds your screens on your home Wi-Fi. Turn it on, and they will show up on the home screen.</string>
+    <string name="onboarding_ready_no_access">Without local network access, Allcast cannot find your screens. The home screen lets you allow it.</string>
+    <string name="onboarding_ready_none">No screen found yet. Check that the TV is on and on the same Wi-Fi as this phone: the home screen can search again.</string>
     <string name="onboarding_found_devices">Devices found: %1$s</string>
     <string name="onboarding_more_devices">+%1$d</string>
     <string name="onboarding_open_app">Open the app</string>

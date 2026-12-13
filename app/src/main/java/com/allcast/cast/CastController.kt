@@ -11,6 +11,7 @@ import com.allcast.model.ConnectState
 import com.allcast.model.Device
 import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
+import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStats
@@ -288,6 +289,8 @@ class CastController(
         val source: ScreenSource,
         /** Why [impl] goes first when it is not the recommended protocol (for the journal), else null. */
         val preferred: String? = null,
+        /** Why [impl] goes first, for the session page (a fallback after it replaces it). */
+        val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
     ) {
         val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
         var capture: CaptureHandle? = null
@@ -344,14 +347,15 @@ class CastController(
      * the caller says why (the device left, or none of its protocols receives a screen).
      */
     fun startMirroring(device: Device, source: ScreenSource, preferred: Protocol? = null): Boolean =
-        start(device, source, preferred, "preferred by the user")
+        start(device, source, preferred, "preferred by the user", ProtocolOrigin.Picked)
 
-    private fun start(device: Device, source: ScreenSource, preferred: Protocol?, why: String): Boolean {
+    /** [picked]: what the session says of [preferred] when it is not the recommended protocol. */
+    private fun start(device: Device, source: ScreenSource, preferred: Protocol?, why: String, picked: ProtocolOrigin): Boolean {
         val options = registry.mirrorOptions(device)
         val recommended = options.firstOrNull() ?: return false
         val first = options.firstOrNull { it.protocol == preferred } ?: recommended
         val note = if (first !== recommended) "$why (recommended: ${recommended.protocol.name})" else null
-        begin(MirrorRun(device, first.impl, source, note))
+        begin(MirrorRun(device, first.impl, source, note, if (first === recommended) ProtocolOrigin.Recommended else picked))
         return true
     }
 
@@ -422,6 +426,7 @@ class CastController(
         // The protocol picked (or recommended) first, then the rest of the fixed ranking, each once, until one mirrors:
         // « Connexion en cours » stays up and names the protocol being tried. Only the last failure is shown.
         val tried = HashSet<Protocol>()
+        val firstTried = run.impl.protocol
         while (true) {
             val error = attemptMirror(run, capture) ?: break
             tried += run.impl.protocol
@@ -442,6 +447,7 @@ class CastController(
             id, run.impl.protocol, run.source, host.now(), soundOnTv = settings.soundOnTv,
             soundNeedsPermission = settings.soundOnTv && !audioGranted, soundCarried = capture.soundCarried?.value,
             soundSync = run.link?.connection?.setSoundSync(run.syncMs),
+            origin = if (tried.isEmpty()) run.origin else ProtocolOrigin.Fallback(firstTried),
         )
         emit(Event.ShowSession)
         watch(run, capture)
@@ -1013,7 +1019,7 @@ class CastController(
             val s = _session.value ?: return
             val device = run?.device ?: return
             // begin() ends the old session before asking for a new consent. The protocol that mirrored goes first again.
-            start(device, s.source, s.protocol, "the protocol of the lost session")
+            start(device, s.source, s.protocol, "the protocol of the lost session", s.origin)
             return
         }
         run.linkJob?.cancel()

@@ -19,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -57,8 +59,10 @@ fun JournalScreen(vm: MainViewModel) {
     val copied = S(R.string.settings_journal_copied)
 
     Column(Modifier.fillMaxSize()) {
+        // Read through derivedStateOf: the page recomposes when it starts or stops being scrolled, not on every frame.
+        val scrolled by remember { derivedStateOf { scroll.value > 0 } }
         val barColor by animateColorAsState(
-            if (scroll.value > 0) cs.surfaceContainer else cs.surface,
+            if (scrolled) cs.surfaceContainer else cs.surface,
             tween(250, easing = Motion.Emphasized), label = "journalBar",
         )
         Column(Modifier.background(barColor)) {

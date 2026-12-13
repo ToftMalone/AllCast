@@ -15,9 +15,9 @@
 
     <string name="settings_section_cast">Casting</string>
     <string name="settings_quality">Default quality</string>
-    <string name="settings_quality_sub">Auto adapts to your Wi-Fi</string>
-    <string name="settings_quality_sub_smooth">Smooth: 720p at 60 fps when the TV takes it, else 30 fps</string>
-    <string name="settings_quality_sub_high">High quality: up to the maximum resolution, at 30 fps</string>
+    <string name="settings_quality_sub">Auto: up to 1080p at 30 fps</string>
+    <string name="settings_quality_sub_smooth">Smooth: 720p at 60 fps when the TV takes it, else 30 fps</string>
+    <string name="settings_quality_sub_high">High quality: up to the maximum resolution, at 30 fps</string>
     <string name="settings_quality_auto">Auto</string>
     <string name="settings_quality_smooth">Smooth</string>
     <string name="settings_quality_high">High quality</string>
@@ -49,7 +49,7 @@
     <string name="settings_footer">Allcast %1$s · Nothing leaves your local network.</string>
 
     <string name="settings_help_title">Help</string>
-    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. It looks for the TVs and boxes on your Wi-Fi (Google Cast, AirPlay) and for Miracast screens nearby, which Android’s cast panel connects. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first. If that one refuses, Allcast tries the next.\n\nThe device that suits best comes first: the ready ones, then those whose state is unknown, then those already casting something, then those on standby. Among equals, the one that mirrors the screen with the least delay, then alphabetical order.\n\nAllcast remembers no device: the list is made anew each time you open it. Nothing leaves your local network: the phone talks to your screens directly.</string>
+    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. It looks for the TVs and boxes on your Wi-Fi (Google Cast, AirPlay) and for Miracast screens nearby, which Android’s cast panel connects. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first. If that one refuses, Allcast tries the next. On the selected device’s card you can pick another of its protocols; Allcast forgets it once the device is deselected.\n\nThe device that suits best comes first: the ready ones, then those whose state is unknown, then those already casting something, then those on standby. Among equals, the one that mirrors the screen with the least delay, then alphabetical order.\n\nAllcast remembers no device: the list is made anew each time you open it. Nothing leaves your local network: the phone talks to your screens directly.</string>
     <string name="settings_help_replay">Replay the introduction</string>
     <string name="settings_ok">OK</string>
 
@@ -84,7 +84,6 @@
     <string name="settings_notif_channel">Cast in progress</string>
     <string name="settings_notif_channel_desc">Shows that a cast is running, with Pause and Stop.</string>
     <string name="settings_notif_title_screen">Casting the screen</string>
-    <string name="settings_notif_text">On %1$s · %2$s</string>
     <string name="settings_notif_pause">Pause</string>
     <string name="settings_notif_resume">Resume</string>
     <string name="settings_notif_stop">Stop</string>

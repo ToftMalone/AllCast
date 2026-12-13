@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
@@ -122,7 +124,7 @@ fun PinScreen(vm: MainViewModel, id: String) {
                 Modifier.fillMaxWidth().padding(start = 24.dp, top = 20.dp, end = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(S(R.string.castflow_pin_title), style = Txt.stateTitle, color = cs.onSurface, textAlign = TextAlign.Center)
+                Text(S(R.string.castflow_pin_title), Modifier.semantics { heading() }, style = Txt.stateTitle, color = cs.onSurface, textAlign = TextAlign.Center)
                 Text(
                     S(R.string.castflow_pin_body, nameInSentence(device?.name.orEmpty())),
                     Modifier.padding(top = 8.dp),

@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- In-app update from the GitHub releases. -->
 <resources>
-    <string name="update_network_unavailable">network unavailable</string>
-    <string name="update_github_answered">GitHub answered %1$s</string>
+    <!-- Why a request to GitHub failed, after « Check failed: », « Download failed: »… (the detail goes to the technical log). -->
+    <string name="update_error_offline">no network connection</string>
+    <string name="update_error_timeout">GitHub does not answer</string>
+    <string name="update_error_limit">GitHub’s limit is reached, try again later</string>
+    <string name="update_error_generic">unexpected error</string>
     <string name="update_check_failed">Check failed: %1$s</string>
-    <string name="update_download_refused">Download refused (%1$s)</string>
     <string name="update_wrong_sha256">Wrong SHA-256 fingerprint: file corrupt or tampered with</string>
-    <string name="update_network_error">network error</string>
     <string name="update_download_failed">Download failed: %1$s</string>
     <string name="update_install_failed">Installation failed: %1$s</string>
     <string name="update_install_cancelled">Installation cancelled</string>
@@ -22,6 +23,7 @@
     <string name="update_later">Later</string>
     <string name="update_updating_to">Updating to %1$s</string>
     <string name="update_downloading">Downloading… %1$d %%</string>
+    <string name="update_cancel_download">Cancel the download</string>
     <string name="update_allow_install">Allow the installation</string>
     <string name="update_allow_install_body">Version %1$s is downloaded: Android asks you to allow Allcast to install apps.</string>
     <string name="update_open_setting">Open the setting</string>

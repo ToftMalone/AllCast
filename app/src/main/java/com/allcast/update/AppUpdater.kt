@@ -9,10 +9,19 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,14 +83,34 @@ fun isNewerVersion(remote: String, local: String): Boolean {
     return false
 }
 
+/** GitHub answered with an HTTP [code] other than the one expected. */
+class GitHubAnswer(val code: Int) : IOException("GitHub answered HTTP $code")
+
+/** The downloaded file is not the release (its fingerprint, its size): [message] says so in the phone's language. */
+class RejectedApk(message: String) : IOException(message)
+
+/**
+ * Why a request to GitHub failed, in a few words in the phone's language: no network, GitHub silent, its rate limit,
+ * a file that is not the release, else a generic error. Never the exception's own (English, technical) text.
+ */
+fun updateFailureReason(e: Throwable): String = when (e) {
+    is UnknownHostException, is ConnectException, is NoRouteToHostException -> S(R.string.update_error_offline)
+    is SocketTimeoutException -> S(R.string.update_error_timeout)
+    is GitHubAnswer -> S(if (e.code == 403 || e.code == 429) R.string.update_error_limit else R.string.update_error_generic)
+    is RejectedApk -> e.message ?: S(R.string.update_error_generic)
+    else -> S(R.string.update_error_generic)
+}
+
 /**
  * Looks for a newer release of the app on GitHub, downloads its APK and hands it to the system
- * installer, all without leaving the app. Android still asks the user to confirm the install.
+ * installer, all without leaving the app. Android still asks the user to confirm the install. What fails is said in a
+ * few words; the technical detail goes to [log] (the technical log), never on screen.
  */
 open class AppUpdater(
     private val context: Context,
     private val currentVersion: String,
     private val repo: String = "ToftMalone/AllCast",
+    private val log: (String) -> Unit = {},
 ) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
@@ -92,6 +121,12 @@ open class AppUpdater(
     open val latest: StateFlow<UpdateInfo?> = _latest.asStateFlow()
 
     val lastCheckMs: Long get() = prefs.getLong("last_check", 0L)
+
+    /** What failed ([what]: "check", "download"…) in a few words for the screen; the exception goes to the log. */
+    fun failure(what: String, e: Throwable): String {
+        log("$what: ${e.javaClass.simpleName}: ${e.message}")
+        return updateFailureReason(e)
+    }
 
     /** Parses the JSON of "releases/latest"; null when it has no APK asset or is not newer. */
     fun parse(json: String): UpdateInfo? {
@@ -125,7 +160,7 @@ open class AppUpdater(
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("User-Agent", "Allcast/$currentVersion")
         try {
-            if (c.responseCode != 200) throw java.io.IOException(S(R.string.update_github_answered, c.responseCode))
+            if (c.responseCode != 200) throw GitHubAnswer(c.responseCode)
             parseReleases(c.inputStream.bufferedReader().readText())
         } finally {
             c.disconnect()
@@ -148,14 +183,17 @@ open class AppUpdater(
                     when (c.responseCode) {
                         404 -> null // no release published yet
                         200 -> parse(c.inputStream.bufferedReader().readText())
-                        else -> throw java.io.IOException(S(R.string.update_github_answered, c.responseCode))
+                        else -> throw GitHubAnswer(c.responseCode)
                     }
                 } finally {
                     c.disconnect()
                 }
             }
+        } catch (e: CancellationException) {
+            _state.value = UpdateState.Idle
+            throw e
         } catch (e: Exception) {
-            _state.value = UpdateState.Failed(S(R.string.update_check_failed, e.message ?: S(R.string.update_network_unavailable)))
+            _state.value = UpdateState.Failed(S(R.string.update_check_failed, failure("check", e)))
             return
         }
         prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
@@ -172,8 +210,12 @@ open class AppUpdater(
         }
     }
 
+    /** The download running, so that « Annuler » can stop it. */
+    @Volatile private var download: Job? = null
+
     /** Downloads the APK (verifying its SHA-256 when GitHub announced one) then starts the install. */
     open suspend fun downloadAndInstall(info: UpdateInfo) {
+        download = currentCoroutineContext()[Job]
         val file = try {
             withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
@@ -183,7 +225,7 @@ open class AppUpdater(
                 c.setRequestProperty("User-Agent", "Allcast/$currentVersion")
                 val digest = MessageDigest.getInstance("SHA-256")
                 try {
-                    if (c.responseCode != 200) throw java.io.IOException(S(R.string.update_download_refused, c.responseCode))
+                    if (c.responseCode != 200) throw GitHubAnswer(c.responseCode)
                     val total = c.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes
                     c.inputStream.use { input ->
                         out.outputStream().use { o ->
@@ -191,11 +233,12 @@ open class AppUpdater(
                             var done = 0L
                             var lastEmit = 0L
                             while (true) {
+                                ensureActive()
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 o.write(buf, 0, n); digest.update(buf, 0, n); done += n
                                 // An APK far bigger than announced is not the release: stop before it fills the storage.
-                                if (done > MaxApkBytes) throw java.io.IOException(S(R.string.update_wrong_sha256))
+                                if (done > MaxApkBytes) throw RejectedApk(S(R.string.update_wrong_sha256))
                                 val now = System.nanoTime()
                                 if (total > 0 && now - lastEmit > 100_000_000L) {
                                     lastEmit = now; _state.value = UpdateState.Downloading(info, (done.toFloat() / total).coerceIn(0f, 1f))
@@ -208,13 +251,20 @@ open class AppUpdater(
                 }
                 val hex = digest.digest().joinToString("") { "%02x".format(it) }
                 if (info.sha256 != null && !info.sha256.equals(hex, true)) {
-                    out.delete(); throw java.io.IOException(S(R.string.update_wrong_sha256))
+                    out.delete(); throw RejectedApk(S(R.string.update_wrong_sha256))
                 }
                 out
             }
+        } catch (e: CancellationException) {
+            // « Annuler »: nothing is left behind.
+            runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+            if (_state.value is UpdateState.Downloading) _state.value = UpdateState.Idle
+            throw e
         } catch (e: Exception) {
-            _state.value = UpdateState.Failed(S(R.string.update_download_failed, e.message ?: S(R.string.update_network_error)), info)
+            _state.value = UpdateState.Failed(S(R.string.update_download_failed, failure("download", e)), info)
             return
+        } finally {
+            download = null
         }
         pending = file to info
         install()
@@ -243,7 +293,7 @@ open class AppUpdater(
                 val installer = context.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(context.packageName)
-                    if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
                 val id = installer.createSession(params)
                 installer.openSession(id).use { session ->
@@ -258,7 +308,7 @@ open class AppUpdater(
                 }
             }
         } catch (e: Exception) {
-            _state.value = UpdateState.Failed(S(R.string.update_install_failed, e.message), info)
+            _state.value = UpdateState.Failed(S(R.string.update_install_failed, failure("install", e)), info)
         }
     }
 
@@ -270,7 +320,11 @@ open class AppUpdater(
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                 UpdateState.Failed(S(R.string.update_signature_differs), info)
             PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateState.Failed(S(R.string.update_not_enough_storage), info)
-            else -> UpdateState.Failed(message ?: S(R.string.update_install_failed_code, status), info)
+            else -> {
+                // The installer's own message is technical (and in English): it goes to the log.
+                log("install: status $status: $message")
+                UpdateState.Failed(S(R.string.update_install_failed_code, status), info)
+            }
         }
     }
 
@@ -285,8 +339,20 @@ open class AppUpdater(
         if (_state.value is UpdateState.Available) _state.value = UpdateState.Idle
     }
 
+    /**
+     * « Fermer » on a failure, « Plus tard » on « Autoriser l’installation »: the banner goes. The update is offered
+     * again at the next launch or the next manual check.
+     */
     fun dismiss() {
-        if (_state.value is UpdateState.Failed || _state.value is UpdateState.UpToDate) _state.value = UpdateState.Idle
+        val s = _state.value
+        if (s is UpdateState.Failed || s is UpdateState.UpToDate || s is UpdateState.NeedsPermission) _state.value = UpdateState.Idle
+    }
+
+    /** « Annuler » while the APK downloads: the download stops and its file is deleted. */
+    fun cancelDownload() {
+        if (_state.value !is UpdateState.Downloading) return
+        download?.cancel()
+        _state.value = UpdateState.Idle
     }
 
     companion object {
