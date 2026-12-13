@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import com.allcast.capture.MirrorService
+import com.allcast.capture.VideoEncoder
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
 import com.allcast.data.SettingsRepository
@@ -39,7 +40,10 @@ class AndroidCastHost(
 
     override suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> {
         val s = settings()
-        return MirrorService.start(android, grant, source, soundOnTv, quality, s.maxResolution.lines, s.keepScreenOn)
+        // A 4K setting on a phone that cannot make 4K (Settings then shows and means 1080p): 1080 lines at most, not
+        // whatever its encoder and screen would reach between 1080 and 2160.
+        val lines = s.maxResolution.lines.let { if (it > 1080 && !VideoEncoder.canMake4k(android)) 1080 else it }
+        return MirrorService.start(android, grant, source, soundOnTv, quality, lines, s.keepScreenOn)
     }
 
     override fun stopCapture(capture: CaptureHandle?) = MirrorService.stop(android, capture)

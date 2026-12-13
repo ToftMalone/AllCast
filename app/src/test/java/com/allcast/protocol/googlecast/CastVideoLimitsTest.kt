@@ -33,6 +33,11 @@ class CastVideoLimitsTest {
         assertEquals(29, CastVideoLimits.of(answer(video(1920, 1080, 30000.0 / 1001)), uhd60).mode.fps)
     }
 
+    @Test fun aDecoderLimitWithoutDisplayIsTakenAsTheMost() {
+        // Unlike Open Screen's sender (which stays at 1080p), a stated 4K decoder limit allows 4K; its rate bounds.
+        assertEquals(VideoMode(3840, 2160, 30), CastVideoLimits.of(answer(video(3840, 2160, 30.0)), uhd60).mode)
+    }
+
     @Test fun noSizeStatedMeansOpenScreensDefault1080() {
         val r = CastVideoLimits.of(answer(), uhd60)
         assertEquals(VideoMode(1920, 1080, 60), r.mode)

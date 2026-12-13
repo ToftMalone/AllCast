@@ -5,11 +5,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * The video a Cast Streaming receiver takes, from its ANSWER, as Open Screen's sender reads it
+ * The video a Cast Streaming receiver takes, from its ANSWER, close to how Open Screen's sender reads it
  * (`cast/streaming/public/capture_recommendations.cc`, `GetRecommendations`):
  * - `display.dimensions` (the TV's screen) bounds the size and the rate: « we should never exceed the display's
  *   resolution »;
- * - `constraints.video.maxDimensions` (the decoder's limit for the chosen codec) bounds them too;
+ * - `constraints.video.maxDimensions` (the decoder's limit for the chosen codec) bounds them too. One difference:
+ *   Open Screen's `ApplyConstraints` only lowers its maximum with it (a 4K `maxDimensions` without a `display` stays
+ *   at 1080p there), and applies its rate only when the size is lowered; here a stated decoder limit with no display
+ *   is taken as the most the receiver takes (it can raise the size above 1080p), and its rate always bounds;
  * - with neither size, Open Screen's default maximum is 1920 × 1080 (`kDefaultMaxResolution`): no more is sent;
  * - `constraints.video.maxPixelsPerSecond` bounds width × height × fps: the rate goes down to 30 first, then the size.
  * A rate the receiver does not state is the one offered: accepting the OFFER's `maxFrameRate` is taking it.
