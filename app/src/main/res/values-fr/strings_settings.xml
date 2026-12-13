@@ -15,11 +15,14 @@
     <string name="settings_section_cast">Diffusion</string>
     <string name="settings_quality">Qualité par défaut</string>
     <string name="settings_quality_sub">Auto s’adapte à votre Wi-Fi</string>
+    <string name="settings_quality_sub_smooth">Fluide : 720p à 60 i/s si la TV l’accepte, sinon 30 i/s</string>
+    <string name="settings_quality_sub_high">Haute qualité : jusqu’à la résolution maximale, à 30 i/s</string>
     <string name="settings_quality_auto">Auto</string>
     <string name="settings_quality_smooth">Fluide</string>
     <string name="settings_quality_high">Haute qualité</string>
     <string name="settings_resolution">Résolution maximale</string>
     <string name="settings_resolution_sub">Baissez-la si l’image saccade</string>
+    <string name="settings_resolution_sub_4k">Jusqu’à la 4K quand le téléphone et la TV le permettent (Google Cast seulement)</string>
     <string name="settings_sound">Son sur la TV</string>
     <string name="settings_sound_sub">Le son part avec l’image</string>
     <string name="settings_gallery">Photos en plein écran sur la TV</string>

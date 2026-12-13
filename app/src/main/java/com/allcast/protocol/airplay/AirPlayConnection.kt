@@ -522,6 +522,12 @@ class AirPlayConnection internal constructor(
             ),
         )
         if (opened is CastResult.Err) return@guard opened
+        (opened as? CastResult.Ok)?.value?.video?.let { v ->
+            log.line(
+                CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok,
+                "delayed screen video: H.264 ${v.width}×${v.height}@${v.fps} (HLS: at most 1080p30; this path learns nothing of the receiver's screen)",
+            )
+        }
         // The PMT lists the tracks the stream starts with: a stream started before the AAC encoder's first output
         // would stay video-only.
         if (source.bus.audio.value == null) withTimeoutOrNull(AUDIO_WAIT_MS) { source.bus.audio.first { it != null } }

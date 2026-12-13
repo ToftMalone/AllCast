@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.Surface
 import com.allcast.cast.CaptureHandle
 import com.allcast.cast.CaptureStats
+import com.allcast.cast.VideoMode
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
 import com.allcast.cast.StreamFormat
@@ -178,6 +179,9 @@ class ScreenCapture(
         }
     }
 
+    // Read once, at the start: the screen's lines do not change with its rotation (the long side counts).
+    override val ceiling: VideoMode = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps)
+
     private fun screenSize(): Pair<Int, Int> {
         val wm = context.getSystemService(android.view.WindowManager::class.java)
         val b = wm.maximumWindowMetrics.bounds
@@ -239,7 +243,7 @@ class ScreenCapture(
     /** (Re)starts the encoder for the current request, size and quality: a new generation. */
     private fun startEncoder(): Boolean {
         val req = request ?: return false
-        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines)
+        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, VideoEncoder.caps)
         val old = encoder
         generation++
         val enc = VideoEncoder.create(config, bus, generation, screenW, screenH) ?: run {
@@ -366,7 +370,7 @@ class ScreenCapture(
         val req = request ?: return
         val r = relay
         val enc = encoder ?: return
-        val config = QualityPolicy.config(w, h, req, quality, maxLines)
+        val config = QualityPolicy.config(w, h, req, quality, maxLines, VideoEncoder.caps)
         if (r != null) {
             display?.resize(w, h, dpi)
             if (config.width == enc.config.width && config.height == enc.config.height) {

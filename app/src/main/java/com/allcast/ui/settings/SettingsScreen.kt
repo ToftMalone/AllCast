@@ -46,6 +46,7 @@ import com.allcast.BuildConfig
 import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
+import com.allcast.capture.VideoEncoder
 import com.allcast.capture.focus.UsageAccess
 import com.allcast.data.MaxResolution
 import com.allcast.data.Quality
@@ -134,7 +135,14 @@ fun SettingsScreen(vm: MainViewModel) {
             SettingsSectionHeader(S(R.string.settings_section_cast))
             SettingsGroup {
                 SettingsRow(
-                    0, 5, Sym.HighQuality, S(R.string.settings_quality), S(R.string.settings_quality_sub),
+                    0, 5, Sym.HighQuality, S(R.string.settings_quality),
+                    S(
+                        when (settings.quality) {
+                            Quality.Auto -> R.string.settings_quality_sub
+                            Quality.Smooth -> R.string.settings_quality_sub_smooth
+                            Quality.High -> R.string.settings_quality_sub_high
+                        },
+                    ),
                     bottom = {
                         SegmentedControl(
                             options = listOf(
@@ -149,16 +157,20 @@ fun SettingsScreen(vm: MainViewModel) {
                         )
                     },
                 )
+                // 4K only where this phone can make it (its encoder, its screen's lines); else a stored 4K reads 1080p.
+                val context = LocalContext.current
+                val can4k = remember { VideoEncoder.canMake4k(context) }
                 SettingsRow(
-                    1, 5, Sym.AspectRatio, S(R.string.settings_resolution), S(R.string.settings_resolution_sub),
+                    1, 5, Sym.AspectRatio, S(R.string.settings_resolution),
+                    S(if (can4k) R.string.settings_resolution_sub_4k else R.string.settings_resolution_sub),
                     bottom = {
                         SegmentedControl(
-                            options = listOf(
+                            options = listOfNotNull(
                                 Segment(MaxResolution.P720, S(R.string.settings_resolution_720)),
                                 Segment(MaxResolution.P1080, S(R.string.settings_resolution_1080)),
-                                Segment(MaxResolution.P2160, S(R.string.settings_resolution_4k)),
+                                if (can4k) Segment(MaxResolution.P2160, S(R.string.settings_resolution_4k)) else null,
                             ),
-                            selected = settings.maxResolution,
+                            selected = if (!can4k && settings.maxResolution == MaxResolution.P2160) MaxResolution.P1080 else settings.maxResolution,
                             onSelect = { v -> vm.updateSettings { setMaxResolution(v) } },
                             modifier = Modifier.fillMaxWidth(),
                         )

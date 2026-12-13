@@ -22,6 +22,8 @@
 
     <string name="session_quality">Qualité</string>
     <string name="session_quality_hint">Auto s’adapte à votre Wi-Fi</string>
+    <string name="session_quality_hint_smooth">60 i/s si la TV l’accepte, sinon 30 i/s</string>
+    <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i/s</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Fluide</string>
     <string name="session_quality_high">Haute qualité</string>

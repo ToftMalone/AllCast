@@ -2,6 +2,7 @@ package com.allcast.capture
 
 import com.allcast.cast.Canvas
 import com.allcast.cast.StreamRequest
+import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
 import kotlin.math.roundToInt
 
@@ -30,27 +31,88 @@ data class EncoderConfig(
 
 internal fun align(v: Double, to: Int): Int = ((v / to).roundToInt() * to).coerceAtLeast(to)
 
+/** What the phone's H.264 encoder takes (capture/VideoEncoder.kt reads it from MediaCodecInfo). */
+fun interface EncoderCaps {
+    fun supports(width: Int, height: Int, fps: Int): Boolean
+
+    companion object {
+        /** No limit known: the encoder's own refusal, at configure time, is the only check. */
+        val Any = EncoderCaps { _, _, _ -> true }
+    }
+}
+
 /**
- * The encoder's settings from the Qualité setting, the receiver's limits ([StreamRequest]) and the screen:
- * - « Fluide » ([Quality.Smooth]): 720 lines at up to 60 fps, for motion.
+ * The encoder's settings from the Qualité setting, the receiver's limits ([StreamRequest]), the screen and the encoder:
+ * - « Fluide » ([Quality.Smooth]): 720 lines at 60 fps when the receiver allows it (else the receiver's rate, 30 on
+ *   most), for motion.
  * - « Haute qualité » ([Quality.High]): up to the « Résolution maximale » setting (and the receiver), 30 fps, more bits.
  * - « Auto »: 1080 lines (or less if the setting or the receiver says so) at 30 fps; the protocol may lower the
  *   bitrate as the Wi-Fi allows (MirrorSource.setBitrate).
+ * Above 1080 lines, a frame is never taller than the screen's long side (the portrait picture's height in a landscape
+ * frame): more lines would only upscale. The encoder's limits ([EncoderCaps]) come last: the rate drops to 30 first
+ * (but for « Fluide », which keeps its rate and loses lines), then the lines, by steps (1440, 1080, 720, 540).
  * Landscape canvas: a 16:9 frame with the phone's picture fitted inside (a portrait phone is pillar-boxed); native
  * canvas: the phone's own aspect. Sides are aligned (width to 16, height to 8) as hardware encoders want.
  */
 object QualityPolicy {
     const val MIN_BITRATE = 1_000_000
+    const val HD_LINES = 1080
+    const val SMOOTH_FPS = 60
+    const val BASE_FPS = 30
+    private val STEPS = intArrayOf(1440, 1080, 720, 540)
 
-    fun config(screenWidth: Int, screenHeight: Int, request: StreamRequest, quality: Quality, maxLines: Int): EncoderConfig {
+    fun config(
+        screenWidth: Int,
+        screenHeight: Int,
+        request: StreamRequest,
+        quality: Quality,
+        maxLines: Int,
+        caps: EncoderCaps = EncoderCaps.Any,
+    ): EncoderConfig {
         val (qualityLines, qualityFps, bitsPerPixel) = when (quality) {
-            Quality.Smooth -> Triple(720, 60, 0.08)
-            Quality.High -> Triple(maxLines, 30, 0.16)
-            Quality.Auto -> Triple(1080, 30, 0.10)
+            Quality.Smooth -> Triple(720, SMOOTH_FPS, 0.08)
+            Quality.High -> Triple(maxLines, BASE_FPS, 0.16)
+            Quality.Auto -> Triple(HD_LINES, BASE_FPS, 0.10)
         }
-        val lines = minOf(qualityLines, maxLines)
-        val fps = minOf(qualityFps, request.maxFps).coerceAtLeast(1)
-        val (w, h) = when (request.canvas) {
+        var lines = minOf(qualityLines, maxLines, usefulLines(screenWidth, screenHeight))
+        var fps = minOf(qualityFps, request.maxFps).coerceAtLeast(1)
+        fun fits(l: Int, f: Int) = frame(screenWidth, screenHeight, request, l).let { (w, h) -> caps.supports(w, h, f) }
+        fun smaller(l: Int) = STEPS.filter { it < l }
+        if (fps > BASE_FPS && !fits(lines, fps)) {
+            // « Fluide » keeps its rate with fewer lines (down to 540); else, and the others at once, 30 fps.
+            val kept = if (quality == Quality.Smooth) smaller(lines).firstOrNull { fits(it, fps) } else null
+            if (kept != null) lines = kept else fps = BASE_FPS
+        }
+        // Then the lines, by steps; when none fits, the encoder's own refusal decides (VideoEncoder.create scales down).
+        if (!fits(lines, fps)) lines = smaller(lines).firstOrNull { fits(it, fps) } ?: lines
+        val size = frame(screenWidth, screenHeight, request, lines)
+        val (w, h) = size
+        val bitrate = (w.toDouble() * h * fps * bitsPerPixel).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
+        return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(screenWidth, screenHeight, w, h))
+    }
+
+    /**
+     * The landscape frame and rate the capture could reach for a receiver with no limit, whatever the quality: what a
+     * protocol offers ([com.allcast.cast.MirrorSource.ceiling]).
+     */
+    fun ceiling(screenWidth: Int, screenHeight: Int, maxLines: Int, caps: EncoderCaps = EncoderCaps.Any): VideoMode {
+        val open = StreamRequest(maxWidth = 7680, maxHeight = 4320, maxFps = SMOOTH_FPS)
+        val high = config(screenWidth, screenHeight, open, Quality.High, maxLines, caps)
+        val smooth = config(screenWidth, screenHeight, open, Quality.Smooth, maxLines, caps)
+        val auto = config(screenWidth, screenHeight, open, Quality.Auto, maxLines, caps)
+        val biggest = listOf(high, auto, smooth).maxBy { it.height }
+        return VideoMode(biggest.width, biggest.height, maxOf(high.fps, auto.fps, smooth.fps))
+    }
+
+    /** The most lines worth sending: 1080, or the screen's long side when it is longer (never an upscale above 1080). */
+    fun usefulLines(screenWidth: Int, screenHeight: Int): Int = maxOf(HD_LINES, maxOf(screenWidth, screenHeight))
+
+    /** 4K (3840 × 2160 at 30 fps) can be made: the encoder takes it and the screen has the lines for it. */
+    fun canMake4k(screenWidth: Int, screenHeight: Int, caps: EncoderCaps): Boolean =
+        usefulLines(screenWidth, screenHeight) >= 2160 && caps.supports(3840, 2160, BASE_FPS)
+
+    private fun frame(screenWidth: Int, screenHeight: Int, request: StreamRequest, lines: Int): Pair<Int, Int> =
+        when (request.canvas) {
             Canvas.Landscape -> {
                 var hh = minOf(lines, request.maxHeight)
                 var ww = hh * 16.0 / 9
@@ -68,9 +130,6 @@ object QualityPolicy {
                 align(sw, 16) to align(sh, 8)
             }
         }
-        val bitrate = (w.toDouble() * h * fps * bitsPerPixel).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
-        return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(screenWidth, screenHeight, w, h))
-    }
 
     /** The screen's picture fitted (aspect kept, centred) in a [frameWidth] × [frameHeight] frame. */
     fun fit(screenWidth: Int, screenHeight: Int, frameWidth: Int, frameHeight: Int): ContentRect {

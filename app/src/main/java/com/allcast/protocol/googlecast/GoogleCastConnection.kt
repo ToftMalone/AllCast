@@ -11,6 +11,9 @@ import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorLinkStats
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamRequest
+import com.allcast.cast.CastJournal
+import com.allcast.cast.VideoMode
+import com.allcast.data.AppSettings
 import com.allcast.data.Quality
 import com.allcast.model.Protocol
 import com.allcast.stream.Aac
@@ -93,16 +96,17 @@ class GoogleCastConnection internal constructor(
 
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
         stopMirroring()
-        val settings = context.settings
-        val (width, height) = if (settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
-        val fps = if (settings.quality == Quality.Smooth) 60 else 30
+        // The OFFER carries the most the capture could make during the session (any Qualité): the ANSWER bounds it.
+        val offered = source.ceiling ?: fallbackCeiling(context.settings)
+        val (width, height, fps) = offered
+        val offerBitrate = if (offered.lines > 1080) MAX_VIDEO_BITRATE_UHD else MAX_VIDEO_BITRATE
         // An error ANSWER to the audio and video OFFER: once more with video only (a receiver that takes no AAC).
         var withAudio = true
         var offer: CastStreaming.Offer
         var answer: CastStreaming.Answer
         while (true) {
             val seq = offerSeq.getAndIncrement()
-            offer = CastStreaming.offer(seq, width, height, fps, MAX_VIDEO_BITRATE, audio = withAudio)
+            offer = CastStreaming.offer(seq, width, height, fps, offerBitrate, audio = withAudio)
             val reply = channel.exchange(transportId, Ns.WEBRTC, offer.toJson(), timing.answerTimeoutMs) { m ->
                 m.namespace == Ns.WEBRTC && m.type?.uppercase() == "ANSWER" && (m.json?.int("seqNum") ?: seq) == seq
             }
@@ -127,11 +131,12 @@ class GoogleCastConnection internal constructor(
             ?: return CastResult.Err(CastError.NotSupported("the receiver took no H.264 video stream"))
         val audioOffer = offer.audio?.takeIf { answer.selected.containsKey(it.index) }
         val c = answer.constraints
-        val maxBitrate = minOf(MAX_VIDEO_BITRATE, c?.videoMaxBitRate?.takeIf { it > 0 } ?: MAX_VIDEO_BITRATE)
+        val maxBitrate = minOf(offerBitrate, c?.videoMaxBitRate?.takeIf { it > 0 } ?: offerBitrate)
+        val allowed = CastVideoLimits.of(answer, offered)
         val request = StreamRequest(
-            maxWidth = minOf(width, c?.maxWidth?.takeIf { it > 0 } ?: width),
-            maxHeight = minOf(height, c?.maxHeight?.takeIf { it > 0 } ?: height),
-            maxFps = minOf(fps, c?.maxFps?.toInt()?.takeIf { it > 0 } ?: fps),
+            maxWidth = allowed.mode.width,
+            maxHeight = allowed.mode.height,
+            maxFps = allowed.mode.fps,
             maxBitrate = maxBitrate,
             keyFrameIntervalS = 1,
             canvas = Canvas.Landscape,
@@ -143,6 +148,12 @@ class GoogleCastConnection internal constructor(
             is CastResult.Ok -> r.value
             is CastResult.Err -> return r
         }
+        val v = format.video
+        context.journal(
+            CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok,
+            "video: offered H.264 up to $offered; receiver allows ${allowed.mode} (${allowed.why}); " +
+                "capture sends ${v.width}×${v.height}@${v.fps} (${context.settings.quality}, max ${context.settings.maxResolution.lines} lines)",
+        )
         // Audio is sent only as offered: AAC-LC at the offered rate and channels.
         val aac = format.audio?.takeIf {
             audioOffer != null && MirrorSession.audioUsable(it.codec, it.config) &&
@@ -258,6 +269,14 @@ class GoogleCastConnection internal constructor(
 
         /** Open Screen `kDefaultVideoMaxBitRate`. */
         const val MAX_VIDEO_BITRATE = 10_000_000
+        /** Above 1080 lines: twice the bits (Open Screen scales its maximum with the size, `effective_bit_rate`). */
+        const val MAX_VIDEO_BITRATE_UHD = 20_000_000
+
+        /** What is offered when the capture does not say what it can make: the settings alone, at most 1080p. */
+        internal fun fallbackCeiling(settings: AppSettings): VideoMode {
+            val (w, h) = if (settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
+            return VideoMode(w, h, if (settings.quality == Quality.Smooth) 60 else 30)
+        }
         const val MIN_VIDEO_BITRATE = 1_000_000
     }
 }

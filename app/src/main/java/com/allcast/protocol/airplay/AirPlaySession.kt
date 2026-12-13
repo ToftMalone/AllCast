@@ -198,6 +198,8 @@ class AirPlaySession private constructor(
      * (`combinedGetInfoWithControlSetup`): the codecs it takes for the screen's sound; null when it did not say.
      */
     @Volatile internal var screenAudioFormats: Long? = null
+    /** The receiver's screen (`info.displays[0]`: size, `maxFPS`), null when it did not say. */
+    @Volatile internal var display: ScreenDisplay? = null
     /** The receiver's `info.initialVolume` (dB), null when it did not say. */
     @Volatile internal var initialVolume: Double? = null
     /** The mirroring session's RECORD was answered 2xx. */
@@ -376,11 +378,9 @@ class AirPlaySession private constructor(
             initialVolume = it
             parts += "initialVolume $it dB"
         }
-        (info?.get("displays") as? List<*>)?.firstOrNull()?.let { disp ->
-            val m = disp as? Map<*, *>
-            val w = (m?.get("widthPixels") ?: m?.get("width")) as? Number
-            val h = (m?.get("heightPixels") ?: m?.get("height")) as? Number
-            if (w != null && h != null) parts += "display ${w.toInt()}×${h.toInt()}"
+        ScreenDisplay.of(info)?.let { disp ->
+            display = disp
+            disp.describe().takeIf { it.isNotEmpty() }?.let { parts += it }
         }
         return parts.joinToString("") { " · $it" }
     }

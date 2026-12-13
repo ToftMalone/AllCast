@@ -1,5 +1,6 @@
 package com.allcast.capture
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -9,6 +10,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import android.view.WindowManager
 import com.allcast.cast.CaptureStats
 import com.allcast.stream.H264
 import java.io.Closeable
@@ -154,11 +156,44 @@ class VideoEncoder private constructor(
             return (infos.firstOrNull { it.isHardwareAccelerated } ?: infos.firstOrNull())?.name
         }
 
+        /**
+         * What the H.264 encoder [encoderName] takes, from its MediaCodecInfo: the performance points it declares
+         * (Android 10+: sizes and rates it sustains, measured by the vendor), else its declared size and rate limits
+         * ([MediaCodecInfo.VideoCapabilities.areSizeAndRateSupported]). [EncoderCaps.Any] when no encoder is listed.
+         */
+        val caps: EncoderCaps by lazy {
+            val name = runCatching { encoderName() }.getOrNull() ?: return@lazy EncoderCaps.Any
+            val video = runCatching {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == name }
+                    ?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities
+            }.getOrNull() ?: return@lazy EncoderCaps.Any
+            val points = runCatching { video.supportedPerformancePoints }.getOrNull().orEmpty()
+            EncoderCaps { w, h, fps ->
+                runCatching {
+                    // The sizes either way round: a portrait or landscape frame of the same area.
+                    val declared = video.areSizeAndRateSupported(w, h, fps.toDouble()) || video.areSizeAndRateSupported(h, w, fps.toDouble())
+                    declared && (points.isEmpty() || points.any { it.covers(MediaCodecInfo.VideoCapabilities.PerformancePoint(w, h, fps)) })
+                }.getOrDefault(false)
+            }
+        }
+
+        /**
+         * Whether this phone can make 4K from its screen: its encoder takes 3840 × 2160 at 30 fps and its screen has the
+         * lines for it (the Settings page offers 4K only then). False when the encoder's limits are not known.
+         */
+        fun canMake4k(context: Context): Boolean = runCatching {
+            val b = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            caps !== EncoderCaps.Any && QualityPolicy.canMake4k(b.width(), b.height(), caps)
+        }.getOrDefault(false)
+
         private fun format(c: EncoderConfig, level: Int, codecInfo: MediaCodecInfo?): MediaFormat =
             MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, c.width, c.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, c.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, c.fps)
+                // The screen gives as many frames as it draws (up to its refresh rate, 90 or 120 Hz): the receiver
+                // gets no more than the negotiated rate (frames past it are dropped before the encoder).
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, c.fps.toFloat())
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, c.keyFrameIntervalS)
                 // A still screen keeps sending frames (receivers time out without them), 10 per second.
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)

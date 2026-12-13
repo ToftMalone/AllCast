@@ -70,6 +70,8 @@ object CastStreaming {
         val maxWidth: Int?,
         val maxHeight: Int?,
         val maxFps: Double?,
+        /** `video.maxPixelsPerSecond`: the decoder's pixel rate (width × height × fps). */
+        val maxPixelsPerSecond: Double? = null,
         val videoMaxBitRate: Int?,
         val videoMinBitRate: Int?,
         val audioMaxBitRate: Int?,
@@ -77,12 +79,16 @@ object CastStreaming {
         val audioMaxChannels: Int?,
     )
 
+    /** The receiver's screen from `answer.display.dimensions` (Open Screen `DisplayDescription`): each null when absent. */
+    data class Display(val width: Int?, val height: Int?, val fps: Double?)
+
     /** An accepted ANSWER: where to send, and the receiver's SSRC for each stream it chose. */
     data class Answer(
         val udpPort: Int,
         /** Offer stream index → the receiver's SSRC (its RTCP is sent from that SSRC). */
         val selected: Map<Int, Long>,
         val constraints: Constraints?,
+        val display: Display? = null,
     )
 
     sealed interface AnswerResult {
@@ -126,7 +132,9 @@ object CastStreaming {
         }
         val resolutions = buildList {
             add(width to height)
-            // A smaller 16:9 size the receiver may prefer (Chrome offers several).
+            // Smaller 16:9 sizes the receiver may prefer (Chrome offers several): an Open Screen receiver decodes the
+            // largest offered size within its own limit (receiver_session.cc `SelectDecodeResolution`).
+            if (height > 1080) add(1920 to 1080)
             if (height > 720) add(1280 to 720)
         }
         streams += StreamOffer(
@@ -161,6 +169,7 @@ object CastStreaming {
                 maxWidth = dims?.int("width"),
                 maxHeight = dims?.int("height"),
                 maxFps = dims?.let { d -> frameRate(d["frameRate"]) },
+                maxPixelsPerSecond = (video?.get("maxPixelsPerSecond") as? Number)?.toDouble()?.takeIf { p -> p > 0 },
                 videoMaxBitRate = video?.int("maxBitRate"),
                 videoMinBitRate = video?.int("minBitRate"),
                 audioMaxBitRate = audio?.int("maxBitRate"),
@@ -168,7 +177,10 @@ object CastStreaming {
                 audioMaxChannels = audio?.int("maxChannels"),
             )
         }
-        return AnswerResult.Accepted(Answer(port, indexes.zip(ssrcs).toMap(), constraints))
+        val display = a.obj("display")?.obj("dimensions")?.let { d ->
+            Display(d.int("width")?.takeIf { it > 0 }, d.int("height")?.takeIf { it > 0 }, frameRate(d["frameRate"]))
+        }
+        return AnswerResult.Accepted(Answer(port, indexes.zip(ssrcs).toMap(), constraints, display))
     }
 
     /** `frameRate` is a number or a fraction string (`"30000/1001"`). */

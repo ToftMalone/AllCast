@@ -135,14 +135,21 @@ internal class LiveScreen(private val session: AirPlaySession, private val log: 
 
     private suspend fun run(source: MirrorSource, proofMs: Long, t0: Long, onLost: (IOException?) -> Unit): LiveScreenFailure? {
         val shared = session.shared ?: return LiveScreenFailure(CastError.NotSupported("live screen: no pair-verify secret"), false)
+        // The receiver's display, from the control SETUP's info (none yet in the media-first order: 1080p30).
+        val allowed = AirPlayVideoLimits.of(session.display, session.target.features)
         val opened = source.open(
             StreamRequest(
-                maxWidth = 1920, maxHeight = 1080, maxFps = 30, maxBitrate = 10_000_000,
+                maxWidth = allowed.mode.width, maxHeight = allowed.mode.height, maxFps = allowed.mode.fps, maxBitrate = 10_000_000,
                 keyFrameIntervalS = 2, canvas = Canvas.Landscape,
                 audio = AudioCodec.Pcm16, audioSampleRate = AudioFraming.RATE, audioChannels = AudioFraming.CHANNELS,
             ),
         )
         if (opened is CastResult.Err) return LiveScreenFailure(opened.error, false)
+        val v = (opened as CastResult.Ok).value.video
+        log.line(
+            CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok,
+            "live screen video: receiver allows ${allowed.mode} (${allowed.why}); capture sends H.264 ${v.width}×${v.height}@${v.fps}",
+        )
         val pcm = (opened as CastResult.Ok).value.audio
         if (stopped) return STOPPED
 

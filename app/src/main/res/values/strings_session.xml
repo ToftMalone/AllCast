@@ -22,6 +22,8 @@
 
     <string name="session_quality">Quality</string>
     <string name="session_quality_hint">Auto adapts to your Wi-Fi</string>
+    <string name="session_quality_hint_smooth">60 fps when the TV takes it, else 30 fps</string>
+    <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Smooth</string>
     <string name="session_quality_high">High quality</string>

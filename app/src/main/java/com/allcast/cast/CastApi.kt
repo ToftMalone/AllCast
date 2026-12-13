@@ -202,6 +202,14 @@ data class StreamRequest(
     val audioChannels: Int = 2,
 )
 
+/** A frame size and rate: what a receiver allows, what the capture can make, what is sent. */
+data class VideoMode(val width: Int, val height: Int, val fps: Int) {
+    /** The picture's lines (the short side). */
+    val lines: Int get() = minOf(width, height)
+
+    override fun toString() = "${width}×${height}@$fps"
+}
+
 /** What [MirrorSource.open] produced. */
 data class StreamFormat(val video: VideoFormat, val audio: AudioFormat?)
 
@@ -234,6 +242,13 @@ interface MirrorSource {
 
     /** Changes the target bitrate on the fly (congestion control), within the request's maximum. */
     fun setBitrate(bitsPerSecond: Int)
+
+    /**
+     * The largest landscape frame and the highest rate this capture could make for a receiver that took anything,
+     * whatever the Qualité setting becomes during the session: the « Résolution maximale » setting, the phone's encoder
+     * and its screen (never upscaled past 1080 lines) decide it. What a protocol offers; null: not known (1080p30).
+     */
+    val ceiling: VideoMode? get() = null
 
     val stats: StateFlow<CaptureStats>
 }

@@ -17,6 +17,10 @@ import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
+import com.allcast.data.MaxResolution
+import com.allcast.data.Quality
+import com.allcast.cast.CastJournal
+import com.allcast.cast.VideoMode
 import com.allcast.data.AppSettings
 import com.allcast.discovery.CastReceiverStatus
 import com.allcast.model.Capability
@@ -67,11 +71,12 @@ class GoogleCastLoopbackTest {
         onReceiverStatus = { id, st -> statuses += id to st },
     )
 
-    private inner class Ctx : CastContext {
+    private inner class Ctx(override val settings: AppSettings = AppSettings()) : CastContext {
         val steps = CopyOnWriteArrayList<ConnectStep>()
+        val journal = CopyOnWriteArrayList<String>()
+        override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) { journal += "${step.name} ${outcome.name} $detail" }
         override val android: Context get() = error("no Android context in JVM tests")
         override val scope: CoroutineScope get() = this@GoogleCastLoopbackTest.scope
-        override val settings = AppSettings()
         override val localAddress: String = "127.0.0.1"
         override fun progress(step: ConnectStep) { steps += step }
         override suspend fun requestPin(attempt: Int): String? = null
@@ -327,7 +332,7 @@ class GoogleCastLoopbackTest {
 
     // Mirroring.
 
-    private class FakeSource : MirrorSource {
+    private class FakeSource(override val ceiling: VideoMode? = null, val sends: VideoMode = VideoMode(1280, 720, 30)) : MirrorSource {
         override val bus = FrameBus()
         val keyRequests = AtomicInteger()
         val bitrates = CopyOnWriteArrayList<Int>()
@@ -345,7 +350,7 @@ class GoogleCastLoopbackTest {
 
         override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
             this.request = request
-            val v = VideoFormat(1280, 720, 30, 4_000_000, sps, pps)
+            val v = VideoFormat(sends.width, sends.height, sends.fps, 4_000_000, sps, pps)
             val a = AudioFormat(48_000, 2, AudioCodec.Aac, Aac.config(48_000, 2), 128_000)
             bus.setVideoFormat(v)
             bus.setAudioFormat(a)
@@ -423,6 +428,73 @@ class GoogleCastLoopbackTest {
         while (!cond()) {
             if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for $what")
             Thread.sleep(10)
+        }
+    }
+
+    /**
+     * A 4K 60 Hz receiver (its ANSWER's display and H.264 constraints say 3840 × 2160 at 60) and a capture that can make
+     * it: 4K and 60 are offered, allowed, asked of the capture, and journaled.
+     */
+    @Test fun fourKSixtyReceiverGetsFourKSixty() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        receiver.answerResult = { o ->
+            val a = receiver.defaultAnswer(o)
+            @Suppress("UNCHECKED_CAST")
+            val answer = (a["answer"] as Map<String, Any?>) + mapOf(
+                "constraints" to mapOf(
+                    "audio" to mapOf("maxSampleRate" to 48000, "maxChannels" to 2, "maxBitRate" to 256000),
+                    "video" to mapOf("maxDimensions" to mapOf("width" to 3840, "height" to 2160, "frameRate" to "60"), "maxBitRate" to 25_000_000),
+                ),
+                "display" to mapOf("dimensions" to mapOf("width" to 3840, "height" to 2160, "frameRate" to 60)),
+            )
+            a + ("answer" to answer)
+        }
+        val source = FakeSource(ceiling = VideoMode(3840, 2160, 60), sends = VideoMode(3840, 2160, 30))
+        try {
+            val ctx = Ctx(AppSettings(quality = Quality.High, maxResolution = MaxResolution.P2160))
+            val c = connect(ctx)
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            val video = receiver.offer!!.obj("offer")!!.objects("supportedStreams").first { it.str("type") == "video_source" }
+            assertEquals(listOf(3840 to 2160, 1920 to 1080, 1280 to 720), video.objects("resolutions").map { it.int("width")!! to it.int("height")!! })
+            assertEquals("60000/1000", video.str("maxFrameRate"))
+            assertEquals(GoogleCastConnection.MAX_VIDEO_BITRATE_UHD, video.int("maxBitRate"))
+            val req = source.request!!
+            assertEquals(VideoMode(3840, 2160, 60), VideoMode(req.maxWidth, req.maxHeight, req.maxFps))
+            assertEquals(20_000_000, req.maxBitrate)
+            assertTrue(ctx.journal.toString(), ctx.journal.any {
+                it.startsWith("StartMirroring Ok video: offered H.264 up to 3840×2160@60; receiver allows 3840×2160@60") &&
+                    it.contains("capture sends 3840×2160@30 (High, max 2160 lines)")
+            })
+            c.close()
+        } finally {
+            source.stop(); udp.close()
+        }
+    }
+
+    /** A 1080p30 receiver: the same capture is asked for 1080p30 at most, whatever it offered. */
+    @Test fun hdReceiverBoundsAFourKCapture() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        receiver.answerResult = { o ->
+            val a = receiver.defaultAnswer(o)
+            @Suppress("UNCHECKED_CAST")
+            val answer = (a["answer"] as Map<String, Any?>) + mapOf(
+                "constraints" to mapOf("video" to mapOf("maxDimensions" to mapOf("width" to 1920, "height" to 1080, "frameRate" to 30), "maxBitRate" to 10_000_000)),
+            )
+            a + ("answer" to answer)
+        }
+        val source = FakeSource(ceiling = VideoMode(3840, 2160, 60), sends = VideoMode(1280, 720, 30))
+        try {
+            val ctx = Ctx(AppSettings(quality = Quality.Smooth, maxResolution = MaxResolution.P2160))
+            val c = connect(ctx)
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            val req = source.request!!
+            assertEquals(VideoMode(1920, 1080, 30), VideoMode(req.maxWidth, req.maxHeight, req.maxFps))
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("receiver allows 1920×1080@30 (maxDimensions 1920×1080@30)") })
+            c.close()
+        } finally {
+            source.stop(); udp.close()
         }
     }
 

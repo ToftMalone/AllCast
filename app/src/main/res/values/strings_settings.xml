@@ -16,11 +16,14 @@
     <string name="settings_section_cast">Casting</string>
     <string name="settings_quality">Default quality</string>
     <string name="settings_quality_sub">Auto adapts to your Wi-Fi</string>
+    <string name="settings_quality_sub_smooth">Smooth: 720p at 60 fps when the TV takes it, else 30 fps</string>
+    <string name="settings_quality_sub_high">High quality: up to the maximum resolution, at 30 fps</string>
     <string name="settings_quality_auto">Auto</string>
     <string name="settings_quality_smooth">Smooth</string>
     <string name="settings_quality_high">High quality</string>
     <string name="settings_resolution">Maximum resolution</string>
     <string name="settings_resolution_sub">Lower it if the picture stutters</string>
+    <string name="settings_resolution_sub_4k">Up to 4K when the phone and the TV allow it (Google Cast only)</string>
     <string name="settings_resolution_720" translatable="false">720p</string>
     <string name="settings_resolution_1080" translatable="false">1080p</string>
     <string name="settings_resolution_4k" translatable="false">4K</string>

@@ -414,6 +414,39 @@ class LiveScreenTest {
     }
 
     /**
+     * A receiver whose control SETUP answer describes a 4K 60 Hz display with maxFPS 60 (the `/info` dictionary): the
+     * capture is asked for 60 fps, and 1080 lines (H.264), and the journal says what was allowed and what is sent.
+     */
+    @Test fun fourKSixtyDisplayGets1080At60() = runBlocking {
+        val r = receiver()
+        r.controlInfo = mapOf(
+            "displays" to listOf(mapOf("widthPixels" to 3840L, "heightPixels" to 2160L, "maxFPS" to 60L, "refreshRate" to 1.0 / 60)),
+        )
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok live screen: control SETUP 200") && it.contains("display 3840×2160 maxFPS 60 refresh 60 Hz") })
+        conn.liveProofMs = 500
+        val src = source()
+        assertTrue(conn.startMirroring(src) is CastResult.Ok)
+        val req = src.request!!
+        assertEquals(listOf(1920, 1080, 60), listOf(req.maxWidth, req.maxHeight, req.maxFps))
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Ok live screen video: receiver allows 1920×1080@60 (display 3840×2160 maxFPS 60 refresh 60 Hz; H.264: 1080 lines at most") && it.contains("capture sends H.264 ") })
+    }
+
+    /** No display in the answer: 1080p30, as before. */
+    @Test fun noDisplayIs1080p30() = runBlocking {
+        val r = receiver()
+        val c = ctx()
+        val conn = (connect(device(r), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        val src = source()
+        assertTrue(conn.startMirroring(src) is CastResult.Ok)
+        val req = src.request!!
+        assertEquals(listOf(1920, 1080, 30), listOf(req.maxWidth, req.maxHeight, req.maxFps))
+        assertTrue(c.journal.toString(), c.journal.any { it.contains("live screen video: receiver allows 1920×1080@30 (no display advertised)") })
+    }
+
+    /**
      * A receiver that gives its formats and volume in the control SETUP answer: PCM only, muted. The sound goes as
      * big-endian PCM (the receiver checks every sample), the volume is not asked and is set to −20 dB.
      */

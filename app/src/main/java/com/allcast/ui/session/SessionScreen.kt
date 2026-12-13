@@ -286,7 +286,15 @@ private fun CastSettingsCard(
     SectionCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(top = 12.dp, bottom = 14.dp)) {
             Text(S(R.string.session_quality), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
-            Text(S(R.string.session_quality_hint), style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
+            Text(
+                S(
+                    when (quality) {
+                        Quality.Auto -> R.string.session_quality_hint
+                        Quality.Smooth -> R.string.session_quality_hint_smooth
+                        Quality.High -> R.string.session_quality_hint_high
+                    },
+                ),
+                style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
             SegmentedControl(
                 options = listOf(
                     Segment(Quality.Auto, S(R.string.session_quality_auto)),

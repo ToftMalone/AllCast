@@ -2,6 +2,7 @@ package com.allcast.capture
 
 import com.allcast.cast.Canvas
 import com.allcast.cast.StreamRequest
+import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -54,5 +55,61 @@ class QualityPolicyTest {
         assertEquals(1440, c.width)
         assertEquals(808, c.height)
         assertEquals(0, c.width % 16)
+    }
+
+    // The phone side: the encoder's limits, the screen's lines.
+
+    /** An encoder that takes up to [maxW] × [maxH] at [maxFpsAt] (size → rate), as MediaCodecInfo would say. */
+    private fun caps(maxLines: Int, fpsAt: (Int) -> Int) = EncoderCaps { w, h, fps -> minOf(w, h) <= maxLines && fps <= fpsAt(minOf(w, h)) }
+
+    @Test fun fourKWhenTheReceiverTheSettingTheEncoderAndTheScreenAllowIt() {
+        val uhd = StreamRequest(maxWidth = 3840, maxHeight = 2160)
+        val all = caps(2160) { 60 }
+        assertEquals(3840 to 2160, QualityPolicy.config(1440, 3200, uhd, Quality.High, 2160, all).let { it.width to it.height })
+        // An encoder that stops at 1440 lines: 1440, the next step.
+        val qhd = caps(1440) { 60 }
+        assertEquals(2560 to 1440, QualityPolicy.config(1440, 3200, uhd, Quality.High, 2160, qhd).let { it.width to it.height })
+        // An encoder with no more than 1080p: 1080.
+        assertEquals(1080, QualityPolicy.config(1440, 3200, uhd, Quality.High, 2160, caps(1080) { 60 }).height)
+        // A 720 × 1600 screen: never more lines than its long side (1600), no upscale.
+        assertEquals(1600, QualityPolicy.config(720, 1600, uhd, Quality.High, 2160, all).height)
+        // Up to 1080, as before: a small screen still gets 1080 lines.
+        assertEquals(1080, QualityPolicy.config(720, 1600, StreamRequest(), Quality.Auto, 1080, all).height)
+    }
+
+    @Test fun smoothKeepsSixtyAndLosesLinesHighKeepsLinesAndLosesRate() {
+        val sixty = StreamRequest(maxWidth = 3840, maxHeight = 2160, maxFps = 60)
+        // 60 fps only up to 540 lines.
+        val small60 = caps(2160) { lines -> if (lines <= 544) 60 else 30 }
+        val smooth = QualityPolicy.config(1080, 2400, sixty, Quality.Smooth, 1080, small60)
+        assertEquals(60, smooth.fps)
+        assertEquals(544, smooth.height)
+        // No 60 at all: Smooth falls back to 30 at 720.
+        val smooth30 = QualityPolicy.config(1080, 2400, sixty, Quality.Smooth, 1080, caps(2160) { 30 })
+        assertEquals(30, smooth30.fps)
+        assertEquals(720, smooth30.height)
+        // The receiver's 30: Smooth sends 30.
+        assertEquals(30, QualityPolicy.config(1080, 2400, StreamRequest(maxFps = 30), Quality.Smooth, 1080).fps)
+    }
+
+    @Test fun ceilingIsWhatAnUnlimitedReceiverWouldGet() {
+        val all = caps(2160) { 60 }
+        assertEquals(VideoMode(3840, 2160, 60), QualityPolicy.ceiling(1440, 3200, 2160, all))
+        assertEquals(VideoMode(1920, 1080, 60), QualityPolicy.ceiling(1440, 3200, 1080, all))
+        assertEquals(VideoMode(1280, 720, 60), QualityPolicy.ceiling(1440, 3200, 720, all))
+        // 60 fps nowhere: the ceiling says 30.
+        assertEquals(VideoMode(3840, 2160, 30), QualityPolicy.ceiling(1440, 3200, 2160, caps(2160) { 30 }))
+        // An encoder without 4K: 1440 at most.
+        assertEquals(1440, QualityPolicy.ceiling(1440, 3200, 2160, caps(1440) { 60 }).height)
+    }
+
+    @Test fun fourKIsOfferedOnlyWhenItCanHappen() {
+        assertTrue(QualityPolicy.canMake4k(1080, 2400, caps(2160) { 30 }))
+        assertTrue(QualityPolicy.canMake4k(1440, 3200, caps(2160) { 30 }))
+        // The encoder stops at 1080 or 1440 lines.
+        assertEquals(false, QualityPolicy.canMake4k(1440, 3200, caps(1080) { 60 }))
+        assertEquals(false, QualityPolicy.canMake4k(1440, 3200, caps(1440) { 60 }))
+        // A 720 × 1600 screen: 4K would be an upscale.
+        assertEquals(false, QualityPolicy.canMake4k(720, 1600, caps(2160) { 60 }))
     }
 }
