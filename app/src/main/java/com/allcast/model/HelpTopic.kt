@@ -8,9 +8,6 @@ enum class HelpTopic {
     /** No TV found, and what the empty home screen's network check names. */
     NoTv,
 
-    /** « Turn on » for a Samsung TV on standby (Wake-on-LAN). */
-    Wake,
-
     /** How Allcast ranks the TVs and recommends a protocol; the user may pick another; nothing is remembered. */
     Protocol,
 
@@ -40,9 +37,6 @@ enum class HelpTopic {
 
     /** Choppy picture or long delay (the phone's Wi-Fi link, the heat). */
     Slow,
-
-    /** Two TVs at once. */
-    TwoTvs,
 
     /** A single app or the whole screen. */
     SingleApp,

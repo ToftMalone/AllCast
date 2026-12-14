@@ -51,8 +51,6 @@ open class AllcastApplication : Application() {
         // The Wi-Fi Direct scans go to the casting core's technical journal (read when written: cast stays lazy).
         com.allcast.discovery.DeviceDiscovery(this, journal = { cast.journal })
     }
-    /** Wake-on-LAN for a TV on standby (MainViewModel.wake): packets on the Wi-Fi only. */
-    open val wakeSender: com.allcast.discovery.WakeSender by lazy { com.allcast.discovery.AndroidWakeSender(this) }
 
     /** The phone's own Wi-Fi link (band, signal, speed), read for the session's technical info. */
     open val wifiLink: com.allcast.data.WifiLinkSource by lazy { com.allcast.data.AndroidWifiLinkSource(this) }

@@ -52,8 +52,6 @@ class DiscoveryEngine(
     private var mdns = MdnsCache(Mdns.ServiceTypes, clock)
     private val samsung = HashMap<String, Timed<SamsungInfo>>()
     private val samsungAttempts = HashMap<String, Long>()
-    /** Samsung TVs read more often for a while (a wake was sent): IP → (until, interval), by [clock]. */
-    private val samsungFast = HashMap<String, Pair<Long, Long>>()
     private val castStatus = HashMap<String, Timed<CastReceiverStatus>>()
     /** Wi-Fi Direct peers by P2P address (lower case), each with the time of the last list that held it. */
     private val peers = LinkedHashMap<String, Timed<MiracastPeer>>()
@@ -64,7 +62,7 @@ class DiscoveryEngine(
     /** Forgets everything (the phone changed networks). */
     fun reset() {
         mdns = MdnsCache(Mdns.ServiceTypes, clock)
-        samsung.clear(); samsungAttempts.clear(); samsungFast.clear(); castStatus.clear()
+        samsung.clear(); samsungAttempts.clear(); castStatus.clear()
         peers.clear()
         airplayInfo.clear(); airplaySeen.clear(); airplayAttempts.clear()
     }
@@ -102,29 +100,14 @@ class DiscoveryEngine(
         }
     }.filter { it.isIpv4() }.toSet()
 
-    /**
-     * Samsung TVs to read the REST answer of now: each one again after [Config.samsungRefreshMs], or after the
-     * interval of [hurrySamsung] while it lasts (then even an address whose mDNS went quiet).
-     */
+    /** Samsung TVs to read the REST answer of now (each one again after [Config.samsungRefreshMs]). */
     fun samsungProbes(): List<String> {
         val now = clock()
-        samsungFast.values.removeAll { now >= it.first }
-        return (samsungHosts() + samsungFast.keys).filter { ip ->
-            val every = samsungFast[ip]?.second ?: config.samsungRefreshMs
-            val due = samsungAttempts[ip]?.let { now - it >= every } ?: true
+        return samsungHosts().filter { ip ->
+            val due = samsungAttempts[ip]?.let { now - it >= config.samsungRefreshMs } ?: true
             if (due) samsungAttempts[ip] = now
             due
         }.sorted()
-    }
-
-    /**
-     * A wake was sent to the Samsung TV at [ip]: read its REST answer now, then every [everyMs] until [until] (by
-     * [clock]), so that its power state is seen as soon as it changes. In memory, for this run only.
-     */
-    fun hurrySamsung(ip: String, until: Long, everyMs: Long = 2_000) {
-        if (!ip.isIpv4()) return
-        samsungFast[ip] = until to everyMs
-        samsungAttempts.remove(ip)
     }
 
     fun onSamsungInfo(ip: String, json: String) {

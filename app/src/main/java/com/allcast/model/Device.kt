@@ -21,19 +21,6 @@ enum class DeviceKind { Tv, Dongle, SetTopBox, Speaker, Computer, Unknown }
  */
 enum class DeviceState { Idle, Busy, Standby, Unknown }
 
-/** Where a [WakeTarget]'s MAC comes from: the TV's own Samsung REST answer, or its AirPlay device ID. */
-enum class WakeSource { Samsung, AirPlay }
-
-/**
- * How to wake a TV on standby with Wake-on-LAN: its [mac] (read live from discovery's answers, never stored, never
- * logged), the [host] whose subnet the packets go to, and where the MAC came from. Only for a Samsung TV that reports
- * standby, the one case where the result of a wake can be watched (its power state is polled).
- */
-data class WakeTarget(val mac: String, val host: String, val source: WakeSource) {
-    /** Without the MAC: a target may end up in a log line by accident, its MAC must not. */
-    override fun toString() = "WakeTarget(host=$host, source=$source)"
-}
-
 /** One protocol a device answers to, and where. */
 data class Endpoint(
     val protocol: Protocol,
@@ -72,8 +59,6 @@ data class Device(
     val manufacturer: String? = null,
     /** MAC addresses its protocols publish (`AA:BB:CC:DD:EE:FF`): its identity across protocols. */
     val macs: Set<String> = emptySet(),
-    /** How to wake it from standby ([WakeTarget]), null when it cannot be (or its result could not be watched). */
-    val wake: WakeTarget? = null,
 ) {
     val protocols: List<Protocol> get() = endpoints.map { it.protocol }.distinct()
 

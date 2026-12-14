@@ -180,14 +180,13 @@ fun SegmentedListItem(
     inner: Dp = 8.dp,
     padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     onClick: (() -> Unit)? = null,
-    bg: Color = cs.surfaceContainerLow,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier
             .fillMaxWidth()
             .clip(groupShape(index, count, 24.dp, inner))
-            .background(bg)
+            .background(cs.surfaceContainerLow)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically,

@@ -79,14 +79,4 @@
     <string name="home_check_ok_title">Your Wi-Fi looks fine</string>
     <string name="home_check_ok_body">Other devices answer on this Wi-Fi. The TV may be off or in deep standby (turn it on with its remote), on another Wi-Fi, or have its casting feature turned off.</string>
 
-    <!-- Waking a TV on standby (Wake-on-LAN) from its card and its page. -->
-    <string name="wake_action">Turn on</string>
-    <string name="wake_action_retry">Try again</string>
-    <string name="wake_a11y">Turn on %1$s</string>
-    <string name="wake_sending">Sent… waiting for the TV</string>
-    <string name="wake_done">The TV is on.</string>
-    <string name="wake_no_answer">The TV did not answer: its network standby may be off.</string>
-    <string name="wake_no_answer_samsung">On a Samsung TV: Settings › General › Network › Expert Settings › Power On with Mobile.</string>
-    <string name="wake_failed">Couldn’t send on the Wi-Fi. Check that the phone is still connected, then try again.</string>
-    <string name="wake_failed_network">The TV is not on the same network as this phone.</string>
 </resources>

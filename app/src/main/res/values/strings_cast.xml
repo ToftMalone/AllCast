@@ -48,8 +48,4 @@
     <string name="cast_notif_private">On %1$s · Private app hidden on the TV: %2$s</string>
     <string name="cast_notif_private_unnamed">On %1$s · Private app hidden on the TV</string>
     <string name="cast_tile_private">Private app hidden</string>
-    <!-- Two TVs: one of them reconnecting or lost (%1$s both names, %2$s the one concerned). -->
-    <string name="cast_notif_one_reconnecting">On %1$s · %2$s: reconnecting…</string>
-    <string name="cast_notif_one_lost">On %1$s · %2$s: connection lost</string>
-    <string name="cast_names_two" translatable="false">%1$s + %2$s</string>
 </resources>

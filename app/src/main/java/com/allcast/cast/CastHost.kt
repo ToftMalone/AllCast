@@ -76,22 +76,6 @@ interface CaptureHandle : MirrorSource {
 
     /** Whether the private apps are watched, and why not; null when the capture does not say. */
     val privateGuard: StateFlow<PrivateGuard>? get() = null
-
-    /**
-     * A view of this capture for one TV ([name]: its device id): its own bus (the shared pictures, its own sound form,
-     * its own backpressure), its request merged with the other TV's (the weaker one's limits). The first call returns
-     * the capture itself; two TVs at most (CastController.MAX_TVS).
-     */
-    fun tap(name: String): MirrorSource = this
-
-    /** [source] ([tap]) takes nothing more: its bus leaves the encoder and the sound, the encoder fits the TV left. */
-    fun untap(source: MirrorSource) {}
-
-    /** With two TVs: the tap (its name) whose limits the picture fits when it is strictly the weaker, else null. */
-    val limitedBy: StateFlow<String?> get() = NO_LIMITER
-
-    /** Whether a protocol carries the phone's sound to the TV of [source] ([tap]); null when the capture does not say. */
-    fun soundCarriedBy(source: MirrorSource): StateFlow<Boolean>? = soundCarried
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)
 
@@ -101,8 +85,6 @@ interface CaptureHandle : MirrorSource {
      */
     fun setHeatStep(step: Int) {}
 }
-
-private val NO_LIMITER: StateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null)
 
 /**
  * What the controller needs from Android, behind an interface so that the controller runs in JVM tests. The app's

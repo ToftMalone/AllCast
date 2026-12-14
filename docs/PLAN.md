@@ -1,7 +1,7 @@
 # Allcast · plan de développement
 
 > Statut : **validé, puis construit.** La v0.1 est publiée (décembre 2026). Où en est chaque étape : le tableau d'état
-> du README (9 étapes), qui fait foi ; la correspondance avec les étapes de ce plan est au §4. Ce plan garde
+> du README (8 étapes), qui fait foi ; la correspondance avec les étapes de ce plan est au §4. Ce plan garde
 > l'architecture et les principes ; ce qui a changé depuis sa validation est dit ci-dessous.
 
 > **Décision du propriétaire (décembre 2026) : DLNA/UPnP et le mode navigateur sont retirés de l'appli.** Allcast garde
@@ -86,7 +86,7 @@ Principes :
 
 ## 4. Étapes
 
-La colonne README donne l'étape correspondante du tableau d'état du README : il en compte 9 et dit où en est chacune
+La colonne README donne l'étape correspondante du tableau d'état du README : il en compte 8 et dit où en est chacune
 (ce qui est fait, ce qui reste à vérifier sur le vrai matériel). Les étapes retirées n'y figurent pas, et la qualité
 vidéo y a été ajoutée ensuite.
 
@@ -102,6 +102,5 @@ vidéo y a été ajoutée ensuite.
 | 8 | Miracast | détection Wi-Fi Direct, renvoi vers Smart View / panneau de diffusion du système | tests unitaires | 6 |
 | 9 | Finitions et première release (prévue v1.0, publiée en v0.1) | notes de version, release **sur accord explicite** | build release | 7 (v0.1 publiée) |
 | — | Qualité vidéo (ajoutée ensuite) | la plus grande taille et la plus haute cadence que la TV, l'encodeur et les réglages permettent ; 4K sur Google Cast quand le téléphone et la TV le permettent, 60 i/s seulement là où la TV les accepte | récepteurs simulés (TV 4K 60 Hz) | 8 |
-| — | Deux TV à la fois (ajoutée ensuite) | une capture, deux TV au plus (Google Cast, AirPlay), image à la qualité commune, son vers les deux, pause, arrêt, perte et reconnexion par TV, page « Ajouter une TV » | tests unitaires (fusion des demandes, rééchantillonneur, contrôleur), captures | 9 |
 
 À chaque étape : commit et push sur `main`, notes de version au format d'All Radio Tools, APK de test envoyé, liste de ce qui marche / ne marche pas, et liste des essais à faire sur vrai matériel.

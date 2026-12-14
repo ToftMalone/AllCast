@@ -62,10 +62,8 @@ class HelpStringsTest {
             "help_slow_1" to listOf("session_quality_smooth", "session_quality_high", "session_quality_auto"),
             "help_no_sound_1" to listOf("settings_sound"),
             "help_lost_1" to listOf("session_reconnect"),
-            "help_wake_1" to listOf("wake_action"),
             "help_private_apps_1" to listOf("tvcard_private_title"),
             "help_locked_2_old" to listOf("tvcard_paused_title"),
-            "help_two_tvs_1" to listOf("session_add_title"),
             "help_delay_title" to listOf("castflow_chip_delayed"),
         )
         listOf("values" to en, "values-fr" to fr).forEach { (folder, help) ->

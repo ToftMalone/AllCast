@@ -195,31 +195,6 @@ interface MirrorSource {
     with that `CaptureFailed` (a `Capture · Ended` line) instead of starting the next protocol on a dead capture.
   - When every protocol failed, only the last error is shown (one snackbar).
 
-### Two TVs at once (`addTv`, `removeTv`, `reconnectTv`)
-
-A mirroring run (`MirrorRun`) holds one capture and up to `MAX_TVS` = 2 targets (`Target`: the device, its
-protocol, its connection, its link, its own retry and pause acknowledgement). `ScreenSession.tvs` lists them
-(`SessionTv`: state `Connecting`, `Live` or `Lost`, retry, delayed, sound carried, latency); the first one names the
-session where a single name is needed.
-
-- `addTv(device, preferred)` returns an `AddResult`: `Started` (the second TV connects, « Connexion… » on its row),
-  `NoSession`, `Full` (two already), `AlreadyOn`, `NotReceivable` (no protocol Allcast mirrors with: Miracast's
-  system panel takes the whole cast), `Paused` (a pause the TV card does not stand for: the new TV would get no
-  picture) or `TooHot` (the heat pause). No new consent: the running capture serves both. The protocol is the
-  user's pick on « Ajouter une TV », else the device's first in the fixed ranking; a failure falls back to its next
-  protocol as for the first TV; when all fail, the first TV goes on and a notice says so
-  (`session_add_failed`).
-- Each TV follows its own link and reconnects alone (same backoff). `Closed` on one of two TVs takes that TV out with
-  a notice (« X a arrêté la diffusion de son côté »); on the last one it ends the session. The session is `Lost` only
-  when every TV is lost. `removeTv` takes one out (stop and close of its connection only); the capture goes on.
-  « Arrêter » stops both.
-- Pause applies to both. With the TV card, each TV is paused at the card's key frame (`setMirrorPaused(true, pts)`);
-  a TV added or reconnected during the pause gets the card drawn again. The capture goes idle only when every TV is
-  lost, on the heat pause, or when every connected TV has `framesWhilePaused` false and acknowledged its pause.
-- Volume: the phone's volume keys drive the first live TV that takes a volume; a step moves each such TV by a step,
-  an absolute level moves the first one there and the others by the same difference (clamped).
-- A live TV and a delayed one (AirPlay's HLS) may run together: the page says the delayed one is 15 to 20 s behind.
-
 ### What each protocol must implement
 
 | | Google Cast | AirPlay |
@@ -366,16 +341,6 @@ session where a single name is needed.
   - `AudioCapture` uses AudioPlaybackCapture (USAGE_MEDIA, GAME, UNKNOWN) at 48 kHz stereo, encoded to AAC-LC or kept
     as PCM. The track always runs: silence when « Son sur la TV » is off, when paused, or without RECORD_AUDIO. Once
     its format is known, nothing is encoded while no protocol takes the sound or while the capture is idle.
-  - Two TVs (`ScreenCapture.tap(name)`, `untap`): each TV gets a tap, a `MirrorSource` of its own with its own
-    `StreamRequest`, frame bus and sound form. One encoder feeds a `BusFanout`, which gives each attached bus the
-    current format and every access unit (and waits for a key frame: `awaitKeyFrame`). `TapMerge` makes one request
-    of the taps': the smallest size, frame rate and bit rate, the shortest key interval, a landscape canvas when they
-    differ. The encoder restarts only when the size, the rate, the canvas or a shorter key interval needs it; a bit
-    rate change is applied in place. `limitedBy` names the TV that limits the picture (« Infos techniques »).
-  - Sound to both: one `AudioRecord`, one output per form asked (`AudioSpec`: codec, rate, channels), each with its
-    own AAC encoder or PCM, and a polyphase windowed-sinc `Resampler` when a TV wants 44.1 kHz from a 48 kHz record
-    (or the other way). When a second AAC encoder cannot be opened, that TV gets no sound (« son sur le
-    téléphone » on its row).
   - `PhoneSilencer` mutes STREAM_MUSIC while the sound goes to the TV (« Le téléphone reste silencieux ») and gives it
     back at the end. The saved volume is kept in preferences until it is given back, so that a crash cannot leave the
     phone muted (`AllcastApplication.onCreate`).

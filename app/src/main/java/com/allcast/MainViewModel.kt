@@ -10,9 +10,6 @@ import com.allcast.data.Quality
 import com.allcast.discovery.DeviceRanker
 import com.allcast.discovery.DiscoverySnapshot
 import com.allcast.discovery.MulticastCheck
-import com.allcast.discovery.WakeSendResult
-import com.allcast.discovery.WakeState
-import com.allcast.discovery.WakeWatch
 import com.allcast.discovery.WifiDirectAccess
 import com.allcast.model.Device
 import com.allcast.model.MirrorChoice
@@ -51,8 +48,6 @@ sealed interface Page {
     data object Journal : Page
     /** Réglages › Applis privées: the apps hidden on the TV during a whole-screen cast. */
     data object PrivateApps : Page
-    /** Session › ⋮ › « Ajouter une TV »: a second TV for the running cast. */
-    data object AddTv : Page
     /** Aide: short topics that open in place; [topic] opens already open, scrolled to the top (from where it shows). */
     data class Help(val topic: com.allcast.model.HelpTopic? = null) : Page
 }
@@ -96,10 +91,7 @@ private fun DiscoverySnapshot.toState() = DiscoveryState(
 /** Moved to the model (com.allcast.model.ConnectState); kept here for the callers that import it from here. */
 typealias ConnectState = com.allcast.model.ConnectState
 
-private const val WAKE_WATCH_MS = 45_000L
-private const val WAKE_SECOND_ROUND_MS = 10_000L
 /** How long « did not answer » or a failure stays on the card when nothing else replaces it. */
-private const val WAKE_KEPT_MS = 120_000L
 private const val WIFI_LINK_POLL_MS = 2_000L
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -284,11 +276,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val cast: CastController get() = g.cast
 
-    /** One-off messages of the casting core (string resources, the TVs they name), for the snackbar. */
-    private val _notices = MutableSharedFlow<CastController.Event.Notice>(extraBufferCapacity = 8)
-    val notices: SharedFlow<CastController.Event.Notice> = _notices.asSharedFlow()
-
-    private fun notice(@androidx.annotation.StringRes id: Int) { _notices.tryEmit(CastController.Event.Notice(id)) }
+    /** One-off messages of the casting core (string resources), for the snackbar. */
+    private val _notices = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val notices: SharedFlow<Int> = _notices.asSharedFlow()
 
     init {
         viewModelScope.launch { g.cast.events.collect { onCastEvent(it) } }
@@ -304,7 +294,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             CastController.Event.LeaveCastFlow -> leaveCastFlow()
             // The session page leaves by itself once the session is gone.
             CastController.Event.SessionEnded -> Unit
-            is CastController.Event.Notice -> _notices.tryEmit(e)
+            is CastController.Event.Notice -> _notices.tryEmit(e.message)
         }
     }
 
@@ -364,102 +354,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reconnect() = cast.reconnect()
-
-    // Two TVs at once: ⋮ › « Ajouter une TV » on the session page. The device and protocol picked live only while the
-    // page is open (amnesic): opening it, leaving it and the session's end forget them.
-
-    private val _addSelected = MutableStateFlow<String?>(null)
-
-    /** The device picked on « Ajouter une TV », null until one is. */
-    val addSelected: StateFlow<String?> = _addSelected.asStateFlow()
-
-    /** The protocol picked for it (its id first), null while it is the recommended one. */
-    val addPick = MutableStateFlow<Pair<String, Protocol>?>(null)
-
-    init {
-        viewModelScope.launch {
-            session.collect { if (it == null) { _addSelected.value = null; addPick.value = null } }
-        }
-    }
-
-    fun addSelect(id: String?) {
-        if (id != _addSelected.value) addPick.value = null
-        _addSelected.value = id
-    }
-
-    /**
-     * Opens « Ajouter une TV », or says why a TV cannot be added now (a snackbar): no session, the phone too hot, a
-     * pause that the TV card cannot stand for (the new TV would get no picture), or two TVs already.
-     */
-    fun openAddTv() {
-        val s = session.value ?: return
-        when {
-            s.status == com.allcast.model.SessionStatus.Lost -> return
-            s.pauseReason == com.allcast.model.PauseReason.Heat -> notice(R.string.session_add_hot)
-            s.pauseReason != null && s.tvCard != true -> notice(R.string.session_add_paused)
-            s.tvs.size >= CastController.MAX_TVS -> notice(R.string.session_add_full)
-            else -> {
-                _addSelected.value = null
-                addPick.value = null
-                open(Page.AddTv)
-            }
-        }
-    }
-
-    /**
-     * The devices « Ajouter une TV » lists: those found (ranked as on the home screen), less the session's own TVs and
-     * those Allcast cannot mirror to itself (Miracast only: the phone's panel takes the whole cast).
-     */
-    fun addCandidates(devices: List<Device>): List<Device> {
-        val own = session.value?.tvs?.map { it.deviceId }?.toSet().orEmpty()
-        return devices.filter { it.id !in own && addChoices(it).isNotEmpty() }
-    }
-
-    /** The ways to add [d]: its protocols Allcast mirrors with, the recommended one first (no Miracast). */
-    fun addChoices(d: Device): List<MirrorChoice> = mirrorChoices(d).filterNot { it.throughSystem }
-
-    /** The protocol [d] would be added with: the one picked on the page, else the recommended one. */
-    fun addChosen(d: Device): MirrorChoice? {
-        val choices = addChoices(d)
-        val picked = addPick.value?.takeIf { it.first == d.id }?.second
-        return choices.firstOrNull { it.protocol == picked } ?: choices.firstOrNull()
-    }
-
-    /** « Ajouter à la diffusion »: the device [id] joins the cast; back to the session page. False with a snackbar else. */
-    fun addTv(id: String): Boolean {
-        val d = device(id)
-        if (d == null) {
-            notice(R.string.mirror_device_gone)
-            return false
-        }
-        val r = cast.addTv(d, addChosen(d)?.protocol)
-        when (r) {
-            CastController.AddResult.Started -> {
-                _addSelected.value = null
-                addPick.value = null
-                if (_nav.value.page == Page.AddTv) pop()
-                return true
-            }
-            CastController.AddResult.NotReceivable -> notice(R.string.mirror_not_receivable)
-            CastController.AddResult.Full -> notice(R.string.session_add_full)
-            CastController.AddResult.Paused -> notice(R.string.session_add_paused)
-            CastController.AddResult.TooHot -> notice(R.string.session_add_hot)
-            CastController.AddResult.AlreadyOn, CastController.AddResult.NoSession -> Unit
-        }
-        return false
-    }
-
-    /** × on a TV's row: that TV leaves the cast (the last one ends it, and the page goes home). */
-    fun removeTv(id: String) {
-        if (session.value?.tvs?.size == 1) {
-            stopSession()
-            return
-        }
-        cast.removeTv(id)
-    }
-
-    /** « Se reconnecter » on a lost TV's row. */
-    fun reconnectTv(id: String) = cast.reconnectTv(id)
 
     fun setQuality(q: Quality) {
         updateSettings { setQuality(q) }
@@ -526,121 +420,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Waking a TV on standby (Wake-on-LAN, discovery/WakeOnLan.kt). Its MAC comes live from discovery (Device.wake) and
-    // is never kept; the state of each wake lives in memory, a few minutes at most. Waking selects nothing and changes
-    // no ranking.
-
-    private val _wake = MutableStateFlow<Map<String, WakeState>>(emptyMap())
-
-    /** Where waking each device stands, by device id (absent: no wake asked, or it is over). */
-    val wake: StateFlow<Map<String, WakeState>> = _wake.asStateFlow()
-
-    private val wakeJobs = HashMap<String, kotlinx.coroutines.Job>()
-
-    /**
-     * Whether [d] gets « Turn on »: a device on standby with a wake target (a Samsung TV whose power state is watched),
-     * while the phone is connected to a Wi-Fi it may use (Android 17's local network access).
-     */
-    fun canWake(d: Device): Boolean =
-        d.wake != null && d.state == com.allcast.model.DeviceState.Standby &&
-            _discovery.value.let { it.wifiOn && it.wifiConnected && it.localNetwork }
-
-    /**
-     * « Turn on » on [id]'s card or page: the magic packets (a second round after 10 s if it still sleeps), then its
-     * power state is watched 40 s ([WakeWatch]): « The TV is on. » in the snackbar, or « did not answer ». A tap
-     * while it sends or waits does nothing.
-     */
-    fun wake(id: String) {
-        val current = _wake.value[id]
-        if (current == WakeState.Sending || current == WakeState.Waiting) return
-        val d = device(id) ?: return
-        val target = d.wake ?: return
-        if (!canWake(d)) return
-        wakeJobs.remove(id)?.cancel()
-        setWake(id, WakeState.Sending)
-        val name = d.name
-        wakeJobs[id] = viewModelScope.launch {
-            val clock = { android.os.SystemClock.elapsedRealtime() }
-            val sent = g.wakeSender.send(target, 0)
-            val source = when (target.source) {
-                com.allcast.model.WakeSource.Samsung -> "Samsung's answer"
-                com.allcast.model.WakeSource.AirPlay -> "AirPlay deviceid"
-            }
-            if (sent !is WakeSendResult.Sent) {
-                val notSame = sent == WakeSendResult.NotSameNetwork
-                wakeLog(name, false, if (notSame) "not sent: the phone is not on the TV's network" else "not sent: ${(sent as WakeSendResult.Failed).reason}")
-                setWake(id, WakeState.Failed(notSameNetwork = notSame))
-                forgetWakeLater(id, WAKE_KEPT_MS)
-                return@launch
-            }
-            wakeLog(name, null, "sent ${sent.destinations} destinations × ${sent.bursts} bursts, MAC from $source")
-            setWake(id, WakeState.Waiting)
-            val startedAt = clock()
-            g.discovery.watchPower(target.host, WAKE_WATCH_MS)
-            val watch = WakeWatch(target, id, startedAt)
-            var secondRound = false
-            while (true) {
-                val now = clock()
-                val state = watch.update(_devices.value, now)
-                if (state == WakeState.Woke) {
-                    wakeLog(name, true, "TV on after %.1f s (Samsung PowerState)".format(java.util.Locale.ROOT, (now - startedAt) / 1000.0))
-                    setWake(id, WakeState.Woke)
-                    _notices.tryEmit(CastController.Event.Notice(R.string.wake_done))
-                    forgetWakeLater(id, 3_000)
-                    return@launch
-                }
-                if (state == WakeState.NoAnswer) {
-                    val seen = watch.find(_devices.value)
-                    wakeLog(name, false, if (seen != null) "no answer in 40 s (PowerState still standby)" else "no answer in 40 s (no Samsung answer)")
-                    setWake(id, WakeState.NoAnswer)
-                    forgetWakeLater(id, WAKE_KEPT_MS)
-                    return@launch
-                }
-                // Still asleep after 10 s: one more round (the first may have come while its Wi-Fi was dozing).
-                if (!secondRound && now - startedAt >= WAKE_SECOND_ROUND_MS) {
-                    secondRound = true
-                    launch { g.wakeSender.send(target, 1) }
-                }
-                kotlinx.coroutines.delay(500)
-            }
-        }
-    }
-
-    private fun setWake(id: String, s: WakeState?) {
-        _wake.update { if (s == null) it - id else it + (id to s) }
-    }
-
-    /** Drops [id]'s wake state after [ms] (unless a new wake replaced it meanwhile). */
-    private suspend fun forgetWakeLater(id: String, ms: Long) {
-        val mine = _wake.value[id]
-        kotlinx.coroutines.delay(ms)
-        if (_wake.value[id] === mine) setWake(id, null)
-    }
-
-    /** The wake in the technical journal: what was sent and how it ended. Never the MAC nor an address. */
-    private fun wakeLog(name: String, ok: Boolean?, detail: String) {
-        g.cast.journal.record(
-            name, null, com.allcast.cast.CastJournal.Step.Wake,
-            when (ok) {
-                null -> com.allcast.cast.CastJournal.Outcome.Started
-                true -> com.allcast.cast.CastJournal.Outcome.Ok
-                false -> com.allcast.cast.CastJournal.Outcome.Failed
-            },
-            detail = detail,
-        )
-    }
-
-    init {
-        // A new selection forgets the wakes that are over (« did not answer », a failure): the next card starts afresh.
-        viewModelScope.launch {
-            nav.collect { n ->
-                val over = _wake.value.filterValues { it is WakeState.NoAnswer || it is WakeState.Failed }.keys
-                    .filter { it != n.selected }
-                if (over.isNotEmpty()) _wake.update { it - over.toSet() }
-            }
-        }
-    }
-
     // The phone's Wi-Fi link (the session's technical info): read every 2 s while « Infos techniques » is open, from
     // the Wi-Fi that reaches the first TV; nothing kept, nothing in the journal.
 
@@ -660,8 +439,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         wifiLinkJob = viewModelScope.launch {
             while (true) {
-                val tv = session.value?.tvs?.firstOrNull()
-                val host = tv?.let { device(it.deviceId)?.endpoint(it.protocol)?.host?.takeIf { h -> h.isNotEmpty() } }
+                val s = session.value
+                val host = s?.let { device(it.deviceId)?.endpoint(it.protocol)?.host?.takeIf { h -> h.isNotEmpty() } }
                 _wifiLink.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { g.wifiLink.read(host) }.getOrNull()
                 }
@@ -685,10 +464,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     @VisibleForTesting
     internal fun seedSession(session: ScreenSession?, preview: Bitmap? = null) = cast.seedSession(session, preview)
-
-    /** Puts device [id]'s wake in state [s] (null: none). */
-    @VisibleForTesting
-    internal fun seedWake(id: String, s: WakeState?) = setWake(id, s)
 
     /** Shows [link] as the phone's Wi-Fi link, for good (no reading). */
     @VisibleForTesting

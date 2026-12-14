@@ -190,10 +190,6 @@ class DeviceDiscovery(
         scanWifiDirect("refresh")
     }
 
-    override fun watchPower(host: String, forMs: Long) {
-        if (started) runner.watchPower(host, forMs)
-    }
-
     override fun setCasting(casting: Boolean) {
         if (this.casting == casting) return
         this.casting = casting

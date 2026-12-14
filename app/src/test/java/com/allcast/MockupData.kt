@@ -60,7 +60,7 @@ object MockupData {
     )
 
     /**
-     * Not in the mockups: a Samsung TV on standby that Allcast can wake (its own answer gave its Wi-Fi MAC and its
+     * Not in the mockups: a Samsung TV on standby (its own answer gave its
      * standby state; test data, never stored by the app). Shown alone on the home screen and on its page.
      */
     val standbyTv = Device(
@@ -75,7 +75,6 @@ object MockupData {
         ),
         state = DeviceState.Standby,
         manufacturer = "Samsung",
-        wake = com.allcast.model.WakeTarget("A0:B1:C2:D3:E4:F5", "192.168.1.50", com.allcast.model.WakeSource.Samsung),
     )
 
     /**
@@ -131,44 +130,4 @@ fun MainViewModel.seedMockupSession(
         preview,
     )
     navigate { NavState(selected = id, page = Page.Session) }
-}
-
-/**
- * Seeds a session mirroring to two TVs (feature 23): the living-room TV on Google Cast and [second] (the Chromecast
- * of the study by default, or the bedroom Apple TV on its delayed AirPlay stream), started [elapsedMs] ago; the
- * second TV in [secondLink] (and its [secondRetry] attempt when lost). Then opens [page].
- */
-fun MainViewModel.seedMockupTwoTvs(
-    elapsedMs: Long,
-    second: String = "chromecast-bureau",
-    secondLink: com.allcast.model.TvLinkState = com.allcast.model.TvLinkState.Live,
-    secondRetry: Int = 0,
-    status: SessionStatus = SessionStatus.Live,
-    preview: Bitmap = MockupData.screenPicture,
-    page: Page = Page.Session,
-) {
-    val now = SystemClock.elapsedRealtime()
-    val lost = status == SessionStatus.Lost
-    val first = com.allcast.model.SessionTv(
-        "tv-salon", com.allcast.model.Protocol.GoogleCast,
-        link = if (lost) com.allcast.model.TvLinkState.Lost else com.allcast.model.TvLinkState.Live,
-        soundCarried = true, latencyMs = 120,
-    )
-    val other = device(second) ?: error("No device $second")
-    val delayed = other.mirrorProtocol == com.allcast.model.Protocol.AirPlay
-    val tv2 = com.allcast.model.SessionTv(
-        second, other.mirrorProtocol!!,
-        link = if (lost) com.allcast.model.TvLinkState.Lost else secondLink,
-        retry = secondRetry, delayed = delayed,
-        soundCarried = if (delayed) false else true,
-        latencyMs = if (delayed) null else 140,
-    )
-    seedSession(
-        ScreenSession(
-            tvs = listOf(first, tv2), source = ScreenSource.WholeScreen, startedAt = now - elapsedMs,
-            status = status, stats = MockupData.stats,
-        ),
-        preview,
-    )
-    navigate { NavState(selected = "tv-salon", page = page) }
 }

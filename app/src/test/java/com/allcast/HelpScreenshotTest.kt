@@ -36,9 +36,6 @@ class HelpScreenshotTest {
     @Test fun aideNoir() = compose.shot("Aide-noir", nav = help(HelpTopic.Black))
     @Test fun aideNoirSombre() = compose.shot("Aide-noir-sombre", dark = true, nav = help(HelpTopic.Black))
 
-    @Test @Config(qualifiers = "+h1300dp")
-    fun aideDeuxTv() = compose.shot("Aide-deux-TV", nav = help(HelpTopic.TwoTvs))
-
     @Test @Config(fontScale = 2.0f)
     fun aideGrandePolice() = compose.shot("Aide-grande-police", nav = help(HelpTopic.Protocol))
 

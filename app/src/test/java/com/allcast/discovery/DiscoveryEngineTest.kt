@@ -121,24 +121,4 @@ class DiscoveryEngineTest {
         assertTrue(engine.devices().isEmpty())
     }
 
-    @Test fun aWokenSamsungIsReadEveryTwoSecondsUntilTheDeadlineEvenWithoutMdns() {
-        // No mDNS says Samsung here: only the wake asks for it.
-        assertTrue(engine.samsungProbes().isEmpty())
-        engine.hurrySamsung("192.168.1.93", until = clock.now + 10_000, everyMs = 2_000)
-        assertEquals(listOf("192.168.1.93"), engine.samsungProbes())
-        clock.advance(1_000)
-        assertTrue(engine.samsungProbes().isEmpty())
-        clock.advance(1_000)
-        assertEquals(listOf("192.168.1.93"), engine.samsungProbes())
-        clock.advance(8_000) // the deadline: back to nothing (no mDNS) …
-        assertTrue(engine.samsungProbes().isEmpty())
-        // … and a TV heard over mDNS goes back to every 10 s.
-        engine.onMdnsPacket(response(samsungAirPlay))
-        engine.hurrySamsung("192.168.1.93", until = clock.now + 4_000, everyMs = 2_000)
-        assertEquals(listOf("192.168.1.93"), engine.samsungProbes()) // its last attempt cleared at once
-        clock.advance(4_000)
-        assertTrue(engine.samsungProbes().isEmpty())
-        clock.advance(6_000)
-        assertEquals(listOf("192.168.1.93"), engine.samsungProbes())
-    }
 }

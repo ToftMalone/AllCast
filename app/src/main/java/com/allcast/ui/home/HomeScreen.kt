@@ -153,7 +153,6 @@ private fun DevicesHome(
 
     // The protocol picked for the selected device (recomposes the card when it changes).
     vm.pick.collectAsStateWithLifecycle().value
-    val wakes by vm.wake.collectAsStateWithLifecycle()
 
     @Composable
     fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
@@ -172,10 +171,6 @@ private fun DevicesHome(
             onChoose = { vm.choose(d.id, it.protocol) },
             onSelect = { vm.select(d.id) },
             onOpen = { vm.openDevice(d.id) },
-            canWake = state == CardState.Selected && vm.canWake(d),
-            wakeState = wakes[d.id],
-            onWake = { vm.wake(d.id) },
-            onHelp = vm::openHelp,
             onExpress = {
                 // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
                 if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)

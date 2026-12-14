@@ -201,11 +201,9 @@ class MirrorService : Service() {
         notifJob = scope.launch {
             val nm = getSystemService(android.app.NotificationManager::class.java)
             MirrorNotice.follow(app.cast.session) { s ->
-                s.tvs.map { tv ->
-                    app.cast.castDevice(tv.deviceId)?.name
-                        ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == tv.deviceId }?.name
-                        ?: tv.protocol.label
-                }
+                app.cast.castDevice(s.deviceId)?.name
+                    ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == s.deviceId }?.name
+                    ?: s.protocol.label
             }.collect { n ->
                 nm?.notify(
                     CastNotifications.ID_MIRROR,

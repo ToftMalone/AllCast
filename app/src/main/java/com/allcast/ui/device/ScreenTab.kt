@@ -67,7 +67,6 @@ import com.allcast.model.ScreenSource
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.home.deviceStateText
 import com.allcast.ui.components.HeroCard
-import com.allcast.ui.home.WakeControl
 import com.allcast.model.HelpTopic
 import com.allcast.ui.components.InfoChip
 import com.allcast.ui.components.PillButton
@@ -109,9 +108,6 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
     val haptics = AllcastTheme.haptics
     var tipDismissed by rememberSaveable(d.id) { mutableStateOf(false) }
     val dndOn = rememberDoNotDisturb()
-    val wakes by vm.wake.collectAsStateWithLifecycle()
-    // canWake reads discovery's state (Wi-Fi connected, local network access): recompose when it changes.
-    vm.discovery.collectAsStateWithLifecycle().value
 
     Column(Modifier.fillMaxSize()) {
         StatusBarSpace()
@@ -154,10 +150,6 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                             onClick = { vm.openHelp(HelpTopic.Delay) }, onClickLabel = S(R.string.help_open_label),
                         )
                     }
-                }
-                // A TV on standby that can be woken (its power state watched): « Turn on ».
-                if (vm.canWake(d)) {
-                    WakeControl(wakes[d.id], d.name, { vm.wake(d.id) }, fg = accent.onContainer, modifier = Modifier.padding(top = 12.dp), onHelp = vm::openHelp)
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(

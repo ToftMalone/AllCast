@@ -109,10 +109,6 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
                 listOf(HelpAction.CheckNetwork),
             ),
             HelpEntry(
-                HelpTopic.Wake, Sym.PowerSettingsNew, R.string.help_wake_title,
-                listOf(R.string.help_wake_1, R.string.help_wake_2, R.string.help_wake_3),
-            ),
-            HelpEntry(
                 HelpTopic.Protocol, Sym.Cast, R.string.help_protocol_title,
                 listOf(R.string.help_protocol_1, R.string.help_protocol_2, R.string.help_protocol_3),
             ),
@@ -149,10 +145,6 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
             HelpEntry(
                 HelpTopic.Slow, Sym.Speed, R.string.help_slow_title,
                 listOf(R.string.help_slow_1, R.string.help_slow_2, R.string.help_slow_3),
-            ),
-            HelpEntry(
-                HelpTopic.TwoTvs, Sym.Tv, R.string.help_two_tvs_title,
-                listOf(R.string.help_two_tvs_1, R.string.help_two_tvs_2, R.string.help_two_tvs_3),
             ),
         ),
     ),

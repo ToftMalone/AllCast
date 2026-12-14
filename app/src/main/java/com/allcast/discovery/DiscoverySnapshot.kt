@@ -51,9 +51,4 @@ interface Discovery {
     fun refresh()
     /** A cast or a playback runs: no Wi-Fi Direct scan meanwhile (it takes the radio off-channel). */
     fun setCasting(casting: Boolean)
-    /**
-     * A wake was sent to the TV at [host]: watch its power state closely for [forMs] (a Samsung TV's REST answer read
-     * every 2 s), so that its waking up shows as soon as it happens.
-     */
-    fun watchPower(host: String, forMs: Long) {}
 }

@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.allcast.R
-import com.allcast.discovery.WakeState
 import com.allcast.model.Device
 import com.allcast.model.MirrorChoice
 import com.allcast.model.Protocol
@@ -140,11 +139,6 @@ fun DeviceCard(
     onOpen: () -> Unit,
     onExpress: () -> Unit,
     modifier: Modifier = Modifier,
-    /** The device is on standby and can be woken ([WakeControl], shown once it is selected). */
-    canWake: Boolean = false,
-    wakeState: WakeState? = null,
-    onWake: () -> Unit = {},
-    onHelp: ((com.allcast.model.HelpTopic) -> Unit)? = null,
 ) {
     val roles = AllcastTheme.protocols[protocol]
     val bounds = LocalCardBounds.current
@@ -223,7 +217,6 @@ fun DeviceCard(
                     if (choices.isNotEmpty() && chosen != null) {
                         ProtocolChoices(choices, chosen, onChoose, roles, Modifier.padding(top = 14.dp))
                     }
-                    if (canWake) WakeControl(wakeState, device.name, onWake, fg = roles.onContainer, modifier = Modifier.padding(top = 14.dp), onHelp = onHelp)
                     ProvideAccent(protocol) {
                         ExpressButton(
                             S(if (hero) R.string.home_action_mirror else R.string.home_action_mirror_short),
@@ -243,7 +236,7 @@ fun DeviceCard(
  * with the accent, a star on the recommended one), then how the picked one mirrors (« Recommandé · en direct », « avec 15 à 20 s de retard »).
  */
 @Composable
-internal fun ProtocolChoices(
+private fun ProtocolChoices(
     choices: List<MirrorChoice>,
     chosen: MirrorChoice,
     onChoose: (MirrorChoice) -> Unit,

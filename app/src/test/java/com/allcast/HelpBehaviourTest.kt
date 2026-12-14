@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.discovery.MulticastCheck
-import com.allcast.discovery.WakeState
 import com.allcast.model.HelpTopic
 import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
@@ -166,12 +165,6 @@ class HelpBehaviourTest {
             .assertDoesNotExist()
     }
 
-    @Test fun theMixedDelayBannerLinksToTheDelay() {
-        val vm = start { it.seedMockupTwoTvs(60_000, second = "appletv-chambre") }
-        click("Pourquoi ce retard$nb?")
-        assertEquals(Page.Help(HelpTopic.Delay), page(vm))
-    }
-
     @Test fun theSessionMenuOpensHelp() {
         val vm = start { it.seedMockupSession("tv-salon", elapsedMs = 60_000) }
         compose.onNodeWithContentDescription("Plus d’options").performClick()
@@ -225,7 +218,6 @@ class HelpBehaviourTest {
         val vm = start { it.openHelp() }
         val before = runBlocking { app.settings.settings.first() }
         click("Image noire sur la TV")
-        click("Deux TV à la fois")
         vm.back()
         compose.waitForIdle()
         assertEquals(before, runBlocking { app.settings.settings.first() })
@@ -254,39 +246,6 @@ class HelpBehaviourTest {
         }
         click("Ce que montre la TV")
         assertEquals(Page.Help(HelpTopic.Paused), page(vm))
-    }
-
-    @Test fun addATvHasItsHelp() {
-        val vm = start { it.seedMockupSession("tv-salon", elapsedMs = 60_000) }
-        vm.openAddTv()
-        compose.waitForIdle()
-        assertEquals(Page.AddTv, page(vm))
-        compose.onNodeWithContentDescription("Aide").performClick()
-        compose.waitForIdle()
-        assertEquals(Page.Help(HelpTopic.TwoTvs), page(vm))
-        vm.back()
-        compose.waitForIdle()
-        assertEquals(Page.AddTv, page(vm))
-    }
-
-    @Test fun aTwoTvSessionLinksToItsTopic() {
-        val vm = start { it.seedMockupTwoTvs(60_000) }
-        click("À propos de deux TV")
-        assertEquals(Page.Help(HelpTopic.TwoTvs), page(vm))
-    }
-
-    @Test fun aTvThatDidNotWakeLinksToHowToAllowIt() {
-        val link = "Comment l’autoriser"
-        val vm = start { vm ->
-            vm.seedDevices(listOf(MockupData.standbyTv), nothing)
-            vm.select(MockupData.standbyTv.id)
-            vm.seedWake(MockupData.standbyTv.id, WakeState.Waiting)
-        }
-        compose.onNodeWithText(link).assertDoesNotExist()
-        vm.seedWake(MockupData.standbyTv.id, WakeState.NoAnswer)
-        compose.waitForIdle()
-        click(link)
-        assertEquals(Page.Help(HelpTopic.Wake), page(vm))
     }
 
     @Test fun checkTheNetworkAgainSearchesFromHome() {

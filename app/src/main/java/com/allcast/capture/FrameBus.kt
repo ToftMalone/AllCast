@@ -73,73 +73,6 @@ data class AudioFormat(
     override fun hashCode() = (sampleRate * 31 + channels) * 31 + codec.hashCode()
 }
 
-/** Where the video encoder puts its output: a [FrameBus], or a [BusFanout] that hands it to several. */
-interface VideoSink {
-    fun setVideoFormat(format: VideoFormat?)
-    fun publish(frame: EncodedFrame)
-}
-
-/**
- * The video encoder's output, handed to every TV's [FrameBus] (two TVs at once: one encode, each TV its own bus, its own
- * sound form and its own backpressure). A bus attached late gets the current format at once; its subscribers start at
- * the next key frame, which subscribing asks for. [awaitKeyFrame] waits on the encoder's output itself, whichever bus is
- * left.
- */
-class BusFanout : VideoSink {
-    private val buses = CopyOnWriteArrayList<FrameBus>()
-    @Volatile private var format: VideoFormat? = null
-    @Volatile private var closed = false
-
-    /** The buses fed now. */
-    val attached: List<FrameBus> get() = buses.toList()
-
-    fun attach(bus: FrameBus) {
-        if (bus in buses) return
-        buses += bus
-        bus.setVideoFormat(format)
-    }
-
-    fun detach(bus: FrameBus) { buses -= bus }
-
-    override fun setVideoFormat(format: VideoFormat?) {
-        this.format = format
-        for (b in buses) b.setVideoFormat(format)
-    }
-
-    override fun publish(frame: EncodedFrame) {
-        if (closed) return
-        for (b in buses) b.publish(frame)
-        if (frame.track == Track.Video && frame.key && keyWaiters.isNotEmpty()) {
-            for (w in keyWaiters) if (frame.ptsUs >= w.atOrAfterUs) w.done.complete(frame.ptsUs)
-        }
-    }
-
-    private class KeyWaiter(val atOrAfterUs: Long, val done: CompletableDeferred<Long?>)
-
-    private val keyWaiters = CopyOnWriteArrayList<KeyWaiter>()
-
-    /**
-     * Waits until the encoder publishes a video key frame stamped [atOrAfterUs] or later (the TV card's own picture,
-     * ScreenCapture.showCard), and returns its time (µs); null after [timeoutMs] or once closed.
-     */
-    suspend fun awaitKeyFrame(atOrAfterUs: Long, timeoutMs: Long): Long? {
-        val w = KeyWaiter(atOrAfterUs, CompletableDeferred())
-        keyWaiters += w
-        try {
-            if (closed) return null
-            return withTimeoutOrNull(timeoutMs) { w.done.await() }
-        } finally {
-            keyWaiters -= w
-        }
-    }
-
-    fun close() {
-        closed = true
-        keyWaiters.forEach { it.done.complete(null) }
-        buses.clear()
-    }
-}
-
 /**
  * One encode, several consumers (docs/cast-core.md §4): the screen encoder publishes each frame once and every output
  * that subscribed gets it, at its own pace.
@@ -148,7 +81,7 @@ class BusFanout : VideoSink {
  * or byte budget queued) loses what is queued and restarts at the next key frame, which the bus asks the encoder for
  * (debounced). A new subscriber also starts at a key frame. A slow TV never stalls another reader, nor the reverse.
  */
-class FrameBus : VideoSink {
+class FrameBus {
     private val subscriptions = CopyOnWriteArrayList<FrameSubscription>()
     private val _video = MutableStateFlow<VideoFormat?>(null)
     private val _audio = MutableStateFlow<AudioFormat?>(null)
@@ -173,12 +106,12 @@ class FrameBus : VideoSink {
         keyFrameRequester?.invoke()
     }
 
-    override fun setVideoFormat(format: VideoFormat?) { _video.value = format }
+    fun setVideoFormat(format: VideoFormat?) { _video.value = format }
 
     fun setAudioFormat(format: AudioFormat?) { _audio.value = format }
 
     /** Hands [frame] to every subscriber (the encoder's thread; never blocks). */
-    override fun publish(frame: EncodedFrame) {
+    fun publish(frame: EncodedFrame) {
         if (closed) return
         for (s in subscriptions) s.offer(frame)
         if (frame.track == Track.Video && frame.key && keyWaiters.isNotEmpty()) {

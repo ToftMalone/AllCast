@@ -31,7 +31,7 @@ class CastflowScreenshotTest {
     @Test fun ecran() = compose.shot("Ecran", nav = screenTab)
     @Test fun ecranDark() = compose.shot("Ecran-sombre", dark = true, nav = screenTab)
 
-    // No mockup: the page of a Samsung TV on standby that Allcast can wake.
+    // No mockup: the page of a Samsung TV on standby.
     private val standbyTab = NavState(selected = MockupData.standbyTv.id, page = Page.Device(MockupData.standbyTv.id))
     private val standby: (MainViewModel) -> Unit = { it.seedDevices(MockupData.devices() + MockupData.standbyTv, MockupData.discovery) }
     @Test fun ecranStandby() = compose.shot("Ecran-veille", nav = standbyTab, setup = standby)

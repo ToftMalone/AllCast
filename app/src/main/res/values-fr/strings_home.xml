@@ -70,14 +70,4 @@
     <string name="home_check_ok_title">Votre Wi-Fi semble en ordre</string>
     <string name="home_check_ok_body">D’autres appareils répondent sur ce Wi-Fi. La TV est peut-être éteinte ou en veille profonde (allumez-la avec sa télécommande), sur un autre Wi-Fi, ou sa fonction de diffusion est désactivée.</string>
 
-    <!-- Allumer une TV en veille (Wake-on-LAN) depuis sa carte et sa page. -->
-    <string name="wake_action">Allumer</string>
-    <string name="wake_action_retry">Réessayer</string>
-    <string name="wake_a11y">Allumer %1$s</string>
-    <string name="wake_sending">Envoyé… en attente de la TV</string>
-    <string name="wake_done">La TV est allumée.</string>
-    <string name="wake_no_answer">La TV n’a pas répondu : sa veille réseau est peut-être désactivée.</string>
-    <string name="wake_no_answer_samsung">Sur une TV Samsung : Paramètres › Général › Réseau › Paramètres experts › Allumer avec un appareil mobile.</string>
-    <string name="wake_failed">Envoi impossible sur le Wi-Fi. Vérifiez que le téléphone est toujours connecté, puis réessayez.</string>
-    <string name="wake_failed_network">La TV n’est pas sur le même réseau que ce téléphone.</string>
 </resources>

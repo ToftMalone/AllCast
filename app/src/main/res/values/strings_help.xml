@@ -17,22 +17,15 @@
     <string name="help_link_why_black">Why is it black?</string>
     <string name="help_link_lost">Why was the connection lost?</string>
     <string name="help_link_paused">What the TV shows</string>
-    <string name="help_link_delay">Why the delay?</string>
     <string name="help_link_private_apps">How it works</string>
-    <string name="help_link_two_tvs">About two TVs</string>
-    <string name="help_link_wake">How to allow it</string>
     <string name="help_link_slow">Improve the picture</string>
     <string name="help_action_check_network">Check the network again</string>
     <string name="help_action_private_apps">Choose private apps</string>
     <string name="help_no_tv_title">No TV found</string>
     <string name="help_no_tv_1">Allcast finds the screens on the same Wi-Fi as this phone. Check that the TV is on and connected to that network, not to the box’s guest network.</string>
     <string name="help_no_tv_2">When nothing is found, the home screen checks the usual causes and names the ones it finds: the phone not connected to a Wi-Fi, a VPN that is on, or a guest network or “client isolation”, which stops the devices of a network from seeing each other.</string>
-    <string name="help_no_tv_3">A TV in deep standby does not answer: turn it on with its remote, then search again. Some Samsung TVs on standby can be turned on from Allcast: see “Turning on a TV on standby”.</string>
+    <string name="help_no_tv_3">A TV in deep standby does not answer: turn it on with its remote, then search again.</string>
     <string name="help_no_tv_4">TVs that only speak Miracast are found over Wi-Fi Direct. For them Allcast needs the nearby devices permission, or on Android 12 and 12L the precise location, granted in Android’s settings.</string>
-    <string name="help_wake_title">Turning on a TV on standby</string>
-    <string name="help_wake_1">When a Samsung TV says it is on standby, its card shows “Turn on”. Allcast sends it a wake-up signal (Wake-on-LAN) on the Wi-Fi, then watches for 40 s whether it wakes up.</string>
-    <string name="help_wake_2">The button shows only where Allcast can both send the signal and see the answer: the TV must give its network card’s address and its power state, which Samsung TVs do. Google Cast and other TVs do not, so they have no button. Allcast reads the address each time and keeps nothing.</string>
-    <string name="help_wake_3">If the TV does not answer, its network standby is probably off: on a Samsung TV, Settings › General › Network › Expert Settings › Power On with Mobile. A TV unplugged or switched off at the mains cannot be woken.</string>
     <string name="help_protocol_title">How Allcast picks the way to cast</string>
     <string name="help_protocol_1">You pick a TV, Allcast finds how to reach it. When a TV speaks several protocols, Allcast recommends the one that does the job best and selects it: a live one first (Google Cast, then AirPlay’s own screen mirroring), then AirPlay’s delayed stream. On the selected TV’s card you can pick another of its protocols.</string>
     <string name="help_protocol_2">If it fails, Allcast tries the next ones by itself, and a TV that refused AirPlay’s live screen gets its delayed stream until Allcast closes. Nothing else is remembered: your choice is forgotten as soon as the TV is deselected.</string>
@@ -70,10 +63,6 @@
     <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. If you picked “Smooth” or “High quality” on the session page, go back to “Auto”, or close what uses the network heavily.</string>
     <string name="help_slow_2">Technical info shows the phone’s Wi-Fi link: band, signal, speed and standard. If it is weak, move closer to the box or use its 5 GHz network.</string>
     <string name="help_slow_3">A hot phone sends fewer frames on purpose, and the session page says so. With two TVs, the picture is the one the weaker TV takes.</string>
-    <string name="help_two_tvs_title">Two TVs at once</string>
-    <string name="help_two_tvs_1">During a cast, open ⋮ › Add a TV on the session page and pick a second TV: the same picture goes to both, with no new permission. Allcast recommends its protocol, as for the first one; you may pick another. Each TV shows its own state; remove one with its ×. Pause and Stop apply to both.</string>
-    <string name="help_two_tvs_2">The quality fits the weaker TV. The sound goes to each TV whose protocol takes it. A TV that takes only a delayed stream shows the screen 15 to 20 s after the other, and live TVs can still be up to about a second apart: in the same room, turn one TV’s sound down with its remote.</string>
-    <string name="help_two_tvs_3">The volume keys move both TVs by the same step, each from its own level, and the volume panel shows the first TV whose volume Allcast can set. A TV whose volume Allcast cannot set keeps its own. Two TVs at most; Miracast cannot be one of them. Starting a cast from the home screen replaces both.</string>
     <string name="help_single_app_title">A single app or the whole screen</string>
     <string name="help_single_app_1">“Whole screen” sends everything, notifications included: turn on “Do not disturb” to keep them to yourself, and mark private apps in Settings.</string>
     <string name="help_single_app_2">“A single app” sends only the app you choose; the rest stays private. If you leave it, the TV shows “Paused” and casting resumes when you come back.</string>
@@ -83,6 +72,6 @@
     <string name="help_private_apps_2">Allcast needs usage access to know which app is in front. The very first moment of an app may still reach the TV before it is hidden, and so can its notifications while you are in another app; Android’s recent apps screen can show its last picture.</string>
     <string name="help_private_apps_3">With “A single app”, nothing else is captured, so this setting does not apply.</string>
     <string name="help_keeps_title">What Allcast keeps</string>
-    <string name="help_keeps_1">No device: no saved TV, no favourite, no history; a TV’s network address used to wake it is read each time and never kept. The list is made anew each time, and the protocol you pick is forgotten once the TV is deselected. Only the app’s own settings are kept (theme, quality, private apps…).</string>
+    <string name="help_keeps_1">No device: no saved TV, no favourite, no history. The list is made anew each time, and the protocol you pick is forgotten once the TV is deselected. Only the app’s own settings are kept (theme, quality, private apps…).</string>
     <string name="help_keeps_2">Nothing leaves your local network except what a protocol needs and the update check (GitHub). No account, no analytics, no backup. The technical log stays in memory until Allcast closes.</string>
 </resources>

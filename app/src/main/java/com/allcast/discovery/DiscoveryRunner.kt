@@ -68,8 +68,6 @@ class DiscoveryRunner(
         val httpParallelism: Int = 4,
         /** The network check's mDNS probes ([Mdns.probeQuery]), after the link opens and after each refresh. */
         val probeAtMs: List<Long> = listOf(0, 4_000, 9_000),
-        /** A refresh of a Samsung TV woken from standby ([watchPower]). */
-        val hurriedSamsungMs: Long = 2_000,
     )
 
     private val lock = Any()
@@ -356,14 +354,6 @@ class DiscoveryRunner(
             }
             publish()
         }
-    }
-
-    /**
-     * A Samsung TV just sent a wake: its REST answer is read every [Timing.hurriedSamsungMs] until [forMs] from now,
-     * even if its mDNS went quiet, so that its power state is seen as soon as it changes.
-     */
-    fun watchPower(host: String, forMs: Long) {
-        synchronized(lock) { engine.hurrySamsung(host, clock() + forMs, timing.hurriedSamsungMs) }
     }
 
     private data class Fetch(val scope: CoroutineScope, val engine: DiscoveryEngine, val inFlight: HashSet<String>, val http: Semaphore)

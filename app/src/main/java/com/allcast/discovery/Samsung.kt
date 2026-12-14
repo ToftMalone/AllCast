@@ -118,8 +118,6 @@ data class SamsungInfo(
     val os: String?,
     val udn: String?,
     val frameTv: Boolean,
-    /** `networkType`, lower case (`wireless`, `wired`), null when absent: on a wired set [wifiMac] wakes nothing. */
-    val networkType: String? = null,
 ) {
     val kind: DeviceKind get() = DeviceKind.Tv
 
@@ -133,7 +131,6 @@ data class SamsungInfo(
         attributes = buildMap {
             udn?.let { put("udn", it) }
             model?.let { put("samsungModel", it) }
-            networkType?.let { put("networkType", it) }
         },
         name = Names.display(name),
         model = modelName ?: model,
@@ -141,8 +138,6 @@ data class SamsungInfo(
         kind = kind,
         macs = setOfNotNull(wifiMac),
         power = power,
-        // The Wi-Fi radio's MAC wakes the TV only when it is on the Wi-Fi (or does not say).
-        wakeMac = wifiMac?.takeIf { networkType != "wired" },
     )
 }
 
@@ -179,7 +174,6 @@ object SamsungRest {
             os = str(d, "OS"),
             udn = str(d, "udn") ?: str(d, "id") ?: str(root, "id"),
             frameTv = str(d, "FrameTVSupport").equals("true", ignoreCase = true),
-            networkType = str(d, "networkType")?.lowercase(Locale.ROOT),
         )
     }
 }

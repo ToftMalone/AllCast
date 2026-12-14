@@ -13,8 +13,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.discovery.MulticastCheck
-import com.allcast.discovery.WakeSendResult
-import com.allcast.discovery.WakeState
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
@@ -120,84 +118,4 @@ class HomeWifiBehaviourTest {
         compose.onNodeWithText("Astuce").assertExists()
     }
 
-    // Waking a TV on standby.
-
-    private val tv = MockupData.standbyTv
-
-    @Test fun turnOnShowsOnlyForTheSelectedStandbyTvWithATarget() {
-        val asleepNoTarget = tv.copy(id = "tv-2", name = "TV Bureau", wake = null)
-        val on = tv.copy(id = "tv-3", name = "TV Salon", state = DeviceState.Idle)
-        val vm = start(listOf(tv, asleepNoTarget, on), nothing, NavState(selected = tv.id))
-        assertTrue(vm.canWake(tv))
-        assertFalse(vm.canWake(asleepNoTarget))
-        assertFalse(vm.canWake(on))
-        compose.onNodeWithText("Allumer").assertExists()
-        vm.select(asleepNoTarget.id)
-        advance(800)
-        compose.onNodeWithText("Allumer").assertDoesNotExist()
-        // Not without local network access, nor without a Wi-Fi.
-        vm.seedDevices(listOf(tv), nothing.copy(localNetwork = false))
-        assertFalse(vm.canWake(tv))
-        vm.seedDevices(listOf(tv), nothing.copy(wifiConnected = false))
-        assertFalse(vm.canWake(tv))
-    }
-
-    @Test fun aTapSendsAndWatchesThenSaysTheTvIsOn() {
-        val sender = app.wakeSender
-        sender.sent.clear()
-        app.discovery.powerWatches.clear()
-        val vm = start(listOf(tv), nothing, NavState(selected = tv.id))
-        compose.onNodeWithText("Allumer").performClick()
-        advance(600)
-        assertEquals(listOf(tv.wake!! to 0), sender.sent.toList())
-        assertEquals(listOf("192.168.1.50" to 45_000L), app.discovery.powerWatches.toList())
-        assertEquals(WakeState.Waiting, vm.wake.value[tv.id])
-        compose.onNodeWithText("Envoyé… en attente de la TV").assertExists()
-        // A second tap while it waits does nothing.
-        vm.wake(tv.id)
-        advance(200)
-        assertEquals(1, sender.sent.size)
-        // The TV answers « on »: the snackbar says so.
-        vm.seedDevices(listOf(tv.copy(state = DeviceState.Idle, wake = null)), nothing)
-        advance(800)
-        assertEquals(WakeState.Woke, vm.wake.value[tv.id])
-        compose.onNodeWithText("La TV est allumée.").assertExists()
-        advance(3_500)
-        assertNull(vm.wake.value[tv.id])
-    }
-
-    @Test fun aSecondRoundAfterTenSecondsThenNoAnswer() {
-        val sender = app.wakeSender
-        sender.sent.clear()
-        val vm = start(listOf(tv), nothing, NavState(selected = tv.id))
-        vm.wake(tv.id)
-        advance(10_600)
-        assertEquals(listOf(0, 1), sender.sent.map { it.second })
-        advance(30_000)
-        assertEquals(WakeState.NoAnswer, vm.wake.value[tv.id])
-        compose.onNodeWithText("Réessayer").assertExists()
-        compose.onNodeWithText("La TV n’a pas répondu\u00a0: sa veille réseau est peut-être désactivée.", substring = true).assertExists()
-    }
-
-    @Test fun aFailureToSendIsSaid() {
-        val sender = app.wakeSender
-        sender.result = WakeSendResult.NotSameNetwork
-        try {
-            val vm = start(listOf(tv), nothing, NavState(selected = tv.id))
-            vm.wake(tv.id)
-            advance(600)
-            assertEquals(WakeState.Failed(notSameNetwork = true), vm.wake.value[tv.id])
-            compose.onNodeWithText("La TV n’est pas sur le même réseau que ce téléphone.").assertExists()
-        } finally {
-            sender.result = WakeSendResult.Sent(4, 3)
-        }
-    }
-
-    @Test fun theButtonSaysWhichTvItTurnsOn() {
-        start(listOf(tv), nothing, NavState(selected = tv.id))
-        compose.onNodeWithText("Allumer").assert(
-            SemanticsMatcher("onClick label") { it.config.getOrElseNullable(SemanticsActions.OnClick) { null }?.label == "Allumer TV Chambre – Samsung" },
-        )
-        compose.onNodeWithText("Allumer").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
-    }
 }

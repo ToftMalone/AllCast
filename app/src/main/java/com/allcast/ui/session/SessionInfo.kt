@@ -45,9 +45,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSession
-import com.allcast.model.SessionTv
-import com.allcast.ui.device.nameInSentence
-import com.allcast.ui.device.shortName
 import com.allcast.ui.components.InfoListCard
 import com.allcast.ui.components.InfoRow
 import com.allcast.ui.components.MetricTile
@@ -71,7 +68,6 @@ fun SessionTechInfo(
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    deviceOf: (String) -> Device? = { null },
     /** The phone's Wi-Fi link (MainViewModel.wifiLink), null while unknown or not on a Wi-Fi. */
     wifiLink: WifiLink? = null,
     /** Reading the Wi-Fi link starts while the figures are open, and stops when they close or leave. */
@@ -122,23 +118,7 @@ fun SessionTechInfo(
         ) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MetricGrid(session)
-                if (session.tvs.size >= 2) {
-                    // One picture for both: at the weaker TV's limits when one is weaker.
-                    val limiter = session.limitedBy?.let { id -> session.tv(id)?.let { deviceOf(id)?.name ?: it.protocol.label } }
-                    Text(
-                        if (limiter != null) S(R.string.session_quality_two, nameInSentence(shortName(limiter))) else S(R.string.session_quality_two_same),
-                        Modifier.padding(horizontal = 4.dp),
-                        style = Txt.footnote,
-                        color = cs.onSurfaceVariant,
-                    )
-                    session.tvs.forEach { tv ->
-                        val d = (if (tv.deviceId == session.deviceId) device else deviceOf(tv.deviceId))
-                            ?: Device(tv.deviceId, "", com.allcast.model.DeviceKind.Unknown, emptyList())
-                        ConnectionCard(tv, d, S(R.string.session_connection_of, shortName(d.name.ifEmpty { tv.protocol.label })), latency = true)
-                    }
-                } else {
-                    ConnectionCard(session.tvs.first(), device, S(R.string.session_connection))
-                }
+                ConnectionCard(session, device)
                 if (wifiLink != null) WifiLinkCard(wifiLink, onHelp)
             }
         }
@@ -238,18 +218,17 @@ private fun MetricGrid(session: ScreenSession) {
  * by Allcast, picked by the user on the selected card, or used because the one tried first failed.
  */
 @Composable
-private fun ConnectionCard(tv: SessionTv, device: Device, title: String, latency: Boolean = false) {
-    val others = device.protocols.filter { it != tv.protocol }
-    val address = device.endpoint(tv.protocol)?.host?.takeIf { it.isNotEmpty() } ?: device.address
-    val note = when (val o = tv.origin) {
+private fun ConnectionCard(session: ScreenSession, device: Device) {
+    val others = device.protocols.filter { it != session.protocol }
+    val address = device.endpoint(session.protocol)?.host?.takeIf { it.isNotEmpty() } ?: device.address
+    val note = when (val o = session.origin) {
         ProtocolOrigin.Recommended -> S(R.string.session_protocol_note)
         ProtocolOrigin.Picked -> S(R.string.session_protocol_note_picked)
         is ProtocolOrigin.Fallback -> S(R.string.session_protocol_note_fallback, o.failed.label)
     }
-    InfoListCard(title, footnote = note) {
-        InfoRow(S(R.string.session_protocol), tv.protocol.label)
+    InfoListCard(S(R.string.session_connection), footnote = note) {
+        InfoRow(S(R.string.session_protocol), session.protocol.label)
         if (others.isNotEmpty()) InfoRow(S(R.string.session_also_compatible), others.joinToString(", ") { it.label })
         if (address != null) InfoRow(S(R.string.session_tv_address), address)
-        if (latency) tv.latencyMs?.let { InfoRow(S(R.string.session_metric_latency), "${fmt(it)} ${S(R.string.session_unit_latency)}") }
     }
 }

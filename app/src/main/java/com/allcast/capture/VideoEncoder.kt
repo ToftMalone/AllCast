@@ -17,7 +17,7 @@ import java.io.Closeable
 import java.nio.ByteBuffer
 
 /**
- * H.264 encoder fed by a Surface (the GL relay's or the VirtualDisplay's), publishing to a [VideoSink] (every TV's bus):
+ * H.264 encoder fed by a Surface (the GL relay's or the VirtualDisplay's), publishing to a [FrameBus]:
  * - low-latency settings where the codec takes them: no B-frames, realtime priority, CBR, the previous frame repeated
  *   when the screen does not change (so a still screen still sends frames), periodic IDR every keyFrameIntervalS;
  * - SPS and PPS go to the bus's VideoFormat and are put in front of every key frame (Annex-B access units);
@@ -31,7 +31,7 @@ class VideoEncoder private constructor(
     private val codec: MediaCodec,
     val config: EncoderConfig,
     val inputSurface: Surface,
-    private val bus: VideoSink,
+    private val bus: FrameBus,
     private val generation: Int,
     private val thread: HandlerThread,
 ) : Closeable {
@@ -232,7 +232,7 @@ class VideoEncoder private constructor(
          * A started encoder for [config], or null when none would take it: tries the full low-latency settings, then
          * without headers on key frames, then the plain settings; then 3/4 of the size, twice.
          */
-        fun create(config: EncoderConfig, bus: VideoSink, generation: Int, screenWidth: Int, screenHeight: Int): VideoEncoder? {
+        fun create(config: EncoderConfig, bus: FrameBus, generation: Int, screenWidth: Int, screenHeight: Int): VideoEncoder? {
             val name = encoderName() ?: return null
             val info = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == name }
             var c = config

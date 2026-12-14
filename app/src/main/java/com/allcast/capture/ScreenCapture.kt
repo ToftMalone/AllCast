@@ -17,7 +17,6 @@ import com.allcast.cast.CaptureStats
 import com.allcast.cast.VideoMode
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
-import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamFormat
 import com.allcast.capture.focus.Focus
 import com.allcast.capture.focus.GalleryFocus
@@ -44,7 +43,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.io.Closeable
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -72,10 +70,6 @@ import java.util.concurrent.atomic.AtomicInteger
  * sight the relay shows the Private card at once, the sound is silenced, and [privateApp] names it for the phone's
  * texts (the controller holds the cast as paused); the card stays [PRIVATE_RELEASE_MS] after it left. Without a GL
  * relay nothing can be drawn: the display stops feeding the encoder instead (the TV keeps the last picture).
- *
- * Two TVs at once ([tap]): the encoder's output goes to every TV's own bus ([BusFanout]); each TV asks for what it takes
- * ([MirrorSource.open]) and the encoder fits them all ([TapMerge]: the weaker TV's limits), restarted only when the frame,
- * the rate or the canvas change. The sound is recorded once and sent in each TV's own form ([AudioCapture.attach]).
  */
 class ScreenCapture(
     private val context: Context,
@@ -90,8 +84,6 @@ class ScreenCapture(
     privateApps: Flow<Set<String>> = flowOf(emptySet()),
 ) : CaptureHandle, Closeable {
     override val bus = FrameBus()
-    /** The encoder's output, handed to every tap's bus. */
-    private val fanout = BusFanout()
     private val thread = HandlerThread("allcast-capture").apply { start() }
     private val control = Handler(thread.looper)
     private val displays = context.getSystemService(DisplayManager::class.java)
@@ -126,53 +118,9 @@ class ScreenCapture(
     override val cardsOnTv: Boolean get() = relay != null
     @Volatile private var encoder: VideoEncoder? = null
     private var audio: AudioCapture? = null
-    /** What the encoder is set for: every tap's request merged ([TapMerge]), null before the first open. */
+    /** What [audio] captures: its codec, sample rate and channels. */
+    private var audioSpec: Triple<AudioCodec, Int, Int>? = null
     private var request: StreamRequest? = null
-    /** The shortest key-frame interval asked for while the capture runs (TapMerge.merge's floor). */
-    private var keyFloor: Int? = null
-    private val _limitedBy = MutableStateFlow<String?>(null)
-    override val limitedBy: StateFlow<String?> = _limitedBy.asStateFlow()
-
-    /**
-     * One TV's view of the capture: its own bus (the shared pictures, its own sound form, its own backpressure) and its
-     * request. The built-in one is this capture itself ([bus], [open]); a second TV gets its own ([tap]).
-     */
-    private inner class Tap(var name: String, override val bus: FrameBus) : MirrorSource {
-        /** What its receiver asked for (the capture's thread); null until opened, or once untapped. */
-        var request: StreamRequest? = null
-        /** Its protocol's congestion wish (bit/s), null when it made none. */
-        var wish: Int? = null
-        var spec: AudioSpec? = null
-        val carried = MutableStateFlow(false)
-
-        init {
-            // A key frame asked for while the card shows: the card is drawn again for it (the screen sends nothing).
-            bus.keyFrameRequester = {
-                encoder?.requestKeyFrame()
-                relay?.takeIf { it.cardOn }?.redrawCard()
-            }
-            scope.launch {
-                // A protocol starts or stops carrying the sound: the phone's mute follows.
-                bus.audioConsumers.collect { control.post { updateMute() } }
-            }
-        }
-
-        override suspend fun open(request: StreamRequest): CastResult<StreamFormat> = openTap(this, request)
-        override fun requestKeyFrame() = bus.requestKeyFrame(force = true)
-        override fun setBitrate(bitsPerSecond: Int) {
-            control.post {
-                wish = bitsPerSecond
-                applyBitrate()
-            }
-        }
-        override val ceiling: VideoMode get() = this@ScreenCapture.ceiling
-        override val stats: StateFlow<CaptureStats> get() = this@ScreenCapture.stats
-    }
-
-    /** Every tap made: the built-in one first. */
-    private val taps = CopyOnWriteArrayList<Tap>()
-    /** The taps handed out ([tap]) and not taken back ([untap]). */
-    private val tapped = CopyOnWriteArrayList<Tap>()
     private var generation = 0
     private var screenW = 0
     private var screenH = 0
@@ -191,11 +139,6 @@ class ScreenCapture(
         override fun onRecord(open: Boolean, detail: String?) {
             recordOpen = open
             detail?.let { note("sound capture: $it") }
-            control.post { updateMute() }
-        }
-
-        override fun onOutputFailed(spec: AudioSpec) {
-            note("sound: no encoder for $spec on this phone; that TV gets the pictures only, its sound stays on the phone")
             control.post { updateMute() }
         }
 
@@ -307,8 +250,15 @@ class ScreenCapture(
             val (w, h) = screenSize()
             screenW = w; screenH = h
             dpi = context.resources.displayMetrics.densityDpi
-            taps += Tap("", bus)
-            fanout.attach(bus)
+            // A key frame asked for while the card shows: the card is drawn again for it (the screen sends nothing).
+            bus.keyFrameRequester = {
+                encoder?.requestKeyFrame()
+                relay?.takeIf { it.cardOn }?.redrawCard()
+            }
+            scope.launch {
+                // A protocol starts or stops carrying the sound: the phone's mute follows.
+                bus.audioConsumers.collect { control.post { updateMute() } }
+            }
             scope.launch {
                 photoSetting.distinctUntilChanged().collect { on -> control.post { setPhotoMode(on) } }
             }
@@ -332,140 +282,44 @@ class ScreenCapture(
         return b.width() to b.height()
     }
 
-    private val builtIn: Tap get() = taps.first()
-
-    override suspend fun open(request: StreamRequest): CastResult<StreamFormat> = openTap(builtIn, request)
-
-    override fun tap(name: String): MirrorSource {
-        val free = builtIn.takeIf { it !in tapped }
-        if (free == null && tapped.size >= MAX_TAPS) throw IllegalStateException("$MAX_TAPS TVs at most")
-        val t = free ?: Tap(name, FrameBus()).also { taps += it }
-        t.name = name
-        tapped += t
-        return if (t === builtIn) this else t
-    }
-
-    override fun untap(source: MirrorSource) {
-        val t = if (source === this) builtIn else taps.firstOrNull { it === source } ?: return
-        tapped -= t
-        control.post {
-            fanout.detach(t.bus)
-            audio?.detach(t.bus)
-            t.request = null
-            t.wish = null
-            t.spec = null
-            t.carried.value = false
-            if (t !== builtIn) {
-                t.bus.close()
-                taps -= t
-            }
-            if (!closed) applyMerge()
-            updateMute()
-        }
-    }
-
-    override fun soundCarriedBy(source: MirrorSource): StateFlow<Boolean>? =
-        (if (source === this) builtIn else taps.firstOrNull { it === source })?.carried
-
-    /**
-     * [t]'s receiver asks for [request]: the encoder fits every tap's request (restarted only when needed), the tap's
-     * bus gets the pictures and its sound form; then waits for the format, as for one TV.
-     */
-    private suspend fun openTap(t: Tap, request: StreamRequest): CastResult<StreamFormat> {
+    override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
         // The control steps on the capture's thread; the waits on the caller's side, ended by the capture's end: the
         // capture's thread quits on close, which would drop a timeout posted on it.
         val gen = onControl(fallback = -1) {
             if (closed || _ended.value != null) return@onControl -1
-            t.request = request
-            fanout.attach(t.bus)
-            if (!applyMerge()) return@onControl -2
-            val spec = request.audio?.let { AudioSpec(it, request.audioSampleRate, request.audioChannels) }
-            if (spec != null && (audio == null || spec != t.spec || audio?.outputOf(t.bus) == null)) attachSound(t, spec)
-            if (spec == null && t.spec != null) {
-                audio?.detach(t.bus)
-                t.spec = null
+            val same = this.request == request && encoder != null
+            this.request = request
+            if (!same && !startEncoder()) return@onControl -2
+            // One sound capture, in the form the protocol asks for: another form (AirPlay's live screen takes PCM at
+            // 44.1 kHz, its HLS stream and Google Cast AAC at 48 kHz) restarts it, its old format gone from the bus.
+            val spec = request.audio?.let { Triple(it, request.audioSampleRate, request.audioChannels) }
+            if (spec != null && (audio == null || spec != audioSpec)) {
+                audio?.close()
+                bus.setAudioFormat(null)
+                audioSpec = spec
+                recordOpen = false
+                val permission = hasAudioPermission()
+                note(
+                    "sound capture: ${request.audio} ${request.audioSampleRate} Hz ×${request.audioChannels} for the protocol; " +
+                        when {
+                            !sound -> "« Sound on the TV » off: silence is sent, the phone keeps its sound"
+                            !permission -> "RECORD_AUDIO not granted: silence is sent, the phone keeps its sound"
+                            else -> "« Sound on the TV » on, RECORD_AUDIO granted"
+                        },
+                )
+                audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels, listener = audioListener).also {
+                    it.silenced = paused || privateCardOn
+                    it.idle = idle
+                    it.start(sound && permission)
+                }
+                updateMute()
             }
             encoder?.requestKeyFrame()
             generation
         }
         if (gen == -1) return CastResult.Err(_ended.value ?: CastError.CaptureFailed("closed"))
         if (gen == -2) return CastResult.Err(CastError.CaptureFailed("no encoder"))
-        return awaitStreamFormat(t.bus.video, t.bus.audio, ended, gen, request.audio != null, FORMAT_TIMEOUT_MS)
-    }
-
-    /**
-     * The encoder set for every tap's request merged (the capture's thread): a new encoder when the frame, the rate, the
-     * canvas or a shorter key-frame interval call for it, else the bitrate on the fly. False when no encoder starts.
-     */
-    private fun applyMerge(): Boolean {
-        val reqs = taps.mapNotNull { t -> t.request?.let { t to it } }
-        if (reqs.isEmpty()) {
-            _limitedBy.value = null
-            return true
-        }
-        val merged = TapMerge.merge(reqs.map { it.second }, keyFloor)
-        keyFloor = merged.keyFrameIntervalS
-        val old = request
-        request = merged
-        _limitedBy.value = TapMerge.limiter(reqs.associate { it.first.name to it.second }, ceiling)
-        val restart = encoder == null || TapMerge.restarts(old, merged)
-        if (restart && !startEncoder()) return false
-        if (!restart) applyBitrate()
-        if (reqs.size > 1 && (restart || old != merged)) {
-            val c = encoder?.config
-            if (c != null) {
-                note(
-                    "picture for ${reqs.size} TVs: ${c.width}×${c.height}@${c.fps}, " +
-                        "%.1f Mbit/s".format(java.util.Locale.ROOT, c.bitrate / 1_000_000.0) +
-                        (_limitedBy.value?.let { " (limited by $it)" } ?: ""),
-                )
-            }
-        }
-        return true
-    }
-
-    /** The bitrate every tap's protocol can take now: the lowest wish, within the merged maximum (the capture's thread). */
-    private fun applyBitrate() {
-        val enc = encoder ?: return
-        val max = request?.maxBitrate ?: enc.config.bitrate
-        val wish = taps.mapNotNull { t -> t.wish.takeIf { t.request != null } }.minOrNull()
-        enc.setBitrate((wish ?: minOf(enc.config.bitrate, max)).coerceIn(QualityPolicy.MIN_BITRATE, max))
-    }
-
-    /**
-     * [t]'s sound in the form [spec] (the capture's thread): the recording is made for the first form; a later form
-     * (a second TV, or one that falls back to another stream) is sent from it, resampled when its rate differs. A
-     * form change with no other TV taking the sound records anew in the new form (as for one TV).
-     */
-    private fun attachSound(t: Tap, spec: AudioSpec) {
-        val others = taps.any { it !== t && it.request != null && it.spec != null }
-        val a = audio
-        t.spec = spec
-        val permission = hasAudioPermission()
-        if (a == null || (!others && a.records != (spec.rate to spec.channels))) {
-            a?.close()
-            taps.forEach { audio?.detach(it.bus) }
-            recordOpen = false
-            note(
-                "sound capture: ${spec.codec} ${spec.rate} Hz ×${spec.channels} for the protocol; " +
-                    when {
-                        !sound -> "« Sound on the TV » off: silence is sent, the phone keeps its sound"
-                        !permission -> "RECORD_AUDIO not granted: silence is sent, the phone keeps its sound"
-                        else -> "« Sound on the TV » on, RECORD_AUDIO granted"
-                    },
-            )
-            audio = AudioCapture(projection, spec.rate, spec.channels, listener = audioListener).also {
-                it.silenced = paused || privateCardOn
-                it.idle = idle
-                it.attach(spec, t.bus)
-                it.start(sound && permission)
-            }
-        } else {
-            a.attach(spec, t.bus)
-            val (rate, _) = a.records
-            note("sound: $spec for ${t.name.ifEmpty { "the TV" }}" + if (rate != spec.rate) " (resampled from $rate Hz)" else "")
-        }
-        updateMute()
+        return awaitStreamFormat(bus.video, bus.audio, ended, gen, request.audio != null, FORMAT_TIMEOUT_MS)
     }
 
     /**
@@ -487,7 +341,7 @@ class ScreenCapture(
         val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, VideoEncoder.caps, heat)
         val old = encoder
         generation++
-        val enc = VideoEncoder.create(config, fanout, generation, screenW, screenH) ?: run {
+        val enc = VideoEncoder.create(config, bus, generation, screenW, screenH) ?: run {
             Log.w(TAG, "no encoder for $config")
             return false
         }
@@ -497,7 +351,7 @@ class ScreenCapture(
         encoder = enc
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
             r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
-            r.onCropSettled = { encoder?.requestKeyFrame() }
+            r.onCropSettled = { bus.requestKeyFrame() }
             r.steadyReadback = gallery != null
         }
         val r = relay
@@ -716,7 +570,7 @@ class ScreenCapture(
         var left = CARD_KEY_TIMEOUT_MS
         while (left > 0) {
             val step = minOf(left, CARD_KEY_RETRY_MS)
-            fanout.awaitKeyFrame(ns / 1000, step)?.let { return it }
+            bus.awaitKeyFrame(ns / 1000, step)?.let { return it }
             left -= step
             if (left > 0) onControl(Unit) {
                 if (!closed && relay?.cardOn == true) {
@@ -761,16 +615,8 @@ class ScreenCapture(
      */
     private fun updateMute() {
         if (closed) return
-        val a = audio
-        val permission = hasAudioPermission()
-        var carried = false
-        for (t in taps) {
-            val out = a?.outputOf(t.bus)
-            val c = t.bus.audioConsumers.value > 0 && out != null && !out.failed
-            t.carried.value = c && sound && permission
-            carried = carried || c
-        }
-        _soundCarried.value = carried && sound && permission
+        val carried = bus.audioConsumers.value > 0 && audio != null
+        _soundCarried.value = carried && sound && hasAudioPermission()
         val why = when {
             !sound -> "« Sound on the TV » off"
             !hasAudioPermission() -> "RECORD_AUDIO not granted"
@@ -828,7 +674,10 @@ class ScreenCapture(
 
     override fun requestKeyFrame() = bus.requestKeyFrame(force = true)
 
-    override fun setBitrate(bitsPerSecond: Int) = builtIn.setBitrate(bitsPerSecond)
+    override fun setBitrate(bitsPerSecond: Int) {
+        val max = request?.maxBitrate ?: bitsPerSecond
+        encoder?.setBitrate(bitsPerSecond.coerceIn(QualityPolicy.MIN_BITRATE, max))
+    }
 
     override fun setPaused(paused: Boolean) {
         control.post {
@@ -902,8 +751,7 @@ class ScreenCapture(
             relay = null
             runCatching { projection.unregisterCallback(projectionCallback) }
             runCatching { projection.stop() }
-            taps.forEach { it.bus.close() }
-            fanout.close()
+            bus.close()
             if (_ended.value == null) _ended.value = CastError.CaptureFailed("closed")
             thread.quitSafely()
         }
@@ -928,7 +776,5 @@ class ScreenCapture(
         /** The card's copy for the session page's preview (16:9: 480 × 270). */
         const val PREVIEW_CARD_WIDTH = 480
         const val SOUND_START_GAP_NS = 1_000_000_000L
-        /** TVs one capture serves at most (CastController.MAX_TVS). */
-        const val MAX_TAPS = 2
     }
 }
