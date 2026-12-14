@@ -71,12 +71,30 @@ private val CardShape = RoundedCornerShape(28.dp)
 enum class CardState { Normal, Selected, Dimmed }
 
 /**
- * Motion of a card into its [state], as All Radio Tools' network cards: scale 1.03 when selected, 0.96 and alpha 0.5
- * when dimmed (spring(0.8, 380)). Returns the modifier, the selection ring's progress (tween 200) and the shadow's
- * elevation (0 → 10 dp, tween 300).
+ * How much a dimmed card fades, per part (the owner's « fade only the container »): the container goes as pale as
+ * before (alpha 0.5 over the page), the decorative protocol tile fades to 0.6, and the texts and the badge only to
+ * 0.9, so that they keep at least 4.5:1 against the faded container in light and dark (DimmedCardContrastTest).
+ */
+internal object CardDim {
+    const val CONTAINER = 0.5f
+    const val TEXT = 0.9f
+    const val SHAPE = 0.6f
+}
+
+/** What [cardMotion] gives a card: its modifier, the selection ring's progress, its shadow and how dimmed it is (0–1). */
+private data class CardMotion(val modifier: Modifier, val ring: Float, val elevation: Dp, val dim: Float)
+
+/** The alpha of a part that fades to [to] when the card is fully dimmed ([dim] 1). */
+private fun dimmed(to: Float, dim: Float) = 1f - (1f - to) * dim
+
+/**
+ * Motion of a card into its [state], as All Radio Tools' network cards: scale 1.03 when selected, 0.96 when dimmed
+ * (spring(0.8, 380)). Returns the modifier, the selection ring's progress (tween 200), the shadow's elevation (0 → 10
+ * dp, tween 300) and the dim progress (0 → 1, tween 250), which each part of the card applies on its own ([CardDim]):
+ * never one alpha on the whole card, which would fade the texts with the container.
  */
 @Composable
-private fun cardMotion(state: CardState): Triple<Modifier, Float, Dp> {
+private fun cardMotion(state: CardState): CardMotion {
     val scale by animateFloatAsState(
         when (state) {
             CardState.Selected -> 1.03f
@@ -86,7 +104,7 @@ private fun cardMotion(state: CardState): Triple<Modifier, Float, Dp> {
         Motion.standard(),
         label = "cardScale",
     )
-    val alpha by animateFloatAsState(if (state == CardState.Dimmed) 0.5f else 1f, tween(250, easing = Motion.Emphasized), label = "cardAlpha")
+    val dim by animateFloatAsState(if (state == CardState.Dimmed) 1f else 0f, tween(250, easing = Motion.Emphasized), label = "cardDim")
     val ring by animateFloatAsState(if (state == CardState.Selected) 1f else 0f, tween(200, easing = Motion.Emphasized), label = "cardRing")
     val elevation by animateDpAsState(if (state == CardState.Selected) 10.dp else 0.dp, tween(300, easing = Motion.Emphasized), label = "cardElev")
     val m = Modifier
@@ -94,12 +112,9 @@ private fun cardMotion(state: CardState): Triple<Modifier, Float, Dp> {
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
-            this.alpha = alpha
-            // Per-draw alpha: an offscreen layer would clip the selection ring drawn outside the bounds.
-            compositingStrategy = CompositingStrategy.ModulateAlpha
         }
-    // Fade the shadow with the card, or it shows through the card while it is half transparent (All Radio Tools).
-    return Triple(m, ring, elevation * ((alpha - 0.5f) * 2f).coerceIn(0f, 1f))
+    // Fade the shadow with the card, or it shows through the faded container (All Radio Tools).
+    return CardMotion(m, ring, elevation * (1f - dim), dim)
 }
 
 /**
@@ -107,7 +122,7 @@ private fun cardMotion(state: CardState): Triple<Modifier, Float, Dp> {
  * title) or a grid tile (min-h 164, RF 17/22 title), in its accent's container colours ([protocol]: the design's
  * colour of the device, never named on the card). [subtitle]: its state, when it says. Selected, it lifts with a 3 dp
  * accent ring and a floating shadow, and opens on the device's protocols ([choices], the recommended one marked and
- * preselected, [chosen] the one picked) and the express button; dimmed, it fades; tapped, it takes the selection. Its bounds go to
+ * preselected, [chosen] the one picked) and the express button; dimmed, its colours fade but its texts stay readable ([CardDim]); tapped, it takes the selection. Its bounds go to
  * [LocalCardBounds] so the device's page grows out of it.
  */
 @Composable
@@ -128,7 +143,7 @@ fun DeviceCard(
     val roles = AllcastTheme.protocols[protocol]
     val bounds = LocalCardBounds.current
     val haptics = AllcastTheme.haptics
-    val (motion, ring, elevation) = cardMotion(state)
+    val (motion, ring, elevation, dim) = cardMotion(state)
     val shadow = AllcastTheme.protocols.shadow
     val selected = state == CardState.Selected
     Box(
@@ -144,7 +159,7 @@ fun DeviceCard(
                 .fillMaxWidth()
                 .then(if (ring > 0f) Modifier.selectionRing(roles.accent.copy(alpha = roles.accent.alpha * ring), 28.dp) else Modifier)
                 .clip(CardShape)
-                .background(roles.container)
+                .background(roles.container.copy(alpha = roles.container.alpha * dimmed(CardDim.CONTAINER, dim)))
                 .semantics { this.selected = selected }
                 // A dimmed card stays clickable: tapping it moves the selection to it.
                 .clickable(
@@ -157,16 +172,41 @@ fun DeviceCard(
                 .padding(16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                ProtocolShape(protocol, size = 56.dp, glyph = deviceGlyph(device, protocol), kind = deviceShape(device, protocol))
+                ProtocolShape(
+                    protocol,
+                    size = 56.dp,
+                    glyph = deviceGlyph(device, protocol),
+                    kind = deviceShape(device, protocol),
+                    // Per draw, as the whole card was faded before: an offscreen layer would clip the shape's turn.
+                    modifier = Modifier.graphicsLayer {
+                        alpha = dimmed(CardDim.SHAPE, dim)
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
+                )
                 if (hero) {
-                    Badge(S(R.string.home_badge_recommended), roles.accent, roles.onAccent, Modifier.padding(start = 8.dp), icon = Sym.Star)
+                    Badge(
+                        S(R.string.home_badge_recommended), roles.accent, roles.onAccent,
+                        Modifier.padding(start = 8.dp).graphicsLayer { alpha = dimmed(CardDim.TEXT, dim) },
+                        icon = Sym.Star,
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
             Spacer(Modifier.weight(1f))
-            Text(device.name, style = if (hero) Txt.cardTitleLarge else Txt.cardTitle, color = roles.onContainer)
+            // Each text fades on its own (a layer on the whole column would multiply the alphas).
+            Text(
+                device.name,
+                Modifier.graphicsLayer { alpha = dimmed(CardDim.TEXT, dim) },
+                style = if (hero) Txt.cardTitleLarge else Txt.cardTitle,
+                color = roles.onContainer,
+            )
             if (subtitle != null) {
-                Text(subtitle, Modifier.padding(top = 4.dp), style = Txt.supporting, color = roles.onContainer.copy(alpha = 0.85f))
+                Text(
+                    subtitle,
+                    Modifier.padding(top = 4.dp).graphicsLayer { alpha = dimmed(CardDim.TEXT, dim) },
+                    style = Txt.supporting,
+                    color = roles.onContainer.copy(alpha = 0.85f),
+                )
             }
             AnimatedVisibility(
                 selected,
