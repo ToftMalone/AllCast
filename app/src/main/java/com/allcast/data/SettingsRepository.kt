@@ -100,6 +100,12 @@ open class SettingsRepository(private val context: Context) {
     suspend fun setKeepScreenOn(v: Boolean) = context.store.edit { it[K.awake] = v }
     suspend fun setGalleryFullscreen(v: Boolean) = context.store.edit { it[K.gallery] = v }
     suspend fun setPrivateApps(v: Set<String>) = context.store.edit { it[K.privateApps] = v }
+
+    /** Marks [pkg] private or not, from the list as stored (two quick switches never undo each other). */
+    suspend fun setPrivateApp(pkg: String, private: Boolean) = context.store.edit {
+        val now = it[K.privateApps] ?: emptySet()
+        it[K.privateApps] = if (private) now + pkg else now - pkg
+    }
     suspend fun setHaptics(v: Boolean) = context.store.edit { it[K.haptics] = v }
     suspend fun setOnboardingDone(done: Boolean = true) = context.store.edit { it[K.onboarding] = done }
     suspend fun markAsked(group: String) = context.store.edit { it[K.asked] = (it[K.asked] ?: emptySet()) + group }

@@ -86,6 +86,10 @@ class SettingsBehaviourTest {
             compose.onNode(hasText("Ma Banque") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertIsOn().performClick()
             compose.waitForIdle()
             assertEquals(emptySet<String>(), privateAppsOnceWritten(app) { it.isEmpty() })
+            // Two switches in a row, before the first write came back: both stay.
+            compose.onNode(hasText("Ma Banque") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
+            compose.onNode(hasText("Messages") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
+            assertEquals(setOf("org.example.bank", "org.example.messages"), privateAppsOnceWritten(app) { it.size == 2 })
         } finally {
             InstalledApps.override = null
             UsageAccess.override = null

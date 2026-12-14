@@ -67,6 +67,13 @@ interface CaptureHandle : MirrorSource {
     /** The private app in sight during a whole-screen cast (its label, never shown on the TV), null when none. */
     val privateApp: StateFlow<String?>? get() = null
 
+    /**
+     * Whether the TV is hidden for a private app now: true as soon as one is in sight, false only once the screen is
+     * back on the TV (a little after [privateApp] went null). The cast holds its Private pause for exactly this long,
+     * so that a pause still holding afterwards gets its own card only once the Private card is gone.
+     */
+    val privateHidden: StateFlow<Boolean>? get() = null
+
     /** Whether the private apps are watched, and why not; null when the capture does not say. */
     val privateGuard: StateFlow<PrivateGuard>? get() = null
     fun setSoundOnTv(on: Boolean)

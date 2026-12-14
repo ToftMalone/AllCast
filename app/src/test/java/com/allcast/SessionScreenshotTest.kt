@@ -84,6 +84,16 @@ class SessionScreenshotTest {
         guard = PrivateGuard.Watching, app = "Messages", preview = { card(TvCard.Private) },
     )
 
+    // A private app on a phone without the card: the page says the TV stops on the last picture (never « hidden »).
+    @Test fun privateAppFrozen() = session(
+        "Session-appli-privee-figee", false, SessionStatus.Paused, reason = PauseReason.Private, tvCard = false,
+        guard = PrivateGuard.NoCard, app = "Messages",
+    )
+    @Test fun privateAppFrozenDark() = session(
+        "Session-appli-privee-figee-sombre", true, SessionStatus.Paused, reason = PauseReason.Private, tvCard = false,
+        guard = PrivateGuard.NoCard, app = "Messages",
+    )
+
     @Test fun pausedFrozen() = session("Session-pause-figee", false, SessionStatus.Paused, reason = PauseReason.User, tvCard = false)
     @Test fun pausedFrozenDark() = session("Session-pause-figee-sombre", true, SessionStatus.Paused, reason = PauseReason.User, tvCard = false)
 

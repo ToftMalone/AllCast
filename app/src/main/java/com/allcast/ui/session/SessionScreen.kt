@@ -262,6 +262,9 @@ private fun PauseBanner(session: ScreenSession) {
     val frozen = session.tvCard == false
     val context = LocalContext.current
     when {
+        // No card on this phone: the TV stops on the last picture, and the page says so rather than « hidden ».
+        session.pauseReason == PauseReason.Private && frozen ->
+            TintedBanner(Sym.VisibilityOff, S(R.string.session_private_nocard_title), S(R.string.session_private_nocard_body), warning, live)
         session.pauseReason == PauseReason.Private ->
             TintedBanner(
                 Sym.VisibilityOff,

@@ -104,6 +104,8 @@ class ScreenCapture(
     override val contentHidden: StateFlow<Boolean> = _hidden.asStateFlow()
     private val _privateApp = MutableStateFlow<String?>(null)
     override val privateApp: StateFlow<String?> = _privateApp.asStateFlow()
+    private val _privateHidden = MutableStateFlow(false)
+    override val privateHidden: StateFlow<Boolean> = _privateHidden.asStateFlow()
     private val _privateGuard = MutableStateFlow(PrivateGuard.Off)
     override val privateGuard: StateFlow<PrivateGuard> = _privateGuard.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -357,14 +359,18 @@ class ScreenCapture(
             if (display == null) display = createDisplay(screenW, screenH, r.inputSurface)
             // The card at the new frame size, at once: a restart while it shows (quality, rotation) keeps it.
             cardArt.keys.removeAll { it.second != enc.config.width || it.third != enc.config.height }
-            if (shownCard != null) applyCard()
+            // Also the first start, when a private app came in sight before the encoder (the cast still connecting).
+            if (shownCard != null || privateCardOn || pauseCard != null) applyCard()
             // Ready before a private app comes: the card goes up without drawing it first.
             if (guardWanted()) control.post { art(TvCard.Private) }
         } else {
             // No GL: the display draws into the encoder itself, letterboxed by the system to the frame's size.
             val d = display
-            if (d == null) display = createDisplay(enc.config.width, enc.config.height, enc.inputSurface)
-            else {
+            if (d == null) {
+                display = createDisplay(enc.config.width, enc.config.height, enc.inputSurface)
+                // A private app already in sight (or a pause): nothing of it reaches the encoder.
+                if (paused || privateCardOn) display?.surface = null
+            } else {
                 d.resize(enc.config.width, enc.config.height, dpi)
                 d.surface = if (paused || privateCardOn) null else enc.inputSurface
             }
@@ -505,6 +511,7 @@ class ScreenCapture(
         }
         audio?.silenced = paused || privateCardOn
         updateMute()
+        _privateHidden.value = privateCardOn
     }
 
     /** An app's name as the phone shows it (for the session page and the notification, never the TV). */

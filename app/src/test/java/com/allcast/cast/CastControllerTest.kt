@@ -53,7 +53,8 @@ class CastControllerTest {
     private class FakeCapture(cards: Boolean = false) : CaptureHandle {
         override val bus = FrameBus()
         /** The GL relay can draw the TV card. */
-        override val cardsOnTv = cards
+        var cardsNow = cards
+        override val cardsOnTv get() = cardsNow
         /** Everything the controller asked, in order, the connection's pauses included (FakeConnection.trace). */
         val trace = ArrayList<String>()
         /** What showCard answers (the card's key frame time), and a wait before it answers. */
@@ -66,6 +67,7 @@ class CastControllerTest {
             return cardPts
         }
         override val privateApp = MutableStateFlow<String?>(null)
+        override val privateHidden = MutableStateFlow(false)
         override val privateGuard = MutableStateFlow(PrivateGuard.Off)
         override val preview = MutableStateFlow<Bitmap?>(null)
         override val protectedContent = MutableStateFlow(false)
@@ -1654,6 +1656,7 @@ class CastControllerTest {
         runCurrent()
         assertEquals(PrivateGuard.Watching, w.cast.session.value?.privateGuard)
         capture.privateApp.value = "Ma Banque"
+        capture.privateHidden.value = true
         advanceUntilIdle()
         val s = w.cast.session.value!!
         assertEquals(SessionStatus.Paused, s.status)
@@ -1669,9 +1672,54 @@ class CastControllerTest {
         assertEquals(PauseReason.Private, w.cast.session.value?.pauseReason)
         capture.privateApp.value = null
         advanceUntilIdle()
-        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // The name goes at once; the pause holds while the TV still shows the card.
         assertNull(w.cast.session.value?.privateApp)
+        assertEquals(PauseReason.Private, w.cast.session.value?.pauseReason)
+        capture.privateHidden.value = false
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         assertTrue(w.pauses().any { it == "Ended Private: no private app in front any more" })
+        w.done()
+    }
+
+    @Test fun theUsersPauseGetsItsCardOnlyOnceThePrivateCardIsGone() = runTest {
+        // Paused by the user, then a private app (the Private card), then the app left: while the capture keeps the
+        // Private card (its release time), the user's card is not asked for, else its key frame would be the Private
+        // card's and a Cast receiver would stay on « Private app hidden » for the whole pause.
+        val (w, capture) = cardWorld(castLike)
+        w.cast.togglePause()
+        advanceUntilIdle()
+        capture.privateApp.value = "Ma Banque"
+        capture.privateHidden.value = true
+        advanceUntilIdle()
+        assertEquals(PauseReason.Private, w.cast.session.value?.pauseReason)
+        capture.trace.clear()
+        capture.privateApp.value = null
+        advanceUntilIdle()
+        assertFalse(capture.trace.toString(), "card Paused" in capture.trace)
+        assertEquals(PauseReason.Private, w.cast.session.value?.pauseReason)
+        capture.privateHidden.value = false
+        advanceUntilIdle()
+        assertEquals(PauseReason.User, w.cast.session.value?.pauseReason)
+        val card = capture.trace.indexOf("card Paused")
+        assertTrue(capture.trace.toString(), card >= 0 && capture.trace.lastIndexOf("receiver true 5000") > card)
+        assertTrue(capture.idleNow)
+        w.done()
+    }
+
+    @Test fun theSessionLearnsTheCardOnceTheCaptureRuns() = runTest {
+        // A capture whose relay comes after the session started (cardsOnTv false at first): the page follows.
+        val (w, capture) = cardWorld(castLike)
+        capture.cardsNow = false
+        w.cast.togglePause()
+        advanceUntilIdle()
+        assertEquals(false, w.cast.session.value?.tvCard)
+        w.cast.togglePause()
+        advanceUntilIdle()
+        capture.cardsNow = true
+        w.cast.togglePause()
+        advanceUntilIdle()
+        assertEquals(true, w.cast.session.value?.tvCard)
         w.done()
     }
 

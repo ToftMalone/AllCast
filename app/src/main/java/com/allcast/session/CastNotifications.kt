@@ -161,7 +161,8 @@ object CastNotifications {
             .apply { first?.let { addAction(it) } }
             .addAction(stop)
             .apply {
-                // The lock screen gets the version that does not name the private app.
+                // A lock screen that hides sensitive content (Android's lock screen setting) gets the version that
+                // does not name the private app; one set to show all content shows the full one.
                 if (privateApp && notice.privateApp != null) {
                     setVisibility(Notification.VISIBILITY_PRIVATE)
                     setPublicVersion(mirroring(context, service, notice.copy(privateApp = null), nowRealtime, nowWall))

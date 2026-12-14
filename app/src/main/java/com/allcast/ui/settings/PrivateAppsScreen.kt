@@ -154,10 +154,8 @@ fun PrivateAppsScreen(vm: MainViewModel) {
                     }
                 }
             } else {
-                val toggle = { pkg: String, on: Boolean ->
-                    val next = if (on) chosen + pkg else chosen - pkg
-                    vm.updateSettings { setPrivateApps(next) }
-                }
+                // Read-modify-write in the store: a second switch before the first one's write came back keeps both.
+                val toggle = { pkg: String, on: Boolean -> vm.updateSettings { setPrivateApp(pkg, on) } }
                 val matching = filter(all, query)
                 val picked = matching.filter { it.pkg in chosen }
                 val suggested = matching.filter { it.pkg !in chosen && it.suggested }

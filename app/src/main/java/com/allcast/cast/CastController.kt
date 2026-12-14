@@ -543,12 +543,22 @@ class CastController(
             }
         }
         // « Private apps »: a private app in sight is held as a pause; the phone's texts name it, the journal does not.
+        // The hold lasts as long as the TV is hidden (privateHidden: a little longer than the name), so that a pause
+        // still holding afterwards (the user's) gets its own card once the Private card is gone, not before.
+        val hidden = capture.privateHidden
         capture.privateApp?.let { app ->
             run.scope.launch {
                 app.collect { label ->
                     _session.update { it?.copy(privateApp = label) }
-                    hold(run, PauseReason.Private, label != null, if (label != null) "a private app is in front (whole screen)" else "no private app in front any more")
+                    if (hidden == null || label != null) {
+                        hold(run, PauseReason.Private, label != null, if (label != null) "a private app is in front (whole screen)" else "no private app in front any more")
+                    }
                 }
+            }
+        }
+        hidden?.let { h ->
+            run.scope.launch {
+                h.collect { on -> hold(run, PauseReason.Private, on, if (on) "a private app is in front (whole screen)" else "no private app in front any more") }
             }
         }
         capture.privateGuard?.let { guard ->
@@ -725,6 +735,8 @@ class CastController(
                     else -> SessionStatus.Live
                 },
                 pauseReason = reason,
+                // Known once the capture's encoder started (the GL relay or not): kept up to date at each change.
+                tvCard = run.capture?.cardsOnTv ?: s.tvCard,
                 pausedSince = if (reason == null) null else since ?: now,
                 pausedTotalMs = if (reason == null && since != null) s.pausedTotalMs + now - since else s.pausedTotalMs,
             )
