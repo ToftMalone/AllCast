@@ -81,4 +81,30 @@ class MirrorNoticeTest {
         assertEquals(TileMode.Casting, TileMode.of(null, live.copy(status = SessionStatus.Paused)))
         assertEquals(TileMode.Lost, TileMode.of(null, live.copy(status = SessionStatus.Lost)))
     }
+
+    @Test fun aPrivateAppIsNamedOnlyWhileItHoldsThePause() {
+        val private = live.copy(status = SessionStatus.Paused, pauseReason = PauseReason.Private, pausedSince = 2_000, privateApp = "Ma Banque")
+        val n = MirrorNotice.of(private, "TV")
+        assertEquals("Ma Banque", n.privateApp)
+        assertFalse(n.canToggle)
+        // Another reason shown (the heat first): the name is not carried.
+        assertNull(MirrorNotice.of(private.copy(pauseReason = PauseReason.Heat), "TV").privateApp)
+        assertNull(MirrorNotice.of(live.copy(privateApp = "Ma Banque"), "TV").privateApp)
+    }
+
+    @Test fun theReasonShownPutsThePrivateAppAfterTheHeat() {
+        assertEquals(PauseReason.Heat, PauseReason.shown(setOf(PauseReason.Private, PauseReason.Heat)))
+        assertEquals(PauseReason.Private, PauseReason.shown(setOf(PauseReason.Private, PauseReason.Call, PauseReason.Locked, PauseReason.User)))
+        assertEquals(PauseReason.Call, PauseReason.shown(setOf(PauseReason.Call, PauseReason.Hidden, PauseReason.User)))
+        assertNull(PauseReason.shown(emptySet()))
+    }
+
+    @Test fun everyPauseHasItsCard() {
+        assertEquals(com.allcast.model.TvCard.Paused, com.allcast.model.TvCard.forPause(PauseReason.User))
+        assertEquals(com.allcast.model.TvCard.Paused, com.allcast.model.TvCard.forPause(PauseReason.Call))
+        assertEquals(com.allcast.model.TvCard.Locked, com.allcast.model.TvCard.forPause(PauseReason.Locked))
+        assertEquals(com.allcast.model.TvCard.Hidden, com.allcast.model.TvCard.forPause(PauseReason.Hidden))
+        assertEquals(com.allcast.model.TvCard.Heat, com.allcast.model.TvCard.forPause(PauseReason.Heat))
+        assertEquals(com.allcast.model.TvCard.Private, com.allcast.model.TvCard.forPause(PauseReason.Private))
+    }
 }

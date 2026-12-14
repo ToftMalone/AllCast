@@ -40,6 +40,11 @@ data class AppSettings(
      * (capture/PhotoFrame.kt); needs usage access, to know the gallery is in front.
      */
     val galleryFullscreen: Boolean = true,
+    /**
+     * « Private apps »: the packages the TV never shows during a whole-screen cast (a card instead, capture/TvCardArt.kt);
+     * an app preference, kept on this phone only. Needs usage access, to know which app is in front.
+     */
+    val privateApps: Set<String> = emptySet(),
     val haptics: Boolean = true,
     val onboardingDone: Boolean = false,
     /** Permission groups already requested once, to detect a permanent denial. */
@@ -62,6 +67,7 @@ open class SettingsRepository(private val context: Context) {
         val sync = intPreferencesKey("sound_sync_ms")
         val awake = booleanPreferencesKey("keep_screen_on")
         val gallery = booleanPreferencesKey("gallery_fullscreen")
+        val privateApps = stringSetPreferencesKey("private_apps")
         val haptics = booleanPreferencesKey("haptics")
         val onboarding = booleanPreferencesKey("onboarding_done")
         val asked = stringSetPreferencesKey("asked_permissions")
@@ -78,6 +84,7 @@ open class SettingsRepository(private val context: Context) {
             soundSyncMs = p[K.sync]?.let { com.allcast.cast.SoundSync.clamp(it) } ?: d.soundSyncMs,
             keepScreenOn = p[K.awake] ?: d.keepScreenOn,
             galleryFullscreen = p[K.gallery] ?: d.galleryFullscreen,
+            privateApps = p[K.privateApps] ?: d.privateApps,
             haptics = p[K.haptics] ?: d.haptics,
             onboardingDone = p[K.onboarding] ?: d.onboardingDone,
             askedPermissions = p[K.asked] ?: d.askedPermissions,
@@ -92,6 +99,7 @@ open class SettingsRepository(private val context: Context) {
     suspend fun setSoundSyncMs(v: Int) = context.store.edit { it[K.sync] = com.allcast.cast.SoundSync.clamp(v) }
     suspend fun setKeepScreenOn(v: Boolean) = context.store.edit { it[K.awake] = v }
     suspend fun setGalleryFullscreen(v: Boolean) = context.store.edit { it[K.gallery] = v }
+    suspend fun setPrivateApps(v: Set<String>) = context.store.edit { it[K.privateApps] = v }
     suspend fun setHaptics(v: Boolean) = context.store.edit { it[K.haptics] = v }
     suspend fun setOnboardingDone(done: Boolean = true) = context.store.edit { it[K.onboarding] = done }
     suspend fun markAsked(group: String) = context.store.edit { it[K.asked] = (it[K.asked] ?: emptySet()) + group }

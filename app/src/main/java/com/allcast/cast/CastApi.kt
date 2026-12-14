@@ -170,8 +170,9 @@ data class ConnectionCapabilities(
     val delayedMirror: Boolean = false,
     /**
      * The receiver keeps taking the stream while the cast is paused (the encoder's repeats of the last picture, the
-     * sound's silence), as AirPlay's do. False: it takes nothing then (Google Cast sends nothing while paused), so the
-     * capture encodes nothing at all (CaptureHandle.setIdle).
+     * sound's silence, the TV card's repeats), as AirPlay's do. False: it takes nothing then (Google Cast sends the
+     * card's key frame, then nothing while paused), so the capture encodes nothing at all once the receiver has the card
+     * (CaptureHandle.setIdle).
      */
     val framesWhilePaused: Boolean = true,
 )
@@ -195,8 +196,12 @@ interface CastConnection {
      */
     suspend fun startMirroring(source: MirrorSource): CastResult<Unit> = CastResult.Err(CastError.NotSupported("mirror"))
 
-    /** Pauses or resumes sending (the capture is paused by the core; a protocol may also tell the receiver). */
-    suspend fun setMirrorPaused(paused: Boolean): CastResult<Unit> = CastResult.Done
+    /**
+     * Pauses or resumes sending (the capture is paused by the core; a protocol may also tell the receiver).
+     * [lastPictureUs]: the TV card's key frame time (CaptureHandle.showCard); a protocol that sends nothing while
+     * paused sends frames up to that one, and returns once the receiver has it (or a short deadline passed).
+     */
+    suspend fun setMirrorPaused(paused: Boolean, lastPictureUs: Long? = null): CastResult<Unit> = CastResult.Done
     suspend fun stopMirroring() {}
     val mirrorStats: StateFlow<MirrorLinkStats> get() = MutableStateFlow(MirrorLinkStats())
 

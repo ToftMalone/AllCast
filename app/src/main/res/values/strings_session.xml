@@ -22,7 +22,7 @@
 
     <!-- Paused by a call, or by the phone's heat; the quality lowered for the heat. -->
     <string name="session_paused_call_title">Paused during the call</string>
-    <string name="session_paused_call_body">The TV keeps the last picture while the call rings or runs. Casting resumes a few seconds after the call ends.</string>
+    <string name="session_paused_call_body">The TV shows “Paused” while the call rings or runs. Casting resumes a few seconds after the call ends.</string>
     <string name="session_paused_heat_title">Paused: the phone is too hot</string>
     <string name="session_paused_heat_body">Casting resumes once the phone has cooled down.</string>
     <!-- Single app (Android 14+): the shared app went out of sight. The app is not named. -->
@@ -88,4 +88,16 @@
     <string name="session_protected_preview">The TV gets a black picture</string>
     <string name="session_protected_title">Protected content</string>
     <string name="session_protected_body">This app does not allow copying its screen: the TV gets a black picture. Play the video from the TV’s own app instead, or with the app’s Cast button.</string>
+    <string name="session_paused_call_body_frozen">The TV keeps the last picture while the call rings or runs. Casting resumes a few seconds after the call ends.</string>
+    <string name="session_paused_frozen_title">The TV keeps the last picture</string>
+    <string name="session_paused_frozen_body">This phone cannot draw the “Paused” card: the TV shows the screen as it was when casting paused.</string>
+    <string name="session_paused_private_title">Private app hidden on the TV</string>
+    <string name="session_paused_private_body">%1$s is one of your private apps: the TV shows “Private app hidden” until you leave it.</string>
+    <string name="session_paused_private_body_unnamed">This app is one of your private apps: the TV shows “Private app hidden” until you leave it.</string>
+    <string name="session_chip_private">Private apps hidden</string>
+    <string name="session_private_noaccess_title">Private apps are not hidden</string>
+    <string name="session_private_noaccess_body">Allcast needs usage access to know which app is in front.</string>
+    <string name="session_private_nocard_title">Private apps: the TV keeps the last picture</string>
+    <string name="session_private_nocard_body">This phone cannot draw the “Private app hidden” card: when one of them opens, the TV stops on the last picture, which may already show its first moment.</string>
+    <string name="session_preview_card_a11y">Preview: the TV shows “%1$s”</string>
 </resources>

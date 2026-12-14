@@ -17,9 +17,14 @@ import com.allcast.cast.VideoMode
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
 import com.allcast.cast.StreamFormat
+import com.allcast.capture.focus.Focus
 import com.allcast.capture.focus.GalleryFocus
+import com.allcast.capture.focus.PrivateWatch
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
+import com.allcast.model.PrivateGuard
+import com.allcast.model.ScreenSource
+import com.allcast.model.TvCard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +62,13 @@ import java.util.concurrent.atomic.AtomicInteger
  * still, the relay shows only the photo, as large as the TV frame allows, until the bars or the gallery go. The
  * technical journal ([notes]) gets a line when a gallery comes in front, one for its first photo fullscreen, and one
  * when it leaves with the count of photos shown fullscreen, so browsing never pushes the session's steps out.
+ *
+ * The TV card ([showCard], TvCardArt.kt): while the controller pauses the cast, the GL relay draws a card instead of
+ * the frozen screen; [showCard] returns once the card's key frame is encoded. « Private apps » ([privateApps]): during
+ * a whole-screen cast, the apps in sight are read ten times a second ([PRIVATE_POLL_MS]); while a private one is in
+ * sight the relay shows the Private card at once, the sound is silenced, and [privateApp] names it for the phone's
+ * texts (the controller holds the cast as paused); the card stays [PRIVATE_RELEASE_MS] after it left. Without a GL
+ * relay nothing can be drawn: the display stops feeding the encoder instead (the TV keeps the last picture).
  */
 class ScreenCapture(
     private val context: Context,
@@ -65,6 +77,10 @@ class ScreenCapture(
     private var quality: Quality,
     private val maxLines: Int,
     photoSetting: Flow<Boolean> = flowOf(false),
+    /** Whole screen or a single app: private apps are only watched for the whole screen (a single app shows nothing else). */
+    private val source: ScreenSource = ScreenSource.WholeScreen,
+    /** Settings › « Private apps »: the packages hidden on the TV, as the user changes them. */
+    privateApps: Flow<Set<String>> = flowOf(emptySet()),
 ) : CaptureHandle, Closeable {
     override val bus = FrameBus()
     private val thread = HandlerThread("allcast-capture").apply { start() }
@@ -86,10 +102,17 @@ class ScreenCapture(
     override val soundCarried: StateFlow<Boolean> = _soundCarried.asStateFlow()
     private val _hidden = MutableStateFlow(false)
     override val contentHidden: StateFlow<Boolean> = _hidden.asStateFlow()
+    private val _privateApp = MutableStateFlow<String?>(null)
+    override val privateApp: StateFlow<String?> = _privateApp.asStateFlow()
+    private val _privateGuard = MutableStateFlow(PrivateGuard.Off)
+    override val privateGuard: StateFlow<PrivateGuard> = _privateGuard.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var display: VirtualDisplay? = null
-    private var relay: GlRelay? = null
+    @Volatile private var relay: GlRelay? = null
+
+    /** Known once the encoder first started: the GL relay draws the TV card ([showCard]). */
+    override val cardsOnTv: Boolean get() = relay != null
     @Volatile private var encoder: VideoEncoder? = null
     private var audio: AudioCapture? = null
     /** What [audio] captures: its codec, sample rate and channels. */
@@ -150,12 +173,47 @@ class ScreenCapture(
     private val cropsThisVisit = AtomicInteger(0)
     private val focusTick = object : Runnable {
         override fun run() {
-            if (closed || !photoMode) return
+            if (closed) return
+            val guard = guardWanted()
+            if (!photoMode && !guard) {
+                setGallery(null)
+                setPrivate(PrivateWatch.State(null, false), null)
+                updateGuard(granted = true)
+                return
+            }
             val f = focus ?: GalleryFocus.of(context).also { focus = it }
-            setGallery(f?.galleryInFront())
-            control.postDelayed(this, FOCUS_INTERVAL_MS)
+            val granted = f?.granted() == true
+            updateGuard(granted)
+            // One read of the usage events serves the gallery and the private apps.
+            val polled: Focus? = if (granted) f?.poll() else { f?.tracker?.reset(); null }
+            val state = if (guard && polled != null) {
+                privateWatch.update(polled.visible, privateSet, System.currentTimeMillis(), polled.current)
+            } else {
+                privateWatch.reset()
+                PrivateWatch.State(null, false)
+            }
+            // A private gallery is hidden, not shown fullscreen (and never named in the journal).
+            val galleryNow = if (photoMode && polled != null && !state.cardOn) {
+                f?.galleryIn(polled.current)?.takeUnless { guard && it in privateSet }
+            } else null
+            setGallery(galleryNow)
+            setPrivate(state, state.inFront?.let { f?.tracker?.visibleSince(it) })
+            control.postDelayed(this, if (guard && granted) PRIVATE_POLL_MS else FOCUS_INTERVAL_MS)
         }
     }
+
+    // The TV card and the private apps (the capture's thread, unless said).
+    /** The card the controller asked for (a pause), null for none. */
+    private var pauseCard: TvCard? = null
+    /** The card the relay shows now. */
+    private var shownCard: TvCard? = null
+    /** The cards drawn, by card and frame size. */
+    private val cardArt = HashMap<Triple<TvCard, Int, Int>, Bitmap>()
+    private var privateSet: Set<String> = emptySet()
+    private val privateWatch = PrivateWatch(context.packageName, PRIVATE_RELEASE_MS)
+    /** A private app is hidden on the TV now (the card, or without a relay the display stopped). */
+    @Volatile private var privateCardOn = false
+    private val labels = HashMap<String, String>()
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -189,13 +247,20 @@ class ScreenCapture(
             val (w, h) = screenSize()
             screenW = w; screenH = h
             dpi = context.resources.displayMetrics.densityDpi
-            bus.keyFrameRequester = { encoder?.requestKeyFrame() }
+            // A key frame asked for while the card shows: the card is drawn again for it (the screen sends nothing).
+            bus.keyFrameRequester = {
+                encoder?.requestKeyFrame()
+                relay?.takeIf { it.cardOn }?.redrawCard()
+            }
             scope.launch {
                 // A protocol starts or stops carrying the sound: the phone's mute follows.
                 bus.audioConsumers.collect { control.post { updateMute() } }
             }
             scope.launch {
                 photoSetting.distinctUntilChanged().collect { on -> control.post { setPhotoMode(on) } }
+            }
+            scope.launch {
+                privateApps.distinctUntilChanged().collect { set -> control.post { setPrivateSet(set) } }
             }
         } catch (t: Throwable) {
             scope.cancel()
@@ -240,7 +305,7 @@ class ScreenCapture(
                         },
                 )
                 audio = AudioCapture(projection, bus, request.audio, request.audioSampleRate, request.audioChannels, listener = audioListener).also {
-                    it.silenced = paused
+                    it.silenced = paused || privateCardOn
                     it.idle = idle
                     it.start(sound && permission)
                 }
@@ -290,17 +355,23 @@ class ScreenCapture(
         if (r != null) {
             r.setOutput(enc.inputSurface, enc.config.width, enc.config.height, enc.config.content, enc.config.fps)
             if (display == null) display = createDisplay(screenW, screenH, r.inputSurface)
+            // The card at the new frame size, at once: a restart while it shows (quality, rotation) keeps it.
+            cardArt.keys.removeAll { it.second != enc.config.width || it.third != enc.config.height }
+            if (shownCard != null) applyCard()
+            // Ready before a private app comes: the card goes up without drawing it first.
+            if (guardWanted()) control.post { art(TvCard.Private) }
         } else {
             // No GL: the display draws into the encoder itself, letterboxed by the system to the frame's size.
             val d = display
             if (d == null) display = createDisplay(enc.config.width, enc.config.height, enc.inputSurface)
             else {
                 d.resize(enc.config.width, enc.config.height, dpi)
-                d.surface = if (paused) null else enc.inputSurface
+                d.surface = if (paused || privateCardOn) null else enc.inputSurface
             }
         }
         old?.close()
         if (display == null) return false
+        updateGuard(focus?.granted() ?: com.allcast.capture.focus.UsageAccess.granted(context))
         pollStats()
         return true
     }
@@ -315,6 +386,13 @@ class ScreenCapture(
     private var previewWatched = false
 
     private fun onReadback(relay: GlRelay, rgba: ByteArray, w: Int, h: Int, now: Long) {
+        if (relay.cardOn) {
+            // The TV shows the card: the screen read back is not what it shows (the preview is the card's), and a
+            // private app's black (often FLAG_SECURE) is not « Protected content ».
+            detector.reset()
+            if (_protected.value) _protected.value = false
+            return
+        }
         val length = w * h * 4
         // The shared app out of sight may draw black: that is not protected content.
         val prot = if (_hidden.value) { detector.reset(); false } else detector.offer(rgba, now, length)
@@ -366,7 +444,134 @@ class ScreenCapture(
         if (closed || on == photoMode) return
         photoMode = on
         control.removeCallbacks(focusTick)
-        if (on) control.post(focusTick) else setGallery(null)
+        control.post(focusTick)
+    }
+
+    /** The private apps changed in Settings (the capture's thread): the running cast takes them at once. */
+    private fun setPrivateSet(set: Set<String>) {
+        if (closed || set == privateSet) return
+        privateSet = set
+        control.removeCallbacks(focusTick)
+        control.post(focusTick)
+        if (guardWanted() && relay != null) control.post { art(TvCard.Private) }
+    }
+
+    /** Private apps are watched: a whole-screen cast with at least one chosen. */
+    private fun guardWanted(): Boolean = source == ScreenSource.WholeScreen && privateSet.isNotEmpty()
+
+    private fun updateGuard(granted: Boolean) {
+        val g = when {
+            !guardWanted() -> PrivateGuard.Off
+            !granted -> PrivateGuard.NoAccess
+            encoder != null && relay == null -> PrivateGuard.NoCard
+            else -> PrivateGuard.Watching
+        }
+        if (g != _privateGuard.value) _privateGuard.value = g
+    }
+
+    /**
+     * The private app in sight, from [PrivateWatch] (the capture's thread): named at once for the phone ([privateApp]),
+     * hidden on the TV at once and shown again [PRIVATE_RELEASE_MS] after it left. [eventAt]: when its activity came
+     * in sight (ms since the epoch), for the journal's delay. The journal never names it.
+     */
+    private fun setPrivate(state: PrivateWatch.State, eventAt: Long?) {
+        val label = state.inFront?.let(::label)
+        if (_privateApp.value != label) _privateApp.value = label
+        if (state.cardOn == privateCardOn) return
+        privateCardOn = state.cardOn
+        val r = relay
+        if (state.cardOn) {
+            if (r != null) {
+                applyCard()
+                r.post {
+                    cropTracker.reset()
+                    applyCrop(r, null)
+                }
+            } else {
+                display?.surface = null
+            }
+            val delay = eventAt?.let { System.currentTimeMillis() - it }
+            val after = when {
+                delay == null -> ""
+                delay > PRIVATE_LATE_MS -> " (already in sight when the watch started)"
+                else -> " %.2f s after its activity came in sight".format(java.util.Locale.ROOT, delay / 1000.0)
+            }
+            note(if (r != null) "Private: a private app is in front (whole screen); card on the TV$after"
+                else "Private: a private app is in front (whole screen); no card on this phone, the TV keeps the last picture$after")
+        } else {
+            if (r != null) applyCard() else if (!paused) display?.surface = encoder?.inputSurface
+            if (r == null && !paused) encoder?.requestKeyFrame()
+            note("Private: no private app in front any more; screen back after $PRIVATE_RELEASE_MS ms")
+        }
+        audio?.silenced = paused || privateCardOn
+        updateMute()
+    }
+
+    /** An app's name as the phone shows it (for the session page and the notification, never the TV). */
+    private fun label(pkg: String): String = labels.getOrPut(pkg) {
+        runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+    }
+
+    /** [card] drawn for the encoder's frame (cached), or null without an encoder. */
+    private fun art(card: TvCard): Bitmap? {
+        val enc = encoder ?: return null
+        val key = Triple(card, enc.config.width, enc.config.height)
+        cardArt[key]?.let { return it }
+        return runCatching { TvCardArt.render(context, card, enc.config.width, enc.config.height) }
+            .onFailure { Log.w(TAG, "TV card", it) }.getOrNull()?.also { cardArt[key] = it }
+    }
+
+    /**
+     * Puts the card that should show now on the relay (the capture's thread): the Private card while a private app is in
+     * sight, else the pause's card, else the screen. Returns the card's presentation time (ns), 0 for the screen, -1
+     * when none could be drawn (no relay, no encoder).
+     */
+    private fun applyCard(): Long {
+        val r = relay ?: return -1L
+        val want = if (privateCardOn) TvCard.Private else pauseCard
+        if (want == null) {
+            if (shownCard != null) {
+                shownCard = null
+                r.showCard(null)
+                encoder?.requestKeyFrame()
+            }
+            return 0L
+        }
+        val bmp = art(want) ?: return -1L
+        shownCard = want
+        // The card's picture is the key frame: asked of the encoder itself (the bus would redraw the old card first).
+        encoder?.requestKeyFrame()
+        val ns = r.showCard(bmp)
+        // What the TV shows, for the session page.
+        val pw = PREVIEW_CARD_WIDTH
+        _preview.value = runCatching { Bitmap.createScaledBitmap(bmp, pw, maxOf(1, pw * bmp.height / bmp.width), true) }.getOrNull()
+        return ns
+    }
+
+    override suspend fun showCard(card: TvCard?): Long? {
+        val ns = onControl(fallback = -1L) {
+            if (closed) return@onControl -1L
+            pauseCard = card
+            applyCard()
+        }
+        if (card == null || ns <= 0 || idle) return null
+        // Its key frame, encoded: asked again (and the card drawn again) if the encoder took the request elsewhere.
+        var left = CARD_KEY_TIMEOUT_MS
+        while (left > 0) {
+            val step = minOf(left, CARD_KEY_RETRY_MS)
+            bus.awaitKeyFrame(ns / 1000, step)?.let { return it }
+            left -= step
+            if (left > 0) onControl(Unit) {
+                if (!closed && relay?.cardOn == true) {
+                    encoder?.requestKeyFrame()
+                    relay?.redrawCard()
+                }
+            }
+        }
+        return null
     }
 
     /** The gallery in front changed (the capture's thread): the readbacks follow; without one, the crop goes. */
@@ -379,7 +584,9 @@ class ScreenCapture(
             note("Gallery in front: $pkg")
         } else {
             val n = cropsThisVisit.getAndSet(0)
-            note("Gallery left: $before" + if (n > 0) " (photo fullscreen $n ${if (n == 1) "time" else "times"})" else "")
+            // A gallery made private meanwhile is not named.
+            val name = before?.takeUnless { guardWanted() && it in privateSet } ?: "a private app"
+            note("Gallery left: $name" + if (n > 0) " (photo fullscreen $n ${if (n == 1) "time" else "times"})" else "")
         }
         val r = relay ?: return
         r.steadyReadback = pkg != null
@@ -408,6 +615,7 @@ class ScreenCapture(
             audio == null || !recordOpen -> "the sound is not captured"
             !carried -> "no protocol carries the sound"
             paused -> "cast paused"
+            privateCardOn -> "private app in front"
             else -> null
         }
         phoneMute.update(why == null, why ?: "")
@@ -467,8 +675,8 @@ class ScreenCapture(
         control.post {
             this.paused = paused
             relay?.paused = paused
-            if (relay == null) display?.surface = if (paused) null else encoder?.inputSurface
-            audio?.silenced = paused
+            if (relay == null) display?.surface = if (paused || privateCardOn) null else encoder?.inputSurface
+            audio?.silenced = paused || privateCardOn
             updateMute()
             if (!paused) encoder?.requestKeyFrame()
         }
@@ -548,6 +756,17 @@ class ScreenCapture(
         const val FORMAT_TIMEOUT_MS = 5_000L
         const val PREVIEW_INTERVAL_MS = 1_000L
         const val FOCUS_INTERVAL_MS = 500L
+        /** The apps in sight are read this often while private apps are watched: as little as possible reaches the TV. */
+        const val PRIVATE_POLL_MS = 100L
+        /** The Private card stays this long after the private app left (the phone's texts drop its name first). */
+        const val PRIVATE_RELEASE_MS = 500L
+        /** A delay longer than this: the private app was already in sight when the watch started. */
+        const val PRIVATE_LATE_MS = 10_000L
+        /** How long [showCard] waits for the card's key frame, and how often it asks again meanwhile. */
+        const val CARD_KEY_TIMEOUT_MS = 1_000L
+        const val CARD_KEY_RETRY_MS = 350L
+        /** The card's copy for the session page's preview (16:9: 480 × 270). */
+        const val PREVIEW_CARD_WIDTH = 480
         const val SOUND_START_GAP_NS = 1_000_000_000L
     }
 }

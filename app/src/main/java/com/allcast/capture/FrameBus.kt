@@ -5,7 +5,9 @@ import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,6 +114,28 @@ class FrameBus {
     fun publish(frame: EncodedFrame) {
         if (closed) return
         for (s in subscriptions) s.offer(frame)
+        if (frame.track == Track.Video && frame.key && keyWaiters.isNotEmpty()) {
+            for (w in keyWaiters) if (frame.ptsUs >= w.atOrAfterUs) w.done.complete(frame.ptsUs)
+        }
+    }
+
+    private class KeyWaiter(val atOrAfterUs: Long, val done: CompletableDeferred<Long?>)
+
+    private val keyWaiters = CopyOnWriteArrayList<KeyWaiter>()
+
+    /**
+     * Waits until the encoder publishes a video key frame stamped [atOrAfterUs] or later (the TV card's own picture,
+     * ScreenCapture.showCard), and returns its time (µs); null after [timeoutMs] or once the bus closes.
+     */
+    suspend fun awaitKeyFrame(atOrAfterUs: Long, timeoutMs: Long): Long? {
+        val w = KeyWaiter(atOrAfterUs, CompletableDeferred())
+        keyWaiters += w
+        try {
+            if (closed) return null
+            return withTimeoutOrNull(timeoutMs) { w.done.await() }
+        } finally {
+            keyWaiters -= w
+        }
     }
 
     /**
@@ -147,6 +171,7 @@ class FrameBus {
     /** Ends every subscription (their receive returns null). */
     fun close() {
         closed = true
+        keyWaiters.forEach { it.done.complete(null) }
         subscriptions.forEach { it.close() }
         subscriptions.clear()
         countAudio()

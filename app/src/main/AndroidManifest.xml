@@ -42,8 +42,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app update: installs the APK of a newer GitHub release once the user confirms. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- « Photos en plein écran sur la TV » (capture/focus/): which app is in front during a mirroring, to tell a
-         gallery. Granted by the user in Android's usage access settings (Réglages explains it); nothing is kept. -->
+    <!-- « Photos en plein écran sur la TV » and « Private apps » (capture/focus/): which app is in front during a
+         mirroring, to tell a gallery or a private app in front. Granted by the user in Android's usage access settings
+         (Réglages explains it); nothing is kept. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -51,6 +52,11 @@
     <!-- Package visibility (Android 11+) for capture/focus/GalleryFocus.kt: the apps that are galleries or open photos,
          the web browsers (left out of them), and the well-known galleries. -->
     <queries>
+        <!-- « Private apps »: the launchable apps to pick from, and their names during a cast (not QUERY_ALL_PACKAGES). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_GALLERY" />

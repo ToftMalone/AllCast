@@ -280,8 +280,19 @@ class GoogleCastConnection internal constructor(
         return CastResult.Done
     }
 
-    override suspend fun setMirrorPaused(paused: Boolean): CastResult<Unit> {
-        mirror?.setPaused(paused)
+    override suspend fun setMirrorPaused(paused: Boolean, lastPictureUs: Long?): CastResult<Unit> {
+        val m = mirror ?: return CastResult.Done
+        // Paused after the TV card: returns once the receiver acknowledged its key frame (or the deadline passed).
+        val acked = m.setPaused(paused, if (paused) lastPictureUs else null).await()
+        // Not paused now: a resume cancelled the pause meanwhile (nothing to say).
+        if (paused && lastPictureUs != null && m.isPaused) {
+            context.journal(
+                CastJournal.Step.Status,
+                if (acked) CastJournal.Outcome.Ok else CastJournal.Outcome.Failed,
+                if (acked) "the receiver acknowledged the « Paused » card: nothing more is sent until the cast resumes"
+                else "the receiver did not acknowledge the « Paused » card within ${MirrorSession.PAUSE_DEADLINE_US / 1000} ms: it may keep the last picture",
+            )
+        }
         return CastResult.Done
     }
 

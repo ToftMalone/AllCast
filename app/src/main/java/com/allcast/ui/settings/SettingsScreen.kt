@@ -64,7 +64,9 @@ import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
+import com.allcast.util.P
 import com.allcast.util.S
+import com.allcast.data.InstalledApps
 import kotlinx.coroutines.launch
 
 /** Dialogs opened from Réglages. */
@@ -137,7 +139,7 @@ fun SettingsScreen(vm: MainViewModel) {
             SettingsSectionHeader(S(R.string.settings_section_cast))
             SettingsGroup {
                 SettingsRow(
-                    0, 5, Sym.HighQuality, S(R.string.settings_quality),
+                    0, 6, Sym.HighQuality, S(R.string.settings_quality),
                     S(
                         when (settings.quality) {
                             Quality.Auto -> R.string.settings_quality_sub
@@ -164,7 +166,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 val context = LocalContext.current
                 val can4k = remember { VideoEncoder.canMake4k(context) }
                 SettingsRow(
-                    1, 5, Sym.AspectRatio, S(R.string.settings_resolution),
+                    1, 6, Sym.AspectRatio, S(R.string.settings_resolution),
                     S(if (can4k) R.string.settings_resolution_sub_4k else R.string.settings_resolution_sub),
                     bottom = {
                         SegmentedControl(
@@ -180,11 +182,12 @@ fun SettingsScreen(vm: MainViewModel) {
                         )
                     },
                 )
-                SwitchRow(2, 5, Sym.VolumeUp, S(R.string.settings_sound), S(R.string.settings_sound_sub), settings.soundOnTv) { v ->
+                SwitchRow(2, 6, Sym.VolumeUp, S(R.string.settings_sound), S(R.string.settings_sound_sub), settings.soundOnTv) { v ->
                     vm.updateSettings { setSoundOnTv(v) }
                 }
-                GalleryRow(3, 5, settings.galleryFullscreen) { v -> vm.updateSettings { setGalleryFullscreen(v) } }
-                SwitchRow(4, 5, Sym.ScreenLock, S(R.string.settings_awake), S(R.string.settings_awake_sub), settings.keepScreenOn) { v ->
+                GalleryRow(3, 6, settings.galleryFullscreen) { v -> vm.updateSettings { setGalleryFullscreen(v) } }
+                PrivateAppsRow(4, 6, settings.privateApps) { vm.open(Page.PrivateApps) }
+                SwitchRow(5, 6, Sym.ScreenLock, S(R.string.settings_awake), S(R.string.settings_awake_sub), settings.keepScreenOn) { v ->
                     vm.updateSettings { setKeepScreenOn(v) }
                 }
             }
@@ -264,6 +267,8 @@ internal fun SettingsRow(
     interaction: Modifier = Modifier,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     bottom: (@Composable () -> Unit)? = null,
+    /** Drawn instead of [icon] (an app's own icon, 40 dp). */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     Column(
         modifier
@@ -278,7 +283,8 @@ internal fun SettingsRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Symbol(icon, size = 24.dp, filled = iconFilled, tint = cs.onSurfaceVariant, description = null)
+            if (leading != null) leading()
+            else Symbol(icon, size = 24.dp, filled = iconFilled, tint = cs.onSurfaceVariant, description = null)
             Column(Modifier.weight(1f)) {
                 Text(title, style = Txt.settingsTitle, color = cs.onSurface)
                 if (subtitle != null) Text(subtitle, style = Txt.supporting, color = cs.onSurfaceVariant)
@@ -342,6 +348,27 @@ private fun GalleryRow(index: Int, count: Int, checked: Boolean, onChange: (Bool
             }
         },
     )
+}
+
+/**
+ * « Private apps » (not in the mockup): opens their page. Its subtitle says how many are hidden (of those still
+ * installed), none, or that usage access is needed (read again each time the page comes back).
+ */
+@Composable
+private fun PrivateAppsRow(index: Int, count: Int, chosen: Set<String>, onClick: () -> Unit) {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(UsageAccess.granted(context)) }
+    LifecycleResumeEffect(Unit) {
+        granted = UsageAccess.granted(context)
+        onPauseOrDispose { }
+    }
+    val n = remember(chosen) { InstalledApps.installedCount(context, chosen) }
+    val sub = when {
+        n == 0 -> S(R.string.settings_private_sub_none)
+        !granted -> S(R.string.settings_private_sub_access)
+        else -> P(R.plurals.settings_private_sub_count, n, n)
+    }
+    LinkRow(index, count, Sym.VisibilityOff, S(R.string.settings_private), sub, onClick)
 }
 
 /** Settings row that opens something: the whole row is the target, with a trailing `chevron_right` 22. */

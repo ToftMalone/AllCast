@@ -61,6 +61,12 @@ import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
 import com.allcast.model.PauseReason
+import com.allcast.model.PrivateGuard
+import com.allcast.model.TvCard
+import com.allcast.capture.TvCardArt
+import com.allcast.capture.focus.UsageAccess
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalContext
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
@@ -244,20 +250,58 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
 }
 
 /**
- * Why the picture is paused when it is not the user's doing (a call, the heat, the shared app out of sight), or that
- * the quality was lowered for the heat; nothing otherwise. TalkBack says it when it shows or changes.
+ * Why the picture is paused when it is not the user's doing (a private app, a call, the heat, the shared app out of
+ * sight), that the TV keeps the last picture (no card on this phone), that private apps cannot be hidden now, or that
+ * the quality was lowered for the heat; nothing otherwise. TalkBack says it when it shows or changes. Drawn without
+ * an exit animation: the private app's name never stays on the (mirrored) page after it left.
  */
 @Composable
 private fun PauseBanner(session: ScreenSession) {
     val warning = AllcastTheme.protocols.warning
     val live = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+    val frozen = session.tvCard == false
+    val context = LocalContext.current
     when {
+        session.pauseReason == PauseReason.Private ->
+            TintedBanner(
+                Sym.VisibilityOff,
+                S(R.string.session_paused_private_title),
+                session.privateApp?.let { S(R.string.session_paused_private_body, it) } ?: S(R.string.session_paused_private_body_unnamed),
+                AllcastTheme.accent.accent,
+                live,
+            )
         session.pauseReason == PauseReason.Call ->
-            TintedBanner(Sym.Pause, S(R.string.session_paused_call_title), S(R.string.session_paused_call_body), AllcastTheme.accent.accent, live)
+            TintedBanner(
+                Sym.Pause,
+                S(R.string.session_paused_call_title),
+                S(if (frozen) R.string.session_paused_call_body_frozen else R.string.session_paused_call_body),
+                AllcastTheme.accent.accent,
+                live,
+            )
         session.pauseReason == PauseReason.Heat ->
             TintedBanner(Sym.Pause, S(R.string.session_paused_heat_title), S(R.string.session_paused_heat_body), warning, live)
         session.pauseReason == PauseReason.Hidden ->
             TintedBanner(Sym.Pause, S(R.string.session_paused_hidden_title), S(R.string.session_paused_hidden_body), AllcastTheme.accent.accent, live)
+        frozen && session.status == SessionStatus.Paused ->
+            TintedBanner(Sym.Pause, S(R.string.session_paused_frozen_title), S(R.string.session_paused_frozen_body), warning, live)
+        session.privateGuard == PrivateGuard.NoAccess ->
+            TintedBanner(
+                Sym.VisibilityOff,
+                S(R.string.session_private_noaccess_title),
+                S(R.string.session_private_noaccess_body),
+                warning,
+                live,
+                action = {
+                    SmallTextButton(
+                        S(R.string.settings_gallery_access),
+                        onClick = { UsageAccess.openSettings(context) },
+                        modifier = Modifier.offset(x = (-12).dp),
+                        icon = Sym.OpenInNew,
+                    )
+                },
+            )
+        session.privateGuard == PrivateGuard.NoCard ->
+            TintedBanner(Sym.VisibilityOff, S(R.string.session_private_nocard_title), S(R.string.session_private_nocard_body), warning, live)
         session.heatStep > 0 ->
             TintedBanner(
                 Sym.Speed,
@@ -294,8 +338,16 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: and
             )
         }
         Spacer(Modifier.height(14.dp))
-        if (session.status == SessionStatus.Protected) ProtectedPreview()
-        else LivePreview { ScreenPicture(picture) }
+        val card = session.pauseReason?.takeIf { paused && session.tvCard == true }?.let(TvCard::forPause)
+        when {
+            session.status == SessionStatus.Protected -> ProtectedPreview()
+            card != null -> TvCardPreview(
+                picture,
+                S(TvCardArt.texts(card).first),
+                if (card == TvCard.Private) Sym.VisibilityOff else Sym.Pause,
+            )
+            else -> LivePreview { ScreenPicture(picture) }
+        }
         Spacer(Modifier.height(14.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InfoChip(
@@ -304,6 +356,7 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: and
             )
             if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_chip_sound_tv))
             else InfoChip(Sym.VolumeOff, S(R.string.session_chip_sound_phone))
+            if (session.privateGuard == PrivateGuard.Watching) InfoChip(Sym.VisibilityOff, S(R.string.session_chip_private))
         }
     }
 }

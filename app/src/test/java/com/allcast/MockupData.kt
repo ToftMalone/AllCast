@@ -75,7 +75,16 @@ fun MainViewModel.seedMockup() {
  * Seeds a mirroring session on [id] (Google Cast for the living-room TV) as the protocol would report it: started
  * [elapsedMs] ago, in [status], with the mockup's figures and picture; then opens its page.
  */
-fun MainViewModel.seedMockupSession(id: String, elapsedMs: Long, status: SessionStatus = SessionStatus.Live) {
+fun MainViewModel.seedMockupSession(
+    id: String,
+    elapsedMs: Long,
+    status: SessionStatus = SessionStatus.Live,
+    pauseReason: com.allcast.model.PauseReason? = null,
+    tvCard: Boolean? = null,
+    privateGuard: com.allcast.model.PrivateGuard = com.allcast.model.PrivateGuard.Off,
+    privateApp: String? = null,
+    preview: Bitmap = MockupData.screenPicture,
+) {
     val d = device(id) ?: error("No device $id")
     val now = SystemClock.elapsedRealtime()
     seedSession(
@@ -85,8 +94,12 @@ fun MainViewModel.seedMockupSession(id: String, elapsedMs: Long, status: Session
             pausedSince = if (status == SessionStatus.Paused) now else null,
             stats = MockupData.stats,
             retry = if (status == SessionStatus.Lost) 2 else 0,
+            pauseReason = pauseReason,
+            tvCard = tvCard,
+            privateGuard = privateGuard,
+            privateApp = privateApp,
         ),
-        MockupData.screenPicture,
+        preview,
     )
     navigate { NavState(selected = id, page = Page.Session) }
 }

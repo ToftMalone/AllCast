@@ -13,13 +13,18 @@ enum class SessionStatus { Live, Paused, Lost, Protected }
  * - [Locked]: the screen is off or the lock screen is up (Android 15 QPR1 and later stop the projection instead).
  * - [Heat]: the phone reached THERMAL_STATUS_CRITICAL; it resumes once the phone cools down.
  * - [Hidden]: single app (Android 14+), the shared app is out of sight; it resumes once the user goes back to it.
+ * - [Private]: a private app (Settings › « Private apps ») is in front during a whole-screen cast; lifted once no
+ *   private app is visible. Not toggled by the user (the session has no Resume for it).
  */
 enum class PauseReason {
-    User, Call, Locked, Heat, Hidden;
+    User, Call, Locked, Heat, Hidden, Private;
 
     companion object {
-        /** The reason the session shows when several hold: the one the user cannot lift first. */
-        fun shown(reasons: Set<PauseReason>): PauseReason? = listOf(Heat, Call, Locked, Hidden, User).firstOrNull { it in reasons }
+        /**
+         * The reason the session shows when several hold: the one the user cannot lift first. The TV shows the
+         * Private card whenever a private app is in front (the capture puts it first), whatever the session says.
+         */
+        fun shown(reasons: Set<PauseReason>): PauseReason? = listOf(Heat, Private, Call, Locked, Hidden, User).firstOrNull { it in reasons }
     }
 }
 
@@ -94,6 +99,15 @@ data class ScreenSession(
     val heatStep: Int = 0,
     /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */
     val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
+    /**
+     * Whether the TV shows a card while the cast is paused ([TvCard]): true with the capture's GL relay, false without
+     * (the TV then keeps the last picture, and the page says so); null until the capture runs.
+     */
+    val tvCard: Boolean? = null,
+    /** Whether the private apps are hidden on the TV during this cast, and why not. */
+    val privateGuard: PrivateGuard = PrivateGuard.Off,
+    /** The private app in front (its label, for the phone's texts only, never the TV's), while [PauseReason.Private] holds. */
+    val privateApp: String? = null,
 ) {
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false

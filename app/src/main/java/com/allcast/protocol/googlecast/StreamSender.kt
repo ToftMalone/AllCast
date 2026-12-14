@@ -79,6 +79,13 @@ class StreamSender(
     var retransmitted = 0L
         private set
 
+    /** The id of the last frame sent, -1 before the first. */
+    val lastFrameId: Long get() = lastEnqueuedFrameId
+
+    /** Whether the receiver acknowledged frame [frameId] (by its checkpoint or by name). */
+    fun isAcked(frameId: Long): Boolean =
+        frameId in 0..lastEnqueuedFrameId && (frameId <= checkpointFrameId || frameId !in history)
+
     /** Frames in flight: sent and not acknowledged. */
     val inFlight: Int get() = history.size
 

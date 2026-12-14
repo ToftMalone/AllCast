@@ -132,6 +132,8 @@ fun TintedBanner(
     iconFilled: Boolean = false,
     onDismiss: (() -> Unit)? = null,
     dismissLabel: String? = symbolLabel(Sym.Close),
+    /** Drawn under the body, in the text's column (a SmallTextButton: « Open settings »…). */
+    action: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier
@@ -146,6 +148,7 @@ fun TintedBanner(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = Txt.sectionHeader.cssLineBox(), color = cs.onSurface)
             Text(body, style = Txt.supporting.cssLineBox(), color = cs.onSurfaceVariant)
+            action?.invoke()
         }
         if (onDismiss != null) {
             IconCircleButton(Sym.Close, onDismiss, size = 36.dp, tint = cs.onSurface, label = dismissLabel)

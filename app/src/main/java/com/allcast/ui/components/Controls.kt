@@ -308,14 +308,15 @@ fun LevelTrack(fraction: Float, color: Color, modifier: Modifier = Modifier, hei
 }
 
 /**
- * Search bar: h56 r28 on `surfaceContainerHigh`, 48 back button, RF 16/24 field with a `primary` caret, 48 clear
- * button when there is text.
+ * Search bar: h56 r28 on `surfaceContainerHigh`, 48 back button (a `search` glyph instead when [onBack] is null: a
+ * search field inside a page that has its own back), RF 16/24 field with a `primary` caret, 48 clear button when
+ * there is text.
  */
 @Composable
 fun SearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     placeholder: String = "",
     autoFocus: Boolean = false,
@@ -328,7 +329,10 @@ fun SearchBar(
         modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconCircleButton(Sym.ArrowBack, onBack, tint = cs.onSurface)
+        if (onBack != null) IconCircleButton(Sym.ArrowBack, onBack, tint = cs.onSurface)
+        else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Symbol(Sym.Search, size = 24.dp, tint = cs.onSurfaceVariant, description = null)
+        }
         // The field is named once ([fieldLabel], else the placeholder): the placeholder itself is not read again.
         val spoken = fieldLabel ?: placeholder.takeIf { it.isNotEmpty() }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {

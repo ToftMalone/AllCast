@@ -65,74 +65,139 @@ class GalleryApps(
     }
 }
 
+/** One of Android's usage events about an activity: resumed, paused (still visible) or stopped (out of sight). */
+data class AppEvent(val pkg: String, val cls: String, val type: Type, val timeMs: Long) {
+    enum class Type { Resumed, Paused, Stopped }
+}
+
+/** The app in front ([current], the last resumed) and every app with an activity in sight ([visible]). */
+data class Focus(val current: String?, val visible: Set<String>)
+
 /**
- * The app in front, from the usage events (ACTIVITY_RESUMED, also known as MOVE_TO_FOREGROUND): each [poll] reads the
- * events since the one before ([lookBackMs] the first time) and keeps the last app resumed.
- * [resumed] gives the package of the last resume between two times (ms since the epoch), null when there was none.
+ * The apps in sight, from the usage events: ACTIVITY_RESUMED and ACTIVITY_PAUSED keep an activity visible (a paused
+ * activity is still drawn: split screen, picture-in-picture, the moment between two apps), ACTIVITY_STOPPED removes
+ * it. Activities are told apart by (package, class); a package is visible while any of its activities is. Each
+ * [poll] reads the events since the one before (with a little overlap; an event applies only when it is not older than
+ * the last one applied to its activity, so reading one twice changes nothing). The first poll looks [lookBackMs] back
+ * and keeps only the last resumed activity and the activities paused in the last [FIRST_PAUSED_MS] (an activity whose
+ * STOPPED was never written would otherwise stay in sight for ever).
+ * [events] gives the events between two times (ms since the epoch), in order.
  */
 class ForegroundTracker(
-    private val resumed: (fromMs: Long, toMs: Long) -> String?,
+    private val events: (fromMs: Long, toMs: Long) -> List<AppEvent>,
     private val clock: () -> Long = System::currentTimeMillis,
     private val lookBackMs: Long = 60 * 60_000L,
 ) {
+    /** The package of the last activity resumed. */
     var current: String? = null
         private set
 
+    /** When the event that made [current] came (ms since the epoch). */
+    var currentAt: Long = Long.MIN_VALUE
+        private set
+
+    private data class Key(val pkg: String, val cls: String)
+    private class Last(val type: AppEvent.Type, val timeMs: Long)
+
+    /** Each activity's last event applied. */
+    private val last = HashMap<Key, Last>()
+    private var lastResumed: Key? = null
     private var since = -1L
 
-    fun poll(): String? {
+    /** The time of the newest event that made [pkg] visible (resumed or paused), or null when it is not visible. */
+    fun visibleSince(pkg: String): Long? =
+        last.entries.filter { it.key.pkg == pkg && it.value.type != AppEvent.Type.Stopped }.maxOfOrNull { it.value.timeMs }
+
+    fun poll(): Focus {
         val now = clock()
+        val first = since < 0
         // A little overlap: an event written late (the system flushes them in batches) is not missed.
-        val from = if (since < 0) now - lookBackMs else since - OVERLAP_MS
-        resumed(from, now)?.let { current = it }
+        val from = if (first) now - lookBackMs else since - OVERLAP_MS
+        for (e in events(from, now)) apply(e)
+        if (first) {
+            last.entries.removeAll { (k, v) ->
+                v.type != AppEvent.Type.Stopped && k != lastResumed && !(v.type == AppEvent.Type.Paused && v.timeMs >= now - FIRST_PAUSED_MS)
+            }
+        }
         since = now
-        return current
+        return focus()
     }
+
+    private fun apply(e: AppEvent) {
+        val key = Key(e.pkg, e.cls)
+        val was = last[key]
+        if (was != null && e.timeMs < was.timeMs) return
+        last[key] = Last(e.type, e.timeMs)
+        if (e.type == AppEvent.Type.Resumed && e.timeMs >= currentAt) {
+            current = e.pkg
+            currentAt = e.timeMs
+            lastResumed = key
+        }
+    }
+
+    private fun focus(): Focus =
+        Focus(current, last.entries.filter { it.value.type != AppEvent.Type.Stopped }.mapTo(HashSet()) { it.key.pkg })
 
     fun reset() {
         current = null
+        currentAt = Long.MIN_VALUE
+        lastResumed = null
+        last.clear()
         since = -1
     }
 
     companion object {
         private const val OVERLAP_MS = 2_000L
+        /** The first poll keeps the activities paused this recently (the others' STOPPED may never have come). */
+        const val FIRST_PAUSED_MS = 10_000L
 
-        /** The last ACTIVITY_RESUMED between two times, from Android's usage events. */
-        fun usageEvents(usm: UsageStatsManager): (Long, Long) -> String? = { from, to ->
+        /** The activities' resumed, paused and stopped events between two times, from Android's usage events. */
+        fun usageEvents(usm: UsageStatsManager): (Long, Long) -> List<AppEvent> = { from, to ->
             val events = usm.queryEvents(from, to)
             val e = UsageEvents.Event()
-            var last: String? = null
-            var lastAt = Long.MIN_VALUE
+            val out = ArrayList<AppEvent>()
             while (events != null && events.hasNextEvent()) {
                 events.getNextEvent(e)
-                if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.timeStamp >= lastAt) {
-                    last = e.packageName
-                    lastAt = e.timeStamp
-                }
+                val type = when (e.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> AppEvent.Type.Resumed
+                    UsageEvents.Event.ACTIVITY_PAUSED -> AppEvent.Type.Paused
+                    UsageEvents.Event.ACTIVITY_STOPPED -> AppEvent.Type.Stopped
+                    else -> null
+                } ?: continue
+                out += AppEvent(e.packageName, e.className.orEmpty(), type, e.timeStamp)
             }
-            last
+            out
         }
     }
 }
 
 /**
- * The gallery in front, if any, while usage access is granted ([UsageAccess]); asked every half second by the screen
- * capture while « Photos en plein écran sur la TV » is on. Used on one thread.
+ * The app in front and the apps in sight, while usage access is granted ([UsageAccess]), and whether the one in front
+ * is a gallery; asked by the screen capture while « Photos en plein écran sur la TV » is on or private apps are
+ * watched. Used on one thread.
  */
 class GalleryFocus(
     private val granted: () -> Boolean,
     private val galleries: GalleryApps,
-    private val tracker: ForegroundTracker,
+    val tracker: ForegroundTracker,
 ) {
-    /** The gallery's package, or null (another app in front, no usage access). */
-    fun galleryInFront(): String? {
+    /** Whether usage access is granted now. */
+    fun granted(): Boolean = granted.invoke()
+
+    /** The apps in front and in sight, or null without usage access (or when the events cannot be read). */
+    fun poll(): Focus? {
         if (!granted()) {
             tracker.reset()
             return null
         }
-        val pkg = runCatching { tracker.poll() }.onFailure { Log.w("AllcastFocus", "usage events", it) }.getOrNull()
-        return pkg?.takeIf(galleries::isGallery)
+        return runCatching { tracker.poll() }.onFailure { Log.w("AllcastFocus", "usage events", it) }.getOrNull()
     }
+
+    /** [current] when it is a gallery, else null. */
+    fun galleryIn(current: String?): String? = current?.takeIf(galleries::isGallery)
+
+    /** The gallery's package, or null (another app in front, no usage access). */
+    fun galleryInFront(): String? = galleryIn(poll()?.current)
 
     companion object {
         fun of(context: Context): GalleryFocus? {

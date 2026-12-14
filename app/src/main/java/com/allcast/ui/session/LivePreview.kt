@@ -100,3 +100,28 @@ fun ScreenPicture(picture: Bitmap?, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * What the TV shows while the cast is paused or a private app is hidden: the card (capture/TvCardArt.kt) as the capture
+ * drew it, in the same 16:9 frame as [ProtectedPreview]; before the capture published it, the card's glyph alone.
+ * [title]: the card's title, for TalkBack.
+ */
+@Composable
+fun TvCardPreview(picture: Bitmap?, title: String, glyph: String, modifier: Modifier = Modifier) {
+    val label = S(R.string.session_preview_card_a11y, title)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(PreviewBlack)
+            .semantics { contentDescription = label; role = Role.Image },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (picture != null) {
+            Image(picture.asImageBitmap(), contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        } else {
+            Symbol(glyph, size = 36.dp, tint = Color.White.copy(alpha = 0.55f), description = null)
+        }
+    }
+}

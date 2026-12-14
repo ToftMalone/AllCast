@@ -37,4 +37,15 @@
     <string name="cast_tile_lost">Connexion perdue</string>
     <string name="cast_tile_paused">En pause</string>
     <string name="cast_tile_paused_on">En pause · %1$s</string>
+    <string name="tvcard_paused_title">En pause</string>
+    <string name="tvcard_paused_body">Reprenez depuis votre téléphone.</string>
+    <string name="tvcard_locked_body">Déverrouillez votre téléphone pour reprendre.</string>
+    <string name="tvcard_hidden_body">Revenez à l’appli partagée sur votre téléphone pour reprendre.</string>
+    <string name="tvcard_heat_body">Le téléphone refroidit. L’image revient d’elle-même.</string>
+    <string name="tvcard_private_title">Appli privée masquée</string>
+    <string name="tvcard_private_body">Une appli marquée privée est ouverte sur le téléphone. L’image revient dès que vous la quittez.</string>
+    <string name="cast_notif_title_private">Appli privée masquée</string>
+    <string name="cast_notif_private">Sur %1$s · Appli privée masquée sur la TV : %2$s</string>
+    <string name="cast_notif_private_unnamed">Sur %1$s · Appli privée masquée sur la TV</string>
+    <string name="cast_tile_private">Appli privée masquée</string>
 </resources>

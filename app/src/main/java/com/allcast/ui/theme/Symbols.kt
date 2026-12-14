@@ -68,6 +68,7 @@ object Sym {
     const val Update = "update"
     const val VerifiedUser = "verified_user"
     const val Vibration = "vibration"
+    const val VisibilityOff = "visibility_off"
     const val VolumeOff = "volume_off"
     const val VolumeUp = "volume_up"
     const val WifiFind = "wifi_find"

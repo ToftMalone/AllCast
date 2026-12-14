@@ -97,6 +97,7 @@ import com.allcast.ui.home.SearchScreen
 import com.allcast.ui.miracast.MiracastScreen
 import com.allcast.ui.onboarding.Onboarding
 import com.allcast.ui.settings.JournalScreen
+import com.allcast.ui.settings.PrivateAppsScreen
 import com.allcast.ui.settings.SettingsScreen
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
@@ -317,6 +318,7 @@ private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
     Page.Session -> S(R.string.session_subtitle_live)
     Page.Settings -> S(R.string.settings_title)
     Page.Journal -> S(R.string.settings_journal)
+    Page.PrivateApps -> S(R.string.settings_private)
 }
 
 @Composable
@@ -344,6 +346,7 @@ private fun PageContent(vm: MainViewModel, p: Page) {
         Page.Session -> SessionScreen(vm)
         Page.Settings -> SettingsScreen(vm)
         Page.Journal -> JournalScreen(vm)
+        Page.PrivateApps -> PrivateAppsScreen(vm)
     }
 }
 

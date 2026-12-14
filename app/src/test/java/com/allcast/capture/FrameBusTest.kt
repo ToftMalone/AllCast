@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 class FrameBusTest {
     private fun video(us: Long, key: Boolean, size: Int = 100) = EncodedFrame(Track.Video, ByteArray(size), us, key)
@@ -88,5 +92,30 @@ class FrameBusTest {
         bus.close()
         assertEquals(0, bus.audioConsumers.value)
         video.close(); both.close()
+    }
+
+    @Test fun awaitKeyFrameTakesTheFirstKeyFrameAtOrAfterTheTime() = runBlocking {
+        val bus = FrameBus()
+        val waiting = async(Dispatchers.Default) { bus.awaitKeyFrame(1_000, 2_000) }
+        delay(50)
+        // An older key frame, a newer frame that is not one, the sound: still waiting.
+        bus.publish(video(500, true))
+        bus.publish(video(1_200, false))
+        bus.publish(audio(1_300))
+        delay(50)
+        assertTrue(waiting.isActive)
+        bus.publish(video(1_400, true))
+        assertEquals(1_400L, waiting.await())
+    }
+
+    @Test fun awaitKeyFrameGivesUpAfterItsTimeAndWhenTheBusCloses() = runBlocking {
+        val bus = FrameBus()
+        assertNull(bus.awaitKeyFrame(0, 30))
+        val waiting = async(Dispatchers.Default) { bus.awaitKeyFrame(0, 5_000) }
+        delay(50)
+        bus.close()
+        assertNull(waiting.await())
+        // Closed: at once.
+        assertNull(bus.awaitKeyFrame(0, 5_000))
     }
 }

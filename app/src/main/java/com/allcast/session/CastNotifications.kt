@@ -94,9 +94,11 @@ object CastNotifications {
      */
     fun mirroring(context: Context, service: Class<*>, notice: MirrorNotice, nowRealtime: Long, nowWall: Long): Notification {
         val name = notice.deviceName
+        val privateApp = notice.status == SessionStatus.Paused && notice.reason == PauseReason.Private
         val title = when {
             notice.status == SessionStatus.Lost && notice.retrying -> R.string.cast_notif_title_reconnecting
             notice.status == SessionStatus.Lost -> R.string.cast_notif_title_lost
+            privateApp -> R.string.cast_notif_title_private
             notice.status == SessionStatus.Paused -> R.string.cast_notif_title_paused
             else -> R.string.settings_notif_title_screen
         }
@@ -107,6 +109,8 @@ object CastNotifications {
                 PauseReason.Locked -> context.getString(R.string.cast_notif_paused_locked, name)
                 PauseReason.Heat -> context.getString(R.string.cast_notif_paused_heat, name)
                 PauseReason.Hidden -> context.getString(R.string.cast_notif_paused_hidden, name)
+                PauseReason.Private -> notice.privateApp?.let { context.getString(R.string.cast_notif_private, name, it) }
+                    ?: context.getString(R.string.cast_notif_private_unnamed, name)
                 else -> context.getString(R.string.cast_notif_paused_user, name, clock(notice.frozenMs ?: 0))
             }
             else -> context.getString(R.string.cast_notif_on, name)
@@ -156,6 +160,13 @@ object CastNotifications {
             .setContentIntent(openApp(context, OPEN_SESSION))
             .apply { first?.let { addAction(it) } }
             .addAction(stop)
+            .apply {
+                // The lock screen gets the version that does not name the private app.
+                if (privateApp && notice.privateApp != null) {
+                    setVisibility(Notification.VISIBILITY_PRIVATE)
+                    setPublicVersion(mirroring(context, service, notice.copy(privateApp = null), nowRealtime, nowWall))
+                }
+            }
             .build()
     }
 
@@ -203,8 +214,13 @@ data class MirrorNotice(
     /** The device and protocol of the session, for the large icon. */
     val deviceId: String? = null,
     val protocol: Protocol? = null,
+    /** The private app in front (its label), while a private app holds the pause; never on the lock screen's version. */
+    val privateApp: String? = null,
 ) {
-    /** Pause / Reprendre is offered: not while lost, nor while the lock screen, the heat or a hidden app holds the pause. */
+    /**
+     * Pause / Reprendre is offered: not while lost, nor while the lock screen, the heat, a hidden app or a private app
+     * holds the pause.
+     */
     val canToggle: Boolean
         get() = status != SessionStatus.Lost && (status != SessionStatus.Paused || reason == PauseReason.User || reason == PauseReason.Call)
 
@@ -221,6 +237,7 @@ data class MirrorNotice(
                 retrying = status == SessionStatus.Lost && session.retry > 0,
                 deviceId = session.deviceId,
                 protocol = session.protocol,
+                privateApp = if (status == SessionStatus.Paused && session.pauseReason == PauseReason.Private) session.privateApp else null,
             )
         }
 

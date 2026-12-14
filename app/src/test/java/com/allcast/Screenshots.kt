@@ -52,3 +52,9 @@ fun ComposeContentTestRule.shot(
 
 /** Robolectric qualifiers of the mockups' frame. */
 const val MOCKUP_FRAME = "fr-w390dp-h844dp-xhdpi"
+
+/** Saves [bitmap] as `build/screenshots/<name>.png` (a picture made outside Compose: the TV card). */
+fun saveBitmap(name: String, bitmap: Bitmap) {
+    val dir = File(System.getProperty("screenshots.dir") ?: "build/screenshots").apply { mkdirs() }
+    File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+}

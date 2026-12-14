@@ -1,0 +1,49 @@
+package com.allcast.model
+
+/**
+ * The card the TV shows instead of the phone's screen (capture/TvCardArt.kt): while the cast is paused for a reason
+ * whose frozen picture could show something private, and while a private app is in front (Settings › « Private apps »).
+ * Its texts never name an app, a caller or a device.
+ */
+enum class TvCard {
+    /** « Paused / Resume from your phone. »: the user's pause, a call (the call is not named on the TV). */
+    Paused,
+
+    /** « Paused / Unlock your phone to resume. » */
+    Locked,
+
+    /** « Paused / Go back to the shared app on your phone to resume. » (single app out of sight). */
+    Hidden,
+
+    /** « Paused / The phone is cooling down. The picture comes back on its own. » */
+    Heat,
+
+    /** « Private app hidden / An app marked private is open on the phone… » */
+    Private;
+
+    companion object {
+        /** The card that stands for the pause [reason] on the TV. */
+        fun forPause(reason: PauseReason): TvCard = when (reason) {
+            PauseReason.User, PauseReason.Call -> Paused
+            PauseReason.Locked -> Locked
+            PauseReason.Hidden -> Hidden
+            PauseReason.Heat -> Heat
+            PauseReason.Private -> Private
+        }
+    }
+}
+
+/** Whether the private apps are watched during a cast (Settings › « Private apps »), and why not. */
+enum class PrivateGuard {
+    /** Not needed: a single-app cast, or no private app chosen. */
+    Off,
+
+    /** Watching the app in front: a private app is hidden on the TV. */
+    Watching,
+
+    /** No usage access: Allcast cannot tell which app is in front, nothing is hidden. */
+    NoAccess,
+
+    /** No GL relay on this phone: no card can be drawn; a private app freezes the last picture. */
+    NoCard,
+}

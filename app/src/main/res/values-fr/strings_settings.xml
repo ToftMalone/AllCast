@@ -27,7 +27,7 @@
     <string name="settings_sound_sub">Le son part avec l’image</string>
     <string name="settings_gallery">Photos en plein écran sur la TV</string>
     <string name="settings_gallery_sub">Pendant le partage d’écran, la photo ou la vidéo d’une galerie remplit la TV</string>
-    <string name="settings_gallery_access_sub">Demande l’accès aux données d’utilisation, pour savoir quand une galerie est ouverte. Allcast ne lit rien d’autre et ne garde rien.</string>
+    <string name="settings_gallery_access_sub">Demande l’accès aux données d’utilisation, pour savoir quelle appli est au premier plan. Allcast ne lit rien d’autre et ne garde rien.</string>
     <string name="settings_gallery_access">Autoriser l’accès</string>
     <string name="settings_awake">Écran toujours allumé</string>
     <string name="settings_awake_sub">Pendant une diffusion</string>
@@ -81,4 +81,24 @@
     <string name="settings_notif_pause">Pause</string>
     <string name="settings_notif_resume">Reprendre</string>
     <string name="settings_notif_stop">Arrêter</string>
+    <string name="settings_private">Applis privées</string>
+    <string name="settings_private_sub_none">Aucune : la TV montre toutes les applis</string>
+    <plurals name="settings_private_sub_count">
+        <item quantity="one">%d appli masquée sur la TV</item>
+        <item quantity="many">%d applis masquées sur la TV</item>
+        <item quantity="other">%d applis masquées sur la TV</item>
+    </plurals>
+    <string name="settings_private_sub_access">Demande l’accès aux données d’utilisation, pour savoir quelle appli est au premier plan</string>
+    <string name="settings_private_intro_title">Masquées sur la TV</string>
+    <string name="settings_private_intro_body">Pendant le partage de l’écran entier, la TV affiche « Appli privée masquée » à la place de ces applis, et leur son est coupé. Le tout premier instant après leur ouverture peut encore atteindre la TV, et l’écran des applis récentes d’Android peut montrer leur dernière image. Allcast ne garde que cette liste, sur ce téléphone.</string>
+    <string name="settings_private_single_app">Inutile quand vous partagez une seule appli : seule celle-ci va sur la TV.</string>
+    <string name="settings_private_access_title">Accès aux données d’utilisation nécessaire</string>
+    <string name="settings_private_access_body">Sans lui, Allcast ne sait pas quelle appli est au premier plan et ne masque rien. Il ne lit rien d’autre et ne garde rien.</string>
+    <string name="settings_private_search">Rechercher une appli</string>
+    <string name="settings_private_section_chosen">Masquées sur la TV</string>
+    <string name="settings_private_section_suggested">Suggérées</string>
+    <string name="settings_private_section_all">Toutes les applis</string>
+    <string name="settings_private_none_yet">Aucune pour l’instant : activez les applis à masquer.</string>
+    <string name="settings_private_loading">Chargement des applis…</string>
+    <string name="settings_private_no_match">Aucune appli ne correspond à « %1$s »</string>
 </resources>

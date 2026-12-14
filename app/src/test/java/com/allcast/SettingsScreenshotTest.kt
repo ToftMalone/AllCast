@@ -6,7 +6,14 @@ import com.allcast.cast.CastJournal
 import com.allcast.cast.CastJournal.Outcome
 import com.allcast.cast.CastJournal.Step
 import com.allcast.capture.focus.UsageAccess
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.compose.ui.graphics.asImageBitmap
+import com.allcast.data.AppEntry
 import com.allcast.data.AppSettings
+import com.allcast.data.InstalledApps
 import com.allcast.model.Protocol
 import com.allcast.data.ThemeMode
 import java.time.LocalDateTime
@@ -20,7 +27,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Réglages (design/spec/04 §4), the whole 390 × 1980 page, light and dark; its « Journal technique » page. */
+/**
+ * Réglages (design/spec/04 §4), the whole page, light and dark; its « Journal technique » and « Applis privées » pages.
+ * The « Reglages » shots differ from the mockup by the rows Allcast added (« Photos en plein écran sur la TV »,
+ * « Applis privées »), and by the sections it dropped.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = MOCKUP_FRAME, application = FakeApp::class)
@@ -51,6 +62,7 @@ class SettingsScreenshotTest {
                 setSoundOnTv(d.soundOnTv)
                 setKeepScreenOn(d.keepScreenOn)
                 setGalleryFullscreen(d.galleryFullscreen)
+                setPrivateApps(d.privateApps)
                 setHaptics(d.haptics)
             }
         }
@@ -70,7 +82,62 @@ class SettingsScreenshotTest {
     fun reglagesSansAccesUtilisation() = compose.shot("Reglages-acces-utilisation", nav = settings) { settingsAs(usageAccess = false) }
 
     @After
-    fun forgetUsageAccess() { UsageAccess.override = null }
+    fun forgetUsageAccess() {
+        UsageAccess.override = null
+        InstalledApps.override = null
+        InstalledApps.neverLoads = false
+    }
+
+    private val privatePage = NavState(page = Page.PrivateApps)
+
+    /** A round icon with the app's initial, for the fake apps. */
+    private fun icon(color: Int, letter: String): androidx.compose.ui.graphics.ImageBitmap {
+        val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawCircle(48f, 48f, 48f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        c.drawText(letter, 48f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE; textSize = 44f; textAlign = Paint.Align.CENTER })
+        return b.asImageBitmap()
+    }
+
+    /** Six apps, two of them private (Messages, Ma Banque), two more suggested (Discussions, Galerie). */
+    private fun privateApps(usageAccess: Boolean, loading: Boolean = false) {
+        settingsAs(usageAccess)
+        InstalledApps.neverLoads = loading
+        InstalledApps.override = listOf(
+            AppEntry("org.example.weather", "Météo", icon(0xFF3F7CC9.toInt(), "M"), false),
+            AppEntry("org.example.calendar", "Agenda", icon(0xFF2E8B57.toInt(), "A"), false),
+            AppEntry("org.example.chat", "Discussions", icon(0xFF7B5EA7.toInt(), "D"), true),
+            AppEntry("org.example.gallery", "Galerie", icon(0xFFE0864A.toInt(), "G"), true),
+            AppEntry("org.example.bank", "Ma Banque", icon(0xFF1F6F78.toInt(), "B"), false),
+            AppEntry("org.example.messages", "Messages", icon(0xFF3D8BD9.toInt(), "M"), true),
+        ).sortedBy { it.label }
+        runBlocking {
+            ApplicationProvider.getApplicationContext<FakeApp>().settings.setPrivateApps(setOf("org.example.messages", "org.example.bank"))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "+h1100dp")
+    fun applisPrivees() = compose.shot("Reglages-applis-privees", nav = privatePage) { privateApps(usageAccess = true) }
+
+    @Test
+    @Config(qualifiers = "+h1100dp-night")
+    fun applisPriveesSombre() = compose.shot("Reglages-applis-privees-sombre", dark = true, nav = privatePage) { privateApps(usageAccess = true) }
+
+    @Test
+    @Config(qualifiers = "+h1300dp")
+    fun applisPriveesSansAcces() = compose.shot("Reglages-applis-privees-sans-acces", nav = privatePage) { privateApps(usageAccess = false) }
+
+    @Test
+    @Config(qualifiers = "+h1300dp-night")
+    fun applisPriveesSansAccesSombre() = compose.shot("Reglages-applis-privees-sans-acces-sombre", dark = true, nav = privatePage) { privateApps(usageAccess = false) }
+
+    @Test
+    fun applisPriveesChargement() = compose.shot("Reglages-applis-privees-chargement", nav = privatePage) { privateApps(usageAccess = true, loading = true) }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun applisPriveesChargementSombre() = compose.shot("Reglages-applis-privees-chargement-sombre", dark = true, nav = privatePage) { privateApps(usageAccess = true, loading = true) }
 
     /** A Philips TV that refused Google Cast, then mirrored over AirPlay with a code (newest first). */
     private fun journal(vm: MainViewModel) {

@@ -16,6 +16,7 @@ import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStats
 import com.allcast.model.SessionStatus
+import com.allcast.model.TvCard
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -326,6 +327,11 @@ class CastController(
         var captureOff = false
         var receiverPaused = false
         var idle = false
+        /** The card the TV shows for the pause that holds (null: none, or none wanted), and the job that puts it up. */
+        var card: TvCard? = null
+        var cardJob: Job? = null
+        /** The capture was asked for a card and not told to drop it yet. */
+        var cardOnCapture = false
         val heat = ThermalGovernor()
         var heatStep = 0
         /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
@@ -536,6 +542,19 @@ class CastController(
                 }
             }
         }
+        // « Private apps »: a private app in sight is held as a pause; the phone's texts name it, the journal does not.
+        capture.privateApp?.let { app ->
+            run.scope.launch {
+                app.collect { label ->
+                    _session.update { it?.copy(privateApp = label) }
+                    hold(run, PauseReason.Private, label != null, if (label != null) "a private app is in front (whole screen)" else "no private app in front any more")
+                }
+            }
+        }
+        capture.privateGuard?.let { guard ->
+            run.scope.launch { guard.collect { g -> _session.update { it?.copy(privateGuard = g) } } }
+        }
+        _session.update { it?.copy(tvCard = capture.cardsOnTv) }
         capture.soundCarried?.let { carried ->
             run.scope.launch { carried.collect { c -> _session.update { it?.copy(soundCarried = c) } } }
         }
@@ -645,8 +664,9 @@ class CastController(
             log(run.device, run.impl.protocol, CastJournal.Step.Thermal, CastJournal.Outcome.Ok, detail = "thermal status ${g.status}: quality step ${run.heatStep} → ${g.step} ($what)")
             run.heatStep = g.step
             // A new encoder started while the capture is off would get no frame at all (the paused picture is not
-            // drawn again) and the TV nothing to repeat: the step waits for the capture to run (applyHolds).
-            if (!run.captureOff) capture.setHeatStep(g.step)
+            // drawn again) and the TV nothing to repeat: the step waits for the capture to run (applyHolds). With the
+            // TV card, the card is drawn into the new encoder at once: the step goes now.
+            if (!run.captureOff || capture.cardsOnTv) capture.setHeatStep(g.step)
             _session.update { it?.copy(heatStep = g.step) }
         }
         if (!g.critical) hold(run, PauseReason.Heat, false, "thermal status ${g.status}")
@@ -662,32 +682,38 @@ class CastController(
 
     /**
      * Puts the capture, the receiver and the session in step with [run]'s pauses and its loss: the capture stops
-     * encoding while any pause holds or the TV is lost; the receiver is told about pauses (not about a loss, it is
-     * gone); the session says the first reason (PauseReason.shown) and counts the paused time out of its clock.
+     * encoding the screen while any pause holds or the TV is lost; the receiver is told about pauses (not about a loss,
+     * it is gone); the session says the first reason (PauseReason.shown) and counts the paused time out of its clock.
+     *
+     * With the TV card (CaptureHandle.cardsOnTv), a pause shows its card ([TvCard.forPause]) instead of the frozen
+     * screen: the capture stops drawing the screen, draws the card and waits for its key frame, then the receiver is
+     * paused (Google Cast: once it acknowledged the card) and, when nothing is taken while paused, nothing more is
+     * encoded. A lost TV gets no card (it is gone).
      */
     private fun applyHolds(run: MirrorRun) {
         if (mirror !== run) return
-        val captureOff = run.holds.isNotEmpty() || run.lost
-        // Nothing at all is encoded when nobody takes the paused stream: the TV is lost or the phone too hot, or the
-        // receiver takes nothing while paused. Lifted before the pictures flow again, set once they stopped.
-        val idle = captureOff && (run.lost || PauseReason.Heat in run.holds ||
-            run.link?.connection?.capabilities?.framesWhilePaused == false)
-        if (!idle) setIdle(run, false)
-        if (captureOff != run.captureOff) {
-            run.captureOff = captureOff
-            // A heat step taken while it was off, before the frames flow again (a no-op when unchanged).
-            if (!captureOff) run.capture?.setHeatStep(run.heatStep)
-            run.capture?.setPaused(captureOff)
-            if (!captureOff) run.capture?.requestKeyFrame()
-        }
-        if (idle) setIdle(run, true)
-        val receiverPaused = run.holds.isNotEmpty()
-        if (!run.lost && receiverPaused != run.receiverPaused) {
-            run.receiverPaused = receiverPaused
-            run.link?.connection?.let { c -> run.scope.launch { c.setMirrorPaused(receiverPaused) } }
+        val capture = run.capture
+        val reason = PauseReason.shown(run.holds)
+        if (capture != null && capture.cardsOnTv && !run.lost) {
+            val want = reason?.let(TvCard::forPause)
+            when {
+                want != null && want != run.card -> showCard(run, capture, want)
+                want == null && run.card != null -> {
+                    run.cardJob?.cancel()
+                    run.cardJob = null
+                    run.card = null
+                    holdsWithoutCard(run)
+                }
+                want == null -> holdsWithoutCard(run)
+            }
+        } else {
+            // No card (no GL relay), or lost: the TV keeps the last picture, or is gone.
+            run.cardJob?.cancel()
+            run.cardJob = null
+            run.card = null
+            holdsWithoutCard(run)
         }
         val now = host.now()
-        val reason = PauseReason.shown(run.holds)
         _session.update { s ->
             if (s == null) return@update null
             val since = s.pausedSince
@@ -705,6 +731,71 @@ class CastController(
         }
     }
 
+    /** Nothing at all is encoded when nobody takes the paused stream: the TV lost, the phone too hot, or a receiver that takes nothing while paused. */
+    private fun idleWanted(run: MirrorRun): Boolean =
+        (run.holds.isNotEmpty() || run.lost) && (run.lost || PauseReason.Heat in run.holds ||
+            run.link?.connection?.capabilities?.framesWhilePaused == false)
+
+    /**
+     * Shows [card] on the TV for the pause that holds (entering a pause, or its reason changed): the idle lifted, the
+     * screen stopped, the card drawn and its key frame awaited, the receiver paused after it, then idle if wanted.
+     */
+    private fun showCard(run: MirrorRun, capture: CaptureHandle, card: TvCard) {
+        run.cardJob?.cancel()
+        run.card = card
+        setIdle(run, false)
+        if (!run.captureOff) {
+            run.captureOff = true
+            capture.setPaused(true)
+        }
+        run.cardOnCapture = true
+        run.cardJob = run.scope.launch {
+            val conn = run.link?.connection
+            // A receiver already paused (the reason changed) takes the new card's key frame: unpaused for it first.
+            if (run.receiverPaused && conn?.capabilities?.framesWhilePaused == false) {
+                run.receiverPaused = false
+                conn.setMirrorPaused(false)
+            }
+            val pts = capture.showCard(card)
+            if (pts == null) {
+                log(run.device, run.impl.protocol, CastJournal.Step.Pause, CastJournal.Outcome.Failed,
+                    detail = "the « Paused » card was not encoded in time: the TV keeps the last picture")
+            }
+            if (!run.lost) {
+                run.receiverPaused = true
+                run.link?.connection?.setMirrorPaused(true, pts)
+            }
+            if (idleWanted(run)) setIdle(run, true)
+        }
+    }
+
+    /** Today's steps without a card: the capture paused or resumed, idle, the receiver told. */
+    private fun holdsWithoutCard(run: MirrorRun) {
+        val captureOff = run.holds.isNotEmpty() || run.lost
+        // Nothing at all is encoded when nobody takes the paused stream: the TV is lost or the phone too hot, or the
+        // receiver takes nothing while paused. Lifted before the pictures flow again, set once they stopped.
+        val idle = idleWanted(run)
+        if (!idle) setIdle(run, false)
+        // The card goes before the screen comes back (a resume, or a TV back with nothing holding).
+        if (!captureOff && run.cardOnCapture) {
+            run.cardOnCapture = false
+            run.capture?.let { c -> run.scope.launch(start = CoroutineStart.UNDISPATCHED) { c.showCard(null) } }
+        }
+        if (captureOff != run.captureOff) {
+            run.captureOff = captureOff
+            // A heat step taken while it was off, before the frames flow again (a no-op when unchanged).
+            if (!captureOff) run.capture?.setHeatStep(run.heatStep)
+            run.capture?.setPaused(captureOff)
+            if (!captureOff) run.capture?.requestKeyFrame()
+        }
+        if (idle) setIdle(run, true)
+        val receiverPaused = run.holds.isNotEmpty()
+        if (!run.lost && receiverPaused != run.receiverPaused) {
+            run.receiverPaused = receiverPaused
+            run.link?.connection?.let { c -> run.scope.launch { c.setMirrorPaused(receiverPaused) } }
+        }
+    }
+
     /** Tells [run]'s capture to encode nothing at all ([idle]) or to encode again, when that changes. */
     private fun setIdle(run: MirrorRun, idle: Boolean) {
         if (run.idle == idle) return
@@ -716,8 +807,11 @@ class CastController(
     private fun setLost(run: MirrorRun, lost: Boolean, retry: Int) {
         if (run.lost != lost) {
             run.lost = lost
-            // A new link starts unpaused: tell it again.
-            if (!lost) run.receiverPaused = false
+            // A new link starts unpaused: tell it again (and show it the card again).
+            if (!lost) {
+                run.receiverPaused = false
+                run.card = null
+            }
             log(run.device, run.impl.protocol, CastJournal.Step.Pause, if (lost) CastJournal.Outcome.Started else CastJournal.Outcome.Ended,
                 detail = if (lost) "Lost: encoding stopped until the TV is back" else "Lost: the TV is back, encoding again")
         }
@@ -893,6 +987,10 @@ class CastController(
                 setIdle(run, false)
                 if (run.captureOff && run.holds.isEmpty()) {
                     run.captureOff = false
+                    if (run.cardOnCapture) {
+                        run.cardOnCapture = false
+                        capture.showCard(null)
+                    }
                     capture.setHeatStep(run.heatStep)
                     capture.setPaused(false)
                 }

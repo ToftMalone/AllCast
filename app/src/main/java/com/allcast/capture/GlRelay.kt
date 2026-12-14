@@ -10,6 +10,7 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -37,7 +38,10 @@ import java.util.concurrent.TimeUnit
  *   while the screen does not change (the gallery's photo detection needs to see a still photo);
  * - [setCrop]: only a part of the screen is drawn, as large as the frame allows (a gallery's photo, PhotoFrame.kt),
  *   with a short eased move from the full screen and back. The frame's size never changes: the encoder, its parameter
- *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike.
+ *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike;
+ * - [showCard]: a picture (the TV card, TvCardArt.kt) is drawn full frame instead of the screen, paused or not, at once
+ *   and again every [CARD_REPEAT_MS] (the encoder repeats a still frame for a second at most), and on every key frame
+ *   asked for ([redrawCard]); the screen's frames are still taken (and read back) but not drawn meanwhile.
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -51,6 +55,12 @@ class GlRelay private constructor(
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
     private var program = 0
     private var texture = 0
+    // The card: a GL_TEXTURE_2D drawn by its own program.
+    private var cardProgram = 0
+    private var cardTex = 0
+    private var cAPos = 0
+    private var cATex = 0
+    private var cUTex = 0
     private lateinit var surfaceTexture: SurfaceTexture
     lateinit var inputSurface: Surface
         private set
@@ -105,6 +115,20 @@ class GlRelay private constructor(
     private val drawResumed = Runnable {
         if (closed || frames == 0L) return@Runnable
         runCatching { drawOutput(System.nanoTime()) }.onFailure { Log.w(TAG, "resumed frame", it) }
+    }
+
+    /** A card is drawn instead of the screen ([showCard]). */
+    @Volatile var cardOn = false
+        private set
+
+    /** Draws the card again: the encoder repeats a still frame for a second at most, and a key frame may be asked. */
+    private val cardTick = object : Runnable {
+        override fun run() {
+            if (closed || !cardOn) return
+            runCatching { drawCard(System.nanoTime()) }.onFailure { Log.w(TAG, "card frame", it) }
+            handler.removeCallbacks(this)
+            handler.postDelayed(this, CARD_REPEAT_MS)
+        }
     }
 
     /** Readbacks go on a few times a second even when the screen sends no new frame. */
@@ -163,10 +187,14 @@ class GlRelay private constructor(
         check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext" }
         pbuffer = EGL14.eglCreatePbufferSurface(display, eglConfig, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) { "eglMakeCurrent" }
-        program = buildProgram()
+        program = buildProgram(VERTEX, FRAGMENT)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aTex = GLES20.glGetAttribLocation(program, "aTex")
         uTex = GLES20.glGetUniformLocation(program, "uTex")
+        cardProgram = buildProgram(VERTEX_2D, FRAGMENT_2D)
+        cAPos = GLES20.glGetAttribLocation(cardProgram, "aPos")
+        cATex = GLES20.glGetAttribLocation(cardProgram, "aTex")
+        cUTex = GLES20.glGetUniformLocation(cardProgram, "sTex")
         val t = IntArray(1)
         GLES20.glGenTextures(1, t, 0)
         texture = t[0]
@@ -223,6 +251,53 @@ class GlRelay private constructor(
         frameHeight = height
         content = rect
         pacer.intervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
+        // A new encoder while the card shows: it gets the card at once (ScreenCapture then gives it at the new size).
+        if (cardOn) runCatching { drawCard(System.nanoTime()) }.onFailure { Log.w(TAG, "card on new output", it) }
+    }
+
+    /**
+     * Draws [bitmap] full frame instead of the screen from now on, at once, paused or not, and returns its presentation
+     * time (ns, the encoder's output time × 1000); -1 when there is no encoder surface (or the GL thread did not
+     * answer). Null: the screen again (drawn at once unless [paused]); returns 0.
+     */
+    fun showCard(bitmap: Bitmap?): Long = runOnGlResult(-1L) {
+        if (bitmap == null) {
+            val was = cardOn
+            cardOn = false
+            handler.removeCallbacks(cardTick)
+            if (was && !paused) handler.post(drawResumed)
+            return@runOnGlResult 0L
+        }
+        if (cardTex == 0) {
+            val t = IntArray(1)
+            GLES20.glGenTextures(1, t, 0)
+            cardTex = t[0]
+        }
+        EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cardTex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        cardOn = true
+        if (pending) {
+            pending = false
+            handler.removeCallbacks(drawNewest)
+        }
+        handler.removeCallbacks(drawResumed)
+        val pts = if (encoderSurface == EGL14.EGL_NO_SURFACE) -1L else drawCard(System.nanoTime())
+        handler.removeCallbacks(cardTick)
+        handler.postDelayed(cardTick, CARD_REPEAT_MS)
+        pts
+    }
+
+    /** Draws the card again now (a key frame was asked for: it is the card's picture that must go). */
+    fun redrawCard() {
+        handler.post {
+            if (closed || !cardOn) return@post
+            runCatching { drawCard(System.nanoTime()) }.onFailure { Log.w(TAG, "card redraw", it) }
+        }
     }
 
     /** The display's size changed (rotation): the input buffers follow, and the picture's place in the frame. */
@@ -279,7 +354,7 @@ class GlRelay private constructor(
             }
             frames++
             newestTs = ts
-            if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
+            if (paused || cardOn || encoderSurface == EGL14.EGL_NO_SURFACE) return
             // Paced by the frames' own times, as the encoder drops them (KEY_MAX_FPS_TO_ENCODER), a little early allowed.
             if (pacer.onTime(ts)) {
                 drawOutput(ts)
@@ -299,7 +374,9 @@ class GlRelay private constructor(
             pending = false
             handler.removeCallbacks(drawNewest)
         }
-        if (paused || encoderSurface == EGL14.EGL_NO_SURFACE) return
+        if (encoderSurface == EGL14.EGL_NO_SURFACE) return
+        if (cardOn) { drawCard(ts); return }
+        if (paused) return
         val now = SystemClock.elapsedRealtime()
         val t = CropMath.ease(progress(now))
         val src = if (t >= 1f) cropTo else CropMath.lerp(cropFrom, cropTo, t)
@@ -318,6 +395,28 @@ class GlRelay private constructor(
         val pts = pacer.drawn(ts)
         EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
         EGL14.eglSwapBuffers(display, encoderSurface)
+    }
+
+    /** Draws the card full frame into the encoder's surface at [ts] (ns); returns its presentation time, -1 without a surface. */
+    private fun drawCard(ts: Long): Long {
+        if (encoderSurface == EGL14.EGL_NO_SURFACE || cardTex == 0) return -1L
+        EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
+        GLES20.glViewport(0, 0, frameWidth, frameHeight)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glUseProgram(cardProgram)
+        GLES20.glEnableVertexAttribArray(cAPos)
+        GLES20.glVertexAttribPointer(cAPos, 2, GLES20.GL_FLOAT, false, 0, QUAD)
+        GLES20.glEnableVertexAttribArray(cATex)
+        GLES20.glVertexAttribPointer(cATex, 2, GLES20.GL_FLOAT, false, 0, TEX_BITMAP)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cardTex)
+        GLES20.glUniform1i(cUTex, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        val pts = pacer.drawn(ts)
+        EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
+        EGL14.eglSwapBuffers(display, encoderSurface)
+        return pts
     }
 
     private fun readback(now: Long) {
@@ -350,19 +449,33 @@ class GlRelay private constructor(
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    private fun buildProgram(): Int {
+    private fun buildProgram(vertex: String, fragment: String): Int {
         fun shader(type: Int, src: String) = GLES20.glCreateShader(type).also {
             GLES20.glShaderSource(it, src)
             GLES20.glCompileShader(it)
         }
         val p = GLES20.glCreateProgram()
-        GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, VERTEX))
-        GLES20.glAttachShader(p, shader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT))
+        GLES20.glAttachShader(p, shader(GLES20.GL_VERTEX_SHADER, vertex))
+        GLES20.glAttachShader(p, shader(GLES20.GL_FRAGMENT_SHADER, fragment))
         GLES20.glLinkProgram(p)
         val ok = IntArray(1)
         GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
         check(ok[0] == GLES20.GL_TRUE) { "link: " + GLES20.glGetProgramInfoLog(p) }
         return p
+    }
+
+    private fun <T> runOnGlResult(fallback: T, block: () -> T): T {
+        if (Thread.currentThread() === thread) return block()
+        val done = CountDownLatch(1)
+        var result = fallback
+        handler.post {
+            try {
+                if (!closed) result = runCatching(block).onFailure { Log.w(TAG, "GL", it) }.getOrDefault(fallback)
+            } finally {
+                done.countDown()
+            }
+        }
+        return if (done.await(2, TimeUnit.SECONDS)) result else fallback
     }
 
     private fun runOnGl(block: () -> Unit) {
@@ -380,6 +493,9 @@ class GlRelay private constructor(
             handler.removeCallbacks(cropTick)
             handler.removeCallbacks(drawNewest)
             handler.removeCallbacks(drawResumed)
+            handler.removeCallbacks(cardTick)
+            cardOn = false
+            if (cardTex != 0) GLES20.glDeleteTextures(1, intArrayOf(cardTex), 0)
             runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
             runCatching { inputSurface.release() }
             runCatching { surfaceTexture.release() }
@@ -404,6 +520,8 @@ class GlRelay private constructor(
         /** The crop's move. */
         private const val CROP_MS = 350L
         private const val FRAME_MS = 16L
+        /** The card is drawn again this often: the encoder repeats a still frame for about a second only. */
+        const val CARD_REPEAT_MS = 1_000L
 
         private const val VERTEX = """
             attribute vec4 aPos;
@@ -419,6 +537,18 @@ class GlRelay private constructor(
             uniform samplerExternalOES sTex;
             void main() { gl_FragColor = texture2D(sTex, vTex); }
         """
+        private const val VERTEX_2D = """
+            attribute vec4 aPos;
+            attribute vec2 aTex;
+            varying vec2 vTex;
+            void main() { gl_Position = aPos; vTex = aTex; }
+        """
+        private const val FRAGMENT_2D = """
+            precision mediump float;
+            varying vec2 vTex;
+            uniform sampler2D sTex;
+            void main() { gl_FragColor = texture2D(sTex, vTex); }
+        """
 
         private fun floats(vararg v: Float): FloatBuffer =
             ByteBuffer.allocateDirect(v.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(v); position(0) }
@@ -426,6 +556,8 @@ class GlRelay private constructor(
         private val QUAD = floats(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
         private val QUAD_FLIPPED = floats(-1f, 1f, 1f, 1f, -1f, -1f, 1f, -1f)
         private val TEX = floats(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
+        /** A Bitmap's rows come top first: its bottom row at the quad's bottom. */
+        private val TEX_BITMAP = floats(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f)
 
         /** A relay for a [screenWidth] × [screenHeight] display, or null when EGL fails. */
         fun create(screenWidth: Int, screenHeight: Int): GlRelay? {

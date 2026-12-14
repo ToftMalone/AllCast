@@ -22,7 +22,7 @@
 
     <!-- En pause pour un appel, ou parce que le téléphone chauffe ; la qualité réduite parce qu’il chauffe. -->
     <string name="session_paused_call_title">En pause pendant l’appel</string>
-    <string name="session_paused_call_body">La TV garde la dernière image tant que l’appel sonne ou dure. La diffusion reprend quelques secondes après la fin de l’appel.</string>
+    <string name="session_paused_call_body">La TV affiche « En pause » tant que l’appel sonne ou dure. La diffusion reprend quelques secondes après la fin de l’appel.</string>
     <string name="session_paused_heat_title">En pause : le téléphone est trop chaud</string>
     <string name="session_paused_heat_body">La diffusion reprend dès que le téléphone a refroidi.</string>
     <string name="session_paused_hidden_title">La TV attend l’appli partagée</string>
@@ -87,4 +87,16 @@
     <string name="session_protected_preview">La TV reçoit une image noire</string>
     <string name="session_protected_title">Contenu protégé</string>
     <string name="session_protected_body">Cette appli interdit la copie de son écran : la TV reçoit une image noire. Lancez plutôt la vidéo depuis l’appli de la TV, ou avec le bouton Cast de l’appli.</string>
+    <string name="session_paused_call_body_frozen">La TV garde la dernière image tant que l’appel sonne ou dure. La diffusion reprend quelques secondes après la fin de l’appel.</string>
+    <string name="session_paused_frozen_title">La TV garde la dernière image</string>
+    <string name="session_paused_frozen_body">Ce téléphone ne peut pas dessiner l’écran « En pause » : la TV montre l’écran tel qu’il était à la mise en pause.</string>
+    <string name="session_paused_private_title">Appli privée masquée sur la TV</string>
+    <string name="session_paused_private_body">%1$s fait partie de vos applis privées : la TV affiche « Appli privée masquée » jusqu’à ce que vous la quittiez.</string>
+    <string name="session_paused_private_body_unnamed">Cette appli fait partie de vos applis privées : la TV affiche « Appli privée masquée » jusqu’à ce que vous la quittiez.</string>
+    <string name="session_chip_private">Applis privées masquées</string>
+    <string name="session_private_noaccess_title">Les applis privées ne sont pas masquées</string>
+    <string name="session_private_noaccess_body">Allcast a besoin de l’accès aux données d’utilisation pour savoir quelle appli est au premier plan.</string>
+    <string name="session_private_nocard_title">Applis privées : la TV garde la dernière image</string>
+    <string name="session_private_nocard_body">Ce téléphone ne peut pas dessiner l’écran « Appli privée masquée » : quand l’une d’elles s’ouvre, la TV s’arrête sur la dernière image, qui peut déjà montrer son premier instant.</string>
+    <string name="session_preview_card_a11y">Aperçu : la TV affiche « %1$s »</string>
 </resources>

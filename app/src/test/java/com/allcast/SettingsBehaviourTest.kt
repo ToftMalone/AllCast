@@ -1,7 +1,20 @@
 package com.allcast
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
+import com.allcast.capture.focus.UsageAccess
+import com.allcast.data.AppEntry
+import com.allcast.data.InstalledApps
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
@@ -13,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -41,5 +55,53 @@ class SettingsBehaviourTest {
         listOf("Protocoles", "Ordre de priorité", "Mes appareils", "Apple TV Chambre", "Ajouter par adresse IP").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun privateAppsRoundTripAndAToggleWritesTheSet() {
+        val app = ApplicationProvider.getApplicationContext<FakeApp>()
+        runBlocking {
+            app.settings.setOnboardingDone(true)
+            app.settings.setPrivateApps(setOf("org.example.bank"))
+            assertEquals(setOf("org.example.bank"), app.settings.settings.first().privateApps)
+            app.settings.setPrivateApps(emptySet())
+            assertEquals(emptySet<String>(), app.settings.settings.first().privateApps)
+        }
+        val icon = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        InstalledApps.override = listOf(
+            AppEntry("org.example.bank", "Ma Banque", icon, false),
+            AppEntry("org.example.messages", "Messages", icon, true),
+        )
+        UsageAccess.override = true
+        try {
+            val vm = MainViewModel(app)
+            vm.seedMockup()
+            vm.open(Page.PrivateApps)
+            compose.setContent { AllcastApp(vm, rose = true, systemBars = PaddingValues(top = 32.dp, bottom = 20.dp)) }
+            compose.waitForIdle()
+            // A row is a switch named by the app.
+            compose.onNode(hasText("Ma Banque") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertIsOff().performClick()
+            compose.waitForIdle()
+            assertEquals(setOf("org.example.bank"), privateAppsOnceWritten(app) { it.isNotEmpty() })
+            compose.onNode(hasText("Ma Banque") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertIsOn().performClick()
+            compose.waitForIdle()
+            assertEquals(emptySet<String>(), privateAppsOnceWritten(app) { it.isEmpty() })
+        } finally {
+            InstalledApps.override = null
+            UsageAccess.override = null
+        }
+    }
+
+    /** The settings are written off the main thread: lets real time pass while the main looper runs (as OnboardingFlowTest). */
+    private fun privateAppsOnceWritten(app: FakeApp, done: (Set<String>) -> Boolean): Set<String> {
+        var last = emptySet<String>()
+        repeat(80) {
+            compose.waitForIdle()
+            ShadowLooper.idleMainLooper()
+            last = runBlocking { app.settings.settings.first().privateApps }
+            if (done(last)) return last
+            Thread.sleep(25)
+        }
+        return last
     }
 }

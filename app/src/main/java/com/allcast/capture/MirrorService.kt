@@ -142,6 +142,8 @@ class MirrorService : Service() {
         val c = runCatching { ScreenCapture(
                 this, projection, req.soundOnTv, req.quality, req.maxLines,
                 app.settings.settings.map { it.galleryFullscreen },
+                source = req.source,
+                privateApps = app.settings.settings.map { it.privateApps },
             ) }
             .onFailure { Log.w(TAG, "capture", it) }.getOrNull()
         if (c == null) {

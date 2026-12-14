@@ -39,4 +39,26 @@ class CastNotificationsTest {
         // The attempts are over: « Se reconnecter » is up to the user.
         assertEquals("Diffusion interrompue" to "Connexion à TV du salon perdue", shown(live.copy(status = SessionStatus.Lost, retry = 0)))
     }
+
+    @Test fun aPrivateAppIsNamedOnThePhoneButNotOnTheLockScreen() {
+        val private = live.copy(status = SessionStatus.Paused, pauseReason = PauseReason.Private, pausedSince = 768_000, privateApp = "Ma Banque")
+        assertEquals("Appli privée masquée" to "Sur TV du salon · Appli privée masquée sur la TV : Ma Banque", shown(private))
+        val n = CastNotifications.mirroring(app, com.allcast.capture.MirrorService::class.java, MirrorNotice.of(private, "TV du salon"), 2_000, 0)
+        assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+        val public = n.publicVersion!!
+        assertEquals("Sur TV du salon · Appli privée masquée sur la TV", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // No Pause / Reprendre: only Arrêter.
+        assertEquals(1, n.actions.size)
+        // Its name not known: the unnamed text.
+        assertEquals(
+            "Appli privée masquée" to "Sur TV du salon · Appli privée masquée sur la TV",
+            shown(private.copy(privateApp = null)),
+        )
+    }
+
+    @Test fun theTileNeverNamesThePrivateApp() {
+        assertEquals("Appli privée masquée", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = true, privateApp = true))
+        assertEquals("En pause · TV du salon", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = true, privateApp = false))
+        assertEquals("TV du salon", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = false, privateApp = false))
+    }
 }

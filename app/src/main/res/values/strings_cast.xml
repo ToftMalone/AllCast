@@ -37,4 +37,15 @@
     <string name="cast_tile_lost">Connection lost</string>
     <string name="cast_tile_paused">Paused</string>
     <string name="cast_tile_paused_on">Paused · %1$s</string>
+    <string name="tvcard_paused_title">Paused</string>
+    <string name="tvcard_paused_body">Resume from your phone.</string>
+    <string name="tvcard_locked_body">Unlock your phone to resume.</string>
+    <string name="tvcard_hidden_body">Go back to the shared app on your phone to resume.</string>
+    <string name="tvcard_heat_body">The phone is cooling down. The picture comes back on its own.</string>
+    <string name="tvcard_private_title">Private app hidden</string>
+    <string name="tvcard_private_body">An app marked private is open on the phone. The picture comes back when you leave it.</string>
+    <string name="cast_notif_title_private">Private app hidden</string>
+    <string name="cast_notif_private">On %1$s · Private app hidden on the TV: %2$s</string>
+    <string name="cast_notif_private_unnamed">On %1$s · Private app hidden on the TV</string>
+    <string name="cast_tile_private">Private app hidden</string>
 </resources>

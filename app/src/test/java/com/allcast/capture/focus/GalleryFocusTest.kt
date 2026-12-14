@@ -17,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowUsageStatsManager
 
 /** Which app is in front and whether it is a gallery (« Photos en plein écran sur la TV »). */
 @RunWith(RobolectricTestRunner::class)
@@ -54,49 +55,162 @@ class GalleryFocusTest {
         assertEquals(setOf("org.example.gallery", "org.example.viewer"), GalleryApps.handlers(context.packageManager))
     }
 
-    @Test fun theAppInFrontIsTheLastResumed() {
-        val events = mutableListOf<Pair<Long, String>>()
-        var now = 10_000_000L
+    private fun ev(pkg: String, type: AppEvent.Type, at: Long, cls: String = "$pkg.Main") = AppEvent(pkg, cls, type, at)
+
+    /** A tracker over [events] (filtered by time as Android's query is), at [now]'s time. */
+    private class World(val now: LongArray = longArrayOf(10_000_000L)) {
+        val events = mutableListOf<AppEvent>()
         val asked = mutableListOf<LongRange>()
         val tracker = ForegroundTracker({ from, to ->
             asked += from..to
-            events.filter { it.first in from..to }.maxByOrNull { it.first }?.second
-        }, { now })
-        events += 9_000_000L to "com.allcast"
-        assertEquals("com.allcast", tracker.poll())
-        // The first look goes an hour back; the next ones from the last, with 2 s of overlap.
-        assertEquals(now - 3_600_000L, asked[0].first)
-        now += 500
-        events += now - 100 to "com.sec.android.gallery3d"
-        assertEquals("com.sec.android.gallery3d", tracker.poll())
-        assertEquals(10_000_000L - 2_000, asked[1].first)
-        // No event since: still in front.
-        now += 500
-        assertEquals("com.sec.android.gallery3d", tracker.poll())
-        tracker.reset()
-        assertNull(tracker.current)
+            events.filter { it.timeMs in from..to }.sortedBy { it.timeMs }
+        }, { now[0] })
+        fun at(t: Long) { now[0] = t }
     }
 
-    @Test fun usageEventsGiveTheLastActivityResumed() {
+    @Test fun theAppInFrontIsTheLastResumed() {
+        val w = World()
+        w.events += ev("com.allcast", AppEvent.Type.Resumed, 9_000_000L)
+        assertEquals("com.allcast", w.tracker.poll().current)
+        // The first look goes an hour back; the next ones from the last, with 2 s of overlap.
+        assertEquals(10_000_000L - 3_600_000L, w.asked[0].first)
+        w.at(10_000_500L)
+        w.events += ev("com.allcast", AppEvent.Type.Paused, 10_000_390L)
+        w.events += ev("com.sec.android.gallery3d", AppEvent.Type.Resumed, 10_000_400L)
+        w.events += ev("com.allcast", AppEvent.Type.Stopped, 10_000_450L)
+        val f = w.tracker.poll()
+        assertEquals("com.sec.android.gallery3d", f.current)
+        assertEquals(setOf("com.sec.android.gallery3d"), f.visible)
+        assertEquals(10_000_000L - 2_000, w.asked[1].first)
+        // No event since: still in front.
+        w.at(10_001_000L)
+        assertEquals("com.sec.android.gallery3d", w.tracker.poll().current)
+        w.tracker.reset()
+        assertNull(w.tracker.current)
+    }
+
+    @Test fun betweenTwoAppsBothAreInSightUntilTheFirstStops() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.tracker.poll()
+        w.at(10_000_100L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_050L)
+        w.events += ev("b", AppEvent.Type.Resumed, 10_000_080L)
+        assertEquals(Focus("b", setOf("a", "b")), w.tracker.poll())
+        w.at(10_000_200L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_150L)
+        assertEquals(Focus("b", setOf("b")), w.tracker.poll())
+    }
+
+    @Test fun splitScreenAndPictureInPictureStayInSight() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.tracker.poll()
+        // Split screen: the other half resumes, the first is only paused.
+        w.at(10_000_100L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_010L)
+        w.events += ev("b", AppEvent.Type.Resumed, 10_000_020L)
+        assertEquals(setOf("a", "b"), w.tracker.poll().visible)
+        // Picture-in-picture: paused, never stopped, while another app is in front.
+        w.at(10_060_000L)
+        w.events += ev("b", AppEvent.Type.Paused, 10_050_000L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_050_010L)
+        w.events += ev("c", AppEvent.Type.Resumed, 10_050_020L)
+        assertEquals(Focus("c", setOf("b", "c")), w.tracker.poll())
+    }
+
+    @Test fun aPackageIsInSightWhileAnyOfItsActivitiesIs() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L, "a.List")
+        w.tracker.poll()
+        w.at(10_000_100L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_010L, "a.List")
+        w.events += ev("a", AppEvent.Type.Resumed, 10_000_020L, "a.Detail")
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_030L, "a.List")
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        w.at(10_000_200L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_110L, "a.Detail")
+        w.events += ev("b", AppEvent.Type.Resumed, 10_000_120L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_130L, "a.Detail")
+        assertEquals(Focus("b", setOf("b")), w.tracker.poll())
+    }
+
+    @Test fun readingTheOverlapAgainChangesNothing() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.tracker.poll()
+        w.at(10_000_100L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_010L)
+        w.events += ev("b", AppEvent.Type.Resumed, 10_000_020L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_030L)
+        val once = w.tracker.poll()
+        // The next polls read the same events again (2 s of overlap): the same answer.
+        w.at(10_000_200L)
+        assertEquals(once, w.tracker.poll())
+        w.at(10_000_300L)
+        assertEquals(once, w.tracker.poll())
+        // An older event written late does not undo a newer one.
+        w.events += ev("a", AppEvent.Type.Resumed, 10_000_005L)
+        w.at(10_000_400L)
+        assertEquals(once, w.tracker.poll())
+    }
+
+    @Test fun theFirstLookKeepsTheLastResumedAndTheRecentlyPaused() {
+        val w = World()
+        // An hour of history: an activity never reported stopped, one paused long ago, one paused just now.
+        w.events += ev("stale", AppEvent.Type.Resumed, 7_000_000L)
+        w.events += ev("old", AppEvent.Type.Resumed, 8_000_000L)
+        w.events += ev("old", AppEvent.Type.Paused, 8_000_100L)
+        w.events += ev("pip", AppEvent.Type.Resumed, 9_990_000L)
+        w.events += ev("pip", AppEvent.Type.Paused, 9_995_000L)
+        w.events += ev("front", AppEvent.Type.Resumed, 9_995_100L)
+        assertEquals(Focus("front", setOf("front", "pip")), w.tracker.poll())
+    }
+
+    @Test fun visibleSinceGivesWhenTheAppCameInSight() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.tracker.poll()
+        assertEquals(9_999_000L, w.tracker.visibleSince("a"))
+        assertNull(w.tracker.visibleSince("b"))
+    }
+
+    @Test fun usageEventsReadResumedPausedAndStopped() {
         val usm = context.getSystemService(UsageStatsManager::class.java)
         val shadow = shadowOf(usm)
-        shadow.addEvent("com.google.android.apps.photos", 1_000L, UsageEvents.Event.ACTIVITY_RESUMED)
-        shadow.addEvent("com.google.android.apps.photos", 2_000L, UsageEvents.Event.ACTIVITY_PAUSED)
-        shadow.addEvent("com.android.launcher", 2_100L, UsageEvents.Event.ACTIVITY_RESUMED)
-        val resumed = ForegroundTracker.usageEvents(usm)
-        assertEquals("com.android.launcher", resumed(0, 3_000))
-        assertEquals("com.google.android.apps.photos", resumed(0, 1_500))
-        assertNull(resumed(2_500, 3_000))
+        fun add(pkg: String, cls: String, at: Long, type: Int) = shadow.addEvent(
+            ShadowUsageStatsManager.EventBuilder.buildEvent().setPackage(pkg).setClass(cls).setTimeStamp(at).setEventType(type).build(),
+        )
+        add("com.google.android.apps.photos", "Photos", 1_000L, UsageEvents.Event.ACTIVITY_RESUMED)
+        add("com.google.android.apps.photos", "Photos", 2_000L, UsageEvents.Event.ACTIVITY_PAUSED)
+        add("com.android.launcher", "Home", 2_100L, UsageEvents.Event.ACTIVITY_RESUMED)
+        add("com.google.android.apps.photos", "Photos", 2_200L, UsageEvents.Event.ACTIVITY_STOPPED)
+        add("com.android.launcher", "Home", 2_300L, UsageEvents.Event.SCREEN_INTERACTIVE)
+        val read = ForegroundTracker.usageEvents(usm)
+        assertEquals(
+            listOf(
+                AppEvent("com.google.android.apps.photos", "Photos", AppEvent.Type.Resumed, 1_000L),
+                AppEvent("com.google.android.apps.photos", "Photos", AppEvent.Type.Paused, 2_000L),
+                AppEvent("com.android.launcher", "Home", AppEvent.Type.Resumed, 2_100L),
+                AppEvent("com.google.android.apps.photos", "Photos", AppEvent.Type.Stopped, 2_200L),
+            ),
+            read(0, 3_000),
+        )
+        assertTrue(read(2_500, 3_000).isEmpty())
     }
 
     @Test fun aGalleryInFrontOnlyWithUsageAccess() {
         var granted = false
         var front = "com.sec.android.gallery3d"
-        val focus = GalleryFocus({ granted }, GalleryApps("com.allcast") { emptySet() }, ForegroundTracker({ _, _ -> front }))
+        val focus = GalleryFocus(
+            { granted }, GalleryApps("com.allcast") { emptySet() },
+            ForegroundTracker({ _, _ -> listOf(AppEvent(front, "$front.Main", AppEvent.Type.Resumed, 1L)) }),
+        )
         assertNull(focus.galleryInFront())
         granted = true
         assertEquals("com.sec.android.gallery3d", focus.galleryInFront())
-        front = "com.allcast"
-        assertNull(focus.galleryInFront())
+        assertEquals("com.sec.android.gallery3d", focus.galleryIn(focus.poll()?.current))
+        assertNull(focus.galleryIn("com.allcast"))
+        assertNull(focus.galleryIn(null))
     }
 }

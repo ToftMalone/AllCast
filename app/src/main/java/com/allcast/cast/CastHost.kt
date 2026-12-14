@@ -6,7 +6,9 @@ import android.graphics.Bitmap
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
 import com.allcast.model.Device
+import com.allcast.model.PrivateGuard
 import com.allcast.model.ScreenSource
+import com.allcast.model.TvCard
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,15 +40,35 @@ interface CaptureHandle : MirrorSource {
      */
     val contentHidden: StateFlow<Boolean>? get() = null
 
-    /** Stops sending new pictures (the encoder repeats the last one, the sound is silenced), or starts again. */
+    /**
+     * Stops sending new pictures of the screen (the sound is silenced), or starts again. With a card ([showCard]) the
+     * card goes first and stands for the screen; without one the encoder repeats the last picture.
+     */
     fun setPaused(paused: Boolean)
 
     /**
      * While paused or lost, encodes nothing at all ([idle]) rather than repeats and silence: the TV is gone or too hot,
      * or its protocol takes nothing while paused (ConnectionCapabilities.framesWhilePaused). The video encoder is
      * suspended, the sound is not encoded; lifted, the next picture is a key frame. Told before [setPaused] (false).
+     * With a card, set only once the card's key frame went ([showCard]), so that the TV keeps the card.
      */
     fun setIdle(idle: Boolean) {}
+
+    /** Whether this capture can show a card on the TV instead of the screen ([showCard]); false until it runs. */
+    val cardsOnTv: Boolean get() = false
+
+    /**
+     * Shows [card] instead of the screen (null: the screen again, at once). Returns the card's key frame time (µs, the
+     * encoder's output time) once it is encoded, or null: no relay, an idle encoder, or a second passed. A private app
+     * in sight ([privateApp]) keeps the Private card whatever is asked here.
+     */
+    suspend fun showCard(card: TvCard?): Long? = null
+
+    /** The private app in sight during a whole-screen cast (its label, never shown on the TV), null when none. */
+    val privateApp: StateFlow<String?>? get() = null
+
+    /** Whether the private apps are watched, and why not; null when the capture does not say. */
+    val privateGuard: StateFlow<PrivateGuard>? get() = null
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)
 

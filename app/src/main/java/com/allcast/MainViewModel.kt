@@ -45,6 +45,8 @@ sealed interface Page {
     data object Settings : Page
     /** Réglages › Journal technique: the casting core's last steps, in memory only. */
     data object Journal : Page
+    /** Réglages › Applis privées: the apps hidden on the TV during a whole-screen cast. */
+    data object PrivateApps : Page
 }
 
 data class NavState(
@@ -84,6 +86,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateSettings(block: suspend com.allcast.data.SettingsRepository.() -> Unit) {
         viewModelScope.launch { g.settings.block() }
+    }
+
+    private val _installedApps = kotlinx.coroutines.flow.MutableStateFlow<List<com.allcast.data.AppEntry>?>(null)
+
+    /** The phone's launchable apps for « Private apps », null until read ([loadInstalledApps]); in memory only. */
+    val installedApps: StateFlow<List<com.allcast.data.AppEntry>?> = _installedApps
+
+    /** Reads the launchable apps again (each time the page opens: apps come and go). */
+    fun loadInstalledApps() {
+        viewModelScope.launch {
+            _installedApps.value = runCatching { com.allcast.data.InstalledApps.launchable(g) }.getOrDefault(emptyList())
+        }
     }
 
     /** New versions from the GitHub releases (checked at every launch, as in All Radio Tools). */

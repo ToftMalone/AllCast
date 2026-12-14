@@ -15,6 +15,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasText
+import com.allcast.capture.focus.UsageAccess
+import com.allcast.data.AppEntry
+import com.allcast.data.InstalledApps
+import com.allcast.model.PauseReason
+import com.allcast.model.PrivateGuard
+import com.allcast.model.SessionStatus
 import com.allcast.model.Protocol
 import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSession
@@ -22,6 +31,7 @@ import com.allcast.model.ScreenSource
 import com.allcast.ui.AllcastApp
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,5 +110,41 @@ class AccessibilityTest {
         compose.onNodeWithText("Tous les appareils").performClick()
         compose.waitForIdle()
         assertEquals(Page.Home, vm.nav.value.page)
+    }
+
+    @Test fun thePausedCardIsDescribedAndAPrivateAppHasNoResume() {
+        start { vm ->
+            vm.seedSession(
+                ScreenSession(
+                    "tv-salon", Protocol.GoogleCast, ScreenSource.WholeScreen, SystemClock.elapsedRealtime(),
+                    status = SessionStatus.Paused, pauseReason = PauseReason.Private, pausedSince = SystemClock.elapsedRealtime(),
+                    tvCard = true, privateGuard = PrivateGuard.Watching, privateApp = "Messages",
+                ),
+            )
+            vm.navigate { NavState(selected = "tv-salon", page = Page.Session) }
+        }
+        compose.onNodeWithContentDescription("Aperçu : la TV affiche « Appli privée masquée »").assertExists()
+        compose.onNodeWithText("Messages fait partie de vos applis privées : la TV affiche « Appli privée masquée » jusqu’à ce que vous la quittiez.").assertExists()
+        compose.onNodeWithText("Reprendre").assertDoesNotExist()
+    }
+
+    @Test fun privateAppRowsAreSwitchesNamedByTheirAppAndBigEnough() {
+        val icon = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        InstalledApps.override = listOf(AppEntry("org.example.bank", "Ma Banque", icon, false))
+        UsageAccess.override = false
+        try {
+            start { it.open(Page.PrivateApps) }
+            val row = compose.onNode(hasText("Ma Banque") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            row.assertIsOff()
+            val size = row.fetchSemanticsNode().size
+            val density = compose.density.density
+            assertTrue(size.height / density >= 48f)
+            // Without usage access, the page says so and opens the settings.
+            compose.onNodeWithText("Accès aux données d’utilisation nécessaire").assertExists()
+            compose.onNodeWithText("Autoriser l’accès").assertExists()
+        } finally {
+            InstalledApps.override = null
+            UsageAccess.override = null
+        }
     }
 }

@@ -31,7 +31,7 @@
     <string name="settings_sound_sub">The sound goes with the picture</string>
     <string name="settings_gallery">Gallery photos fullscreen on the TV</string>
     <string name="settings_gallery_sub">While the screen is cast, a gallery’s photo or video fills the TV</string>
-    <string name="settings_gallery_access_sub">Needs usage access, to know when a gallery is open. Allcast reads nothing else and keeps nothing.</string>
+    <string name="settings_gallery_access_sub">Needs usage access, to know which app is in front. Allcast reads nothing else and keeps nothing.</string>
     <string name="settings_gallery_access">Allow usage access</string>
     <string name="settings_awake">Screen always on</string>
     <string name="settings_awake_sub">While casting</string>
@@ -88,4 +88,23 @@
     <string name="settings_notif_resume">Resume</string>
     <string name="settings_notif_stop">Stop</string>
     <string name="settings_tile_label" translatable="false">Allcast</string>
+    <string name="settings_private">Private apps</string>
+    <string name="settings_private_sub_none">None: the TV shows every app</string>
+    <plurals name="settings_private_sub_count">
+        <item quantity="one">%d app hidden on the TV</item>
+        <item quantity="other">%d apps hidden on the TV</item>
+    </plurals>
+    <string name="settings_private_sub_access">Needs usage access, to know which app is in front</string>
+    <string name="settings_private_intro_title">Hidden on the TV</string>
+    <string name="settings_private_intro_body">While you cast the whole screen, the TV shows “Private app hidden” instead of these apps, and their sound stays off. The very first moment after one opens may still reach the TV, and Android’s recent apps screen can show its last picture. Allcast keeps only this list, on this phone.</string>
+    <string name="settings_private_single_app">Not needed when you cast a single app: only that app goes to the TV.</string>
+    <string name="settings_private_access_title">Usage access needed</string>
+    <string name="settings_private_access_body">Without it, Allcast cannot tell which app is in front and hides nothing. It reads nothing else and keeps nothing.</string>
+    <string name="settings_private_search">Search apps</string>
+    <string name="settings_private_section_chosen">Hidden on the TV</string>
+    <string name="settings_private_section_suggested">Suggested</string>
+    <string name="settings_private_section_all">All apps</string>
+    <string name="settings_private_none_yet">None yet: switch on the apps to hide.</string>
+    <string name="settings_private_loading">Loading the apps…</string>
+    <string name="settings_private_no_match">No app matches “%1$s”</string>
 </resources>
