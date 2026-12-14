@@ -215,8 +215,7 @@ session where a single name is needed.
   « Arrêter » stops both.
 - Pause applies to both. With the TV card, each TV is paused at the card's key frame (`setMirrorPaused(true, pts)`);
   a TV added or reconnected during the pause gets the card drawn again. The capture goes idle only when every TV is
-  lost, on the heat pause, or when every connected TV has `framesWhilePaused` false and acknowledged its pause; never
-  while a TV is being added (it needs pictures to start), except on the heat pause.
+  lost, on the heat pause, or when every connected TV has `framesWhilePaused` false and acknowledged its pause.
 - Volume: the phone's volume keys drive the first live TV that takes a volume; a step moves each such TV by a step,
   an absolute level moves the first one there and the others by the same difference (clamped).
 - A live TV and a delayed one (AirPlay's HLS) may run together: the page says the delayed one is 15 to 20 s behind.
