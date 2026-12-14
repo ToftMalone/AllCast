@@ -45,7 +45,7 @@ class CastTileService : TileService() {
         job = s.launch {
             combine(app.cast.connect, app.cast.session) { c, s ->
                 val paused = s?.status == SessionStatus.Paused
-                TileView(TileMode.of(c, s), s?.tvs?.map { it.deviceId } ?: listOfNotNull(c?.deviceId), paused, paused && s?.pauseReason == PauseReason.Private)
+                TileView(TileMode.of(c, s), s?.tvs?.map { it.deviceId } ?: listOfNotNull(c?.deviceId), paused, paused && s.pauseReason == PauseReason.Private)
             }
                 .distinctUntilChanged()
                 .collect { render(it) }

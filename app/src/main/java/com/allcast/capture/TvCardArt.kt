@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withTranslation
 import com.allcast.R
 import com.allcast.model.TvCard
 import com.allcast.ui.components.CookieShape
@@ -40,7 +42,7 @@ object TvCardArt {
         val scale = min(1f, MAX_WIDTH.toFloat() / width)
         val w = maxOf(16, (width * scale).roundToInt())
         val h = maxOf(16, (height * scale).roundToInt())
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(w, h)
         val canvas = Canvas(bitmap)
         val cs = NeutralDark
         canvas.drawColor(cs.surface.toArgb())
@@ -75,10 +77,9 @@ object TvCardArt {
         // The cookie, and the glyph at its centre.
         val outline = CookieShape.C9.createOutline(Size(cookie, cookie), LayoutDirection.Ltr, Density(1f)) as Outline.Generic
         val path = outline.path.asAndroidPath()
-        canvas.save()
-        canvas.translate(cx - cookie / 2f, y)
-        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cs.surfaceContainerHighest.toArgb() })
-        canvas.restore()
+        canvas.withTranslation(cx - cookie / 2f, y) {
+            drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cs.surfaceContainerHighest.toArgb() })
+        }
         val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = res.getFont(R.font.material_symbols_rounded)
             fontVariationSettings = "'FILL' 1"

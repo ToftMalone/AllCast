@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -588,7 +589,9 @@ class CastController(
         withContext(NonCancellable) {
             try {
                 host.stopCapture(run.capture)
-                run.targets.toList().map { t -> run.scope.launch(NonCancellable) { releaseLink(t, "closed by Allcast") } }.forEach { it.join() }
+                // Every TV at once, on the run's own dispatcher, out of reach of the run's cancellation (below).
+                val on = run.scope.coroutineContext.minusKey(Job)
+                supervisorScope { run.targets.toList().map { t -> launch(on) { releaseLink(t, "closed by Allcast") } }.forEach { it.join() } }
                 run.scope.cancel()
             } finally {
                 releasing -= run

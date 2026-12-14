@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.Display
 import android.view.Surface
+import androidx.core.graphics.scale
 import com.allcast.cast.CaptureHandle
 import com.allcast.cast.CaptureStats
 import com.allcast.cast.VideoMode
@@ -244,7 +245,7 @@ class ScreenCapture(
             val granted = f?.granted() == true
             updateGuard(granted)
             // One read of the usage events serves the gallery and the private apps.
-            val polled: Focus? = if (granted) f?.poll() else { f?.tracker?.reset(); null }
+            val polled: Focus? = if (granted) f.poll() else { f?.tracker?.reset(); null }
             val state = if (guard && polled != null) {
                 privateWatch.update(polled.visible, privateSet, System.currentTimeMillis(), polled.current)
             } else {
@@ -700,7 +701,7 @@ class ScreenCapture(
         val ns = r.showCard(bmp)
         // What the TV shows, for the session page.
         val pw = PREVIEW_CARD_WIDTH
-        _preview.value = runCatching { Bitmap.createScaledBitmap(bmp, pw, maxOf(1, pw * bmp.height / bmp.width), true) }.getOrNull()
+        _preview.value = runCatching { bmp.scale(pw, maxOf(1, pw * bmp.height / bmp.width)) }.getOrNull()
         return ns
     }
 
