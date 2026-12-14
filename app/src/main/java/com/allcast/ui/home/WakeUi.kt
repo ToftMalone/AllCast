@@ -39,7 +39,8 @@ fun WakeControl(state: WakeState?, name: String, onWake: () -> Unit, fg: Color, 
     Column(modifier.fillMaxWidth()) {
         when (state) {
             WakeState.Sending, WakeState.Waiting -> Row(
-                Modifier.fillMaxWidth().height(48.dp),
+                // Read by TalkBack when the button turns into it: the tap did something.
+                Modifier.fillMaxWidth().height(48.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
             ) {

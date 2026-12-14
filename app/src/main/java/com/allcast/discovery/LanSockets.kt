@@ -45,6 +45,15 @@ class LanSockets private constructor(
     /** The phone's own addresses on [iface], read once at open: its own mDNS responder never counts as « someone ». */
     private var own: Set<String> = emptySet()
 
+    /** Senders already looked up among the phone's interfaces (any of them, not only [iface], which may be unknown). */
+    private val ownSeen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * The query socket opened: without it [sendMdns] sends nothing, so the network check's probes never went out and
+     * silence proves nothing.
+     */
+    override val canQuery: Boolean get() = mdnsQuery != null
+
     private fun open(bind: (DatagramSocket) -> Unit) {
         own = runCatching { iface?.inetAddresses?.toList()?.mapNotNull { it.hostAddress }?.toSet() }.getOrNull().orEmpty()
         mdnsQuery = sender(ttl = 255, bind)?.also { s -> receive(s, "mdns-q") { p -> mdns(p, legacyUnicast = true) } }
@@ -57,8 +66,16 @@ class LanSockets private constructor(
      */
     private fun mdns(p: DatagramPacket, legacyUnicast: Boolean) {
         if (p.port != Mdns.PORT) return
-        val from = p.address?.hostAddress?.takeIf { it !in own }
+        val from = p.address?.let { a -> a.hostAddress?.takeIf { it !in own && !isOwn(a, it) } }
         sink.onMdns(p.data, p.length, legacyUnicast, from)
+    }
+
+    /** Whether [a] is one of the phone's own addresses on any interface (cached per address, capped). */
+    private fun isOwn(a: InetAddress, key: String): Boolean {
+        ownSeen[key]?.let { return it }
+        val mine = isLocalAddress(a)
+        if (ownSeen.size < MAX_OWN_CACHE) ownSeen[key] = mine
+        return mine
     }
 
     /** Binds [s] to the Wi-Fi network; a refusal is remembered ([bindRefused]) and thrown on. */
@@ -81,9 +98,9 @@ class LanSockets private constructor(
             s.timeToLive = ttl
             // Its own queries are not looped back to the phone. A refusal leaves the loopback on (the listener reads
             // them as any other query) rather than the socket out: without it no query is sent at all.
-            runCatching { noLoopback(s) }.onFailure { Log.w(TAG, "multicast loopback: $it") }
+            runCatching { noLoopback(s) }.onFailure { warn("multicast loopback: $it") }
         }
-    }.onFailure { Log.w(TAG, "sender socket: $it") }.getOrNull()
+    }.onFailure { warn("sender socket: $it") }.getOrNull()
 
     /** IP_MULTICAST_LOOP off: DatagramSocket.setOption is Android 13+; before, setLoopbackMode(true) disables it. */
     private fun noLoopback(s: MulticastSocket) {
@@ -103,7 +120,7 @@ class LanSockets private constructor(
             bindTo(s, bind)
             s.joinGroup(group, iface)
         }
-    }.onFailure { Log.w(TAG, "listener $port: $it") }.getOrNull()
+    }.onFailure { warn("listener $port: $it") }.getOrNull()
 
     private fun track(s: DatagramSocket) = synchronized(sockets) {
         if (closed) { s.close(); error("closed") }
@@ -154,6 +171,20 @@ class LanSockets private constructor(
 
     companion object {
         private const val TAG = "AllcastLan"
+        private const val MAX_OWN_CACHE = 256
+
+        /** A warning in logcat; never throws (the plain-JVM tests open these sockets without Android's Log). */
+        private fun warn(message: String) {
+            runCatching { Log.w(TAG, message) }
+        }
+
+        /**
+         * Whether [a] belongs to one of the phone's interfaces: the phone's own mDNS responder (Android's, or another
+         * app's advertisement) must never count as another device for the network check, even when [iface] is unknown.
+         * An error counts as « not the phone's ».
+         */
+        internal fun isLocalAddress(a: InetAddress): Boolean =
+            a.isLoopbackAddress || runCatching { NetworkInterface.getByInetAddress(a) != null }.getOrDefault(false)
 
         /**
          * Opens the sockets on the interface [ifaceName] (the Wi-Fi network's), each bound with [bind]; incoming
