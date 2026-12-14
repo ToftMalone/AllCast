@@ -61,7 +61,9 @@ import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
 import com.allcast.model.PauseReason
+import com.allcast.model.HelpTopic
 import com.allcast.model.PrivateGuard
+import com.allcast.ui.help.HelpLink
 import com.allcast.model.TvCard
 import com.allcast.capture.TvCardArt
 import com.allcast.capture.focus.UsageAccess
@@ -181,6 +183,11 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
                     onClick = { menu = false; vm.openAddTv() },
                 )
                 DropdownMenuItem(
+                    text = { Text(S(R.string.help_menu), style = Txt.body) },
+                    leadingIcon = { Symbol(Sym.Help, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
+                    onClick = { menu = false; vm.openHelp() },
+                )
+                DropdownMenuItem(
                     text = { Text(S(R.string.session_menu_settings), style = Txt.body) },
                     leadingIcon = { Symbol(Sym.Settings, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
                     onClick = { menu = false; vm.open(Page.Settings) },
@@ -212,16 +219,22 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PreviewCard(session, session.soundToTv(settings.soundOnTv), vm.sessionPreview.collectAsStateWithLifecycle().value)
+        PreviewCard(session, session.soundToTv(settings.soundOnTv), vm.sessionPreview.collectAsStateWithLifecycle().value, vm::openHelp)
         if (protected) {
             TintedBanner(
                 Sym.ShieldLock,
                 S(R.string.session_protected_title),
                 S(R.string.session_protected_body),
                 AllcastTheme.protocols.warning,
+                action = {
+                    HelpLink(
+                        S(R.string.help_link_why_black), HelpTopic.Black, vm::openHelp,
+                        Modifier.offset(x = (-12).dp), color = AllcastTheme.protocols.warning,
+                    )
+                },
             )
         }
-        PauseBanner(session)
+        PauseBanner(session, vm::openHelp)
         MixedDelayBanner(session, vm)
         // The lock screen's, the heat's and the hidden app's pauses end on their own: no Reprendre for them.
         val canToggle = session.pauseReason.let { it == null || it == PauseReason.User || it == PauseReason.Call }
@@ -250,6 +263,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 soundToTv = session.soundToTv(settings.soundOnTv),
                 onReconnect = vm::reconnectTv,
                 onRemove = vm::removeTv,
+                onHelp = vm::openHelp,
             )
         }
         if (!protected) {
@@ -272,6 +286,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             deviceOf = vm::device,
             wifiLink = wifiLink,
             onWatchWifi = vm::watchWifiLink,
+            onHelp = vm::openHelp,
         )
     }
 }
@@ -283,15 +298,23 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
  * an exit animation: the private app's name never stays on the (mirrored) page after it left.
  */
 @Composable
-private fun PauseBanner(session: ScreenSession) {
+private fun PauseBanner(session: ScreenSession, onHelp: (HelpTopic) -> Unit) {
     val warning = AllcastTheme.protocols.warning
+    // What the TV shows instead, and why the frozen picture stays: Help's « What the TV shows during a pause ».
+    val pausedHelp: @Composable () -> Unit = {
+        HelpLink(S(R.string.help_link_paused), HelpTopic.Paused, onHelp, Modifier.offset(x = (-12).dp), color = warning)
+    }
     val live = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
     val frozen = session.tvCard == false
     val context = LocalContext.current
     when {
         // No card on this phone: the TV stops on the last picture, and the page says so rather than « hidden ».
         session.pauseReason == PauseReason.Private && frozen ->
-            TintedBanner(Sym.VisibilityOff, S(R.string.session_private_nocard_title), S(R.string.session_private_nocard_body), warning, live)
+            TintedBanner(
+                Sym.VisibilityOff, S(R.string.session_private_nocard_title), S(R.string.session_private_nocard_body), warning, live,
+                action = pausedHelp,
+            )
+        // In the banner, so the link leaves with it (and with the app's name) as soon as the private app does.
         session.pauseReason == PauseReason.Private ->
             TintedBanner(
                 Sym.VisibilityOff,
@@ -299,6 +322,12 @@ private fun PauseBanner(session: ScreenSession) {
                 session.privateApp?.let { S(R.string.session_paused_private_body, it) } ?: S(R.string.session_paused_private_body_unnamed),
                 AllcastTheme.accent.accent,
                 live,
+                action = {
+                    HelpLink(
+                        S(R.string.help_link_private_apps), HelpTopic.PrivateApps, onHelp,
+                        Modifier.offset(x = (-12).dp), color = AllcastTheme.accent.accent,
+                    )
+                },
             )
         session.pauseReason == PauseReason.Call ->
             TintedBanner(
@@ -307,13 +336,17 @@ private fun PauseBanner(session: ScreenSession) {
                 S(if (frozen) R.string.session_paused_call_body_frozen else R.string.session_paused_call_body),
                 AllcastTheme.accent.accent,
                 live,
+                action = if (frozen) pausedHelp else null,
             )
         session.pauseReason == PauseReason.Heat ->
             TintedBanner(Sym.Pause, S(R.string.session_paused_heat_title), S(R.string.session_paused_heat_body), warning, live)
         session.pauseReason == PauseReason.Hidden ->
             TintedBanner(Sym.Pause, S(R.string.session_paused_hidden_title), S(R.string.session_paused_hidden_body), AllcastTheme.accent.accent, live)
         frozen && session.status == SessionStatus.Paused ->
-            TintedBanner(Sym.Pause, S(R.string.session_paused_frozen_title), S(R.string.session_paused_frozen_body), warning, live)
+            TintedBanner(
+                Sym.Pause, S(R.string.session_paused_frozen_title), S(R.string.session_paused_frozen_body), warning, live,
+                action = pausedHelp,
+            )
         session.privateGuard == PrivateGuard.NoAccess ->
             TintedBanner(
                 Sym.VisibilityOff,
@@ -331,7 +364,10 @@ private fun PauseBanner(session: ScreenSession) {
                 },
             )
         session.privateGuard == PrivateGuard.NoCard ->
-            TintedBanner(Sym.VisibilityOff, S(R.string.session_private_nocard_title), S(R.string.session_private_nocard_body), warning, live)
+            TintedBanner(
+                Sym.VisibilityOff, S(R.string.session_private_nocard_title), S(R.string.session_private_nocard_body), warning, live,
+                action = pausedHelp,
+            )
         session.heatStep > 0 ->
             TintedBanner(
                 Sym.Speed,
@@ -345,7 +381,7 @@ private fun PauseBanner(session: ScreenSession) {
 
 /** The hero card: live chip and « Ce que voit la TV », the picture, and what is sent (source, sound). */
 @Composable
-private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: android.graphics.Bitmap?) {
+private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: android.graphics.Bitmap?, onHelp: (HelpTopic) -> Unit) {
     val elapsed = rememberElapsed(session)
     val paused = session.status == SessionStatus.Paused
     HeroCard {
@@ -387,6 +423,13 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: and
             if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_chip_sound_tv))
             else InfoChip(Sym.VolumeOff, S(R.string.session_chip_sound_phone))
             if (session.privateGuard == PrivateGuard.Watching) InfoChip(Sym.VisibilityOff, S(R.string.session_chip_private))
+            // One TV on a delayed stream: why it is behind (with two, the banner under the card says it).
+            if (session.tvs.size == 1 && session.tvs[0].delayed) {
+                InfoChip(
+                    Sym.Timer, S(R.string.castflow_chip_delayed),
+                    onClick = { onHelp(HelpTopic.Delay) }, onClickLabel = S(R.string.help_open_label),
+                )
+            }
         }
     }
 }
@@ -609,7 +652,10 @@ private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device)
                 )
             },
             secondary = {
-                SmallTextButton(S(R.string.session_stop_cast), onClick = { haptics.confirm(); vm.stopSession() }, color = accent.accent)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    SmallTextButton(S(R.string.session_stop_cast), onClick = { haptics.confirm(); vm.stopSession() }, color = accent.accent)
+                    HelpLink(S(R.string.help_link_lost), HelpTopic.Lost, vm::openHelp, color = accent.accent)
+                }
             },
         )
     }
@@ -670,5 +716,11 @@ private fun MixedDelayBanner(session: ScreenSession, vm: MainViewModel) {
         S(R.string.session_mixed_body),
         AllcastTheme.protocols.warning,
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        action = {
+            HelpLink(
+                S(R.string.help_link_delay), HelpTopic.Delay, vm::openHelp,
+                Modifier.offset(x = (-12).dp), color = AllcastTheme.protocols.warning,
+            )
+        },
     )
 }

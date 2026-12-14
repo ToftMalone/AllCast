@@ -1,6 +1,9 @@
 package com.allcast.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -11,10 +14,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.material3.ripple
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,20 +46,43 @@ fun StatusChip(text: String, dot: Color, modifier: Modifier = Modifier, blink: B
     }
 }
 
-/** h32 r10 chip on `surface`: 18 dp accent icon + RF 13/18 500. */
+/**
+ * h32 r10 chip on `surface`: 18 dp accent icon + RF 13/18 500. With [onClick] it is a button (48 dp to the touch, the
+ * ripple kept in its r10), named by its text and [onClickLabel], with a trailing 16 dp `help` that says it opens
+ * something.
+ */
 @Composable
-fun InfoChip(icon: String, text: String, modifier: Modifier = Modifier, iconTint: Color = AllcastTheme.accent.accent, iconFilled: Boolean = true) {
+fun InfoChip(
+    icon: String,
+    text: String,
+    modifier: Modifier = Modifier,
+    iconTint: Color = AllcastTheme.accent.accent,
+    iconFilled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier
             .height(32.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .then(
+                if (onClick == null) Modifier.clip(shape)
+                else Modifier
+                    .touchArea(vertical = 8.dp)
+                    .clickable(source, indication = null, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+                    .padding(vertical = 8.dp)
+                    .clip(shape),
+            )
             .background(cs.surface)
+            .then(if (onClick == null) Modifier else Modifier.indication(source, ripple()))
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Symbol(icon, size = 18.dp, filled = iconFilled, tint = iconTint, description = null)
         Text(text, style = Txt.statusLabel, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (onClick != null) Symbol(com.allcast.ui.theme.Sym.Help, size = 16.dp, tint = cs.onSurfaceVariant, description = null)
     }
 }
 

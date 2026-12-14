@@ -144,6 +144,7 @@ fun DeviceCard(
     canWake: Boolean = false,
     wakeState: WakeState? = null,
     onWake: () -> Unit = {},
+    onHelp: ((com.allcast.model.HelpTopic) -> Unit)? = null,
 ) {
     val roles = AllcastTheme.protocols[protocol]
     val bounds = LocalCardBounds.current
@@ -222,7 +223,7 @@ fun DeviceCard(
                     if (choices.isNotEmpty() && chosen != null) {
                         ProtocolChoices(choices, chosen, onChoose, roles, Modifier.padding(top = 14.dp))
                     }
-                    if (canWake) WakeControl(wakeState, device.name, onWake, fg = roles.onContainer, modifier = Modifier.padding(top = 14.dp))
+                    if (canWake) WakeControl(wakeState, device.name, onWake, fg = roles.onContainer, modifier = Modifier.padding(top = 14.dp), onHelp = onHelp)
                     ProvideAccent(protocol) {
                         ExpressButton(
                             S(if (hero) R.string.home_action_mirror else R.string.home_action_mirror_short),

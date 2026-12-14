@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.MainViewModel
+import com.allcast.model.HelpTopic
+import com.allcast.ui.help.HelpLink
 import com.allcast.R
 import com.allcast.capture.focus.UsageAccess
 import com.allcast.data.AppEntry
@@ -113,7 +115,16 @@ fun PrivateAppsScreen(vm: MainViewModel) {
             ),
         ) {
             item(key = "intro") {
-                TintedBanner(Sym.VisibilityOff, S(R.string.settings_private_intro_title), S(R.string.settings_private_intro_body), cs.primary)
+                TintedBanner(
+                    Sym.VisibilityOff, S(R.string.settings_private_intro_title), S(R.string.settings_private_intro_body), cs.primary,
+                    // Help's topic: what reaches the TV anyway, and why a single app needs none of this.
+                    action = {
+                        HelpLink(
+                            S(R.string.help_link_private_apps), HelpTopic.PrivateApps, vm::openHelp,
+                            Modifier.offset(x = (-12).dp),
+                        )
+                    },
+                )
             }
             if (!granted) item(key = "access") {
                 Column(Modifier.padding(top = 12.dp)) {

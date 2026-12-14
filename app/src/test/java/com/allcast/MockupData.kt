@@ -78,6 +78,16 @@ object MockupData {
         wake = com.allcast.model.WakeTarget("A0:B1:C2:D3:E4:F5", "192.168.1.50", com.allcast.model.WakeSource.Samsung),
     )
 
+    /**
+     * Not in the mockups: a TV whose AirPlay receiver takes only a video stream by URL (HLS: features bits 0 and 4, no
+     * live screen), so Allcast mirrors to it 15 to 20 s late.
+     */
+    val delayedTv = Device(
+        "tv-bureau", "TV Bureau – LG", DeviceKind.Tv,
+        listOf(Endpoint(Protocol.AirPlay, "192.168.1.60", 7000, delayed, attributes = mapOf("features" to "0x11"))),
+        state = DeviceState.Idle,
+    )
+
     /** The mockup's mountain lake, the picture of the session's preview. */
     val screenPicture: Bitmap by lazy { MockupArt.Lake.toBitmap() }
 

@@ -320,6 +320,7 @@ private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
     Page.Journal -> S(R.string.settings_journal)
     Page.PrivateApps -> S(R.string.settings_private)
     Page.AddTv -> S(R.string.session_add_title)
+    is Page.Help -> S(R.string.help_title)
 }
 
 @Composable
@@ -349,6 +350,7 @@ private fun PageContent(vm: MainViewModel, p: Page) {
         Page.Journal -> JournalScreen(vm)
         Page.PrivateApps -> PrivateAppsScreen(vm)
         Page.AddTv -> com.allcast.ui.session.AddTvScreen(vm)
+        is Page.Help -> com.allcast.ui.help.HelpScreen(vm, p.topic)
     }
 }
 

@@ -18,10 +18,4 @@
     <string name="other_miracast_open_cast">Open cast settings</string>
     <string name="other_miracast_open_failed">Android’s cast settings could not be opened</string>
     <string name="other_miracast_smart_view_failed">Smart View did not open: swipe down from the top of the screen and tap Smart View in Quick settings.</string>
-    <string name="other_miracast_help_title">Miracast</string>
-    <string name="other_miracast_help_1">If the TV does not show up, turn it on and pick its “Screen Mirroring” source.</string>
-    <string name="other_miracast_help_2">Keep the phone’s Wi-Fi on, even if the TV is on another network.</string>
-    <string name="other_miracast_help_3">Allcast does not drive this cast: stop it from Android’s tool.</string>
-
-    <string name="other_help_ok">Got it</string>
 </resources>

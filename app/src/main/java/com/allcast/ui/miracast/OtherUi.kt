@@ -3,7 +3,6 @@ package com.allcast.ui.miracast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,14 +20,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
-import com.allcast.R
 import com.allcast.ui.components.Hairline
 import com.allcast.ui.components.SectionCard
-import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
-import com.allcast.util.S
 
 /**
  * The style laid out as the mockups' CSS does: the extra leading of a line split evenly above and below it, and kept on
@@ -76,28 +71,4 @@ private fun StepRow(number: Int, text: String) {
         NumberBadge(number)
         Text(text, Modifier.weight(1f), style = Txt.stepLabel.css, color = cs.onSurface)
     }
-}
-
-/**
- * Help of the « Aide » buttons (Miracast): a dialog with a title and numbered steps. The mockups give the
- * button no target; this is the smallest real help.
- */
-@Composable
-fun StepsHelpDialog(title: String, steps: List<String>, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { SmallTextButton(S(R.string.other_help_ok), onDismiss) },
-        title = { Text(title, style = Txt.topBarTitle.css, color = cs.onSurface) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                steps.forEachIndexed { i, step ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        NumberBadge(i + 1)
-                        Text(step, Modifier.weight(1f), style = Txt.body.css, color = cs.onSurfaceVariant)
-                    }
-                }
-            }
-        },
-        containerColor = cs.surfaceContainerHigh,
-    )
 }

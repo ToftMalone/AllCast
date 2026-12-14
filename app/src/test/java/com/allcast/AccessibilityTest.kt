@@ -177,4 +177,24 @@ class AccessibilityTest {
         compose.onNodeWithText("Wi-Fi 4 (802.11n)").assertExists()
         compose.onNodeWithText("Liaison Wi-Fi faible").assertExists()
     }
+
+    // Help.
+
+    @Test fun helpTopicsAreButtonsWithTheirStateAndTitlesAreHeadings() {
+        start { it.openHelp() }
+        val sections = com.allcast.ui.help.helpSections(android.os.Build.VERSION.SDK_INT, false)
+        val res = app.resources
+        sections.forEach { section ->
+            compose.onNode(hasText(res.getString(section.title)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+            section.entries.forEach { e ->
+                compose.onNode(hasText(res.getString(e.title)))
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Fermé"))
+                    .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            }
+        }
+        // A topic's header reaches 48 dp to the touch.
+        val header = compose.onNodeWithText("Image noire sur la TV").fetchSemanticsNode()
+        with(compose.density) { assertTrue(header.touchBoundsInRoot.height.toDp() >= 48.dp) }
+    }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +19,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.allcast.R
 import com.allcast.discovery.WakeState
+import com.allcast.model.HelpTopic
+import com.allcast.ui.help.HelpLink
 import com.allcast.ui.components.CircularSpinner
 import com.allcast.ui.components.OutlinedPillButton
 import com.allcast.ui.components.PillSize
@@ -31,10 +34,18 @@ import com.allcast.util.S
  * hero's text colour): the outlined button (« Try again » after no answer or a failure), « Sent… waiting for the
  * TV » with a spinner while it sends and watches, and under it what came of it (did not answer, with the Samsung
  * setting to check, or why it could not be sent), read by TalkBack when it changes. The TV waking up is said by the
- * snackbar, and the button then goes with the standby state.
+ * snackbar, and the button then goes with the standby state. After « did not answer », a link to Help's topic.
  */
 @Composable
-fun WakeControl(state: WakeState?, name: String, onWake: () -> Unit, fg: Color, modifier: Modifier = Modifier) {
+fun WakeControl(
+    state: WakeState?,
+    name: String,
+    onWake: () -> Unit,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    /** Opens Help on how to allow the wake (under « did not answer » only). */
+    onHelp: ((HelpTopic) -> Unit)? = null,
+) {
     val haptics = AllcastTheme.haptics
     Column(modifier.fillMaxWidth()) {
         when (state) {
@@ -77,7 +88,10 @@ fun WakeControl(state: WakeState?, name: String, onWake: () -> Unit, fg: Color, 
                 style = Txt.supporting,
                 color = fg.copy(alpha = fg.alpha * 0.85f),
             )
-            // (The help design adds its « How to allow it » link here, after « did not answer ».)
+            if (state is WakeState.NoAnswer && onHelp != null) {
+                // The button's own 12 dp padding sits left of the text.
+                HelpLink(S(R.string.help_link_wake), HelpTopic.Wake, onHelp, Modifier.offset(x = (-12).dp), color = fg)
+            }
         }
     }
 }

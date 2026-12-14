@@ -90,7 +90,8 @@ fun AddTvScreen(vm: MainViewModel) {
             title = S(R.string.session_add_title),
             subtitle = S(R.string.session_add_subtitle, firstName),
             onBack = { vm.back() },
-            trailingIcon = null,
+            trailingIcon = Sym.Help,
+            onTrailing = { vm.openHelp(com.allcast.model.HelpTopic.TwoTvs) },
         )
         Column(
             Modifier

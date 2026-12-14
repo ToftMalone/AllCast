@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +39,8 @@ import com.allcast.model.WifiBand
 import com.allcast.model.WifiLink
 import com.allcast.model.WifiStandard
 import com.allcast.ui.components.TintedBanner
+import com.allcast.model.HelpTopic
+import com.allcast.ui.help.HelpLink
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.allcast.model.ProtocolOrigin
@@ -73,6 +76,8 @@ fun SessionTechInfo(
     wifiLink: WifiLink? = null,
     /** Reading the Wi-Fi link starts while the figures are open, and stops when they close or leave. */
     onWatchWifi: (Boolean) -> Unit = {},
+    /** Opens Help (the weak Wi-Fi tip's « Improve the picture »). */
+    onHelp: ((HelpTopic) -> Unit)? = null,
 ) {
     DisposableEffect(expanded) {
         onWatchWifi(expanded)
@@ -134,7 +139,7 @@ fun SessionTechInfo(
                 } else {
                     ConnectionCard(session.tvs.first(), device, S(R.string.session_connection))
                 }
-                if (wifiLink != null) WifiLinkCard(wifiLink)
+                if (wifiLink != null) WifiLinkCard(wifiLink, onHelp)
             }
         }
     }
@@ -145,7 +150,7 @@ fun SessionTechInfo(
  * standard), and, when it is weak, what to do. The tip shows at −67 dBm and goes only once back at −64 (no blinking).
  */
 @Composable
-private fun WifiLinkCard(link: WifiLink) {
+private fun WifiLinkCard(link: WifiLink, onHelp: ((HelpTopic) -> Unit)?) {
     // Hysteresis: the last decision, held between readings (each new reading recomposes).
     val held = remember { booleanArrayOf(link.weak) }
     held[0] = when {
@@ -198,6 +203,14 @@ private fun WifiLinkCard(link: WifiLink) {
                 S(R.string.session_wifi_tip_title),
                 S(if (link.band == WifiBand.B24) R.string.session_wifi_tip_24 else R.string.session_wifi_tip_closer),
                 AllcastTheme.protocols.warning,
+                action = onHelp?.let { open ->
+                    {
+                        HelpLink(
+                            S(R.string.help_link_slow), HelpTopic.Slow, open,
+                            Modifier.offset(x = (-12).dp), color = AllcastTheme.protocols.warning,
+                        )
+                    }
+                },
             )
         }
     }

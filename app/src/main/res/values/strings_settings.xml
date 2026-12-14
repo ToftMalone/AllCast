@@ -48,9 +48,6 @@
     <string name="settings_journal_sub">To report a device that does not cast</string>
     <string name="settings_footer">Allcast %1$s · Nothing leaves your local network.</string>
 
-    <string name="settings_help_title">Help</string>
-    <string name="settings_help_body">Pick a device on the home screen: Allcast finds how to reach it. It looks for the TVs and boxes on your Wi-Fi (Google Cast, AirPlay) and for Miracast screens nearby, which Android’s cast panel connects. When a device speaks several protocols, Allcast takes the one that does the job best: Google Cast first. If that one refuses, Allcast tries the next. On the selected device’s card you can pick another of its protocols; Allcast forgets it once the device is deselected.\n\nThe device that suits best comes first: the ready ones, then those whose state is unknown, then those already casting something, then those on standby. Among equals, the one that mirrors the screen with the least delay, then alphabetical order.\n\nAllcast remembers no device: the list is made anew each time you open it. Nothing leaves your local network: the phone talks to your screens directly.</string>
-    <string name="settings_help_replay">Replay the introduction</string>
     <string name="settings_ok">OK</string>
 
     <string name="settings_changelog_loading">Reading the notes of each version…</string>

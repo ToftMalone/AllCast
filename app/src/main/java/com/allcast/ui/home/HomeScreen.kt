@@ -61,6 +61,8 @@ import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.TintedBanner
 import com.allcast.discovery.Finding
+import com.allcast.model.HelpTopic
+import com.allcast.ui.help.HelpLink
 import com.allcast.discovery.networkFindings
 import com.allcast.ui.components.SectionHeader
 import com.allcast.ui.theme.AllcastTheme
@@ -113,6 +115,7 @@ fun HomeScreen(vm: MainViewModel) {
                 discovery, onSearch, onSettings,
                 onRescan = { vm.refreshDiscovery() },
                 onAllowNearby = requestAccess,
+                onHelp = vm::openHelp,
             )
             HomeMode.NoAccess -> NoAccessHome(onSearch, onSettings, requestAccess)
             HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
@@ -172,6 +175,7 @@ private fun DevicesHome(
             canWake = state == CardState.Selected && vm.canWake(d),
             wakeState = wakes[d.id],
             onWake = { vm.wake(d.id) },
+            onHelp = vm::openHelp,
             onExpress = {
                 // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
                 if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
@@ -278,6 +282,7 @@ private fun NoDeviceHome(
     onSettings: () -> Unit,
     onRescan: () -> Unit,
     onAllowNearby: () -> Unit,
+    onHelp: (HelpTopic) -> Unit,
 ) {
     val ssid = discovery.ssid
     val wifiDirect = discovery.wifiDirect
@@ -299,9 +304,17 @@ private fun NoDeviceHome(
             title = S(R.string.home_empty_title),
             body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
             primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
-            // Miracast TVs are only found with the nearby devices permission (Android 13+).
-            secondary = if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
-                { SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby) }
+            // Miracast TVs are only found with the nearby devices permission (Android 13+). Then, unless the network
+            // check's findings carry it, Help's « Why is no TV found? » (one link on the page).
+            secondary = if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission || findings.isEmpty()) {
+                {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
+                            SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby)
+                        }
+                        if (findings.isEmpty()) HelpLink(S(R.string.help_link_no_tv), HelpTopic.NoTv, onHelp)
+                    }
+                }
             } else null,
             modifier = Modifier.padding(vertical = 16.dp),
         )
@@ -317,11 +330,17 @@ private fun NoDeviceHome(
             // The last findings stay drawn while they fold away.
             val last = remember { arrayOf(findings) }
             if (findings.isNotEmpty()) last[0] = findings
-            NetworkFindings(last[0], ssid)
+            Column {
+                NetworkFindings(last[0], ssid)
+                // After what the check found (« Your Wi-Fi looks fine » included): Help's topic on the other causes.
+                HelpLink(
+                    S(R.string.help_link_no_tv), HelpTopic.NoTv, onHelp,
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
+                )
+            }
         }
         // With findings, the deep-sleep tip goes (« Your Wi-Fi looks fine » carries its advice); the Miracast notice
         // stays, after them.
-        // (The help design adds its single « Why is no TV found? » link here, after the findings or the tip.)
         val tip = findings.isEmpty() || miracastOff != null
         AnimatedVisibility(tip && !tipHidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             TintedBanner(

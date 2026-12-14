@@ -17,10 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +25,7 @@ import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
+import com.allcast.model.HelpTopic
 import com.allcast.model.Protocol
 import com.allcast.ui.LocalToaster
 import com.allcast.ui.components.DeviceTopBar
@@ -68,7 +65,6 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
     val action = S(if (smartView) R.string.other_miracast_open_smart_view else R.string.other_miracast_open_cast)
     val failed = S(R.string.other_miracast_open_failed)
     val smartViewFailed = S(R.string.other_miracast_smart_view_failed)
-    var help by rememberSaveable { mutableStateOf(false) }
 
     // The status bar's space and the top bar stay put; the page scrolls under them (as the device's Écran tab).
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
@@ -78,7 +74,7 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
             subtitle = S(R.string.other_miracast_subtitle, protocol.label),
             onBack = { vm.back() },
             trailingIcon = Sym.Help,
-            onTrailing = { help = true },
+            onTrailing = { vm.openHelp(HelpTopic.Miracast) },
         )
         Column(
             Modifier
@@ -134,13 +130,6 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                 size = PillSize.Large,
             )
         }
-    }
-    if (help) {
-        StepsHelpDialog(
-            S(R.string.other_miracast_help_title),
-            listOf(S(R.string.other_miracast_help_1), S(R.string.other_miracast_help_2), S(R.string.other_miracast_help_3)),
-            onDismiss = { help = false },
-        )
     }
 }
 

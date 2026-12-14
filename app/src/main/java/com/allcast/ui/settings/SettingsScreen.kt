@@ -70,7 +70,7 @@ import com.allcast.data.InstalledApps
 import kotlinx.coroutines.launch
 
 /** Dialogs opened from Réglages. */
-private enum class SettingsDialog { Help, Changelog, About }
+private enum class SettingsDialog { Changelog, About }
 
 /**
  * Réglages (design/spec/04 §4): one long page under a pinned top bar, in three sections (Apparence, Diffusion,
@@ -100,7 +100,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 subtitle = version,
                 onBack = { vm.back() },
                 trailingIcon = Sym.Help,
-                onTrailing = { dialog = SettingsDialog.Help },
+                onTrailing = { vm.openHelp() },
             )
         }
         Column(
@@ -215,14 +215,6 @@ fun SettingsScreen(vm: MainViewModel) {
     }
 
     when (dialog) {
-        SettingsDialog.Help -> HelpDialog(
-            onReplayIntro = {
-                dialog = null
-                vm.home()
-                vm.updateSettings { setOnboardingDone(false) }
-            },
-            onDismiss = { dialog = null },
-        )
         SettingsDialog.Changelog -> ChangelogDialog(vm.updater, onDismiss = { dialog = null })
         SettingsDialog.About -> AboutDialog(
             vm.updater,

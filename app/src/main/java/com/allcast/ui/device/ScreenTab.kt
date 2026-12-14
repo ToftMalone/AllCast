@@ -68,6 +68,7 @@ import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.home.deviceStateText
 import com.allcast.ui.components.HeroCard
 import com.allcast.ui.home.WakeControl
+import com.allcast.model.HelpTopic
 import com.allcast.ui.components.InfoChip
 import com.allcast.ui.components.PillButton
 import com.allcast.ui.components.StatusBarSpace
@@ -146,15 +147,17 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                     // The protocol it starts with, and how it mirrors (if it fails, the core falls back to the next).
                     InfoChip(protocol.glyph, protocol.label)
                     if (choice != null && !choice.throughSystem) {
-                        InfoChip(
-                            if (choice.live) Sym.Speed else Sym.Timer,
-                            S(if (choice.live) R.string.castflow_chip_live else R.string.castflow_chip_delayed),
+                        // « 15 to 20 s behind » opens Help on why; « Live » says enough.
+                        if (choice.live) InfoChip(Sym.Speed, S(R.string.castflow_chip_live))
+                        else InfoChip(
+                            Sym.Timer, S(R.string.castflow_chip_delayed),
+                            onClick = { vm.openHelp(HelpTopic.Delay) }, onClickLabel = S(R.string.help_open_label),
                         )
                     }
                 }
                 // A TV on standby that can be woken (its power state watched): « Turn on ».
                 if (vm.canWake(d)) {
-                    WakeControl(wakes[d.id], d.name, { vm.wake(d.id) }, fg = accent.onContainer, modifier = Modifier.padding(top = 12.dp))
+                    WakeControl(wakes[d.id], d.name, { vm.wake(d.id) }, fg = accent.onContainer, modifier = Modifier.padding(top = 12.dp), onHelp = vm::openHelp)
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(

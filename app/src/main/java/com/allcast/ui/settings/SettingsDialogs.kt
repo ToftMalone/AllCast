@@ -49,25 +49,6 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
-/** « Aide »: what the settings change, and a way to see the introduction again. */
-@Composable
-internal fun HelpDialog(onReplayIntro: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(S(R.string.settings_help_title)) },
-        // Scrolls when a large font makes it taller than the dialog (as the notes do).
-        text = {
-            Text(
-                S(R.string.settings_help_body),
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                style = Txt.body, color = cs.onSurfaceVariant,
-            )
-        },
-        confirmButton = { TextButton(onDismiss) { Text(S(R.string.settings_ok)) } },
-        dismissButton = { TextButton(onReplayIntro) { Text(S(R.string.settings_help_replay)) } },
-    )
-}
-
 private sealed interface Notes {
     data object Loading : Notes
     data class Loaded(val releases: List<ReleaseNote>) : Notes

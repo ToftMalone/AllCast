@@ -2,6 +2,9 @@ package com.allcast.ui.session
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
+import com.allcast.model.HelpTopic
+import com.allcast.ui.help.HelpLink
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +46,8 @@ import com.allcast.util.S
 /**
  * « Sur les TV »: the session's two TVs, one row each (its protocol's tile, its name, its own state: live or 15 to 20 s
  * behind, connecting, reconnecting, lost), with « Se reconnecter » when it is lost for good and × to take it out of the
- * cast; then why both show the same picture and how Pause and Stop apply. Shown only with two TVs.
+ * cast; then why both show the same picture and how Pause and Stop apply, and a link to Help's topic. Shown only with
+ * two TVs.
  */
 @Composable
 fun TvsCard(
@@ -53,6 +57,7 @@ fun TvsCard(
     onReconnect: (String) -> Unit,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onHelp: ((HelpTopic) -> Unit)? = null,
 ) {
     SectionCard(modifier, padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
         Text(
@@ -67,10 +72,17 @@ fun TvsCard(
         }
         Text(
             S(R.string.session_tvs_footnote),
-            Modifier.padding(top = 4.dp, bottom = 14.dp),
+            Modifier.padding(top = 4.dp, bottom = if (onHelp != null) 0.dp else 14.dp),
             style = Txt.footnote,
             color = cs.onSurfaceVariant,
         )
+        if (onHelp != null) {
+            // The button's own 12 dp padding sits left of the footnote's text.
+            HelpLink(
+                S(R.string.help_link_two_tvs), HelpTopic.TwoTvs, onHelp,
+                Modifier.offset(x = (-12).dp).padding(bottom = 6.dp),
+            )
+        }
     }
 }
 

@@ -53,6 +53,8 @@ sealed interface Page {
     data object PrivateApps : Page
     /** Session › ⋮ › « Ajouter une TV »: a second TV for the running cast. */
     data object AddTv : Page
+    /** Aide: short topics that open in place; [topic] opens already open, scrolled to the top (from where it shows). */
+    data class Help(val topic: com.allcast.model.HelpTopic? = null) : Page
 }
 
 data class NavState(
@@ -189,6 +191,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openDevice(id: String) = navigate { NavState(selected = id, page = Page.Device(id)) }
 
     fun home() = navigate { NavState(selected = null, page = Page.Home) }
+
+    /**
+     * The Help page, on [topic] when given (from where a problem shows). Never from the connection steps or the code
+     * screen: they leave the trail only while on top of it.
+     */
+    fun openHelp(topic: com.allcast.model.HelpTopic? = null) = open(Page.Help(topic))
 
     // Devices: what discovery finds now (the Application's Discovery), ranked for mirroring. Nothing is remembered:
     // the list is the network's, from the moment the app came to the foreground.
