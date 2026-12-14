@@ -38,6 +38,7 @@ import com.allcast.model.Device
 import com.allcast.model.TvLinkState
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.EmptyState
+import com.allcast.ui.components.IconTile
 import com.allcast.ui.components.PillButton
 import com.allcast.ui.components.ProtocolIconTile
 import com.allcast.ui.components.SectionHeader
@@ -170,7 +171,13 @@ private fun AddCandidate(
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ProtocolIconTile(recommended.protocol, deviceGlyph(d, recommended.protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
+                    // Selected, the tile takes the accent (as the home screen's selected card): on the card's container
+                    // colour, the container-coloured tile would not show.
+                    if (selected) {
+                        IconTile(deviceGlyph(d, recommended.protocol), roles.accent, roles.onAccent, size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
+                    } else {
+                        ProtocolIconTile(recommended.protocol, deviceGlyph(d, recommended.protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(d.name, style = Txt.listTitle, color = fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(

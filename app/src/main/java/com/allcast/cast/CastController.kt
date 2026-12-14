@@ -32,6 +32,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -344,7 +345,9 @@ class CastController(
         val targets = ArrayList<Target>()
         /** [targets] as it changes, for the flows that follow the first TV. */
         val targetsFlow = MutableStateFlow<List<Target>>(emptyList())
-        val primary: Target get() = targets.first()
+        val primary: Target get() = targets.firstOrNull()?.also { lastPrimary = it } ?: lastPrimary!!
+        /** The first TV last seen: the journal still names it once every TV has left (a teardown under way). */
+        private var lastPrimary: Target? = null
         /** The first TV's device and protocol, for the journal. */
         val device: Device get() = primary.device
         val impl: CastProtocol get() = primary.impl
@@ -863,7 +866,10 @@ class CastController(
     private fun idleWanted(run: MirrorRun, needAck: Boolean): Boolean {
         val allLost = run.allLost
         if (run.holds.isEmpty() && !allLost) return false
-        if (allLost || PauseReason.Heat in run.holds) return true
+        if (PauseReason.Heat in run.holds) return true
+        // A TV being added needs pictures (its stream's start, the card's key frame): the encoder runs until it is in.
+        if (run.targets.any { it.connecting }) return false
+        if (allLost) return true
         val connected = run.active.filter { !it.lost }
         return connected.all { t ->
             t.link?.connection?.capabilities?.framesWhilePaused == false && (!needAck || t.pauseAcked)
@@ -1314,12 +1320,15 @@ class CastController(
         run.targets += t
         run.publishTargets()
         _session.update { s -> s?.copy(tvs = s.tvs + SessionTv(device.id, first.protocol, origin, link = TvLinkState.Connecting)) }
-        t.job = run.scope.launch { addTarget(run, t, capture) }
+        // ATOMIC: a cancel before it runs still goes through its own clean-up (the row would stay « connecting »).
+        t.job = run.scope.launch(start = CoroutineStart.ATOMIC) { addTarget(run, t, capture) }
         return AddResult.Started
     }
 
     private suspend fun addTarget(run: MirrorRun, t: Target, capture: CaptureHandle) {
         try {
+            // Cancelled (×, « Annuler ») before it ran: straight to the clean-up below.
+            currentCoroutineContext().ensureActive()
             log(t.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "second TV: ${CastJournal.endpoints(t.device)}")
             t.preferred?.let { log(t.device, t.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
             // The new TV needs pictures (a card while paused): the encoder runs while it starts.
@@ -1338,6 +1347,8 @@ class CastController(
                 _session.update { s -> s?.updateTv(t.id) { it.copy(protocol = next.protocol, step = 0) } }
             }
             if (mirror !== run) return
+            // Cancelled while it connected without suspending since: it does not join.
+            currentCoroutineContext().ensureActive()
             t.connecting = false
             val conn = t.link?.connection
             _session.update { s ->
@@ -1358,7 +1369,8 @@ class CastController(
             emit(Event.LeaveCastFlow)
         } catch (c: CancellationException) {
             withContext(NonCancellable) { dropTarget(run, t, "addition cancelled") }
-            emit(Event.LeaveCastFlow)
+            // Not once the session is over: a new cast's « Connexion en cours » may be up by then.
+            if (mirror === run) emit(Event.LeaveCastFlow)
             throw c
         }
     }
@@ -1366,6 +1378,7 @@ class CastController(
     /** An addition failed: the TV leaves the session, which goes on with the first; the snackbar says why. */
     private suspend fun failTarget(run: MirrorRun, t: Target, error: CastError) {
         dropTarget(run, t, "not added")
+        if (mirror !== run) return
         emit(Event.LeaveCastFlow)
         if (error != CastError.PairingCancelled) {
             emit(Event.Notice(R.string.session_add_failed, names = listOf(t.device.name), detail = error.message))
@@ -1384,8 +1397,11 @@ class CastController(
             end(run, null)
             return
         }
-        _session.update { s -> s?.takeIf { it.tvs.size > 1 }?.copy(tvs = s.tvs.filter { it.deviceId != t.id }) ?: s }
-        if (mirror === run) applyHolds(run)
+        // The session shown may already be the next cast's (this one ending): only this one's page changes.
+        if (mirror === run) {
+            _session.update { s -> s?.takeIf { it.tvs.size > 1 }?.copy(tvs = s.tvs.filter { it.deviceId != t.id }) ?: s }
+            applyHolds(run)
+        }
         t.source?.let { src -> run.capture?.untap(src) }
         releaseLink(t, why)
         log(t.device, t.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ended, detail = "TV $why; ${run.targets.size} left")

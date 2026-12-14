@@ -108,6 +108,8 @@ private fun TvRow(tv: SessionTv, known: Device?, soundToTv: Boolean, onReconnect
                 ) {
                     when {
                         tv.link == TvLinkState.Connecting -> CircularSpinner(16.dp, accent.accent)
+                        // 15 to 20 s behind: the banner's warning colour, not the live red.
+                        tv.link == TvLinkState.Live && tv.delayed -> Dot(AllcastTheme.protocols.warning)
                         tv.link == TvLinkState.Live -> Dot(AllcastTheme.protocols.live)
                         tv.retry > 0 -> Dot(AllcastTheme.protocols.warning)
                         else -> Dot(cs.error)

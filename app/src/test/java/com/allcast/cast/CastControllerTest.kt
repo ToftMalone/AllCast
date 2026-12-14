@@ -2179,4 +2179,70 @@ class CastControllerTest {
         w.done()
     }
 
+
+    // Review of the two TVs.
+
+    @Test fun nothingIdlesWhileASecondTvIsBeingAdded() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var connects = 0
+        val w = World(this, FakeProtocol(behaviour = {
+            if (++connects == 2) gate.await()
+            CastResult.Ok(FakeConnection(castLike))
+        }))
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        assertEquals(CastController.AddResult.Started, w.cast.addTv(kitchen, null))
+        runCurrent()
+        // Paused while the second TV connects: the first takes nothing while paused, but the new one needs pictures.
+        w.cast.togglePause()
+        runCurrent()
+        assertTrue(capture.pausedNow)
+        assertFalse(capture.idleNow)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(TvLinkState.Live, TvLinkState.Live), w.cast.session.value!!.tvs.map { it.link })
+        // Both in and both take nothing while paused: nothing is encoded now.
+        assertTrue(capture.idleNow)
+        w.done()
+    }
+
+    @Test fun anAdditionCancelledBeforeItRunsStillLeaves() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        assertEquals(CastController.AddResult.Started, w.cast.addTv(kitchen, null))
+        // × at once, before the addition's coroutine ran.
+        w.cast.removeTv("kitchen")
+        advanceUntilIdle()
+        val s = w.cast.session.value!!
+        assertEquals(listOf("tv"), s.tvs.map { it.deviceId })
+        assertEquals(SessionStatus.Live, s.status)
+        assertEquals(CastController.AddResult.Started, w.cast.addTv(kitchen, null))
+        advanceUntilIdle()
+        assertEquals(listOf(TvLinkState.Live, TvLinkState.Live), w.cast.session.value!!.tvs.map { it.link })
+        w.done()
+    }
+
+    @Test fun anAdditionEndedWithItsSessionSaysNothingAfterIt() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var connects = 0
+        val w = World(this, FakeProtocol(behaviour = {
+            if (++connects == 2) gate.await()
+            CastResult.Ok(FakeConnection())
+        }))
+        w.mirror()
+        advanceUntilIdle()
+        w.cast.addTv(kitchen, null)
+        runCurrent()
+        w.events.clear()
+        w.cast.stopSession()
+        advanceUntilIdle()
+        assertNull(w.cast.session.value)
+        val after = w.events.dropWhile { it != CastController.Event.SessionEnded }.drop(1)
+        // A next cast's « Connexion en cours » or code screen would be closed by a late LeaveCastFlow.
+        assertFalse(after.toString(), CastController.Event.LeaveCastFlow in after)
+        assertTrue(w.notices().isEmpty())
+        w.done()
+    }
 }
