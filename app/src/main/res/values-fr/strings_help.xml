@@ -15,7 +15,7 @@
     <string name="help_replay">Revoir la présentation</string>
     <string name="help_link_no_tv">Pourquoi aucune TV n’est trouvée ?</string>
     <string name="help_link_why_black">Pourquoi du noir ?</string>
-    <string name="help_link_lost">Pourquoi ça s’est arrêté ?</string>
+    <string name="help_link_lost">Pourquoi la connexion est perdue ?</string>
     <string name="help_link_paused">Ce que montre la TV</string>
     <string name="help_link_delay">Pourquoi ce retard ?</string>
     <string name="help_link_private_apps">Comment ça marche</string>
@@ -35,7 +35,7 @@
     <string name="help_wake_3">Si la TV ne répond pas, sa veille réseau est sans doute coupée : sur une TV Samsung, Paramètres › Général › Réseau › Paramètres experts › Allumer avec un appareil mobile. Une TV débranchée ou coupée à l’interrupteur ne peut pas être réveillée.</string>
     <string name="help_protocol_title">Comment Allcast choisit la façon de diffuser</string>
     <string name="help_protocol_1">Vous choisissez une TV, Allcast trouve comment la joindre. Quand une TV parle plusieurs protocoles, Allcast recommande celui qui fait le mieux le travail et le présélectionne : un protocole en direct d’abord (Google Cast, puis la recopie d’écran d’AirPlay), puis le flux différé d’AirPlay. Sur la carte de la TV sélectionnée, vous pouvez choisir un autre de ses protocoles.</string>
-    <string name="help_protocol_2">S’il échoue, Allcast essaie de lui-même les suivants. Rien n’en est retenu : votre choix est oublié dès que la TV est désélectionnée.</string>
+    <string name="help_protocol_2">S’il échoue, Allcast essaie de lui-même les suivants, et une TV qui a refusé la recopie d’écran d’AirPlay reçoit son flux différé jusqu’à la fermeture d’Allcast. Rien d’autre n’est retenu : votre choix est oublié dès que la TV est désélectionnée.</string>
     <string name="help_protocol_3">En tête de liste, la TV qui convient le mieux : celles qui peuvent dupliquer l’écran, les prêtes d’abord, puis celles dont l’état est inconnu, puis celles occupées, puis celles en veille. À égalité, celle qui duplique avec le moins de retard, puis par nom.</string>
     <string name="help_miracast_title">Miracast et Smart View</string>
     <string name="help_miracast_1">Miracast passe par le Wi-Fi Direct du téléphone, que seul Android peut piloter : Allcast ouvre l’outil d’Android pour cela et ne contrôle pas la diffusion.</string>
@@ -58,7 +58,7 @@
     <string name="help_delay_2">Certaines TV AirPlay ne prennent qu’un flux vidéo : la TV montre alors l’écran avec 15 à 20 s de retard. Cela convient aux photos et aux diapos, pas aux jeux ni à la saisie. Allcast ne l’utilise que si aucun protocole en direct ne marche.</string>
     <string name="help_locked_title">Quand le téléphone se verrouille</string>
     <string name="help_locked_1">Tant que le téléphone est verrouillé ou son écran éteint, la TV ne reçoit plus d’image.</string>
-    <string name="help_locked_2_new">Sous Android 15 et ensuite, Android peut arrêter la capture de l’écran dès que le téléphone se verrouille : la diffusion s’arrête alors, et Allcast le dit. Relancez-la une fois déverrouillé. Tant qu’Allcast est au premier plan, « Écran toujours allumé » empêche l’écran de s’éteindre.</string>
+    <string name="help_locked_2_new">Sous Android 15 et ensuite, Android peut arrêter la capture de l’écran dès que le téléphone se verrouille : la diffusion s’arrête alors, et Allcast le dit. Relancez-la une fois déverrouillé. Pendant une diffusion, le réglage « Écran toujours allumé », activé par défaut, empêche l’écran de s’éteindre.</string>
     <string name="help_locked_2_old">La diffusion se met en pause, la TV affiche « En pause », et elle reprend d’elle-même une fois le téléphone déverrouillé.</string>
     <string name="help_paused_title">Ce que montre la TV pendant une pause</string>
     <string name="help_paused_1">Pendant une pause (la vôtre, un appel, le verrouillage, l’appli partagée hors de vue ou la chaleur), la TV affiche un écran « En pause » au lieu de la dernière image : rien de privé n’y reste. Cet écran dit ce qui ramène l’image, jamais qui appelle.</string>
@@ -67,13 +67,13 @@
     <string name="help_lost_1">La TV ne répond plus : elle est peut-être passée en veille, ou le téléphone ou la TV a quitté le Wi-Fi. Allcast réessaie de lui-même ; « Se reconnecter » réessaie tout de suite. Avec deux TV, l’autre continue, et chacune a son propre « Se reconnecter ».</string>
     <string name="help_lost_2">Une TV qui redémarre avec une autre adresse y est retrouvée. Si l’échec persiste, rapprochez-vous de la box, puis copiez le journal technique pour le développeur.</string>
     <string name="help_slow_title">Image saccadée ou en retard</string>
-    <string name="help_slow_1">L’image passe par votre Wi-Fi : une liaison faible la rend saccadée. Baissez la qualité sur la page de la diffusion, ou fermez ce qui charge le réseau.</string>
+    <string name="help_slow_1">L’image passe par votre Wi-Fi : une liaison faible la rend saccadée. Si vous avez choisi « Fluide » ou « Haute qualité » sur la page de la diffusion, revenez à « Auto », ou fermez ce qui charge le réseau.</string>
     <string name="help_slow_2">Les infos techniques montrent la liaison Wi-Fi du téléphone : bande, signal, débit et norme. Si elle est faible, rapprochez-vous de la box ou utilisez son réseau 5 GHz.</string>
     <string name="help_slow_3">Un téléphone chaud envoie moins d’images exprès, et la page de la diffusion le dit. Avec deux TV, l’image est celle qu’accepte la TV la moins capable.</string>
     <string name="help_two_tvs_title">Deux TV à la fois</string>
     <string name="help_two_tvs_1">Pendant une diffusion, ouvrez ⋮ › Ajouter une TV sur la page de la diffusion et choisissez une deuxième TV : la même image part vers les deux, sans nouvelle autorisation. Allcast recommande son protocole, comme pour la première ; vous pouvez en choisir un autre. Chaque TV affiche son propre état ; retirez-en une avec sa croix. Pause et Arrêter s’appliquent aux deux.</string>
     <string name="help_two_tvs_2">La qualité s’adapte à la TV la moins capable. Le son part sur chaque TV dont le protocole l’accepte. Une TV qui n’accepte qu’un flux en différé montre l’écran 15 à 20 s après l’autre, et deux TV en direct peuvent garder jusqu’à une seconde d’écart environ : dans la même pièce, baissez le son de l’une avec sa télécommande.</string>
-    <string name="help_two_tvs_3">Les touches de volume règlent les deux TV du même cran, chacune depuis son propre niveau, et le panneau de volume montre la première. Une TV dont Allcast ne peut pas régler le volume garde le sien. Deux TV au maximum ; Miracast ne peut pas en faire partie. Lancer une diffusion depuis l’accueil remplace les deux.</string>
+    <string name="help_two_tvs_3">Les touches de volume règlent les deux TV du même cran, chacune depuis son propre niveau, et le panneau de volume montre la première TV dont Allcast peut régler le volume. Une TV dont Allcast ne peut pas régler le volume garde le sien. Deux TV au maximum ; Miracast ne peut pas en faire partie. Lancer une diffusion depuis l’accueil remplace les deux.</string>
     <string name="help_single_app_title">Une seule appli ou l’écran entier</string>
     <string name="help_single_app_1">« Écran entier » envoie tout, notifications comprises : activez « Ne pas déranger » pour les garder pour vous, et marquez des applis privées dans les réglages.</string>
     <string name="help_single_app_2">« Une seule appli » n’envoie que l’appli choisie ; le reste reste privé. Si vous la quittez, la TV affiche « En pause » et la diffusion reprend à votre retour.</string>

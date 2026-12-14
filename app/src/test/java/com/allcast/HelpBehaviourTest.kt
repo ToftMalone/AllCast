@@ -125,7 +125,7 @@ class HelpBehaviourTest {
 
     @Test fun aLostConnectionLinksToItsTopic() {
         val vm = start { it.seedMockupSession("tv-salon", elapsedMs = 60_000, status = SessionStatus.Lost) }
-        click("Pourquoi ça s’est arrêté$nb?")
+        click("Pourquoi la connexion est perdue$nb?")
         assertEquals(Page.Help(HelpTopic.Lost), page(vm))
         vm.back()
         compose.waitForIdle()

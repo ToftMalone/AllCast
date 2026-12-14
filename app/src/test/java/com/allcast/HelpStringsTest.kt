@@ -53,6 +53,32 @@ class HelpStringsTest {
         assertFalse(File(res, "values-fr/strings_help.xml").readText().contains("&#160;"))
     }
 
+    /** Every app label a topic quotes, read from its own resource in both languages, so Help cannot drift from the UI. */
+    @Test fun quotedLabelsAreTheAppsOwn() {
+        fun all(folder: String) = res.resolve(folder).listFiles { f -> f.name.startsWith("strings") }!!
+            .fold(emptyMap<String, String>()) { acc, f -> acc + strings(f) }
+        val quotes = mapOf(
+            "help_locked_2_new" to listOf("settings_awake"),
+            "help_slow_1" to listOf("session_quality_smooth", "session_quality_high", "session_quality_auto"),
+            "help_no_sound_1" to listOf("settings_sound"),
+            "help_lost_1" to listOf("session_reconnect"),
+            "help_wake_1" to listOf("wake_action"),
+            "help_private_apps_1" to listOf("tvcard_private_title"),
+            "help_locked_2_old" to listOf("tvcard_paused_title"),
+            "help_two_tvs_1" to listOf("session_add_title"),
+            "help_delay_title" to listOf("castflow_chip_delayed"),
+        )
+        listOf("values" to en, "values-fr" to fr).forEach { (folder, help) ->
+            val app = all(folder)
+            quotes.forEach { (name, labels) ->
+                labels.forEach { label ->
+                    val text = app.getValue(label).trimEnd('.')
+                    assertTrue("$folder/$name should quote $label (« $text »)", help.getValue(name).contains(text, ignoreCase = true))
+                }
+            }
+        }
+    }
+
     @Test fun englishQuotes() {
         en.forEach { (name, text) ->
             assertFalse("$name: straight apostrophe", '\'' in text)

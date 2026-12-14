@@ -15,7 +15,7 @@
     <string name="help_replay">Replay the introduction</string>
     <string name="help_link_no_tv">Why is no TV found?</string>
     <string name="help_link_why_black">Why is it black?</string>
-    <string name="help_link_lost">Why did it stop?</string>
+    <string name="help_link_lost">Why was the connection lost?</string>
     <string name="help_link_paused">What the TV shows</string>
     <string name="help_link_delay">Why the delay?</string>
     <string name="help_link_private_apps">How it works</string>
@@ -35,7 +35,7 @@
     <string name="help_wake_3">If the TV does not answer, its network standby is probably off: on a Samsung TV, Settings › General › Network › Expert Settings › Power On with Mobile. A TV unplugged or switched off at the mains cannot be woken.</string>
     <string name="help_protocol_title">How Allcast picks the way to cast</string>
     <string name="help_protocol_1">You pick a TV, Allcast finds how to reach it. When a TV speaks several protocols, Allcast recommends the one that does the job best and selects it: a live one first (Google Cast, then AirPlay’s own screen mirroring), then AirPlay’s delayed stream. On the selected TV’s card you can pick another of its protocols.</string>
-    <string name="help_protocol_2">If it fails, Allcast tries the next ones by itself. Nothing of this is remembered: your choice is forgotten as soon as the TV is deselected.</string>
+    <string name="help_protocol_2">If it fails, Allcast tries the next ones by itself, and a TV that refused AirPlay’s live screen gets its delayed stream until Allcast closes. Nothing else is remembered: your choice is forgotten as soon as the TV is deselected.</string>
     <string name="help_protocol_3">The TV that suits best comes first: those that can mirror the screen, the ready ones first, then those whose state is unknown, then the busy ones, then those on standby. Among equals, the one that mirrors with the least delay, then by name.</string>
     <string name="help_miracast_title">Miracast and Smart View</string>
     <string name="help_miracast_1">Miracast goes through the phone’s Wi-Fi Direct, which only Android can drive: Allcast opens Android’s own tool for it and does not control the cast.</string>
@@ -58,7 +58,7 @@
     <string name="help_delay_2">Some AirPlay TVs only take a video stream: the TV then shows the screen 15 to 20 s late. It suits photos and slides, not games or typing. Allcast uses it only when no live protocol works.</string>
     <string name="help_locked_title">When the phone locks</string>
     <string name="help_locked_1">While the phone is locked or its screen is off, the TV gets no new picture.</string>
-    <string name="help_locked_2_new">On Android 15 and later, Android may end the screen capture as soon as the phone locks: the cast then stops, and Allcast says so. Start it again once unlocked. While Allcast is in front, “Screen always on” keeps the screen from going off.</string>
+    <string name="help_locked_2_new">On Android 15 and later, Android may end the screen capture as soon as the phone locks: the cast then stops, and Allcast says so. Start it again once unlocked. During a cast, the “Screen always on” setting, on by default, keeps the screen from going off.</string>
     <string name="help_locked_2_old">The cast pauses, the TV shows “Paused”, and it resumes on its own once the phone is unlocked.</string>
     <string name="help_paused_title">What the TV shows during a pause</string>
     <string name="help_paused_1">During a pause (by you, a call, the lock screen, the shared app out of sight, or the heat), the TV shows a “Paused” card instead of the last picture, so nothing private stays on it. The card says what brings the picture back, never who is calling.</string>
@@ -67,13 +67,13 @@
     <string name="help_lost_1">The TV stopped answering: it may have gone to standby, or the phone or the TV left the Wi-Fi. Allcast tries again by itself; “Reconnect” tries at once. With two TVs, the other one goes on, and each has its own Reconnect.</string>
     <string name="help_lost_2">A TV that restarts with another address is found again there. If it keeps failing, move closer to the box, then copy the technical log for the developer.</string>
     <string name="help_slow_title">Choppy picture or long delay</string>
-    <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. Lower the quality on the session page, or close what uses the network heavily.</string>
+    <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. If you picked “Smooth” or “High quality” on the session page, go back to “Auto”, or close what uses the network heavily.</string>
     <string name="help_slow_2">Technical info shows the phone’s Wi-Fi link: band, signal, speed and standard. If it is weak, move closer to the box or use its 5 GHz network.</string>
     <string name="help_slow_3">A hot phone sends fewer frames on purpose, and the session page says so. With two TVs, the picture is the one the weaker TV takes.</string>
     <string name="help_two_tvs_title">Two TVs at once</string>
     <string name="help_two_tvs_1">During a cast, open ⋮ › Add a TV on the session page and pick a second TV: the same picture goes to both, with no new permission. Allcast recommends its protocol, as for the first one; you may pick another. Each TV shows its own state; remove one with its ×. Pause and Stop apply to both.</string>
     <string name="help_two_tvs_2">The quality fits the weaker TV. The sound goes to each TV whose protocol takes it. A TV that takes only a delayed stream shows the screen 15 to 20 s after the other, and live TVs can still be up to about a second apart: in the same room, turn one TV’s sound down with its remote.</string>
-    <string name="help_two_tvs_3">The volume keys move both TVs by the same step, each from its own level, and the volume panel shows the first TV. A TV whose volume Allcast cannot set keeps its own. Two TVs at most; Miracast cannot be one of them. Starting a cast from the home screen replaces both.</string>
+    <string name="help_two_tvs_3">The volume keys move both TVs by the same step, each from its own level, and the volume panel shows the first TV whose volume Allcast can set. A TV whose volume Allcast cannot set keeps its own. Two TVs at most; Miracast cannot be one of them. Starting a cast from the home screen replaces both.</string>
     <string name="help_single_app_title">A single app or the whole screen</string>
     <string name="help_single_app_1">“Whole screen” sends everything, notifications included: turn on “Do not disturb” to keep them to yourself, and mark private apps in Settings.</string>
     <string name="help_single_app_2">“A single app” sends only the app you choose; the rest stays private. If you leave it, the TV shows “Paused” and casting resumes when you come back.</string>
