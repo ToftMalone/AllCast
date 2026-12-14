@@ -47,6 +47,8 @@ sealed interface Page {
     data object Journal : Page
     /** Réglages › Applis privées: the apps hidden on the TV during a whole-screen cast. */
     data object PrivateApps : Page
+    /** Session › ⋮ › « Ajouter une TV »: a second TV for the running cast. */
+    data object AddTv : Page
 }
 
 data class NavState(
@@ -255,9 +257,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val cast: CastController get() = g.cast
 
-    /** One-off messages of the casting core (string resources), for the snackbar. */
-    private val _notices = MutableSharedFlow<Int>(extraBufferCapacity = 8)
-    val notices: SharedFlow<Int> = _notices.asSharedFlow()
+    /** One-off messages of the casting core (string resources, the TVs they name), for the snackbar. */
+    private val _notices = MutableSharedFlow<CastController.Event.Notice>(extraBufferCapacity = 8)
+    val notices: SharedFlow<CastController.Event.Notice> = _notices.asSharedFlow()
+
+    private fun notice(@androidx.annotation.StringRes id: Int) { _notices.tryEmit(CastController.Event.Notice(id)) }
 
     init {
         viewModelScope.launch { g.cast.events.collect { onCastEvent(it) } }
@@ -273,7 +277,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             CastController.Event.LeaveCastFlow -> leaveCastFlow()
             // The session page leaves by itself once the session is gone.
             CastController.Event.SessionEnded -> Unit
-            is CastController.Event.Notice -> _notices.tryEmit(e.message)
+            is CastController.Event.Notice -> _notices.tryEmit(e)
         }
     }
 
@@ -333,6 +337,102 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reconnect() = cast.reconnect()
+
+    // Two TVs at once: ⋮ › « Ajouter une TV » on the session page. The device and protocol picked live only while the
+    // page is open (amnesic): opening it, leaving it and the session's end forget them.
+
+    private val _addSelected = MutableStateFlow<String?>(null)
+
+    /** The device picked on « Ajouter une TV », null until one is. */
+    val addSelected: StateFlow<String?> = _addSelected.asStateFlow()
+
+    /** The protocol picked for it (its id first), null while it is the recommended one. */
+    val addPick = MutableStateFlow<Pair<String, Protocol>?>(null)
+
+    init {
+        viewModelScope.launch {
+            session.collect { if (it == null) { _addSelected.value = null; addPick.value = null } }
+        }
+    }
+
+    fun addSelect(id: String?) {
+        if (id != _addSelected.value) addPick.value = null
+        _addSelected.value = id
+    }
+
+    /**
+     * Opens « Ajouter une TV », or says why a TV cannot be added now (a snackbar): no session, the phone too hot, a
+     * pause that the TV card cannot stand for (the new TV would get no picture), or two TVs already.
+     */
+    fun openAddTv() {
+        val s = session.value ?: return
+        when {
+            s.status == com.allcast.model.SessionStatus.Lost -> return
+            s.pauseReason == com.allcast.model.PauseReason.Heat -> notice(R.string.session_add_hot)
+            s.pauseReason != null && s.tvCard != true -> notice(R.string.session_add_paused)
+            s.tvs.size >= CastController.MAX_TVS -> notice(R.string.session_add_full)
+            else -> {
+                _addSelected.value = null
+                addPick.value = null
+                open(Page.AddTv)
+            }
+        }
+    }
+
+    /**
+     * The devices « Ajouter une TV » lists: those found (ranked as on the home screen), less the session's own TVs and
+     * those Allcast cannot mirror to itself (Miracast only: the phone's panel takes the whole cast).
+     */
+    fun addCandidates(devices: List<Device>): List<Device> {
+        val own = session.value?.tvs?.map { it.deviceId }?.toSet().orEmpty()
+        return devices.filter { it.id !in own && addChoices(it).isNotEmpty() }
+    }
+
+    /** The ways to add [d]: its protocols Allcast mirrors with, the recommended one first (no Miracast). */
+    fun addChoices(d: Device): List<MirrorChoice> = mirrorChoices(d).filterNot { it.throughSystem }
+
+    /** The protocol [d] would be added with: the one picked on the page, else the recommended one. */
+    fun addChosen(d: Device): MirrorChoice? {
+        val choices = addChoices(d)
+        val picked = addPick.value?.takeIf { it.first == d.id }?.second
+        return choices.firstOrNull { it.protocol == picked } ?: choices.firstOrNull()
+    }
+
+    /** « Ajouter à la diffusion »: the device [id] joins the cast; back to the session page. False with a snackbar else. */
+    fun addTv(id: String): Boolean {
+        val d = device(id)
+        if (d == null) {
+            notice(R.string.mirror_device_gone)
+            return false
+        }
+        val r = cast.addTv(d, addChosen(d)?.protocol)
+        when (r) {
+            CastController.AddResult.Started -> {
+                _addSelected.value = null
+                addPick.value = null
+                if (_nav.value.page == Page.AddTv) pop()
+                return true
+            }
+            CastController.AddResult.NotReceivable -> notice(R.string.mirror_not_receivable)
+            CastController.AddResult.Full -> notice(R.string.session_add_full)
+            CastController.AddResult.Paused -> notice(R.string.session_add_paused)
+            CastController.AddResult.TooHot -> notice(R.string.session_add_hot)
+            CastController.AddResult.AlreadyOn, CastController.AddResult.NoSession -> Unit
+        }
+        return false
+    }
+
+    /** × on a TV's row: that TV leaves the cast (the last one ends it, and the page goes home). */
+    fun removeTv(id: String) {
+        if (session.value?.tvs?.size == 1) {
+            stopSession()
+            return
+        }
+        cast.removeTv(id)
+    }
+
+    /** « Se reconnecter » on a lost TV's row. */
+    fun reconnectTv(id: String) = cast.reconnectTv(id)
 
     fun setQuality(q: Quality) {
         updateSettings { setQuality(q) }

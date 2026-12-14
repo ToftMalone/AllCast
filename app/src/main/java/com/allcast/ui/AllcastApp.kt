@@ -150,7 +150,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
         }
         val toaster = remember { Toaster() }
         // What the casting core says (a connection failed, the TV stopped the cast…).
-        LaunchedEffect(vm) { vm.notices.collect { toaster.show(com.allcast.util.S(it)) } }
+        LaunchedEffect(vm) { vm.notices.collect { toaster.show(noticeText(it)) } }
         CompositionLocalProvider(LocalToaster provides toaster) {
             Box(Modifier.fillMaxSize().background(cs.surface).then(if (systemBars != null) Modifier.padding(systemBars) else Modifier)) {
                 if (!settings.onboardingDone) {
@@ -319,6 +319,7 @@ private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
     Page.Settings -> S(R.string.settings_title)
     Page.Journal -> S(R.string.settings_journal)
     Page.PrivateApps -> S(R.string.settings_private)
+    Page.AddTv -> S(R.string.session_add_title)
 }
 
 @Composable
@@ -347,6 +348,7 @@ private fun PageContent(vm: MainViewModel, p: Page) {
         Page.Settings -> SettingsScreen(vm)
         Page.Journal -> JournalScreen(vm)
         Page.PrivateApps -> PrivateAppsScreen(vm)
+        Page.AddTv -> com.allcast.ui.session.AddTvScreen(vm)
     }
 }
 
@@ -502,4 +504,15 @@ private fun lerpRect(a: Rect, b: Rect, t: Float) = Rect(
 private class RoundRectShape(private val rect: Rect, private val radius: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         Outline.Rounded(RoundRect(rect, CornerRadius(radius)))
+}
+
+/**
+ * A notice of the casting core as the snackbar says it: its text, formatted with the TVs it names (short, in a
+ * sentence, capitalised at its start), then its detail (an error's text) after it.
+ */
+private fun noticeText(n: com.allcast.cast.CastController.Event.Notice): String {
+    val detail = n.detail?.let { com.allcast.util.S(it) }
+    if (n.names.isEmpty()) return com.allcast.util.S(n.message) + (detail?.let { " $it" } ?: "")
+    val args: List<Any> = n.names.map { nameInSentence(shortName(it)) } + listOfNotNull(detail)
+    return com.allcast.util.S(n.message, *args.toTypedArray()).trim().replaceFirstChar { it.titlecase() }
 }

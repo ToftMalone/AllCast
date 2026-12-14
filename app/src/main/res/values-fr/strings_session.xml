@@ -99,4 +99,36 @@
     <string name="session_private_nocard_title">Applis privées : la TV garde la dernière image</string>
     <string name="session_private_nocard_body">Ce téléphone ne peut pas dessiner l’écran « Appli privée masquée » : quand l’une d’elles s’ouvre, la TV s’arrête sur la dernière image, qui peut déjà montrer son premier instant.</string>
     <string name="session_preview_card_a11y">Aperçu : la TV affiche « %1$s »</string>
+    <!-- Deux TV à la fois : la page de session, sa carte des TV et la page Ajouter une TV. -->
+    <string name="session_menu_add_tv">Ajouter une TV</string>
+    <string name="session_tvs_title">Sur les TV</string>
+    <string name="session_tv_live">%1$s · en direct</string>
+    <string name="session_tv_delayed">%1$s · avec 15 à 20 s de retard</string>
+    <string name="session_tv_connecting">%1$s · connexion…</string>
+    <string name="session_tv_retrying">Connexion perdue · nouvelle tentative…</string>
+    <string name="session_tv_lost">Connexion perdue</string>
+    <string name="session_tv_sound_phone">son sur le téléphone</string>
+    <string name="session_tv_remove">Retirer %1$s de la diffusion</string>
+    <string name="session_tvs_footnote">Les deux TV montrent la même image, à la qualité que la moins capable accepte, avec jusqu’à une seconde d’écart environ. Pause et Arrêter s’appliquent aux deux : pour n’en arrêter qu’une, retirez-la ici.</string>
+    <string name="session_mixed_title">%1$s a 15 à 20 s de retard</string>
+    <string name="session_mixed_body">Son protocole n’accepte qu’un flux en différé : l’écran y arrive après l’autre TV. Dans la même pièce, baissez son son avec sa télécommande.</string>
+    <string name="session_lost_body_two">Aucun des deux appareils ne répond. Ils se sont peut-être mis en veille ou ont quitté le Wi-Fi.</string>
+    <string name="session_sync_partial">Appliquée sur %1$s seulement : le flux en différé de l’autre TV ne peut pas décaler son son</string>
+    <string name="session_connection_of">Connexion · %1$s</string>
+    <string name="session_quality_two">Une seule image part vers les deux TV, à ce qu’accepte %1$s.</string>
+    <string name="session_quality_two_same">Une seule image part vers les deux TV.</string>
+    <string name="session_add_paused">Reprenez d’abord la diffusion, puis ajoutez la TV</string>
+    <string name="session_add_hot">Attendez que le téléphone refroidisse, puis ajoutez la TV</string>
+    <string name="session_add_full">Deux TV au maximum</string>
+    <string name="session_add_failed">Impossible d’ajouter %1$s. %2$s</string>
+    <string name="session_tv_ended_by_tv">%1$s a arrêté la diffusion de son côté</string>
+    <string name="session_add_title">Ajouter une TV</string>
+    <string name="session_add_subtitle">En plus de %1$s</string>
+    <string name="session_add_intro">La même image part vers les deux TV. Aucune nouvelle autorisation n’est demandée.</string>
+    <string name="session_add_found">Appareils trouvés</string>
+    <string name="session_add_mixed">L’écran y arrivera 15 à 20 s après %1$s.</string>
+    <string name="session_add_button">Ajouter à la diffusion</string>
+    <string name="session_add_footnote">Deux TV au maximum. Les écrans Miracast n’apparaissent pas : le panneau de diffusion du téléphone prend toute la diffusion à lui seul.</string>
+    <string name="session_add_empty_title">Aucune autre TV trouvée</string>
+    <string name="session_add_empty_body">Allcast liste les TV et box de ce Wi-Fi. Allumez l’autre TV et vérifiez qu’elle est sur le même réseau.</string>
 </resources>

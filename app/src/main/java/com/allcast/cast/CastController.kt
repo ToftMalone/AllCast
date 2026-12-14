@@ -16,7 +16,9 @@ import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStats
 import com.allcast.model.SessionStatus
+import com.allcast.model.SessionTv
 import com.allcast.model.TvCard
+import com.allcast.model.TvLinkState
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,6 +30,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
@@ -79,7 +82,12 @@ class CastController(
         data object LeaveCastFlow : Event
         /** The mirroring session is over. */
         data object SessionEnded : Event
-        data class Notice(@StringRes val message: Int) : Event
+        /** A snackbar: [message], formatted with the TVs' [names] (in a sentence), then [detail] after it when set. */
+        data class Notice(
+            @StringRes val message: Int,
+            val names: List<String> = emptyList(),
+            @StringRes val detail: Int? = null,
+        ) : Event
     }
 
     /** What the activity must ask the user (MainActivity answers with [onConsent] / [onAudioPermission]). */
@@ -143,7 +151,7 @@ class CastController(
      */
     fun castDevice(id: String?): Device? {
         if (id == null) return null
-        return listOfNotNull(mirror?.device, pending?.device).firstOrNull { it.id == id }
+        return listOfNotNull(mirror, pending).flatMap { r -> r.targets.map { it.device } }.firstOrNull { it.id == id }
     }
 
     // A connection with its scope and the HTTP leases it took.
@@ -163,7 +171,8 @@ class CastController(
         override val scope: CoroutineScope,
         private val device: Device,
         private val protocol: Protocol,
-        private val showProgress: Boolean,
+        /** Where its steps show (« Connexion en cours », an added TV's row), null for none (a reconnection). */
+        private val onProgress: ((ConnectStep) -> Unit)?,
         /** The address the device is reached at: the HTTP server binds to the phone's address on its subnet. */
         private val peer: String,
         /** The Wi-Fi network that reaches [peer]: the connection's sockets go through it. */
@@ -175,10 +184,8 @@ class CastController(
         override val localAddress: String? get() = host.localAddress
 
         override fun progress(step: ConnectStep) {
-            if (!showProgress) return
-            this@CastController.scope.launch {
-                _connect.update { c -> if (c != null && c.deviceId == deviceId) c.copy(step = maxOf(c.step, step.ordinal)) else c }
-            }
+            val f = onProgress ?: return
+            this@CastController.scope.launch { f(step) }
         }
 
         override suspend fun requestPin(attempt: Int): String? = withContext(main) {
@@ -237,14 +244,14 @@ class CastController(
     }
 
     /** Opens a connection to [device] through [impl]; its scope is a child of [parent]. */
-    private suspend fun open(device: Device, impl: CastProtocol, parent: CoroutineScope, showProgress: Boolean): CastResult<Link> {
+    private suspend fun open(device: Device, impl: CastProtocol, parent: CoroutineScope, onProgress: ((ConnectStep) -> Unit)?): CastResult<Link> {
         val p = impl.protocol
         val endpoint = device.endpoint(p) ?: return CastResult.Err(CastError.NotSupported("no endpoint"))
             .also { log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Failed, it.error) }
         val network = host.network(endpoint.host)
         log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}${network?.let { " via $it" }.orEmpty()}")
         val connScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host, network)
+        val ctx = Ctx(host.settings(), connScope, device, p, onProgress, endpoint.host, network)
         val r = try {
             impl.connect(device, endpoint, ctx)
         } catch (c: CancellationException) {
@@ -282,38 +289,74 @@ class CastController(
 
     // Mirroring.
 
-    /** [impl]: the protocol tried now, then the one that mirrors (it changes when a protocol fails to connect). */
-    private inner class MirrorRun(
+    /**
+     * One TV of a mirroring session: its device, its protocol (the one tried now, then the one that mirrors), its
+     * connection and its own state. A session has one, or two at once ([MAX_TVS]); the first is [MirrorRun.primary].
+     */
+    private inner class Target(
         /** The device as discovery listed it, updated when a reconnection finds it at another address. */
         var device: Device,
         var impl: CastProtocol,
-        val source: ScreenSource,
         /** Why [impl] goes first when it is not the recommended protocol (for the journal), else null. */
-        val preferred: String? = null,
+        val preferred: String?,
         /** Why [impl] goes first, for the session page (a fallback after it replaces it). */
-        val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
+        val origin: ProtocolOrigin,
+        parent: CoroutineScope,
+        /** Added to a running session (the second TV): no « Connexion en cours », no consent. */
+        val added: Boolean = false,
     ) {
-        val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
-        var capture: CaptureHandle? = null
+        /** Its connection and coroutines: cancelled when it is removed. */
+        val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+        /** Its view of the capture (CaptureHandle.tap), once the capture runs. */
+        var source: MirrorSource? = null
         val links = MutableStateFlow<Link?>(null)
         var link: Link?
             get() = links.value
             set(v) { links.value = v }
         var linkJob: Job? = null
-        /** « Synchro du son » (ms) for this run's streams: the setting when it started, then what the user sets. */
-        var syncMs = 0
-        /** The volume keys' requests ([VolumeAsk]), sent in order by one coroutine ([followVolume]). */
-        val volumeAsks = Channel<VolumeAsk>(Channel.UNLIMITED)
-        /** Monotonic ms of the last volume request handled, and the journal lines written about the volume. */
-        var volumeAt = Long.MIN_VALUE / 2
-        var volumeLines = 0
-        /** Journal lines about the keys moving between the TV and the phone. */
-        var keyLines = 0
-        var volumeLog: Job? = null
+        /** Being connected (an added TV): not counted in the session's pauses and losses until it mirrors. */
+        var connecting = added
+        /** The addition's job ([addTv]): cancelled by « Annuler » on its code screen. */
+        var job: Job? = null
+        /** Lost (its link dropped): nothing is sent to it until it is back. */
+        var lost = false
+        /** Told it is paused ([CastConnection.setMirrorPaused]), and that call returned (it has the card). */
+        var receiverPaused = false
+        var pauseAcked = false
+        /** Its own wait for the card's key frame (a TV added or back during a pause). */
+        var pauseJob: Job? = null
+        /** The protocols tried on it, each once (the fallback), and the first one. */
+        val tried = HashSet<Protocol>()
+        val firstTried = impl.protocol
         /** The burst of volume keys not noted yet: the volume it started from, its requests, whether one failed. */
         var volumeFrom: TvVolume? = null
         var volumePresses = 0
         var volumeFailed = false
+        var volumeLog: Job? = null
+        var volumeLines = 0
+        val id: String get() = device.id
+    }
+
+    /** A mirroring session: one capture for one TV or two ([targets]). */
+    private inner class MirrorRun(val source: ScreenSource) {
+        val scope = CoroutineScope(this@CastController.scope.coroutineContext + SupervisorJob(this@CastController.scope.coroutineContext[Job]))
+        /** Its TVs, the first one first ([MAX_TVS] at most); never empty while it runs. */
+        val targets = ArrayList<Target>()
+        /** [targets] as it changes, for the flows that follow the first TV. */
+        val targetsFlow = MutableStateFlow<List<Target>>(emptyList())
+        val primary: Target get() = targets.first()
+        /** The first TV's device and protocol, for the journal. */
+        val device: Device get() = primary.device
+        val impl: CastProtocol get() = primary.impl
+        var capture: CaptureHandle? = null
+        /** « Synchro du son » (ms) for this run's streams: the setting when it started, then what the user sets. */
+        var syncMs = 0
+        /** The volume keys' requests ([VolumeAsk]), sent in order by one coroutine ([followVolume]). */
+        val volumeAsks = Channel<VolumeAsk>(Channel.UNLIMITED)
+        /** Monotonic ms of the last volume request handled. */
+        var volumeAt = Long.MIN_VALUE / 2
+        /** Journal lines about the keys moving between the TV and the phone. */
+        var keyLines = 0
         var syncLog: Job? = null
         /** Why the picture is paused (several may hold at once); empty when it runs. */
         val holds = HashSet<PauseReason>()
@@ -321,11 +364,8 @@ class CastController(
         var callOverridden = false
         /** The phone is locked or its screen off, as last heard. */
         var locked = false
-        /** The TV is lost (SessionStatus.Lost): nothing is encoded until it is back. */
-        var lost = false
-        /** What the capture and the receiver were last told (paused or not, encoding nothing at all or not). */
+        /** What the capture was last told (paused or not, encoding nothing at all or not). */
         var captureOff = false
-        var receiverPaused = false
         var idle = false
         /** The card the TV shows for the pause that holds (null: none, or none wanted), and the job that puts it up. */
         var card: TvCard? = null
@@ -334,9 +374,17 @@ class CastController(
         var cardOnCapture = false
         val heat = ThermalGovernor()
         var heatStep = 0
-        /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
+        /** Its teardown started ([release]); [released] once it is over (the TVs told, the sockets closed). */
         var releasing = false
         val released = CompletableDeferred<Unit>()
+
+        /** The TVs that count for the pause and the loss: not one being added. */
+        val active: List<Target> get() = targets.filter { !it.connecting }
+
+        /** Every TV is lost (the session's Lost); not while a TV is only being added. */
+        val allLost: Boolean get() = active.let { a -> a.isNotEmpty() && a.all { it.lost } }
+
+        fun publishTargets() { targetsFlow.value = targets.toList() }
     }
 
     private var pending: MirrorRun? = null
@@ -350,7 +398,8 @@ class CastController(
      * the sound goes to the TV), then connects ([onConsent]). [preferred]: the protocol the user picked on the home
      * screen, tried first; when it fails, the rest of the ranking follows (CastRegistry.mirrorOptions). Null, or a
      * protocol that cannot mirror [device]: the recommended one. False when no implemented protocol can mirror to it:
-     * the caller says why (the device left, or none of its protocols receives a screen).
+     * the caller says why (the device left, or none of its protocols receives a screen). A session running on other
+     * TVs (one or two) is replaced.
      */
     fun startMirroring(device: Device, source: ScreenSource, preferred: Protocol? = null): Boolean =
         start(device, source, preferred, "preferred by the user", ProtocolOrigin.Picked)
@@ -361,7 +410,10 @@ class CastController(
         val recommended = options.firstOrNull() ?: return false
         val first = options.firstOrNull { it.protocol == preferred } ?: recommended
         val note = if (first !== recommended) "$why (recommended: ${recommended.protocol.name})" else null
-        begin(MirrorRun(device, first.impl, source, note, if (first === recommended) ProtocolOrigin.Recommended else picked))
+        val run = MirrorRun(source)
+        run.targets += Target(device, first.impl, note, if (first === recommended) ProtocolOrigin.Recommended else picked, run.scope)
+        run.publishTargets()
+        begin(run)
         return true
     }
 
@@ -407,76 +459,98 @@ class CastController(
         run.scope.launch { runMirror(run, grant, audioGranted) }
     }
 
+    /** « Connexion en cours »'s steps, for the first TV. */
+    private fun showSteps(id: String): (ConnectStep) -> Unit = { step ->
+        _connect.update { c -> if (c != null && c.deviceId == id) c.copy(step = maxOf(c.step, step.ordinal)) else c }
+    }
+
+    /** An added TV's steps, on its row of the session page (« Connexion en cours » is not shown for it). */
+    private fun addSteps(id: String): (ConnectStep) -> Unit = { step ->
+        _session.update { s -> s?.updateTv(id) { it.copy(step = maxOf(it.step, step.ordinal)) } }
+    }
+
     private suspend fun runMirror(run: MirrorRun, grant: ProjectionGrant, audioGranted: Boolean) {
-        val id = run.device.id
+        val t = run.primary
+        val id = t.id
         val settings = host.settings()
         val sound = settings.soundOnTv && audioGranted
         run.syncMs = SoundSync.clamp(settings.soundSyncMs)
         if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
-        log(run.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(run.device))
-        run.preferred?.let { log(run.device, run.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
-        _connect.value = ConnectState(id, run.impl.protocol, 0)
+        log(t.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(t.device))
+        t.preferred?.let { log(t.device, t.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
+        _connect.value = ConnectState(id, t.impl.protocol, 0)
         emit(Event.ShowConnecting(id))
         val capture = when (val r = host.startCapture(grant, run.source, sound, settings.quality)) {
             is CastResult.Ok -> r.value
             is CastResult.Err -> {
-                log(run.device, null, CastJournal.Step.Capture, CastJournal.Outcome.Failed, r.error)
+                log(t.device, null, CastJournal.Step.Capture, CastJournal.Outcome.Failed, r.error)
                 return failMirror(run, r.error)
             }
         }
         run.capture = capture
+        t.source = capture.tap(id)
         // The capture's own lines (the sound's capture, the phone's mute) from the start, not only once it is live.
         run.scope.launch {
             capture.notes.collect { log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ok, detail = it) }
         }
         // The protocol picked (or recommended) first, then the rest of the fixed ranking, each once, until one mirrors:
         // « Connexion en cours » stays up and names the protocol being tried. Only the last failure is shown.
-        val tried = HashSet<Protocol>()
-        val firstTried = run.impl.protocol
         while (true) {
-            val error = attemptMirror(run, capture) ?: break
-            tried += run.impl.protocol
+            val error = attemptMirror(run, t, showSteps(id)) ?: break
+            t.tried += t.impl.protocol
             // The capture itself died (the system stopped the projection, the encoder failed): no protocol can get
             // past it, say so rather than starting the next one on a dead capture.
             capture.ended.value?.let { dead ->
-                log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ended, dead)
+                log(t.device, t.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ended, dead)
                 return failMirror(run, dead)
             }
-            val next = fallback(run.device, Capability.Mirror, error, tried)
+            val next = fallback(t.device, Capability.Mirror, error, t.tried)
             if (next == null || mirror !== run) return failMirror(run, error)
-            run.impl = next
+            t.impl = next
             _connect.value = ConnectState(id, next.protocol, 0)
         }
         _connect.update { c -> c?.copy(step = 3) }
         _connect.value = null
+        val conn = t.link?.connection
         _session.value = ScreenSession(
-            id, run.impl.protocol, run.source, host.now(), soundOnTv = settings.soundOnTv,
+            listOf(
+                SessionTv(
+                    id, t.impl.protocol,
+                    origin = if (t.tried.isEmpty()) t.origin else ProtocolOrigin.Fallback(t.firstTried),
+                    delayed = conn?.capabilities?.delayedMirror == true,
+                    soundCarried = capture.soundCarriedBy(t.source ?: capture)?.value,
+                    soundSync = conn?.setSoundSync(run.syncMs),
+                ),
+            ),
+            run.source, host.now(), soundOnTv = settings.soundOnTv,
             soundNeedsPermission = settings.soundOnTv && !audioGranted, soundCarried = capture.soundCarried?.value,
-            soundSync = run.link?.connection?.setSoundSync(run.syncMs),
-            origin = if (tried.isEmpty()) run.origin else ProtocolOrigin.Fallback(firstTried),
         )
         emit(Event.ShowSession)
         watch(run, capture)
     }
 
-    /** Connects through [MirrorRun.impl] and starts mirroring: null once the picture is on its way, else why not. */
-    private suspend fun attemptMirror(run: MirrorRun, capture: CaptureHandle): CastError? {
-        val link = when (val r = open(run.device, run.impl, run.scope, showProgress = true)) {
+    /**
+     * Connects [t] through its protocol and starts mirroring its view of the capture: null once the picture is on its
+     * way, else why not. [steps]: where its connection's steps show.
+     */
+    private suspend fun attemptMirror(run: MirrorRun, t: Target, steps: (ConnectStep) -> Unit): CastError? {
+        val link = when (val r = open(t.device, t.impl, t.scope, steps)) {
             is CastResult.Ok -> r.value
             is CastResult.Err -> return r.error
         }
-        run.link = link
-        _connect.update { c -> c?.copy(step = maxOf(c.step, ConnectStep.Sending.ordinal)) }
+        t.link = link
+        steps(ConnectStep.Sending)
         // The stream starts with the sound sync the user set (the picture's share of it is fixed for its life).
         link.connection.setSoundSync(run.syncMs)
-        return when (val r = link.connection.startMirroring(capture)) {
+        val source = t.source ?: return CastError.CaptureFailed("no capture")
+        return when (val r = link.connection.startMirroring(source)) {
             is CastResult.Ok -> {
-                log(run.device, run.impl.protocol, CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok)
+                log(t.device, t.impl.protocol, CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok)
                 null
             }
             is CastResult.Err -> {
-                log(run.device, run.impl.protocol, CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, r.error)
-                run.link = null
+                log(t.device, t.impl.protocol, CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, r.error)
+                t.link = null
                 withContext(NonCancellable) {
                     quietly { link.connection.stopMirroring() }
                     link.close()
@@ -501,8 +575,8 @@ class CastController(
 
     /**
      * Ends [run]: its own capture first (local and instant: the next session never finds it running, and no later
-     * step of this teardown can touch the next session's capture), then the connection (the TV told, which can take
-     * seconds), then its coroutines.
+     * step of this teardown can touch the next session's capture), then each TV's connection (the TV told, which can
+     * take seconds), then its coroutines.
      */
     private suspend fun release(run: MirrorRun) {
         if (run.releasing) return
@@ -511,14 +585,7 @@ class CastController(
         withContext(NonCancellable) {
             try {
                 host.stopCapture(run.capture)
-                run.linkJob?.cancel()
-                run.link?.let { l ->
-                    val t0 = host.now()
-                    quietly { l.connection.stopMirroring() }
-                    l.close()
-                    log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "closed by Allcast in ${host.now() - t0} ms")
-                }
-                run.link = null
+                run.targets.toList().map { t -> run.scope.launch(NonCancellable) { releaseLink(t, "closed by Allcast") } }.forEach { it.join() }
                 run.scope.cancel()
             } finally {
                 releasing -= run
@@ -527,7 +594,23 @@ class CastController(
         }
     }
 
-    /** Follows a live session: stats, preview, protected content, the end of the capture, the link. */
+    /** Tells [t]'s TV the cast is over and closes its connection ([why] for the journal), then its coroutines. */
+    private suspend fun releaseLink(t: Target, why: String) {
+        withContext(NonCancellable) {
+            t.linkJob?.cancel()
+            t.pauseJob?.cancel()
+            t.link?.let { l ->
+                val t0 = host.now()
+                quietly { l.connection.stopMirroring() }
+                l.close()
+                log(t.device, t.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "$why in ${host.now() - t0} ms")
+            }
+            t.link = null
+            t.scope.cancel()
+        }
+    }
+
+    /** Follows a live session: stats, preview, protected content, the end of the capture, each TV's link. */
     private fun watch(run: MirrorRun, capture: CaptureHandle) {
         run.scope.launch {
             // Only while the session page shows it: the capture makes no preview picture that nobody looks at.
@@ -569,6 +652,10 @@ class CastController(
             run.scope.launch { carried.collect { c -> _session.update { it?.copy(soundCarried = c) } } }
         }
         run.scope.launch {
+            // The weaker TV, by its device id (two TVs at once).
+            capture.limitedBy.collect { l -> _session.update { it?.copy(limitedBy = l) } }
+        }
+        run.scope.launch {
             capture.protectedContent.collect { prot ->
                 _session.update { s ->
                     when {
@@ -590,20 +677,27 @@ class CastController(
             end(run, if (locked) R.string.cast_stopped_locked else R.string.cast_capture_stopped)
         }
         run.scope.launch {
-            // The connection changes on reconnection: follow the current one's figures.
-            val linkStats = run.links.flatMapLatest { it?.connection?.mirrorStats ?: flowOf(MirrorLinkStats()) }
+            // The first TV's connection changes on reconnection, and with the TVs: follow the current one's figures.
+            val linkStats = run.targetsFlow
+                .flatMapLatest { ts -> ts.firstOrNull()?.links ?: flowOf(null) }
+                .flatMapLatest { it?.connection?.mirrorStats ?: flowOf(MirrorLinkStats()) }
             combine(capture.stats, linkStats) { c, l -> stats(c, l) }.collect { st -> _session.update { it?.copy(stats = st) } }
         }
-        run.linkJob = run.scope.launch { followLink(run, capture, retryFirst = false) }
+        watchTarget(run, run.primary, capture)
         run.scope.launch {
-            // The keys drive the TV only while its sound is the phone's: a session live, its sound sent. Never while
-            // paused (by the user, a call, the lock screen or heat) or lost: the keys are then the phone's own.
-            val volume = run.links.flatMapLatest { it?.connection?.tvVolume ?: flowOf(null) }
+            // The keys drive the TVs only while their sound is the phone's: a session live, its sound sent. Never while
+            // paused (by the user, a call, the lock screen or heat) or lost: the keys are then the phone's own. The
+            // panel shows the first TV whose volume can be set, live (docs/cast-core.md §3).
+            val volumes = run.targetsFlow.flatMapLatest { ts ->
+                if (ts.isEmpty()) flowOf(emptyList())
+                else combine(ts.map { t -> t.links.flatMapLatest { it?.connection?.tvVolume ?: flowOf(null) }.map { t.id to it } }) { it.toList() }
+            }
             val keysOnTv = _session.map { s ->
                 s != null && s.status != SessionStatus.Lost && s.status != SessionStatus.Paused && s.soundToTv(true)
             }.distinctUntilChanged()
-            combine(volume, keysOnTv) { v, on ->
-                if (on) v else null
+            val live = _session.map { s -> s?.tvs?.filter { it.link == TvLinkState.Live }?.map { it.deviceId }?.toSet().orEmpty() }.distinctUntilChanged()
+            combine(volumes, keysOnTv, live) { vs, on, l ->
+                if (on) vs.firstOrNull { (id, v) -> v != null && id in l }?.second else null
             }.collect { v ->
                 if (mirror !== run) return@collect
                 val was = _tvVolume.value
@@ -619,6 +713,21 @@ class CastController(
         }
         run.scope.launch { followVolume(run) }
         guard(run, capture)
+    }
+
+    /** Follows one TV of a live session: its latency, whether its sound is carried, its link. */
+    private fun watchTarget(run: MirrorRun, t: Target, capture: CaptureHandle) {
+        t.scope.launch {
+            t.links.flatMapLatest { it?.connection?.mirrorStats ?: flowOf(MirrorLinkStats()) }.collect { st ->
+                _session.update { s -> s?.updateTv(t.id) { it.copy(latencyMs = st.latencyMs) } }
+            }
+        }
+        t.source?.let { src ->
+            capture.soundCarriedBy(src)?.let { carried ->
+                t.scope.launch { carried.collect { c -> _session.update { s -> s?.updateTv(t.id) { it.copy(soundCarried = c) } } } }
+            }
+        }
+        t.linkJob = t.scope.launch { followLink(run, t, retryFirst = false) }
     }
 
     // What pauses or lightens a live session besides the user: a call, the lock screen, the heat, a lost TV.
@@ -691,33 +800,36 @@ class CastController(
     }
 
     /**
-     * Puts the capture, the receiver and the session in step with [run]'s pauses and its loss: the capture stops
-     * encoding the screen while any pause holds or the TV is lost; the receiver is told about pauses (not about a loss,
-     * it is gone); the session says the first reason (PauseReason.shown) and counts the paused time out of its clock.
+     * Puts the capture, the receivers and the session in step with [run]'s pauses and its TVs' losses: the capture
+     * stops encoding the screen while any pause holds or every TV is lost; each TV still connected is told about
+     * pauses (a lost one is gone); the session says the first reason (PauseReason.shown), is Lost only once every TV
+     * is, and counts the paused time out of its clock.
      *
      * With the TV card (CaptureHandle.cardsOnTv), a pause shows its card ([TvCard.forPause]) instead of the frozen
-     * screen: the capture stops drawing the screen, draws the card and waits for its key frame, then the receiver is
-     * paused (Google Cast: once it acknowledged the card) and, when nothing is taken while paused, nothing more is
-     * encoded. A lost TV gets no card (it is gone).
+     * screen, on both TVs (one encode): the capture stops drawing the screen, draws the card and waits for its key
+     * frame, then each receiver is paused (Google Cast: once it acknowledged the card). Nothing more is encoded only
+     * once nobody takes the paused stream ([idleWanted]). A TV added or back during the pause gets the card again.
      */
     private fun applyHolds(run: MirrorRun) {
         if (mirror !== run) return
         val capture = run.capture
         val reason = PauseReason.shown(run.holds)
-        if (capture != null && capture.cardsOnTv && !run.lost) {
+        val allLost = run.allLost
+        if (capture != null && capture.cardsOnTv && !allLost) {
             val want = reason?.let(TvCard::forPause)
             when {
                 want != null && want != run.card -> showCard(run, capture, want)
-                want == null && run.card != null -> {
+                want != null -> pauseNewcomers(run, capture, want)
+                run.card != null -> {
                     run.cardJob?.cancel()
                     run.cardJob = null
                     run.card = null
                     holdsWithoutCard(run)
                 }
-                want == null -> holdsWithoutCard(run)
+                else -> holdsWithoutCard(run)
             }
         } else {
-            // No card (no GL relay), or lost: the TV keeps the last picture, or is gone.
+            // No card (no GL relay), or every TV lost: the TVs keep the last picture, or are gone.
             run.cardJob?.cancel()
             run.cardJob = null
             run.card = null
@@ -729,7 +841,7 @@ class CastController(
             val since = s.pausedSince
             s.copy(
                 status = when {
-                    run.lost -> SessionStatus.Lost
+                    allLost -> SessionStatus.Lost
                     reason != null -> SessionStatus.Paused
                     run.capture?.protectedContent?.value == true -> SessionStatus.Protected
                     else -> SessionStatus.Live
@@ -743,14 +855,27 @@ class CastController(
         }
     }
 
-    /** Nothing at all is encoded when nobody takes the paused stream: the TV lost, the phone too hot, or a receiver that takes nothing while paused. */
-    private fun idleWanted(run: MirrorRun): Boolean =
-        (run.holds.isNotEmpty() || run.lost) && (run.lost || PauseReason.Heat in run.holds ||
-            run.link?.connection?.capabilities?.framesWhilePaused == false)
+    /**
+     * Nothing at all is encoded when nobody takes the paused stream: every TV lost, the phone too hot, or every TV still
+     * connected takes nothing while paused (Google Cast) and, with a card ([needAck]), has the card already. One TV
+     * that takes the repeats (AirPlay) keeps the card coming for both.
+     */
+    private fun idleWanted(run: MirrorRun, needAck: Boolean): Boolean {
+        val allLost = run.allLost
+        if (run.holds.isEmpty() && !allLost) return false
+        if (allLost || PauseReason.Heat in run.holds) return true
+        val connected = run.active.filter { !it.lost }
+        return connected.all { t ->
+            t.link?.connection?.capabilities?.framesWhilePaused == false && (!needAck || t.pauseAcked)
+        }
+    }
+
+    /** The TVs to tell about a pause: connected, mirroring, not lost. */
+    private fun receivers(run: MirrorRun): List<Target> = run.active.filter { !it.lost && it.link != null }
 
     /**
-     * Shows [card] on the TV for the pause that holds (entering a pause, or its reason changed): the idle lifted, the
-     * screen stopped, the card drawn and its key frame awaited, the receiver paused after it, then idle if wanted.
+     * Shows [card] on the TVs for the pause that holds (entering a pause, or its reason changed): the idle lifted, the
+     * screen stopped, the card drawn and its key frame awaited, each receiver paused after it, then idle if wanted.
      */
     private fun showCard(run: MirrorRun, capture: CaptureHandle, card: TvCard) {
         run.cardJob?.cancel()
@@ -761,32 +886,64 @@ class CastController(
             capture.setPaused(true)
         }
         run.cardOnCapture = true
+        val tvs = receivers(run)
+        val wasPaused = tvs.filter { it.receiverPaused }.toSet()
+        tvs.forEach { it.pauseJob?.cancel(); it.receiverPaused = true; it.pauseAcked = false }
         run.cardJob = run.scope.launch {
-            val conn = run.link?.connection
             // A receiver already paused (the reason changed) takes the new card's key frame: unpaused for it first.
-            if (run.receiverPaused && conn?.capabilities?.framesWhilePaused == false) {
-                run.receiverPaused = false
-                conn.setMirrorPaused(false)
+            for (t in tvs) {
+                val conn = t.link?.connection ?: continue
+                if (t in wasPaused && conn.capabilities.framesWhilePaused == false) conn.setMirrorPaused(false)
             }
             val pts = capture.showCard(card)
             if (pts == null) {
                 log(run.device, run.impl.protocol, CastJournal.Step.Pause, CastJournal.Outcome.Failed,
                     detail = "the « Paused » card was not encoded in time: the TV keeps the last picture")
             }
-            if (!run.lost) {
-                run.receiverPaused = true
-                run.link?.connection?.setMirrorPaused(true, pts)
+            coroutineScope {
+                for (t in tvs) launch {
+                    if (t.lost) return@launch
+                    t.link?.connection?.setMirrorPaused(true, pts)
+                    t.pauseAcked = true
+                }
             }
-            if (idleWanted(run)) setIdle(run, true)
+            if (idleWanted(run, needAck = true)) setIdle(run, true)
         }
     }
 
-    /** Today's steps without a card: the capture paused or resumed, idle, the receiver told. */
+    /**
+     * The card is up and a TV has not been told yet (added, or back after a loss, during the pause): the card is drawn
+     * again for its key frame, which that TV gets, then it is paused; idle again once nobody takes the stream.
+     */
+    private fun pauseNewcomers(run: MirrorRun, capture: CaptureHandle, card: TvCard) {
+        val newcomers = receivers(run).filter { !it.receiverPaused }
+        if (newcomers.isEmpty()) {
+            // A TV left (removed, or lost): the one left may take nothing while paused, and have the card already.
+            if (run.cardJob?.isActive != true && idleWanted(run, needAck = true)) setIdle(run, true)
+            return
+        }
+        setIdle(run, false)
+        for (t in newcomers) {
+            t.receiverPaused = true
+            t.pauseAcked = false
+            t.pauseJob?.cancel()
+            t.pauseJob = run.scope.launch {
+                run.cardJob?.join()
+                val pts = capture.showCard(card)
+                if (t.lost) return@launch
+                t.link?.connection?.setMirrorPaused(true, pts)
+                t.pauseAcked = true
+                if (run.card == card && idleWanted(run, needAck = true)) setIdle(run, true)
+            }
+        }
+    }
+
+    /** Today's steps without a card: the capture paused or resumed, idle, each receiver told. */
     private fun holdsWithoutCard(run: MirrorRun) {
-        val captureOff = run.holds.isNotEmpty() || run.lost
-        // Nothing at all is encoded when nobody takes the paused stream: the TV is lost or the phone too hot, or the
-        // receiver takes nothing while paused. Lifted before the pictures flow again, set once they stopped.
-        val idle = idleWanted(run)
+        val captureOff = run.holds.isNotEmpty() || run.allLost
+        // Nothing at all is encoded when nobody takes the paused stream: the TVs are lost or the phone too hot, or the
+        // receivers take nothing while paused. Lifted before the pictures flow again, set once they stopped.
+        val idle = idleWanted(run, needAck = false)
         if (!idle) setIdle(run, false)
         // The card goes before the screen comes back (a resume, or a TV back with nothing holding).
         if (!captureOff && run.cardOnCapture) {
@@ -802,9 +959,12 @@ class CastController(
         }
         if (idle) setIdle(run, true)
         val receiverPaused = run.holds.isNotEmpty()
-        if (!run.lost && receiverPaused != run.receiverPaused) {
-            run.receiverPaused = receiverPaused
-            run.link?.connection?.let { c -> run.scope.launch { c.setMirrorPaused(receiverPaused) } }
+        for (t in receivers(run)) {
+            if (receiverPaused == t.receiverPaused) continue
+            t.pauseJob?.cancel()
+            t.receiverPaused = receiverPaused
+            t.pauseAcked = false
+            t.link?.connection?.let { c -> run.scope.launch { c.setMirrorPaused(receiverPaused) } }
         }
     }
 
@@ -815,23 +975,28 @@ class CastController(
         run.capture?.setIdle(idle)
     }
 
-    /** The TV is lost ([lost]) or back: encoding stops while it is lost, and starts again once it is back. */
-    private fun setLost(run: MirrorRun, lost: Boolean, retry: Int) {
-        if (run.lost != lost) {
-            run.lost = lost
+    /** [t] is lost ([lost]) or back: nothing goes to it while it is lost; encoding stops once every TV is. */
+    private fun setLost(run: MirrorRun, t: Target, lost: Boolean, retry: Int) {
+        if (t.lost != lost) {
+            t.lost = lost
             // A new link starts unpaused: tell it again (and show it the card again).
-            if (!lost) {
-                run.receiverPaused = false
-                run.card = null
-            }
-            log(run.device, run.impl.protocol, CastJournal.Step.Pause, if (lost) CastJournal.Outcome.Started else CastJournal.Outcome.Ended,
-                detail = if (lost) "Lost: encoding stopped until the TV is back" else "Lost: the TV is back, encoding again")
+            t.receiverPaused = false
+            t.pauseAcked = false
+            t.pauseJob?.cancel()
+            val others = run.active.size > 1
+            log(t.device, t.impl.protocol, CastJournal.Step.Pause, if (lost) CastJournal.Outcome.Started else CastJournal.Outcome.Ended,
+                detail = when {
+                    lost && others -> "Lost: nothing sent to this TV until it is back; the other TV goes on"
+                    lost -> "Lost: encoding stopped until the TV is back"
+                    others -> "Lost: the TV is back"
+                    else -> "Lost: the TV is back, encoding again"
+                })
         }
+        _session.update { s -> s?.updateTv(t.id) { it.copy(link = if (lost) TvLinkState.Lost else TvLinkState.Live, retry = retry) } }
         applyHolds(run)
-        _session.update { it?.copy(retry = retry) }
     }
 
-    // The TV's volume, from the phone's volume keys (capture/TvVolumeKeys.kt).
+    // The TVs' volume, from the phone's volume keys (capture/TvVolumeKeys.kt).
 
     /** A volume key's request: one step up or down ([Step]), or a step the volume panel's slider was dragged to ([To]). */
     sealed interface VolumeAsk {
@@ -852,63 +1017,86 @@ class CastController(
     }
 
     /**
-     * Sends the volume keys' requests to the TV, one at a time: the requests that came meanwhile are merged into one
-     * target, shown at once ([tvVolume]) and sent. The first of a burst re-reads the TV's volume when the protocol has
-     * to ask for it (its own remote may have moved it since). The journal gets one line per burst, once it settles.
+     * Sends the volume keys' requests to the TVs, one burst at a time: the requests that came meanwhile are merged
+     * into one target per TV, shown at once ([tvVolume]: the first TV the keys drive) and sent. The rule (two TVs,
+     * docs/cast-core.md §3): every TV whose sound is the phone's and whose volume can be set moves by the same steps,
+     * each from its own level; the panel's slider sets the first, and the other moves by as many steps (within its
+     * range). The first of a burst re-reads a TV's volume when its protocol has to ask for it (its own remote may have
+     * moved it since). The journal gets one line per burst and per TV, once it settles.
      */
     private suspend fun followVolume(run: MirrorRun) {
         for (first in run.volumeAsks) {
-            val conn = run.link?.connection ?: continue
-            if (host.now() - run.volumeAt > VOLUME_REFRESH_MS) conn.refreshTvVolume()
+            val drivers = run.active.filter { !it.lost && it.link?.connection?.tvVolume?.value != null }
+            if (drivers.isEmpty()) continue
+            val refresh = host.now() - run.volumeAt > VOLUME_REFRESH_MS
+            if (refresh) coroutineScope { drivers.forEach { t -> launch { t.link?.connection?.refreshTvVolume() } } }
             if (mirror !== run) continue
-            // What the TV said last (a refresh just read it); what the keys show otherwise.
-            val before = conn.tvVolume.value?.takeIf { _tvVolume.value != null } ?: _tvVolume.value ?: continue
-            var target = before.steps
+            // What each TV said last (a refresh just read it); for the first, what the keys show otherwise.
+            val befores = drivers.mapNotNull { t ->
+                val conn = t.link?.connection ?: return@mapNotNull null
+                val v = (if (t === drivers.first()) conn.tvVolume.value?.takeIf { _tvVolume.value != null } ?: _tvVolume.value else conn.tvVolume.value)
+                    ?: return@mapNotNull null
+                Triple(t, conn, v)
+            }
+            if (befores.isEmpty()) continue
+            val targets = IntArray(befores.size) { befores[it].third.steps }
             var presses = 0
             var ask: VolumeAsk? = first
             while (ask != null) {
-                target = when (ask) {
-                    is VolumeAsk.Step -> RemoteVolume.step(target, ask.direction)
-                    is VolumeAsk.To -> ask.steps.coerceIn(0, RemoteVolume.STEPS)
+                when (ask) {
+                    is VolumeAsk.Step -> for (i in targets.indices) targets[i] = RemoteVolume.step(targets[i], ask.direction)
+                    is VolumeAsk.To -> {
+                        val to = ask.steps.coerceIn(0, RemoteVolume.STEPS)
+                        val delta = to - targets[0]
+                        targets[0] = to
+                        for (i in 1 until targets.size) targets[i] = (targets[i] + delta).coerceIn(0, RemoteVolume.STEPS)
+                    }
                 }
                 presses++
                 ask = run.volumeAsks.tryReceive().getOrNull()
             }
             run.volumeAt = host.now()
-            if (target == before.steps && !before.muted) continue
-            // The session may have ended meanwhile (its teardown takes seconds): the keys are the phone's again.
-            if (mirror !== run || _tvVolume.value == null) continue
-            val level = RemoteVolume.fromSteps(target)
-            _tvVolume.value = TvVolume(level, muted = before.muted && target == 0)
-            val ok = conn.setTvVolume(level)
-            if (mirror !== run) continue
-            if (!ok && _tvVolume.value != null) _tvVolume.value = before
-            noteVolume(run, before, target, presses, ok)
+            coroutineScope {
+                befores.forEachIndexed { i, (t, conn, before) ->
+                    val target = targets[i]
+                    if (target == before.steps && !before.muted) return@forEachIndexed
+                    // The session may have ended meanwhile (its teardown takes seconds): the keys are the phone's again.
+                    if (mirror !== run || _tvVolume.value == null) return@forEachIndexed
+                    val level = RemoteVolume.fromSteps(target)
+                    if (i == 0) _tvVolume.value = TvVolume(level, muted = before.muted && target == 0)
+                    launch {
+                        val ok = conn.setTvVolume(level)
+                        if (mirror !== run) return@launch
+                        if (i == 0 && !ok && _tvVolume.value != null) _tvVolume.value = before
+                        noteVolume(run, t, before, target, presses, ok)
+                    }
+                }
+            }
         }
     }
 
-    /** One journal line per burst of volume keys, [VOLUME_SETTLE_MS] after the last, [MAX_VOLUME_LINES] per session. */
-    private fun noteVolume(run: MirrorRun, before: TvVolume, target: Int, presses: Int, ok: Boolean) {
-        if (run.volumeFrom == null) run.volumeFrom = before
-        run.volumePresses += presses
-        if (!ok) run.volumeFailed = true
-        run.volumeLog?.cancel()
-        run.volumeLog = run.scope.launch {
+    /** One journal line per burst of volume keys and per TV, [VOLUME_SETTLE_MS] after the last, [MAX_VOLUME_LINES] per TV. */
+    private fun noteVolume(run: MirrorRun, t: Target, before: TvVolume, target: Int, presses: Int, ok: Boolean) {
+        if (t.volumeFrom == null) t.volumeFrom = before
+        t.volumePresses += presses
+        if (!ok) t.volumeFailed = true
+        t.volumeLog?.cancel()
+        t.volumeLog = run.scope.launch {
             delay(VOLUME_SETTLE_MS)
-            val start = run.volumeFrom ?: before
-            val n = run.volumePresses
-            val failed = run.volumeFailed
-            run.volumeFrom = null
-            run.volumePresses = 0
-            run.volumeFailed = false
-            run.volumeLog = null
-            run.volumeLines++
-            if (run.volumeLines > MAX_VOLUME_LINES + 1) return@launch
-            val now = (_tvVolume.value ?: TvVolume(RemoteVolume.fromSteps(target))).describe()
+            val start = t.volumeFrom ?: before
+            val n = t.volumePresses
+            val failed = t.volumeFailed
+            t.volumeFrom = null
+            t.volumePresses = 0
+            t.volumeFailed = false
+            t.volumeLog = null
+            t.volumeLines++
+            if (t.volumeLines > MAX_VOLUME_LINES + 1) return@launch
+            val now = (t.link?.connection?.tvVolume?.value ?: TvVolume(RemoteVolume.fromSteps(target))).describe()
             log(
-                run.device, run.impl.protocol, CastJournal.Step.Status,
+                t.device, t.impl.protocol, CastJournal.Step.Status,
                 if (failed) CastJournal.Outcome.Failed else CastJournal.Outcome.Ok,
-                detail = if (run.volumeLines > MAX_VOLUME_LINES) "TV volume: further changes are not noted"
+                detail = if (t.volumeLines > MAX_VOLUME_LINES) "TV volume: further changes are not noted"
                 else "TV volume ${start.describe()} → $now by the phone's volume keys ($n ${if (n == 1) "request" else "requests"})" +
                     if (failed) "; the TV did not take one of them" else "",
             )
@@ -916,26 +1104,32 @@ class CastController(
     }
 
     /**
-     * « Synchro du son » changed during a session ([ms], already stored as the app's setting): the running stream
-     * takes it live, or at its next (re)connection, or cannot ([SyncApply]); the page says which.
+     * « Synchro du son » changed during a session ([ms], already stored as the app's setting): each TV's stream takes
+     * it live, or at its next (re)connection, or cannot ([SyncApply]); the page says which.
      */
     fun setSoundSync(ms: Int) {
         val run = mirror ?: return
         run.syncMs = SoundSync.clamp(ms)
-        val conn = run.link?.connection ?: return
-        val applied = conn.setSoundSync(run.syncMs)
-        _session.update { it?.copy(soundSync = applied) }
+        val applied = run.active.mapNotNull { t ->
+            val conn = t.link?.connection ?: return@mapNotNull null
+            val a = conn.setSoundSync(run.syncMs)
+            _session.update { s -> s?.updateTv(t.id) { it.copy(soundSync = a) } }
+            t to a
+        }
+        if (applied.isEmpty()) return
         run.syncLog?.cancel()
         run.syncLog = run.scope.launch {
             delay(VOLUME_SETTLE_MS)
-            log(
-                run.device, run.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ok,
-                detail = "sound sync ${SoundSync.label(run.syncMs)}: " + when (applied) {
-                    SyncApply.Live -> "applied live"
-                    SyncApply.NextConnection -> "applied as far as this stream allows, fully at the next connection"
-                    SyncApply.Unsupported -> "not on this stream (the TV's own player times it)"
-                },
-            )
+            for ((t, a) in applied) {
+                log(
+                    t.device, t.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ok,
+                    detail = "sound sync ${SoundSync.label(run.syncMs)}: " + when (a) {
+                        SyncApply.Live -> "applied live"
+                        SyncApply.NextConnection -> "applied as far as this stream allows, fully at the next connection"
+                        SyncApply.Unsupported -> "not on this stream (the TV's own player times it)"
+                    },
+                )
+            }
         }
     }
 
@@ -945,53 +1139,63 @@ class CastController(
         return if (s == SessionStats()) null else s
     }
 
-    private suspend fun followLink(run: MirrorRun, capture: CaptureHandle, retryFirst: Boolean) {
+    private suspend fun followLink(run: MirrorRun, t: Target, retryFirst: Boolean) {
         var retry = retryFirst
         while (true) {
             if (!retry) {
-                val link = run.link ?: return
+                val link = t.link ?: return
                 val st = link.connection.link.first { it is LinkState.Lost || it is LinkState.Closed }
-                log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, (st as? LinkState.Lost)?.error)
+                log(t.device, t.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, (st as? LinkState.Lost)?.error)
                 when (st) {
-                    LinkState.Closed -> { end(run, R.string.cast_ended_by_tv); return }
+                    LinkState.Closed -> {
+                        // With two TVs, the one that ended the cast on its side leaves alone.
+                        if (run.active.size > 1) {
+                            removeTarget(run, t, "stopped by the TV")
+                            emit(Event.Notice(R.string.session_tv_ended_by_tv, names = listOf(t.device.name)))
+                        } else {
+                            end(run, R.string.cast_ended_by_tv)
+                        }
+                        return
+                    }
                     is LinkState.Lost -> {
-                        setLost(run, true, 0)
+                        setLost(run, t, true, 0)
                         if (!st.error.retryable) return
                     }
                     else -> return
                 }
             }
             retry = false
-            if (!reconnect(run, capture)) {
-                setLost(run, true, 0)
+            val capture = run.capture ?: return
+            if (!reconnect(run, t, capture)) {
+                setLost(run, t, true, 0)
                 return
             }
         }
     }
 
     /**
-     * « Nouvelle tentative… »: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to the
-     * TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait before
-     * one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped while
-     * it connects) closes the connection it opened.
+     * « Nouvelle tentative… » for [t]: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to
+     * the TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait
+     * before one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped
+     * while it connects) closes the connection it opened.
      */
-    private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle): Boolean {
+    private suspend fun reconnect(run: MirrorRun, t: Target, capture: CaptureHandle): Boolean {
         for ((i, wait) in backoffMs.withIndex()) {
-            setLost(run, true, i + 1)
+            setLost(run, t, true, i + 1)
             withTimeoutOrNull(wait) {
                 // A list that ends without the TV elsewhere (no discovery) leaves the wait to its full length.
-                if (host.devices.firstOrNull { moved(run, it) != null } == null) awaitCancellation()
+                if (host.devices.firstOrNull { moved(t, it) != null } == null) awaitCancellation()
             }
-            run.link?.let { l ->
-                run.link = null
+            t.link?.let { l ->
+                t.link = null
                 try {
                     quietly { l.connection.stopMirroring() }
                 } finally {
                     l.close()
                 }
             }
-            followAddress(run)
-            val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
+            followAddress(t)
+            val link = (open(t.device, t.impl, t.scope, null) as? CastResult.Ok)?.value ?: continue
             try {
                 link.connection.setSoundSync(run.syncMs)
                 // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds). The
@@ -1006,17 +1210,17 @@ class CastController(
                     capture.setHeatStep(run.heatStep)
                     capture.setPaused(false)
                 }
-                if (link.connection.startMirroring(capture) is CastResult.Ok) {
-                    run.link = link
+                if (link.connection.startMirroring(t.source ?: capture) is CastResult.Ok) {
+                    t.link = link
                     val sync = link.connection.setSoundSync(run.syncMs)
-                    _session.update { it?.copy(soundSync = sync) }
+                    _session.update { s -> s?.updateTv(t.id) { it.copy(soundSync = sync) } }
                     // The new link is told about a pause that holds (applyHolds), and the session leaves Lost.
-                    setLost(run, false, 0)
+                    setLost(run, t, false, 0)
                     capture.requestKeyFrame()
                     return true
                 }
             } catch (c: CancellationException) {
-                if (run.link !== link) {
+                if (t.link !== link) {
                     withContext(NonCancellable) {
                         quietly { link.connection.stopMirroring() }
                         link.close()
@@ -1032,25 +1236,25 @@ class CastController(
     }
 
     /**
-     * The device discovery lists now under [run]'s device id when it reaches [run]'s protocol at another address than
-     * the one [run] knows, else null.
+     * The device discovery lists now under [t]'s device id when it reaches [t]'s protocol at another address than the
+     * one [t] knows, else null.
      */
-    private fun moved(run: MirrorRun, devices: List<Device>): Device? {
-        val p = run.impl.protocol
-        val now = devices.firstOrNull { it.id == run.device.id } ?: return null
+    private fun moved(t: Target, devices: List<Device>): Device? {
+        val p = t.impl.protocol
+        val now = devices.firstOrNull { it.id == t.device.id } ?: return null
         val at = now.endpoint(p) ?: return null
-        val was = run.device.endpoint(p)
+        val was = t.device.endpoint(p)
         return now.takeIf { was == null || was.host != at.host || was.port != at.port }
     }
 
-    /** Moves [run] to the TV's new address when discovery lists it at another one (journalled). */
-    private suspend fun followAddress(run: MirrorRun) {
-        val now = moved(run, host.devices.firstOrNull().orEmpty()) ?: return
-        val p = run.impl.protocol
-        val was = run.device.endpoint(p)?.let { "${it.host}:${it.port}" } ?: "none"
+    /** Moves [t] to the TV's new address when discovery lists it at another one (journalled). */
+    private suspend fun followAddress(t: Target) {
+        val now = moved(t, host.devices.firstOrNull().orEmpty()) ?: return
+        val p = t.impl.protocol
+        val was = t.device.endpoint(p)?.let { "${it.host}:${it.port}" } ?: "none"
         val at = now.endpoint(p)?.let { "${it.host}:${it.port}" }
-        log(run.device, p, CastJournal.Step.Link, CastJournal.Outcome.Started, detail = "the TV is back at another address: $was → $at (discovery)")
-        run.device = now
+        log(t.device, p, CastJournal.Step.Link, CastJournal.Outcome.Started, detail = "the TV is back at another address: $was → $at (discovery)")
+        t.device = now
     }
 
     private suspend fun end(run: MirrorRun, @StringRes notice: Int?) {
@@ -1067,6 +1271,153 @@ class CastController(
         release(run)
     }
 
+    // Two TVs at once (docs/cast-core.md §3).
+
+    /** What [addTv] did. */
+    enum class AddResult {
+        /** The TV is being connected (its row says so); a failure is said by a notice. */
+        Started,
+        /** No live session (none, or every TV lost). */
+        NoSession,
+        /** [MAX_TVS] already. */
+        Full,
+        /** That TV is already one of the session's. */
+        AlreadyOn,
+        /** None of its protocols receives a screen from Allcast (Miracast goes through the phone's own panel). */
+        NotReceivable,
+        /** Paused on a phone whose capture cannot draw the card: the new TV would get no picture. */
+        Paused,
+        /** The phone is too hot: nothing is encoded. */
+        TooHot,
+    }
+
+    /**
+     * Adds [device] to the running session (⋮ › « Add a TV »): the same capture, no new consent. The protocol follows the
+     * same rule as the first TV's: [preferred] (the user's pick on the Add page) or the recommended one first, then the
+     * rest of the ranking, each once (CastRegistry.mirrorOptions; Miracast is not one of them). Its steps show on its
+     * row; a code screen comes over the session page when its TV asks for one.
+     */
+    fun addTv(device: Device, preferred: Protocol?): AddResult {
+        val run = mirror ?: return AddResult.NoSession
+        val capture = run.capture
+        if (_session.value == null || capture == null || run.releasing || run.allLost) return AddResult.NoSession
+        if (run.targets.size >= MAX_TVS) return AddResult.Full
+        if (run.targets.any { it.id == device.id }) return AddResult.AlreadyOn
+        val options = registry.mirrorOptions(device)
+        val recommended = options.firstOrNull() ?: return AddResult.NotReceivable
+        if (PauseReason.Heat in run.holds) return AddResult.TooHot
+        if (run.holds.isNotEmpty() && !capture.cardsOnTv) return AddResult.Paused
+        val first = options.firstOrNull { it.protocol == preferred } ?: recommended
+        val note = if (first !== recommended) "preferred by the user (recommended: ${recommended.protocol.name})" else null
+        val origin = if (first === recommended) ProtocolOrigin.Recommended else ProtocolOrigin.Picked
+        val t = Target(device, first.impl, note, origin, run.scope, added = true)
+        run.targets += t
+        run.publishTargets()
+        _session.update { s -> s?.copy(tvs = s.tvs + SessionTv(device.id, first.protocol, origin, link = TvLinkState.Connecting)) }
+        t.job = run.scope.launch { addTarget(run, t, capture) }
+        return AddResult.Started
+    }
+
+    private suspend fun addTarget(run: MirrorRun, t: Target, capture: CaptureHandle) {
+        try {
+            log(t.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "second TV: ${CastJournal.endpoints(t.device)}")
+            t.preferred?.let { log(t.device, t.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
+            // The new TV needs pictures (a card while paused): the encoder runs while it starts.
+            setIdle(run, false)
+            t.source = capture.tap(t.id)
+            while (true) {
+                val error = attemptMirror(run, t, addSteps(t.id)) ?: break
+                t.tried += t.impl.protocol
+                val dead = capture.ended.value
+                val next = if (dead == null) fallback(t.device, Capability.Mirror, error, t.tried) else null
+                if (next == null || mirror !== run) {
+                    failTarget(run, t, dead ?: error)
+                    return
+                }
+                t.impl = next
+                _session.update { s -> s?.updateTv(t.id) { it.copy(protocol = next.protocol, step = 0) } }
+            }
+            if (mirror !== run) return
+            t.connecting = false
+            val conn = t.link?.connection
+            _session.update { s ->
+                s?.updateTv(t.id) {
+                    it.copy(
+                        protocol = t.impl.protocol,
+                        origin = if (t.tried.isEmpty()) t.origin else ProtocolOrigin.Fallback(t.firstTried),
+                        link = TvLinkState.Live, step = 0,
+                        delayed = conn?.capabilities?.delayedMirror == true,
+                        soundSync = conn?.setSoundSync(run.syncMs),
+                    )
+                }
+            }
+            log(t.device, t.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ok, detail = "second TV mirroring, along with ${run.primary.device.name}")
+            watchTarget(run, t, capture)
+            // Told the pause that holds (the card's key frame first), or idle again when nobody takes the stream.
+            applyHolds(run)
+            emit(Event.LeaveCastFlow)
+        } catch (c: CancellationException) {
+            withContext(NonCancellable) { dropTarget(run, t, "addition cancelled") }
+            emit(Event.LeaveCastFlow)
+            throw c
+        }
+    }
+
+    /** An addition failed: the TV leaves the session, which goes on with the first; the snackbar says why. */
+    private suspend fun failTarget(run: MirrorRun, t: Target, error: CastError) {
+        dropTarget(run, t, "not added")
+        emit(Event.LeaveCastFlow)
+        if (error != CastError.PairingCancelled) {
+            emit(Event.Notice(R.string.session_add_failed, names = listOf(t.device.name), detail = error.message))
+        }
+    }
+
+    /**
+     * Takes [t] out of [run] ([why] for the journal): off the page at once, its tap left, its connection closed. The
+     * other TV goes on (it becomes the first); idle may now be due. The session ends when no TV is left.
+     */
+    private suspend fun dropTarget(run: MirrorRun, t: Target, why: String) {
+        if (t !in run.targets) return
+        run.targets -= t
+        run.publishTargets()
+        if (mirror === run && run.targets.isEmpty()) {
+            end(run, null)
+            return
+        }
+        _session.update { s -> s?.takeIf { it.tvs.size > 1 }?.copy(tvs = s.tvs.filter { it.deviceId != t.id }) ?: s }
+        if (mirror === run) applyHolds(run)
+        t.source?.let { src -> run.capture?.untap(src) }
+        releaseLink(t, why)
+        log(t.device, t.impl.protocol, CastJournal.Step.Status, CastJournal.Outcome.Ended, detail = "TV $why; ${run.targets.size} left")
+    }
+
+    private suspend fun removeTarget(run: MirrorRun, t: Target, why: String) = dropTarget(run, t, why)
+
+    /** × on a TV's row: that TV leaves the cast; the last one ends it ([stopSession]). An addition in progress is cancelled. */
+    fun removeTv(deviceId: String) {
+        val run = mirror ?: return
+        val t = run.targets.firstOrNull { it.id == deviceId } ?: return
+        if (run.targets.none { it !== t && !it.connecting }) {
+            stopSession()
+            return
+        }
+        if (t.connecting) {
+            t.job?.cancel()
+            return
+        }
+        scope.launch { removeTarget(run, t, "removed by the user") }
+    }
+
+    /** « Se reconnecter » on a lost TV's row: tries again at once, that TV only. */
+    fun reconnectTv(deviceId: String) {
+        val run = mirror ?: return
+        val t = run.targets.firstOrNull { it.id == deviceId && it.lost } ?: return
+        val capture = run.capture ?: return
+        if (capture.ended.value != null) return reconnect()
+        t.linkJob?.cancel()
+        t.linkJob = t.scope.launch { followLink(run, t, retryFirst = true) }
+    }
+
     /** « Annuler » on « Connexion en cours », or the code screen closed. */
     fun cancelConnect() {
         pinAnswer?.complete(null)
@@ -1074,6 +1425,12 @@ class CastController(
         val run = mirror ?: pending
         _connect.value = null
         _pin.value = null
+        if (run != null && _session.value != null && mirror === run) {
+            // An addition's code screen: only that TV's connection stops, the session goes on.
+            run.targets.filter { it.connecting }.forEach { it.job?.cancel() }
+            emit(Event.LeaveCastFlow)
+            return
+        }
         if (run == null || _session.value != null) return
         pending = null
         mirror = null
@@ -1097,7 +1454,7 @@ class CastController(
      */
     fun togglePause() {
         val run = mirror ?: return
-        if (_session.value == null || run.lost) return
+        if (_session.value == null || run.allLost) return
         if (run.holds.isEmpty()) {
             hold(run, PauseReason.User, true, "by the user")
             return
@@ -1119,8 +1476,8 @@ class CastController(
     }
 
     /**
-     * « Réessayer » after a loss: tries again at once with the same capture; when the capture is gone, starts over
-     * (a new consent).
+     * « Réessayer » after a loss (the page, the notification, the tile): tries again at once, with the same capture,
+     * every TV that is lost; when the capture is gone, starts over with the first TV (a new consent).
      */
     fun reconnect() {
         val run = mirror
@@ -1128,12 +1485,15 @@ class CastController(
         if (run == null || capture == null || capture.ended.value != null) {
             val s = _session.value ?: return
             val device = run?.device ?: return
+            if (run.targets.size > 1) log(device, run.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "the capture is gone: starting over with the first TV only")
             // begin() ends the old session before asking for a new consent. The protocol that mirrored goes first again.
             start(device, s.source, s.protocol, "the protocol of the lost session", s.origin)
             return
         }
-        run.linkJob?.cancel()
-        run.linkJob = run.scope.launch { followLink(run, capture, retryFirst = true) }
+        for (t in run.active.filter { it.lost }) {
+            t.linkJob?.cancel()
+            t.linkJob = t.scope.launch { followLink(run, t, retryFirst = true) }
+        }
     }
 
     fun setQuality(q: Quality) { mirror?.capture?.setQuality(q) }
@@ -1189,6 +1549,11 @@ class CastController(
         const val MAX_KEY_LINES = 6
         /** How long after a call ends the picture resumes (the dialer's « Call ended » screen, a mode that flickers). */
         const val CALL_END_GRACE_MS = 3_000L
+        /**
+         * TVs one session mirrors to at once. More is not trivially safe: the Wi-Fi's airtime, one more AAC encoder,
+         * more streams sharing one encoder's bitrate.
+         */
+        const val MAX_TVS = 2
     }
 }
 

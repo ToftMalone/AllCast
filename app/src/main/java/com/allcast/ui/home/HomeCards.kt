@@ -196,7 +196,7 @@ fun DeviceCard(
  * with the accent, a star on the recommended one), then how the picked one mirrors (« Recommandé · en direct », « avec 15 à 20 s de retard »).
  */
 @Composable
-private fun ProtocolChoices(
+internal fun ProtocolChoices(
     choices: List<MirrorChoice>,
     chosen: MirrorChoice,
     onChoose: (MirrorChoice) -> Unit,

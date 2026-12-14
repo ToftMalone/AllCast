@@ -48,4 +48,7 @@
     <string name="cast_notif_private">Sur %1$s · Appli privée masquée sur la TV : %2$s</string>
     <string name="cast_notif_private_unnamed">Sur %1$s · Appli privée masquée sur la TV</string>
     <string name="cast_tile_private">Appli privée masquée</string>
+    <!-- Deux TV : l’une en reconnexion ou perdue (%1$s les deux noms, %2$s celle concernée). -->
+    <string name="cast_notif_one_reconnecting">Sur %1$s · %2$s : reconnexion…</string>
+    <string name="cast_notif_one_lost">Sur %1$s · %2$s : connexion perdue</string>
 </resources>

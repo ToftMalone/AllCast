@@ -100,4 +100,36 @@
     <string name="session_private_nocard_title">Private apps: the TV keeps the last picture</string>
     <string name="session_private_nocard_body">This phone cannot draw the “Private app hidden” card: when one of them opens, the TV stops on the last picture, which may already show its first moment.</string>
     <string name="session_preview_card_a11y">Preview: the TV shows “%1$s”</string>
+    <!-- Two TVs at once: the session page, its TVs card, and the Add a TV page. -->
+    <string name="session_menu_add_tv">Add a TV</string>
+    <string name="session_tvs_title">On the TVs</string>
+    <string name="session_tv_live">%1$s · live</string>
+    <string name="session_tv_delayed">%1$s · 15 to 20 s behind</string>
+    <string name="session_tv_connecting">%1$s · connecting…</string>
+    <string name="session_tv_retrying">Connection lost · trying again…</string>
+    <string name="session_tv_lost">Connection lost</string>
+    <string name="session_tv_sound_phone">sound on the phone</string>
+    <string name="session_tv_remove">Remove %1$s from the cast</string>
+    <string name="session_tvs_footnote">Both TVs show the same picture, at the quality the weaker one takes, and may be up to about a second apart. Pause and Stop apply to both: to stop only one, remove it here.</string>
+    <string name="session_mixed_title">%1$s is 15 to 20 s behind</string>
+    <string name="session_mixed_body">Its protocol takes only a delayed stream, so the screen reaches it after the other TV. In the same room, turn its sound down with its remote.</string>
+    <string name="session_lost_body_two">Neither device is responding. They may have gone to sleep or left the Wi-Fi.</string>
+    <string name="session_sync_partial">Applied on %1$s only: the other TV’s delayed stream cannot move its sound</string>
+    <string name="session_connection_of">Connection · %1$s</string>
+    <string name="session_quality_two">One picture goes to both TVs, at what %1$s takes.</string>
+    <string name="session_quality_two_same">One picture goes to both TVs.</string>
+    <string name="session_add_paused">Resume the cast first, then add the TV</string>
+    <string name="session_add_hot">Wait until the phone cools down, then add the TV</string>
+    <string name="session_add_full">Two TVs at most</string>
+    <string name="session_add_failed">Could not add %1$s. %2$s</string>
+    <string name="session_tv_ended_by_tv">%1$s stopped the cast on its side</string>
+    <string name="session_add_title">Add a TV</string>
+    <string name="session_add_subtitle">Along with %1$s</string>
+    <string name="session_add_intro">The same picture goes to both TVs. No new permission is asked.</string>
+    <string name="session_add_found">Devices found</string>
+    <string name="session_add_mixed">The screen will reach it 15 to 20 s after %1$s.</string>
+    <string name="session_add_button">Add to the cast</string>
+    <string name="session_add_footnote">Two TVs at most. Miracast screens are not listed: the phone’s cast panel takes the whole cast on its own.</string>
+    <string name="session_add_empty_title">No other TV found</string>
+    <string name="session_add_empty_body">Allcast lists the TVs and boxes on this Wi-Fi. Turn the other TV on and check that it is on the same network.</string>
 </resources>

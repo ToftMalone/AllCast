@@ -70,35 +70,60 @@ data class ConnectState(
     val step: Int,
 )
 
-/** A screen-mirroring session. */
-data class ScreenSession(
+/** Where one TV of a session is: connecting (an added TV), live, or lost (reconnecting while [SessionTv.retry] > 0). */
+enum class TvLinkState { Connecting, Live, Lost }
+
+/**
+ * One TV of a mirroring session (a session mirrors to one TV, or two at once). Its own link, protocol and figures; the
+ * picture, the pause and the sound setting are the session's.
+ */
+data class SessionTv(
     val deviceId: String,
     val protocol: Protocol,
+    /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */
+    val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
+    val link: TvLinkState = TvLinkState.Live,
+    /** While [TvLinkState.Connecting]: the step reached (ConnectState.step). */
+    val step: Int = 0,
+    /** Reconnection attempt in progress after a loss (1-based), or 0. */
+    val retry: Int = 0,
+    /** Its protocol takes only a delayed stream (AirPlay's HLS): it shows the screen 15 to 20 s late. */
+    val delayed: Boolean = false,
+    /** Whether its protocol carries the phone's sound to it now; null when not known. */
+    val soundCarried: Boolean? = null,
+    /** How its stream took « Synchro du son »; null when not known. */
+    val soundSync: SyncApply? = null,
+    /** The latency its protocol measured, null when not measured. */
+    val latencyMs: Int? = null,
+)
+
+/**
+ * A screen-mirroring session: one capture, sent to one TV or two ([tvs], never empty; the first is the one the cast
+ * started with, or the one left after the other was removed). [deviceId], [protocol], [origin], [retry] and [soundSync]
+ * are the first TV's.
+ */
+data class ScreenSession(
+    val tvs: List<SessionTv>,
     val source: ScreenSource,
     /** elapsedRealtime when it started. */
     val startedAt: Long,
+    /** Lost only when every TV is lost. */
     val status: SessionStatus = SessionStatus.Live,
     /** Time spent paused so far, and since when it is paused. */
     val pausedTotalMs: Long = 0,
     val pausedSince: Long? = null,
-    /** The figures the protocol reports, null until it has measured them. */
+    /** The figures the protocol reports, null until it has measured them (the latency is the first TV's). */
     val stats: SessionStats? = null,
-    /** Reconnection attempt in progress after a loss (1-based), or 0. */
-    val retry: Int = 0,
     /** Whether the phone's sound goes to the TV in this session, null when not known (then the setting shows). */
     val soundOnTv: Boolean? = null,
     /** « Son sur la TV » is on but RECORD_AUDIO is not granted: the sound stays on the phone. */
     val soundNeedsPermission: Boolean = false,
-    /** Whether the protocol carries the sound to the TV now; null when not known. */
+    /** Whether a protocol carries the sound to a TV now; null when not known. */
     val soundCarried: Boolean? = null,
-    /** How the stream took « Synchro du son » (cast/SoundControl.kt); null when not known (then nothing is said). */
-    val soundSync: SyncApply? = null,
     /** Why it is paused (PauseReason.shown), null when it is not. */
     val pauseReason: PauseReason? = null,
     /** How far the quality was stepped down for the phone's heat: 0 not, 1 fewer frames, 2 fewer lines too. */
     val heatStep: Int = 0,
-    /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */
-    val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
     /**
      * Whether the TV shows a card while the cast is paused ([TvCard]): true with the capture's GL relay, false without
      * (the TV then keeps the last picture, and the page says so); null until the capture runs.
@@ -108,7 +133,62 @@ data class ScreenSession(
     val privateGuard: PrivateGuard = PrivateGuard.Off,
     /** The private app in front (its label, for the phone's texts only, never the TV's), while [PauseReason.Private] holds. */
     val privateApp: String? = null,
+    /** With two TVs: the one whose limits the picture fits when it is strictly the weaker (its device id), else null. */
+    val limitedBy: String? = null,
 ) {
+    init {
+        require(tvs.isNotEmpty()) { "a session has a TV" }
+    }
+
+    /** One TV, as before two TVs could share a session. */
+    constructor(
+        deviceId: String,
+        protocol: Protocol,
+        source: ScreenSource,
+        startedAt: Long,
+        status: SessionStatus = SessionStatus.Live,
+        pausedTotalMs: Long = 0,
+        pausedSince: Long? = null,
+        stats: SessionStats? = null,
+        retry: Int = 0,
+        soundOnTv: Boolean? = null,
+        soundNeedsPermission: Boolean = false,
+        soundCarried: Boolean? = null,
+        soundSync: SyncApply? = null,
+        pauseReason: PauseReason? = null,
+        heatStep: Int = 0,
+        origin: ProtocolOrigin = ProtocolOrigin.Recommended,
+        tvCard: Boolean? = null,
+        privateGuard: PrivateGuard = PrivateGuard.Off,
+        privateApp: String? = null,
+    ) : this(
+        listOf(
+            SessionTv(
+                deviceId, protocol, origin,
+                link = if (status == SessionStatus.Lost) TvLinkState.Lost else TvLinkState.Live,
+                retry = retry, soundCarried = soundCarried, soundSync = soundSync, latencyMs = stats?.latencyMs,
+            ),
+        ),
+        source, startedAt, status, pausedTotalMs, pausedSince, stats, soundOnTv, soundNeedsPermission, soundCarried,
+        pauseReason, heatStep, tvCard, privateGuard, privateApp,
+    )
+
+    val deviceId: String get() = tvs.first().deviceId
+    val protocol: Protocol get() = tvs.first().protocol
+    val origin: ProtocolOrigin get() = tvs.first().origin
+    val retry: Int get() = tvs.first().retry
+    val soundSync: SyncApply? get() = tvs.first().soundSync
+
+    /** A lost TV is being reconnected on its own (« Nouvelle tentative… »). */
+    val retrying: Boolean get() = tvs.any { it.link == TvLinkState.Lost && it.retry > 0 }
+
+    /** The TV [id] of this session, null when it is not one of them. */
+    fun tv(id: String): SessionTv? = tvs.firstOrNull { it.deviceId == id }
+
+    /** This session with the TV [id] changed by [f] (unchanged when [id] is not one of its TVs). */
+    fun updateTv(id: String, f: (SessionTv) -> SessionTv): ScreenSession =
+        if (tvs.none { it.deviceId == id }) this else copy(tvs = tvs.map { if (it.deviceId == id) f(it) else it })
+
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false
 

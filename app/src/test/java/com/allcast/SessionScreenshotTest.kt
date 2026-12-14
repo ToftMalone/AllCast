@@ -8,6 +8,7 @@ import com.allcast.model.PauseReason
 import com.allcast.model.PrivateGuard
 import com.allcast.model.SessionStatus
 import com.allcast.model.TvCard
+import com.allcast.model.TvLinkState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,6 +100,49 @@ class SessionScreenshotTest {
 
     @Test fun privateNoAccess() = session("Session-prive-sans-acces", false, tvCard = true, guard = PrivateGuard.NoAccess)
     @Test fun privateNoAccessDark() = session("Session-prive-sans-acces-sombre", true, tvCard = true, guard = PrivateGuard.NoAccess)
+
+    // Not in the mockups (feature 23): two TVs at once, one of them late or lost, their figures, both lost, and the
+    // « Ajouter une TV » page with and without a TV to add.
+    private fun twoTvs(
+        name: String,
+        dark: Boolean,
+        second: String = "chromecast-bureau",
+        link: TvLinkState = TvLinkState.Live,
+        retry: Int = 0,
+        status: SessionStatus = SessionStatus.Live,
+        expanded: Boolean = false,
+    ) = compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
+        vm.sessionInfoExpanded.value = expanded
+        vm.seedMockupTwoTvs(767_000 - ADVANCE - FIRST_FRAME + 500, second, link, retry, status)
+    }
+
+    @Test fun twoTvs() = twoTvs("Session-deux-TV", false)
+    @Test fun twoTvsDark() = twoTvs("Session-deux-TV-sombre", true)
+    @Test fun twoTvsDelayed() = twoTvs("Session-deux-TV-retard", false, "appletv-chambre")
+    @Test fun twoTvsDelayedDark() = twoTvs("Session-deux-TV-retard-sombre", true, "appletv-chambre")
+    @Test fun twoTvsOneLost() = twoTvs("Session-deux-TV-perdue-une", false, link = TvLinkState.Lost, retry = 1)
+    @Test fun twoTvsOneLostDark() = twoTvs("Session-deux-TV-perdue-une-sombre", true, link = TvLinkState.Lost)
+
+    @Test @Config(qualifiers = "+h1900dp")
+    fun twoTvsInfos() = twoTvs("Session-deux-TV-infos", false, expanded = true)
+    @Test @Config(qualifiers = "+h1900dp")
+    fun twoTvsInfosDark() = twoTvs("Session-deux-TV-infos-sombre", true, expanded = true)
+
+    @Test fun twoTvsLost() = twoTvs("Etat-connexion-perdue-deux-TV", false, status = SessionStatus.Lost)
+    @Test fun twoTvsLostDark() = twoTvs("Etat-connexion-perdue-deux-TV-sombre", true, status = SessionStatus.Lost)
+
+    private fun addTv(name: String, dark: Boolean, empty: Boolean = false) =
+        compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
+            if (empty) vm.seedDevices(MockupData.devices().filter { it.id in setOf("tv-salon", "tv-cuisine") }, MockupData.discovery)
+            vm.seedMockupSession("tv-salon", elapsedMs = 767_000 - ADVANCE - FIRST_FRAME + 500, preview = MockupData.screenPicture)
+            vm.openAddTv()
+            if (!empty) vm.addSelect("chromecast-bureau")
+        }
+
+    @Test fun addTv() = addTv("Ajout-TV", false)
+    @Test fun addTvDark() = addTv("Ajout-TV-sombre", true)
+    @Test fun addTvEmpty() = addTv("Ajout-TV-vide", false, empty = true)
+    @Test fun addTvEmptyDark() = addTv("Ajout-TV-vide-sombre", true, empty = true)
 
     private companion object {
         const val ADVANCE = 4300L

@@ -71,6 +71,7 @@ import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
 import com.allcast.model.SyncApply
+import com.allcast.model.TvLinkState
 import com.allcast.cast.SoundSync
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextAlign
@@ -161,7 +162,9 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
     val lost = session.status == SessionStatus.Lost
     Box(Modifier.fillMaxWidth()) {
         DeviceTopBar(
-            title = device.name,
+            title = if (session.tvs.size >= 2) {
+                S(R.string.cast_names_two, shortName(device.name), shortName(vm.device(session.tvs[1].deviceId)?.name ?: session.tvs[1].protocol.label))
+            } else device.name,
             subtitle = subtitle,
             onBack = onBack,
             trailingIcon = if (lost) null else Sym.MoreVert,
@@ -171,6 +174,12 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
         )
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp)) {
             DropdownMenu(menu && !lost, onDismissRequest = { menu = false }) {
+                // A second TV for this cast (two at most).
+                if (session.tvs.size < com.allcast.cast.CastController.MAX_TVS) DropdownMenuItem(
+                    text = { Text(S(R.string.session_menu_add_tv), style = Txt.body) },
+                    leadingIcon = { Symbol(Sym.Add, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
+                    onClick = { menu = false; vm.openAddTv() },
+                )
                 DropdownMenuItem(
                     text = { Text(S(R.string.session_menu_settings), style = Txt.body) },
                     leadingIcon = { Symbol(Sym.Settings, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
@@ -213,6 +222,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             )
         }
         PauseBanner(session)
+        MixedDelayBanner(session, vm)
         // The lock screen's, the heat's and the hidden app's pauses end on their own: no Reprendre for them.
         val canToggle = session.pauseReason.let { it == null || it == PauseReason.User || it == PauseReason.Call }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,6 +243,15 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 fg = accent.onAccent,
             )
         }
+        if (session.tvs.size >= 2) {
+            TvsCard(
+                session,
+                device = vm::device,
+                soundToTv = session.soundToTv(settings.soundOnTv),
+                onReconnect = vm::reconnectTv,
+                onRemove = vm::removeTv,
+            )
+        }
         if (!protected) {
             CastSettingsCard(
                 settings.quality,
@@ -241,11 +260,12 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 vm::setQuality,
                 vm::setSoundOnTv,
                 sync = settings.soundSyncMs,
-                syncApplied = session.soundSync,
+                syncApplied = syncApplied(session),
+                syncHint = syncHint(session) { vm.device(it)?.name },
                 onSync = vm::setSoundSync,
             )
         }
-        SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded })
+        SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded }, deviceOf = vm::device)
     }
 }
 
@@ -392,6 +412,7 @@ private fun CastSettingsCard(
     onSound: (Boolean) -> Unit,
     sync: Int = 0,
     syncApplied: SyncApply? = null,
+    syncHint: String? = null,
     onSync: (Int) -> Unit = {},
 ) {
     val accent = AllcastTheme.accent
@@ -449,7 +470,7 @@ private fun CastSettingsCard(
         }
         if (soundOnTv) {
             Hairline()
-            SoundSyncRow(sync, syncApplied, onSync)
+            SoundSyncRow(sync, syncApplied, onSync, syncHint)
         }
     }
 }
@@ -459,12 +480,12 @@ private fun CastSettingsCard(
  * adjustable control (« Synchro du son, +120 ms »), moved by 20 ms with its adjust gestures or its two actions.
  */
 @Composable
-private fun SoundSyncRow(sync: Int, applied: SyncApply?, onSync: (Int) -> Unit) {
+private fun SoundSyncRow(sync: Int, applied: SyncApply?, onSync: (Int) -> Unit, hintOverride: String? = null) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     val unsupported = applied == SyncApply.Unsupported
     val title = S(R.string.session_sync)
-    val hint = S(
+    val hint = hintOverride ?: S(
         when (applied) {
             SyncApply.NextConnection -> R.string.session_sync_next
             SyncApply.Unsupported -> R.string.session_sync_unsupported
@@ -557,8 +578,8 @@ private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device)
         EmptyState(
             icon = Sym.LinkOff,
             title = S(R.string.session_lost_title),
-            body = lostBody(device),
-            status = if (session.retry > 0) {
+            body = if (session.tvs.size >= 2) S(R.string.session_lost_body_two) else lostBody(device),
+            status = if (session.retrying) {
                 {
                     // TalkBack says it when an attempt starts.
                     Row(
@@ -598,4 +619,49 @@ private fun lostBody(device: Device): String {
     val lower = name.lowercase()
     val tv = Regex("\\btv\\b").containsMatchIn(lower) || lower.startsWith("télé")
     return S(if (tv) R.string.session_lost_body else R.string.session_lost_body_device, phrase)
+}
+
+/**
+ * How « Synchro du son » was taken with two TVs: as one TV's when both say the same; else unsupported only when neither
+ * can move its sound, and « next connection » when either takes it only then.
+ */
+private fun syncApplied(session: ScreenSession): SyncApply? {
+    val all = session.tvs.filter { it.link != TvLinkState.Connecting }.mapNotNull { it.soundSync }
+    return when {
+        all.isEmpty() -> session.soundSync
+        all.all { it == SyncApply.Unsupported } -> SyncApply.Unsupported
+        all.any { it == SyncApply.NextConnection } -> SyncApply.NextConnection
+        all.any { it == SyncApply.Unsupported } -> SyncApply.Live
+        else -> all.first()
+    }
+}
+
+/** With two TVs, one of which cannot move its sound (a delayed stream): « Applied on <TV> only… »; null otherwise. */
+@Composable
+private fun syncHint(session: ScreenSession, name: (String) -> String?): String? {
+    val tvs = session.tvs.filter { it.link != TvLinkState.Connecting && it.soundSync != null }
+    if (tvs.size < 2 || tvs.any { it.soundSync == SyncApply.NextConnection }) return null
+    val supported = tvs.filter { it.soundSync != SyncApply.Unsupported }
+    if (supported.size != 1) return null
+    val tv = supported.first()
+    return S(R.string.session_sync_partial, nameInSentence(shortName(name(tv.deviceId) ?: tv.protocol.label)))
+}
+
+/**
+ * Two TVs, one live and one delayed (AirPlay's HLS): the delayed one is 15 to 20 s behind the other, said plainly, with
+ * what to do in the same room. TalkBack says it when it shows.
+ */
+@Composable
+private fun MixedDelayBanner(session: ScreenSession, vm: MainViewModel) {
+    val live = session.tvs.filter { it.link == TvLinkState.Live }
+    val delayed = live.firstOrNull { it.delayed } ?: return
+    if (live.none { !it.delayed }) return
+    val name = nameInSentence(shortName(vm.device(delayed.deviceId)?.name ?: delayed.protocol.label)).replaceFirstChar { it.titlecase() }
+    TintedBanner(
+        Sym.Timer,
+        S(R.string.session_mixed_title, name),
+        S(R.string.session_mixed_body),
+        AllcastTheme.protocols.warning,
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    )
 }

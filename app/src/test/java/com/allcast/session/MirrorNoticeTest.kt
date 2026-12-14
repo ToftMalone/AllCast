@@ -26,7 +26,7 @@ class MirrorNoticeTest {
     @Test fun postsOnlyWhenWhatItShowsChanges() = runTest {
         val sessions = MutableSharedFlow<ScreenSession?>()
         val posted = ArrayList<MirrorNotice>()
-        val job = launch(UnconfinedTestDispatcher(testScheduler)) { MirrorNotice.follow(sessions) { "TV" }.toList(posted) }
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) { MirrorNotice.follow(sessions) { listOf("TV") }.toList(posted) }
         runCurrent()
         // A minute of figures, once a second: one post.
         for (i in 1..60) sessions.emit(live.copy(stats = SessionStats(1080, i % 31, 4.0)))
@@ -46,7 +46,7 @@ class MirrorNoticeTest {
         assertEquals(3, posted.size)
         assertEquals(6_000L, posted[2].clockBase)
         // Lost: one post; then the reconnection attempts (« Reconnexion… »): one more, whatever their number.
-        for (r in 0..5) sessions.emit(live.copy(status = SessionStatus.Lost, retry = r, pausedTotalMs = 5_000))
+        for (r in 0..5) sessions.emit(live.copy(status = SessionStatus.Lost, pausedTotalMs = 5_000).updateTv("tv") { it.copy(link = com.allcast.model.TvLinkState.Lost, retry = r) })
         assertEquals(5, posted.size)
         assertFalse(posted[3].retrying)
         assertTrue(posted[4].retrying)
@@ -70,8 +70,8 @@ class MirrorNoticeTest {
     @Test fun theHighPerformanceWifiLockGoesOnlyOnceTheAttemptsAreOver() {
         assertTrue(MirrorNotice.wifiHighPerf(live))
         assertTrue(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Paused)))
-        assertTrue(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Lost, retry = 3)))
-        assertFalse(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Lost, retry = 0)))
+        assertTrue(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Lost).updateTv("tv") { it.copy(link = com.allcast.model.TvLinkState.Lost, retry = 3) }))
+        assertFalse(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Lost).updateTv("tv") { it.copy(link = com.allcast.model.TvLinkState.Lost, retry = 0) }))
     }
 
     @Test fun tileModes() {
@@ -106,5 +106,26 @@ class MirrorNoticeTest {
         assertEquals(com.allcast.model.TvCard.Hidden, com.allcast.model.TvCard.forPause(PauseReason.Hidden))
         assertEquals(com.allcast.model.TvCard.Heat, com.allcast.model.TvCard.forPause(PauseReason.Heat))
         assertEquals(com.allcast.model.TvCard.Private, com.allcast.model.TvCard.forPause(PauseReason.Private))
+    }
+
+    @Test fun twoTvsAreNamedAndOneLostIsSaid() {
+        val two = ScreenSession(
+            listOf(com.allcast.model.SessionTv("tv", Protocol.GoogleCast), com.allcast.model.SessionTv("kitchen", Protocol.AirPlay)),
+            ScreenSource.WholeScreen, 1_000,
+        )
+        val n = MirrorNotice.of(two, listOf("TV du salon – Philips", "Cuisine"))
+        assertEquals(listOf("TV du salon – Philips", "Cuisine"), n.names)
+        assertEquals(null, n.oneLost)
+        val lost = two.updateTv("kitchen") { it.copy(link = com.allcast.model.TvLinkState.Lost, retry = 2) }
+        val l = MirrorNotice.of(lost, listOf("TV du salon", "Cuisine"))
+        assertEquals("Cuisine", l.oneLost)
+        assertTrue(l.oneRetrying)
+        assertTrue(l.canToggle)
+        val forGood = MirrorNotice.of(lost.updateTv("kitchen") { it.copy(retry = 0) }, listOf("TV du salon", "Cuisine"))
+        assertFalse(forGood.oneRetrying)
+        // Both lost: the session's own Lost, not « one lost ».
+        val both = lost.updateTv("tv") { it.copy(link = com.allcast.model.TvLinkState.Lost) }.copy(status = SessionStatus.Lost)
+        assertEquals(null, MirrorNotice.of(both, listOf("TV du salon", "Cuisine")).oneLost)
+        assertTrue(MirrorNotice.of(both, listOf("TV du salon", "Cuisine")).retrying)
     }
 }

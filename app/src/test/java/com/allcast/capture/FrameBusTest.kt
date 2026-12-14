@@ -118,4 +118,90 @@ class FrameBusTest {
         // Closed: at once.
         assertNull(bus.awaitKeyFrame(0, 5_000))
     }
+
+    // Two TVs: the encoder's output reaches every TV's bus (BusFanout).
+
+    private fun key(pts: Long) = EncodedFrame(Track.Video, byteArrayOf(0, 0, 0, 1, 0x65), pts, key = true)
+    private fun delta(pts: Long) = EncodedFrame(Track.Video, byteArrayOf(0, 0, 0, 1, 0x41), pts, key = false)
+    private val format = VideoFormat(1280, 720, 30, 4_000_000, byteArrayOf(0x67), byteArrayOf(0x68))
+
+    @Test fun theFanoutReachesEveryBus() {
+        val fan = BusFanout()
+        val a = FrameBus()
+        val b = FrameBus()
+        fan.attach(a)
+        fan.attach(b)
+        fan.setVideoFormat(format)
+        val sa = a.subscribe("a")
+        val sb = b.subscribe("b")
+        fan.publish(key(1))
+        fan.publish(delta(2))
+        assertEquals(format, a.video.value)
+        assertEquals(format, b.video.value)
+        assertEquals(listOf(1L, 2L), listOf(sa.poll(0)!!.ptsUs, sa.poll(0)!!.ptsUs))
+        assertEquals(listOf(1L, 2L), listOf(sb.poll(0)!!.ptsUs, sb.poll(0)!!.ptsUs))
+    }
+
+    @Test fun aLateBusGetsTheFormatAtOnceAndStartsAtAKeyFrame() {
+        val fan = BusFanout()
+        fan.attach(FrameBus())
+        fan.setVideoFormat(format)
+        fan.publish(key(1))
+        val late = FrameBus()
+        var asked = 0
+        late.keyFrameRequester = { asked++ }
+        fan.attach(late)
+        assertEquals(format, late.video.value)
+        val s = late.subscribe("late")
+        assertEquals(1, asked)
+        fan.publish(delta(2))
+        assertNull(s.poll(0))
+        fan.publish(key(3))
+        assertEquals(3L, s.poll(0)!!.ptsUs)
+    }
+
+    @Test fun aDetachedBusGetsNothing() {
+        val fan = BusFanout()
+        val a = FrameBus()
+        fan.attach(a)
+        val s = a.subscribe("a")
+        fan.detach(a)
+        fan.publish(key(1))
+        assertNull(s.poll(0))
+    }
+
+    @Test fun aSlowTvOnOneBusDoesNotDropTheOthersFrames() {
+        val fan = BusFanout()
+        val a = FrameBus()
+        val b = FrameBus()
+        fan.attach(a)
+        fan.attach(b)
+        val slow = a.subscribe("slow", maxLatencyMs = 100)
+        val fast = b.subscribe("fast", maxLatencyMs = 100_000)
+        fan.publish(key(0))
+        for (i in 1..20) fan.publish(delta(i * 33_000L))
+        assertTrue(slow.resets > 0)
+        var n = 0
+        while (fast.poll(0) != null) n++
+        assertEquals(21, n)
+        assertEquals(0, fast.resets)
+    }
+
+    @Test fun theCardsKeyFrameIsAwaitedOnTheEncodersOutput() = runBlocking {
+        val fan = BusFanout()
+        val builtIn = FrameBus()
+        val other = FrameBus()
+        fan.attach(builtIn)
+        fan.attach(other)
+        // The first TV left: its bus is detached, the wait still works.
+        fan.detach(builtIn)
+        val waiting = async(Dispatchers.Default) { fan.awaitKeyFrame(1_000, 2_000) }
+        Thread.sleep(50)
+        fan.publish(key(500))
+        fan.publish(delta(1_500))
+        fan.publish(key(2_000))
+        assertEquals(2_000L, waiting.await())
+        fan.close()
+        assertNull(fan.awaitKeyFrame(0, 1_000))
+    }
 }

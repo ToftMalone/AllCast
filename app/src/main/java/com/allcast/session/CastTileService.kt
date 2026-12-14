@@ -45,7 +45,7 @@ class CastTileService : TileService() {
         job = s.launch {
             combine(app.cast.connect, app.cast.session) { c, s ->
                 val paused = s?.status == SessionStatus.Paused
-                TileView(TileMode.of(c, s), s?.deviceId ?: c?.deviceId, paused, paused && s?.pauseReason == PauseReason.Private)
+                TileView(TileMode.of(c, s), s?.tvs?.map { it.deviceId } ?: listOfNotNull(c?.deviceId), paused, paused && s?.pauseReason == PauseReason.Private)
             }
                 .distinctUntilChanged()
                 .collect { render(it) }
@@ -58,7 +58,7 @@ class CastTileService : TileService() {
         super.onStopListening()
     }
 
-    private data class TileView(val mode: TileMode, val deviceId: String?, val paused: Boolean = false, val privateApp: Boolean = false)
+    private data class TileView(val mode: TileMode, val ids: List<String>, val paused: Boolean = false, val privateApp: Boolean = false)
 
     private fun deviceName(id: String): String? =
         app.cast.castDevice(id)?.name ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
@@ -67,7 +67,8 @@ class CastTileService : TileService() {
         val tile = qsTile ?: return
         tile.label = getString(R.string.settings_tile_label)
         tile.state = if (view.mode == TileMode.Idle) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
-        tile.subtitle = tileSubtitle(this, view.mode, view.deviceId?.let(::deviceName)?.let(::shortName), view.paused, view.privateApp)
+        val names = view.ids.mapNotNull(::deviceName)
+        tile.subtitle = tileSubtitle(this, view.mode, tileNames(this, names), view.paused, view.privateApp)
         tile.icon = Icon.createWithResource(this, if (view.mode == TileMode.Casting) R.drawable.ic_tile_cast_connected else R.drawable.ic_stat_cast)
         tile.updateTile()
     }
@@ -98,8 +99,15 @@ class CastTileService : TileService() {
     }
 }
 
+/** The TVs' short names for the tile: one, or two joined (« TV du salon + Cuisine »); null when none is known. */
+internal fun tileNames(context: Context, names: List<String>): String? = when {
+    names.isEmpty() -> null
+    names.size == 1 -> shortName(names[0])
+    else -> context.getString(R.string.cast_names_two, shortName(names[0]), shortName(names[1]))
+}
+
 /**
- * The tile's subtitle: the TV's [name] while casting, « Paused · <TV> » while paused, « Private app hidden » while a
+ * The tile's subtitle: the TVs' [name] while casting (both of them, joined), « Paused · <TV> » while paused, « Private app hidden » while a
  * private app is in front ([privateApp]; the tile shows on the lock screen and never names the app).
  */
 internal fun tileSubtitle(context: Context, mode: TileMode, name: String?, paused: Boolean, privateApp: Boolean): String? = when (mode) {
