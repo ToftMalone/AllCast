@@ -67,7 +67,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Tests unitaires
-        run: ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest --no-daemon
+        # --refresh-dependencies : un artefact noté « introuvable » dans le cache Gradle restauré (téléchargement raté
+        # d'une exécution précédente) est redemandé au dépôt au lieu de faire échouer la release.
+        run: ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest --no-daemon --refresh-dependencies
 
       - name: Construire l'APK signé
         run: |
