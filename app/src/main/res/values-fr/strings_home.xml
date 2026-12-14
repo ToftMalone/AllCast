@@ -51,4 +51,33 @@
     <string name="home_search_clear">Effacer</string>
     <string name="home_section_devices">Appareils</string>
     <string name="home_search_none">Aucun appareil ne correspond à « %1$s ».</string>
+
+    <!-- Wi-Fi activé mais connecté à aucun réseau, et la vérification du réseau de l’accueil vide. -->
+    <string name="home_wifi_disconnected_title">Pas connecté à un Wi-Fi</string>
+    <string name="home_wifi_disconnected_body">Le Wi-Fi est activé, mais ce téléphone n’est connecté à aucun réseau. Connectez-le au même Wi-Fi que votre TV.</string>
+    <string name="home_action_choose_wifi">Choisir un réseau</string>
+    <string name="home_check_title">Ce qu’Allcast a vérifié</string>
+    <string name="home_check_vpn_blocks_title">Un VPN coupe Allcast de votre Wi-Fi</string>
+    <string name="home_check_vpn_blocks_body">Android ne laisse pas Allcast accéder à votre Wi-Fi tant que ce VPN est actif. Autorisez l’accès au réseau local dans l’appli du VPN, ou coupez le VPN le temps de diffuser.</string>
+    <string name="home_check_vpn_title">Un VPN est actif</string>
+    <string name="home_check_vpn_body">Il peut cacher les TV de votre Wi-Fi. Autorisez l’accès au réseau local dans l’appli du VPN, ou coupez-le un instant, puis relancez la recherche.</string>
+    <string name="home_check_vpn_action">Réglages du VPN</string>
+    <string name="home_check_silent_title">Rien n’a répondu sur ce Wi-Fi</string>
+    <string name="home_check_silent_body">Aucun appareil du Wi-Fi « %1$s » n’a répondu à la recherche d’Allcast. Si la TV est allumée et sur ce Wi-Fi, un réseau invité ou une box dont l’« isolation des clients » est activée empêche peut-être les appareils de se voir : connectez le téléphone au Wi-Fi principal, pas au réseau invité.</string>
+    <string name="home_check_silent_body_unnamed">Aucun appareil de ce Wi-Fi n’a répondu à la recherche d’Allcast. Si la TV est allumée et sur ce Wi-Fi, un réseau invité ou une box dont l’« isolation des clients » est activée empêche peut-être les appareils de se voir : connectez le téléphone au Wi-Fi principal, pas au réseau invité.</string>
+    <string name="home_check_isolated_title">Seule la box a répondu</string>
+    <string name="home_check_isolated_body">Votre box répond, mais aucun autre appareil de ce Wi-Fi. Sur un réseau invité, ou avec l’« isolation des clients » activée, les appareils ne se voient pas : connectez le téléphone au même Wi-Fi principal que la TV.</string>
+    <string name="home_check_ok_title">Votre Wi-Fi semble en ordre</string>
+    <string name="home_check_ok_body">D’autres appareils répondent sur ce Wi-Fi. La TV est peut-être éteinte ou en veille profonde (allumez-la avec sa télécommande), sur un autre Wi-Fi, ou sa fonction de diffusion est désactivée.</string>
+
+    <!-- Allumer une TV en veille (Wake-on-LAN) depuis sa carte et sa page. -->
+    <string name="wake_action">Allumer</string>
+    <string name="wake_action_retry">Réessayer</string>
+    <string name="wake_a11y">Allumer %1$s</string>
+    <string name="wake_sending">Envoyé… en attente de la TV</string>
+    <string name="wake_done">La TV est allumée.</string>
+    <string name="wake_no_answer">La TV n’a pas répondu : sa veille réseau est peut-être désactivée.</string>
+    <string name="wake_no_answer_samsung">Sur une TV Samsung : Paramètres › Général › Réseau › Paramètres experts › Allumer avec un appareil mobile.</string>
+    <string name="wake_failed">Envoi impossible sur le Wi-Fi. Vérifiez que le téléphone est toujours connecté, puis réessayez.</string>
+    <string name="wake_failed_network">La TV n’est pas sur le même réseau que ce téléphone.</string>
 </resources>

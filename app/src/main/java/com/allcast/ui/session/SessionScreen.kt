@@ -265,7 +265,14 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 onSync = vm::setSoundSync,
             )
         }
-        SessionTechInfo(session, device, expanded, onToggle = { vm.sessionInfoExpanded.value = !expanded }, deviceOf = vm::device)
+        val wifiLink by vm.wifiLink.collectAsStateWithLifecycle()
+        SessionTechInfo(
+            session, device, expanded,
+            onToggle = { vm.sessionInfoExpanded.value = !expanded },
+            deviceOf = vm::device,
+            wifiLink = wifiLink,
+            onWatchWifi = vm::watchWifiLink,
+        )
     }
 }
 

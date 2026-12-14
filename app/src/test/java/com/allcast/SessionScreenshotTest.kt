@@ -9,6 +9,7 @@ import com.allcast.model.PrivateGuard
 import com.allcast.model.SessionStatus
 import com.allcast.model.TvCard
 import com.allcast.model.TvLinkState
+import com.allcast.model.WifiLink
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,6 +65,21 @@ class SessionScreenshotTest {
     fun sessionInfos() = session("Session-infos", dark = false, expanded = true)
     @Test @Config(qualifiers = "+h1216dp")
     fun sessionInfosDark() = session("Session-infos-sombre", dark = true, expanded = true)
+
+    // No mockup: the phone's Wi-Fi link in « Infos techniques », weak on 2.4 GHz (with its tip), then good on 5 GHz.
+    @Test @Config(qualifiers = "+h1760dp")
+    fun sessionInfosWifi() = wifi("Session-infos-wifi", false, WifiLink(-71, 2437, 72, 4))
+    @Test @Config(qualifiers = "+h1760dp")
+    fun sessionInfosWifiDark() = wifi("Session-infos-wifi-sombre", true, WifiLink(-71, 2437, 72, 4))
+    @Test @Config(qualifiers = "+h1760dp")
+    fun sessionInfosWifiGood() = wifi("Session-infos-wifi-bon", false, WifiLink(-52, 5500, 866, 6))
+
+    private fun wifi(name: String, dark: Boolean, link: WifiLink) =
+        compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
+            vm.sessionInfoExpanded.value = true
+            vm.seedWifiLink(link)
+            vm.seedMockupSession("tv-salon", elapsedMs = 767_000 - ADVANCE - FIRST_FRAME + 500, preview = MockupData.screenPicture)
+        }
 
     @Test fun lost() = session("Etat-connexion-perdue", dark = false, status = SessionStatus.Lost)
     @Test fun lostDark() = session("Etat-connexion-perdue-sombre", dark = true, status = SessionStatus.Lost)

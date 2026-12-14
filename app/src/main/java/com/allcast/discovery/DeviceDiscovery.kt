@@ -49,7 +49,7 @@ import java.util.Locale
 class DeviceDiscovery(
     context: Context,
     /** The technical journal (CastController's), where the Wi-Fi Direct scans are written; null: none. */
-    journal: () -> com.allcast.cast.CastJournal? = { null },
+    private val journal: () -> com.allcast.cast.CastJournal? = { null },
 ) : Discovery {
     private val app = context.applicationContext
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
@@ -117,6 +117,10 @@ class DeviceDiscovery(
     private var lanAllowed = false
 
     private var callback: ConnectivityManager.NetworkCallback? = null
+    /** Follows the app's default network: a VPN there applies to Allcast. */
+    private var defaultCallback: ConnectivityManager.NetworkCallback? = null
+    /** The network check was written to the technical journal for this run. */
+    private val checkLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val wifiState = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
@@ -134,11 +138,16 @@ class DeviceDiscovery(
         val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = s
         publishJob = s.launch {
-            combine(platform, runner.devices, runner.live) { p, devices, live -> p.copy(devices = devices, live = live) }
-                .collect { _snapshot.value = it }
+            combine(platform, runner.devices, runner.live, runner.multicast, runner.lanRefused) { p, devices, live, multicast, refused ->
+                p.copy(devices = devices, live = live, multicast = multicast, lanRefused = refused)
+            }.collect {
+                _snapshot.value = it
+                logCheck(it)
+            }
         }
         ContextCompat.registerReceiver(app, wifiState, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         registerNetworkCallback()
+        registerDefaultCallback()
         checkPermissions()
         resuming = true
         // No network yet: the callback just registered delivers the current one, which restarts the search on it.
@@ -154,6 +163,8 @@ class DeviceDiscovery(
         started = false
         callback?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
         callback = null
+        defaultCallback?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
+        defaultCallback = null
         runCatching { app.unregisterReceiver(wifiState) }
         main.removeCallbacks(rescan)
         runner.stop()
@@ -164,7 +175,8 @@ class DeviceDiscovery(
         networks.clear()
         network = null; link = null; caps = null
         lastPeers.clear()
-        platform.update { it.copy(ssid = null) }
+        // Not known until the next start: neither « not connected » nor a VPN is said meanwhile.
+        platform.update { it.copy(ssid = null, wifiConnected = true, vpn = false) }
         publishJob?.cancel()
         scope?.cancel()
         scope = null
@@ -176,6 +188,10 @@ class DeviceDiscovery(
         checkPermissions()
         if (searchKey() != searched || !runner.running) restartLan() else runner.refresh()
         scanWifiDirect("refresh")
+    }
+
+    override fun watchPower(host: String, forMs: Long) {
+        if (started) runner.watchPower(host, forMs)
     }
 
     override fun setCasting(casting: Boolean) {
@@ -239,6 +255,47 @@ class DeviceDiscovery(
     }
 
     /**
+     * The app's default network (API 26's default callback): it is the VPN exactly when a VPN applies to Allcast's UID.
+     * Only whether it is a VPN is kept, in memory.
+     */
+    private fun registerDefaultCallback() {
+        val cm = connectivity ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
+                val vpn = c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                platform.update { if (it.vpn == vpn) it else it.copy(vpn = vpn) }
+            }
+
+            override fun onLost(n: Network) {
+                platform.update { it.copy(vpn = false) }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(cb, main) }.onSuccess { defaultCallback = cb }
+            .onFailure { Log.w(TAG, "default network callback: $it") }
+    }
+
+    /**
+     * The network check in the technical journal, once per run, when its verdict leaves « unknown » or a bind is
+     * refused: no network name and no address, only what was found.
+     */
+    private fun logCheck(s: DiscoverySnapshot) {
+        if (s.multicast == MulticastCheck.Unknown && !s.lanRefused) return
+        if (!checkLogged.compareAndSet(false, true)) return
+        val detail = "connected=${yes(s.wifiConnected)} vpn=${yes(s.vpn)} bind=${if (s.lanRefused) "refused" else "ok"} " +
+            runner.multicastDetail()
+        val ok = s.multicast == MulticastCheck.Heard && !s.lanRefused
+        runCatching {
+            journal()?.record(
+                "Wi-Fi", null, com.allcast.cast.CastJournal.Step.NetworkCheck,
+                if (ok) com.allcast.cast.CastJournal.Outcome.Ok else com.allcast.cast.CastJournal.Outcome.Failed,
+                detail = detail,
+            )
+        }
+    }
+
+    private fun yes(b: Boolean) = if (b) "yes" else "no"
+
+    /**
      * The network to search among [networks]: the current one while it stays, unless another is validated and it is
      * not (a Wi-Fi to Wi-Fi handover); otherwise the latest validated one, else the latest one.
      */
@@ -256,7 +313,7 @@ class DeviceDiscovery(
         if (!started) return
         selectNetwork()
         val ssid = (caps?.transportInfo as? WifiInfo)?.ssid?.let(::cleanSsid)
-        platform.update { it.copy(ssid = ssid) }
+        platform.update { it.copy(ssid = ssid, wifiConnected = network != null) }
         if (searchKey() != searched) restartLan()
     }
 
@@ -266,6 +323,9 @@ class DeviceDiscovery(
         val n = network?.takeIf { lanAllowed }
         val lp = link
         searched = searchKey()
+        checkLogged.set(false)
+        // At start no network is known yet: « not connected » waits for the live window (the callback comes first).
+        platform.update { it.copy(wifiConnected = network != null) }
         if (n != null) acquireLock() else releaseLock()
         val gateway = gatewayOf(lp)
         // Back on the same network (or no network known yet, its callback coming next): keep what was found.

@@ -131,4 +131,24 @@
     <string name="session_add_footnote">Deux TV au maximum. Les écrans Miracast n’apparaissent pas : le panneau de diffusion du téléphone prend toute la diffusion à lui seul.</string>
     <string name="session_add_empty_title">Aucune autre TV trouvée</string>
     <string name="session_add_empty_body">Allcast liste les TV et box de ce Wi-Fi. Allumez l’autre TV et vérifiez qu’elle est sur le même réseau.</string>
+
+    <!-- Infos techniques : la liaison Wi-Fi du téléphone (seuils et mots d’All Radio Tools). -->
+    <string name="session_wifi_title">Wi-Fi du téléphone</string>
+    <string name="session_wifi_band">Bande</string>
+    <string name="session_wifi_band_24">2,4 GHz</string>
+    <string name="session_wifi_band_5">5 GHz</string>
+    <string name="session_wifi_band_6">6 GHz</string>
+    <string name="session_wifi_signal">Signal</string>
+    <string name="session_wifi_signal_value">%1$s dBm · %2$s</string>
+    <string name="session_wifi_excellent">excellent</string>
+    <string name="session_wifi_good">bon</string>
+    <string name="session_wifi_fair">moyen</string>
+    <string name="session_wifi_weak">faible</string>
+    <string name="session_wifi_speed">Débit de la liaison</string>
+    <string name="session_wifi_speed_value">%1$s Mb/s</string>
+    <string name="session_wifi_standard">Norme</string>
+    <string name="session_wifi_footnote">La liaison du téléphone avec la box. Allcast ne voit pas celle de la TV.</string>
+    <string name="session_wifi_tip_title">Liaison Wi-Fi faible</string>
+    <string name="session_wifi_tip_24">L’image risque de saccader. Rapprochez-vous de la box ou utilisez son réseau 5 GHz.</string>
+    <string name="session_wifi_tip_closer">L’image risque de saccader. Rapprochez-vous de la box.</string>
 </resources>

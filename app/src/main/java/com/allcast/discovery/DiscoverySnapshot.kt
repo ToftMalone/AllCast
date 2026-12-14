@@ -27,6 +27,14 @@ data class DiscoverySnapshot(
     /** Android 17's local network access is granted (always true before Android 17). */
     val localNetwork: Boolean = true,
     val wifiDirect: WifiDirectAccess = WifiDirectAccess.Available,
+    /** The phone is connected to a Wi-Fi network (true until known otherwise: no « not connected » at launch). */
+    val wifiConnected: Boolean = true,
+    /** A VPN applies to Allcast (its default network is the VPN). */
+    val vpn: Boolean = false,
+    /** Android refused to bind discovery's sockets to the Wi-Fi (a VPN that allows no local network access). */
+    val lanRefused: Boolean = false,
+    /** Whether multicast reaches anyone on the Wi-Fi (the network check of the empty home screen). */
+    val multicast: MulticastCheck = MulticastCheck.Unknown,
 )
 
 /**
@@ -43,4 +51,9 @@ interface Discovery {
     fun refresh()
     /** A cast or a playback runs: no Wi-Fi Direct scan meanwhile (it takes the radio off-channel). */
     fun setCasting(casting: Boolean)
+    /**
+     * A wake was sent to the TV at [host]: watch its power state closely for [forMs] (a Samsung TV's REST answer read
+     * every 2 s), so that its waking up shows as soon as it happens.
+     */
+    fun watchPower(host: String, forMs: Long) {}
 }

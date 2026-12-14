@@ -206,4 +206,25 @@ class DnsCodecTest {
         val m = DnsCodec.parse(response(records))!!
         assertEquals(records, m.records)
     }
+
+    // The network check's probe and the header test.
+
+    @Test fun isResponseReadsOnlyTheHeader() {
+        assertFalse(DnsCodec.isResponse(ByteArray(11)))
+        assertFalse(DnsCodec.isResponse(Mdns.probeQuery(id = 7)))
+        assertTrue(DnsCodec.isResponse(chromecastResponse()))
+        // A length shorter than the buffer counts.
+        assertFalse(DnsCodec.isResponse(chromecastResponse(), 11))
+    }
+
+    @Test fun probeQueryAsksTheServiceEnumerationWithQu() {
+        val m = DnsCodec.parse(Mdns.probeQuery(id = 0x1234))!!
+        assertEquals(0x1234, m.id)
+        assertFalse(m.isResponse)
+        val q = m.questions.single()
+        assertEquals(DnsName.of("_services._dns-sd._udp.local"), q.name)
+        assertEquals(DnsType.PTR, q.type)
+        assertTrue(q.unicastResponse)
+        assertTrue(m.answers.isEmpty())
+    }
 }

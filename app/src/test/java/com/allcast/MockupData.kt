@@ -59,6 +59,25 @@ object MockupData {
         Device("tv-cuisine", "TV Cuisine – Samsung", DeviceKind.Tv, listOf(Endpoint(Protocol.Miracast, "", 0, setOf(Capability.Mirror)))),
     )
 
+    /**
+     * Not in the mockups: a Samsung TV on standby that Allcast can wake (its own answer gave its Wi-Fi MAC and its
+     * standby state; test data, never stored by the app). Shown alone on the home screen and on its page.
+     */
+    val standbyTv = Device(
+        "tv-chambre", "TV Chambre – Samsung", DeviceKind.Tv,
+        listOf(
+            Endpoint(
+                Protocol.AirPlay, "192.168.1.50", 7000, all + delayed,
+                attributes = mapOf(
+                    "features" to "0x" + java.lang.Long.toHexString(com.allcast.discovery.AirPlayTxt.parseFeatures("0x7F8AD0,0x18BCF46")!!),
+                ),
+            ),
+        ),
+        state = DeviceState.Standby,
+        manufacturer = "Samsung",
+        wake = com.allcast.model.WakeTarget("A0:B1:C2:D3:E4:F5", "192.168.1.50", com.allcast.model.WakeSource.Samsung),
+    )
+
     /** The mockup's mountain lake, the picture of the session's preview. */
     val screenPicture: Bitmap by lazy { MockupArt.Lake.toBitmap() }
 

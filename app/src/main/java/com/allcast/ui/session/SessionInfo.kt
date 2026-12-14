@@ -33,6 +33,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.allcast.R
 import com.allcast.model.Device
+import com.allcast.model.SignalWord
+import com.allcast.model.WifiBand
+import com.allcast.model.WifiLink
+import com.allcast.model.WifiStandard
+import com.allcast.ui.components.TintedBanner
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSession
 import com.allcast.model.SessionTv
@@ -62,7 +69,15 @@ fun SessionTechInfo(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     deviceOf: (String) -> Device? = { null },
+    /** The phone's Wi-Fi link (MainViewModel.wifiLink), null while unknown or not on a Wi-Fi. */
+    wifiLink: WifiLink? = null,
+    /** Reading the Wi-Fi link starts while the figures are open, and stops when they close or leave. */
+    onWatchWifi: (Boolean) -> Unit = {},
 ) {
+    DisposableEffect(expanded) {
+        onWatchWifi(expanded)
+        onDispose { onWatchWifi(false) }
+    }
     val haptics = AllcastTheme.haptics
     val stats = session.stats
     val stateLabel = S(if (expanded) R.string.session_info_expanded else R.string.session_info_collapsed)
@@ -119,7 +134,71 @@ fun SessionTechInfo(
                 } else {
                     ConnectionCard(session.tvs.first(), device, S(R.string.session_connection))
                 }
+                if (wifiLink != null) WifiLinkCard(wifiLink)
             }
+        }
+    }
+}
+
+/**
+ * « Wi-Fi du téléphone »: the phone's own link to the box (band, signal in dBm with All Radio Tools' word, link speed,
+ * standard), and, when it is weak, what to do. The tip shows at −67 dBm and goes only once back at −64 (no blinking).
+ */
+@Composable
+private fun WifiLinkCard(link: WifiLink) {
+    // Hysteresis: the last decision, held between readings (each new reading recomposes).
+    val held = remember { booleanArrayOf(link.weak) }
+    held[0] = when {
+        link.weak -> true
+        link.rssiDbm >= WifiLink.STRONG_AGAIN_RSSI -> false
+        else -> held[0]
+    }
+    val weak = held[0]
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        InfoListCard(S(R.string.session_wifi_title), footnote = S(R.string.session_wifi_footnote)) {
+            link.band?.let { b ->
+                InfoRow(
+                    S(R.string.session_wifi_band),
+                    S(
+                        when (b) {
+                            WifiBand.B24 -> R.string.session_wifi_band_24
+                            WifiBand.B5 -> R.string.session_wifi_band_5
+                            WifiBand.B6 -> R.string.session_wifi_band_6
+                        },
+                    ),
+                )
+            }
+            val word = S(
+                when (link.word) {
+                    SignalWord.Excellent -> R.string.session_wifi_excellent
+                    SignalWord.Good -> R.string.session_wifi_good
+                    SignalWord.Fair -> R.string.session_wifi_fair
+                    SignalWord.Weak -> R.string.session_wifi_weak
+                },
+            )
+            InfoRow(S(R.string.session_wifi_signal), S(R.string.session_wifi_signal_value, fmt(link.rssiDbm), word))
+            link.txMbps?.let { InfoRow(S(R.string.session_wifi_speed), S(R.string.session_wifi_speed_value, fmt(it))) }
+            link.standardName?.let { st ->
+                val (name, ieee) = when (st) {
+                    WifiStandard.Legacy -> R.string.wifi_std_legacy to R.string.wifi_std_legacy_ieee
+                    WifiStandard.N -> R.string.wifi_std_n to R.string.wifi_std_n_ieee
+                    WifiStandard.AC -> R.string.wifi_std_ac to R.string.wifi_std_ac_ieee
+                    WifiStandard.AX -> R.string.wifi_std_ax to R.string.wifi_std_ax_ieee
+                    WifiStandard.AX6E -> R.string.wifi_std_ax6e to R.string.wifi_std_ax_ieee
+                    WifiStandard.BE -> R.string.wifi_std_be to R.string.wifi_std_be_ieee
+                    WifiStandard.AD -> R.string.wifi_std_ad to R.string.wifi_std_ad_ieee
+                }
+                InfoRow(S(R.string.session_wifi_standard), S(R.string.session_wifi_standard_value, S(name), S(ieee)))
+            }
+        }
+        AnimatedVisibility(weak, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            // A band known only once the link is: on 2.4 GHz, the box's 5 GHz network is the other way out.
+            TintedBanner(
+                Sym.SignalWifiBad,
+                S(R.string.session_wifi_tip_title),
+                S(if (link.band == WifiBand.B24) R.string.session_wifi_tip_24 else R.string.session_wifi_tip_closer),
+                AllcastTheme.protocols.warning,
+            )
         }
     }
 }

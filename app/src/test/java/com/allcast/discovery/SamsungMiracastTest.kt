@@ -99,4 +99,18 @@ class SamsungMiracastTest {
         assertEquals(Activity.Unknown, Miracast.toSighting(p.copy(sessionAvailable = null))!!.activity)
         assertNull(Miracast.toSighting(p.copy(deviceAddress = "garbage")))
     }
+
+    @Test fun samsungNetworkType() {
+        val wireless = SamsungRest.parse(Samples.SAMSUNG_ON)!!
+        assertEquals("wireless", wireless.networkType)
+        assertEquals("BC:45:5B:AE:0A:4C", wireless.toSighting("192.168.1.93").wakeMac)
+        val wired = SamsungRest.parse(Samples.SAMSUNG_NO_POWER)!!
+        assertEquals("wired", wired.networkType)
+        // On a wired set the Wi-Fi radio's MAC wakes nothing.
+        assertNull(wired.toSighting("192.168.1.93").wakeMac)
+        assertEquals("wired", wired.toSighting("192.168.1.93").attributes["networkType"])
+        val absent = SamsungRest.parse(Samples.SAMSUNG_ON.replace("\"networkType\": \"wireless\", ", ""))!!
+        assertNull(absent.networkType)
+        assertEquals("BC:45:5B:AE:0A:4C", absent.toSighting("192.168.1.93").wakeMac)
+    }
 }

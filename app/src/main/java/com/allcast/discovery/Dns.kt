@@ -174,6 +174,13 @@ data class DnsMessage(
 object DnsCodec {
     const val FLAGS_RESPONSE = 0x8400
 
+    /**
+     * The header alone says it is a response (QR bit set): any responder's answer, whatever it answers. False for a
+     * query and for a datagram shorter than a header.
+     */
+    fun isResponse(data: ByteArray, length: Int = data.size): Boolean =
+        length >= 12 && data.size >= 12 && (data[2].toInt() and 0x80) != 0
+
     /** Reads a DNS message. Never throws: null when even the 12-byte header is missing, a partial message otherwise. */
     fun parse(data: ByteArray, length: Int = data.size): DnsMessage? =
         try {
@@ -397,6 +404,15 @@ object Mdns {
 
     /** The service types Allcast browses. */
     val ServiceTypes = listOf(GoogleCast, AirPlay, Raop)
+
+    /**
+     * DNS-SD's service type enumeration (RFC 6763 §9): every responder that advertises any service answers it. Asked
+     * only to learn whether multicast reaches anyone on the Wi-Fi (the home screen's network check); never browsed.
+     */
+    val ServicesEnumeration = DnsName.of("_services._dns-sd._udp.local")
+
+    /** The network check's probe: one PTR question for [ServicesEnumeration], QU bit set, no known answers. */
+    fun probeQuery(id: Int): ByteArray = query(listOf(ServicesEnumeration), unicastResponse = true, id = id).single()
 
     /** Largest query datagram: an Ethernet MTU less the IP and UDP headers, rounded down. */
     const val MAX_PACKET = 1440

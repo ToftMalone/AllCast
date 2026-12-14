@@ -163,4 +163,91 @@ class DiscoveryRunnerTest {
         gate.countDown()
         assertTrue("start took $ms ms", ms < 200)
     }
+
+    // The network check: who answers mDNS on the Wi-Fi (probes at 0, 40 and 90 ms here; the window is 300 ms).
+
+    private val checkRunner = DiscoveryRunner(
+        { System.nanoTime() / 1_000_000 }, { Locale.FRANCE },
+        timing.copy(probeAtMs = listOf(0, 40, 90)),
+    )
+
+    /** Sends nothing back by itself: the test answers through [sink]. */
+    private class QuietLan(val sink: LanSink, override val bindRefused: Boolean = false) : LanLink {
+        val probes: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
+        override fun sendMdns(packet: ByteArray) {
+            val q = DnsCodec.parse(packet, packet.size)!!
+            if (q.questions.any { it.name == Mdns.ServicesEnumeration }) probes += packet
+        }
+        override fun httpGet(url: String): String? = null
+        override fun close() = Unit
+    }
+
+    private val anyResponse = response(freeboxCast)
+
+    private fun startCheck(refused: Boolean = false): QuietLan {
+        var lan: QuietLan? = null
+        checkRunner.start(scope, gatewayIp = "192.168.1.254") { sink -> QuietLan(sink, refused).also { lan = it } }
+        await(what = "the link") { lan != null }
+        return lan!!
+    }
+
+    @After fun endCheck() = checkRunner.stop()
+
+    @Test fun probesAskTheServiceEnumerationWithQuThreeTimes() {
+        val lan = startCheck()
+        await(what = "three probes") { lan.probes.size == 3 }
+        Thread.sleep(150)
+        assertEquals(3, lan.probes.size)
+        val q = DnsCodec.parse(lan.probes.first())!!.questions.single()
+        assertEquals(Mdns.ServicesEnumeration, q.name)
+        assertEquals(DnsType.PTR, q.type)
+        assertTrue(q.unicastResponse)
+    }
+
+    @Test fun anotherHostAnsweringMeansHeard() {
+        val lan = startCheck()
+        lan.sink.onMdns(anyResponse, anyResponse.size, true, from = "192.168.1.20")
+        checkRunner.tickOnce()
+        assertEquals(MulticastCheck.Heard, checkRunner.multicast.value)
+    }
+
+    @Test fun onlyTheGatewayMeansGatewayOnlyAfterTheWindow() {
+        val lan = startCheck()
+        lan.sink.onMdns(anyResponse, anyResponse.size, false, from = "192.168.1.254")
+        checkRunner.tickOnce()
+        assertEquals(MulticastCheck.Unknown, checkRunner.multicast.value)
+        await(what = "the verdict") { checkRunner.tickOnce(); checkRunner.multicast.value != MulticastCheck.Unknown }
+        assertEquals(MulticastCheck.GatewayOnly, checkRunner.multicast.value)
+        assertTrue(checkRunner.multicastDetail(), checkRunner.multicastDetail().contains("box answered"))
+    }
+
+    @Test fun nothingMeansSilentAfterTheWindowOnlyAndRefreshAsksAgain() {
+        val lan = startCheck()
+        checkRunner.tickOnce()
+        assertEquals(MulticastCheck.Unknown, checkRunner.multicast.value)
+        await(what = "the verdict") { checkRunner.tickOnce(); checkRunner.multicast.value != MulticastCheck.Unknown }
+        assertEquals(MulticastCheck.Silent, checkRunner.multicast.value)
+        assertEquals("mdns: silent after 3 probes", checkRunner.multicastDetail())
+        val before = lan.probes.size
+        checkRunner.refresh()
+        assertEquals(MulticastCheck.Unknown, checkRunner.multicast.value)
+        checkRunner.tickOnce()
+        assertEquals(MulticastCheck.Unknown, checkRunner.multicast.value)
+        await(what = "new probes") { lan.probes.size >= before + 3 }
+    }
+
+    @Test fun anUnknownSenderOrAQueryNeverCounts() {
+        val lan = startCheck()
+        // The phone's own address comes as null; another querier's packet is no answer.
+        lan.sink.onMdns(anyResponse, anyResponse.size, true, from = null)
+        val query = Mdns.probeQuery(id = 1)
+        lan.sink.onMdns(query, query.size, false, from = "192.168.1.30")
+        await(what = "the verdict") { checkRunner.tickOnce(); checkRunner.multicast.value != MulticastCheck.Unknown }
+        assertEquals(MulticastCheck.Silent, checkRunner.multicast.value)
+    }
+
+    @Test fun aRefusedBindIsSaid() {
+        startCheck(refused = true)
+        await(what = "lanRefused") { checkRunner.lanRefused.value }
+    }
 }

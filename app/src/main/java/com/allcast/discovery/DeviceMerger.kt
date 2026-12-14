@@ -5,6 +5,8 @@ import com.allcast.model.DeviceKind
 import com.allcast.model.DeviceState
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
+import com.allcast.model.WakeSource
+import com.allcast.model.WakeTarget
 
 /**
  * Turns sightings from every source into devices, one per physical screen (docs/research/discovery.md §6.2).
@@ -31,7 +33,8 @@ import com.allcast.model.Protocol
  *   RAOP, Samsung;
  * - one endpoint per protocol, listed in [Device.Ranking.Display] order: AirPlay and RAOP of one receiver make one
  *   AirPlay endpoint (the `_airplay` one's address), capabilities joined;
- * - state: [state].
+ * - state: [state];
+ * - wake: [wake].
  */
 object DeviceMerger {
     fun merge(sightings: List<Sighting>, gatewayIp: String? = null): List<Device> {
@@ -103,7 +106,29 @@ object DeviceMerger {
             manufacturer = listOf(Source.AirPlay, Source.Raop, Source.Samsung)
                 .flatMap { src -> group.filter { it.source == src } }.firstNotNullOfOrNull { it.manufacturer },
             macs = macs,
+            wake = wake(group, state),
         )
+    }
+
+    /**
+     * How to wake the device ([WakeTarget]): only a device on standby whose group holds a Samsung REST answer saying
+     * standby (the only polled power state, so the only wake whose result can be watched), at that answer's IPv4
+     * address, with the Samsung's own Wi-Fi MAC (on a set on Wi-Fi or that does not say), else an AirPlay device ID
+     * (universally administered; on a wired set only one that differs from the Wi-Fi MAC). Never a Cast-only, AirPlay-only
+     * or Miracast-only device, never a Wi-Fi Direct address (P2P addresses are not the LAN MAC), never [Device.macs].
+     */
+    private fun wake(group: List<Sighting>, state: DeviceState): WakeTarget? {
+        if (state != DeviceState.Standby) return null
+        val samsung = group.filter { it.source == Source.Samsung && it.power == Power.Standby && it.host.isIpv4() }
+            .minByOrNull { it.key } ?: return null
+        val wired = samsung.attributes["networkType"] == "wired"
+        samsung.wakeMac?.takeIf { !wired }?.let { return WakeTarget(it, samsung.host, WakeSource.Samsung) }
+        val wifiMac = samsung.macs.firstOrNull()
+        val airplay = group.filter { it.source == Source.AirPlay || it.source == Source.Raop }
+            .mapNotNull { it.wakeMac }.sorted()
+            .firstOrNull { !wired || it != wifiMac }
+            ?: return null
+        return WakeTarget(airplay, samsung.host, WakeSource.AirPlay)
     }
 
     /** One endpoint from the sightings of one protocol, the first (in [Source] order) giving the address. */

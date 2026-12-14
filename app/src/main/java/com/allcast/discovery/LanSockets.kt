@@ -35,7 +35,18 @@ class LanSockets private constructor(
     @Volatile private var closed = false
     private var mdnsQuery: MulticastSocket? = null
 
+    /**
+     * A socket could not be bound to the Wi-Fi network (`Network.bindSocket` refused): what a VPN that allows no local
+     * network access does to Allcast. Read by the home screen's network check.
+     */
+    @Volatile private var refused = false
+    override val bindRefused: Boolean get() = refused
+
+    /** The phone's own addresses on [iface], read once at open: its own mDNS responder never counts as « someone ». */
+    private var own: Set<String> = emptySet()
+
     private fun open(bind: (DatagramSocket) -> Unit) {
+        own = runCatching { iface?.inetAddresses?.toList()?.mapNotNull { it.hostAddress }?.toSet() }.getOrNull().orEmpty()
         mdnsQuery = sender(ttl = 255, bind)?.also { s -> receive(s, "mdns-q") { p -> mdns(p, legacyUnicast = true) } }
         listener(Mdns.PORT, mdnsGroup, bind)?.let { s -> receive(s, "mdns-l") { p -> mdns(p, legacyUnicast = false) } }
     }
@@ -46,7 +57,18 @@ class LanSockets private constructor(
      */
     private fun mdns(p: DatagramPacket, legacyUnicast: Boolean) {
         if (p.port != Mdns.PORT) return
-        sink.onMdns(p.data, p.length, legacyUnicast)
+        val from = p.address?.hostAddress?.takeIf { it !in own }
+        sink.onMdns(p.data, p.length, legacyUnicast, from)
+    }
+
+    /** Binds [s] to the Wi-Fi network; a refusal is remembered ([bindRefused]) and thrown on. */
+    private fun bindTo(s: DatagramSocket, bind: (DatagramSocket) -> Unit) {
+        try {
+            bind(s)
+        } catch (e: Exception) {
+            refused = true
+            throw e
+        }
     }
 
     private fun sender(ttl: Int, bind: (DatagramSocket) -> Unit): MulticastSocket? = runCatching {
@@ -54,7 +76,7 @@ class LanSockets private constructor(
             track(s)
             s.reuseAddress = false
             s.bind(InetSocketAddress(0))
-            bind(s)
+            bindTo(s, bind)
             iface?.let { s.networkInterface = it }
             s.timeToLive = ttl
             // Its own queries are not looped back to the phone. A refusal leaves the loopback on (the listener reads
@@ -78,7 +100,7 @@ class LanSockets private constructor(
             track(s)
             s.reuseAddress = true
             s.bind(InetSocketAddress(port))
-            bind(s)
+            bindTo(s, bind)
             s.joinGroup(group, iface)
         }
     }.onFailure { Log.w(TAG, "listener $port: $it") }.getOrNull()

@@ -63,6 +63,13 @@ class CastJournal(
         Thermal,
         /** The update check, the release notes or an update's download failed (update/AppUpdater.kt): the exception. */
         Update,
+        /**
+         * The home screen's network check (discovery): connected or not, a VPN, a refused bind, and who answered the
+         * mDNS probes. Never the network's name nor any address.
+         */
+        NetworkCheck,
+        /** Waking a TV on standby (Wake-on-LAN): what was sent and whether it woke. Never its MAC. */
+        Wake,
     }
 
     /** [Ignored]: something discovery saw and left out on purpose (a Wi-Fi Direct peer that is not a screen). */

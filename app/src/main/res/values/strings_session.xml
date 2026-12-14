@@ -132,4 +132,38 @@
     <string name="session_add_footnote">Two TVs at most. Miracast screens are not listed: the phone’s cast panel takes the whole cast on its own.</string>
     <string name="session_add_empty_title">No other TV found</string>
     <string name="session_add_empty_body">Allcast lists the TVs and boxes on this Wi-Fi. Turn the other TV on and check that it is on the same network.</string>
+
+    <!-- Technical info: the phone's own Wi-Fi link (All Radio Tools' bounds and words). The standards' names are not translated. -->
+    <string name="session_wifi_title">Phone’s Wi-Fi</string>
+    <string name="session_wifi_band">Band</string>
+    <string name="session_wifi_band_24">2.4 GHz</string>
+    <string name="session_wifi_band_5">5 GHz</string>
+    <string name="session_wifi_band_6">6 GHz</string>
+    <string name="session_wifi_signal">Signal</string>
+    <string name="session_wifi_signal_value">%1$s dBm · %2$s</string>
+    <string name="session_wifi_excellent">excellent</string>
+    <string name="session_wifi_good">good</string>
+    <string name="session_wifi_fair">fair</string>
+    <string name="session_wifi_weak">weak</string>
+    <string name="session_wifi_speed">Link speed</string>
+    <string name="session_wifi_speed_value">%1$s Mb/s</string>
+    <string name="session_wifi_standard">Standard</string>
+    <string name="session_wifi_standard_value" translatable="false">%1$s (%2$s)</string>
+    <string name="session_wifi_footnote">The phone’s own link to the box. Allcast can’t see the TV’s.</string>
+    <string name="session_wifi_tip_title">Weak Wi-Fi link</string>
+    <string name="session_wifi_tip_24">The picture may stutter. Move closer to the box or use its 5 GHz network.</string>
+    <string name="session_wifi_tip_closer">The picture may stutter. Move closer to the box.</string>
+    <string name="wifi_std_legacy" translatable="false">Wi-Fi</string>
+    <string name="wifi_std_legacy_ieee" translatable="false">802.11a/b/g</string>
+    <string name="wifi_std_n" translatable="false">Wi-Fi 4</string>
+    <string name="wifi_std_n_ieee" translatable="false">802.11n</string>
+    <string name="wifi_std_ac" translatable="false">Wi-Fi 5</string>
+    <string name="wifi_std_ac_ieee" translatable="false">802.11ac</string>
+    <string name="wifi_std_ax" translatable="false">Wi-Fi 6</string>
+    <string name="wifi_std_ax_ieee" translatable="false">802.11ax</string>
+    <string name="wifi_std_ax6e" translatable="false">Wi-Fi 6E</string>
+    <string name="wifi_std_be" translatable="false">Wi-Fi 7</string>
+    <string name="wifi_std_be_ieee" translatable="false">802.11be</string>
+    <string name="wifi_std_ad" translatable="false">WiGig</string>
+    <string name="wifi_std_ad_ieee" translatable="false">802.11ad</string>
 </resources>

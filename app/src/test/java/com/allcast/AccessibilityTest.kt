@@ -18,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyDescendant
 import com.allcast.capture.focus.UsageAccess
 import com.allcast.data.AppEntry
 import com.allcast.data.InstalledApps
@@ -146,5 +147,34 @@ class AccessibilityTest {
             InstalledApps.override = null
             UsageAccess.override = null
         }
+    }
+
+    // The network check and the Wi-Fi link.
+
+    @Test fun theFindingsAreAHeadingThenALiveRegionAndTheVpnButtonIsLargeEnough() {
+        start { it.seedDevices(emptyList(), DiscoveryState(ssid = "Maison", live = false, vpn = true, multicast = com.allcast.discovery.MulticastCheck.Silent)) }
+        compose.onNodeWithText("Ce qu’Allcast a vérifié").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and hasAnyDescendant(hasText("Un VPN est actif")))
+            .assertExists()
+        val button = compose.onNodeWithText("Réglages du VPN", useUnmergedTree = false).fetchSemanticsNode()
+        val density = compose.density
+        with(density) {
+            assertTrue("VPN button ${button.touchBoundsInRoot.height.toDp()}", button.touchBoundsInRoot.height.toDp() >= 48.dp)
+        }
+    }
+
+    @Test fun theWifiLinkCardHasAHeadingAndReadsLabelAndValue() {
+        start { vm ->
+            vm.sessionInfoExpanded.value = true
+            vm.seedWifiLink(com.allcast.model.WifiLink(-71, 2437, 72, 4))
+            vm.seedSession(ScreenSession("tv-salon", Protocol.GoogleCast, ScreenSource.WholeScreen, SystemClock.elapsedRealtime()))
+            vm.navigate { NavState(selected = "tv-salon", page = Page.Session) }
+        }
+        compose.onNodeWithText("Wi-Fi du téléphone").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithText("Signal").assertExists()
+        compose.onNodeWithText("−71 dBm · moyen").assertExists()
+        compose.onNodeWithText("2,4 GHz").assertExists()
+        compose.onNodeWithText("Wi-Fi 4 (802.11n)").assertExists()
+        compose.onNodeWithText("Liaison Wi-Fi faible").assertExists()
     }
 }

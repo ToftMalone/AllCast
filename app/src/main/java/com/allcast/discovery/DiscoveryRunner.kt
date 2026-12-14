@@ -16,7 +16,11 @@ import kotlinx.coroutines.sync.withPermit
 
 /** Where incoming datagrams go. Called from the sockets' receive threads. */
 interface LanSink {
-    fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean)
+    /**
+     * An mDNS datagram; [from]: the sender's address, null when unknown or when it is the phone's own (its own mDNS
+     * responder never counts as another device for the network check).
+     */
+    fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String? = null)
 }
 
 /**
@@ -32,6 +36,10 @@ interface LanLink {
     fun sendMdnsTo(ip: String, packet: ByteArray) {}
     /** `GET /info` of an AirPlay receiver at [ip]:[port]: the body (a plist), null when nothing answers with a 200. */
     fun airplayInfo(ip: String, port: Int = 7000): ByteArray? = null
+    /** A socket could not be bound to the Wi-Fi network: Android keeps Allcast off it (a VPN without local access). */
+    val bindRefused: Boolean get() = false
+    /** The query socket opened: [sendMdns] really sends (else the network check cannot conclude). */
+    val canQuery: Boolean get() = true
     fun close()
 }
 
@@ -58,6 +66,10 @@ class DiscoveryRunner(
         val liveWindowMs: Long = 12_000,
         /** HTTP requests at once. */
         val httpParallelism: Int = 4,
+        /** The network check's mDNS probes ([Mdns.probeQuery]), after the link opens and after each refresh. */
+        val probeAtMs: List<Long> = listOf(0, 4_000, 9_000),
+        /** A refresh of a Samsung TV woken from standby ([watchPower]). */
+        val hurriedSamsungMs: Long = 2_000,
     )
 
     private val lock = Any()
@@ -87,13 +99,51 @@ class DiscoveryRunner(
     private var carryUntil = 0L
 
     private val sink = object : LanSink {
-        override fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean) {
+        override fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String?) {
+            if (from != null && DnsCodec.isResponse(data, length)) heard(from)
             val events = synchronized(lock) { engine.onMdnsPacket(data, length, legacyUnicast) }
             if (events.isNotEmpty()) answered.set(true)
         }
     }
 
     val running: Boolean get() = synchronized(lock) { scope != null }
+
+    // The network check (discovery/NetworkCheck.kt): who answers mDNS on the Wi-Fi. In memory, for this run only.
+
+    private var gatewayIp: String? = null
+    /** Addresses other than the gateway's that sent an mDNS response (capped). */
+    private val othersHeard = HashSet<String>()
+    private var gatewayHeard = false
+    private var probesSent = 0
+    /** When the current measure began (the link opened, or a refresh), by [clock]; null without a link. */
+    private var checkSince: Long? = null
+
+    private val _multicast = MutableStateFlow(MulticastCheck.Unknown)
+    /** Whether multicast reaches anyone on the Wi-Fi ([MulticastCheck]). */
+    val multicast: StateFlow<MulticastCheck> = _multicast.asStateFlow()
+
+    private val _lanRefused = MutableStateFlow(false)
+    /** Android refused to bind discovery's sockets to the Wi-Fi ([LanLink.bindRefused]). */
+    val lanRefused: StateFlow<Boolean> = _lanRefused.asStateFlow()
+
+    /** What the network check measured, for the technical journal: no address, only counts. */
+    fun multicastDetail(): String = synchronized(lock) {
+        val others = othersHeard.size
+        buildString {
+            append("mdns: ")
+            if (others == 0 && !gatewayHeard) append("silent after ").append(probesSent).append(if (probesSent == 1) " probe" else " probes")
+            else {
+                append(if (others == 0) "no other host" else if (others == 1) "1 other host" else "$others other hosts").append(" answered")
+                append(if (gatewayHeard) ", box answered" else ", box silent")
+            }
+        }
+    }
+
+    /** Heard an mDNS response from [from] (any service: it proves multicast from other devices arrives). */
+    private fun heard(from: String) = synchronized(lock) {
+        if (from == gatewayIp) gatewayHeard = true
+        else if (othersHeard.size < MAX_HEARD) othersHeard += from
+    }
 
     /**
      * Starts in [scope] (an IO scope). [openLink] opens the sockets (null when the local network cannot be searched:
@@ -115,7 +165,14 @@ class DiscoveryRunner(
             inFlight = HashSet()
             carried = if (carry) previous else emptyList()
             carryUntil = if (carry) clock() + timing.liveWindowMs else 0L
+            this.gatewayIp = gatewayIp
+            othersHeard.clear()
+            gatewayHeard = false
+            probesSent = 0
+            checkSince = null
         }
+        _multicast.value = MulticastCheck.Unknown
+        _lanRefused.value = false
         answered.set(false)
         if (!carry) _devices.value = emptyList()
         _live.value = true
@@ -124,7 +181,9 @@ class DiscoveryRunner(
             synchronized(lock) {
                 if (this@DiscoveryRunner.scope !== run) { l?.close(); return@launch }
                 link = l
+                if (l != null) checkSince = clock()
             }
+            _lanRefused.value = l?.bindRefused == true
             restartSchedules()
         }
         run.launch { housekeeping() }
@@ -152,6 +211,15 @@ class DiscoveryRunner(
     /** « Relancer la recherche »: queries start again from their first interval, and the search shows as live. */
     fun refresh() {
         if (!running) return
+        // The network check measures anew, unless someone was already heard (that stays true for the run).
+        synchronized(lock) {
+            if (othersHeard.isEmpty()) {
+                gatewayHeard = false
+                probesSent = 0
+                if (link != null) checkSince = clock()
+            }
+        }
+        if (_multicast.value != MulticastCheck.Heard) _multicast.value = MulticastCheck.Unknown
         restartSchedules()
     }
 
@@ -174,8 +242,12 @@ class DiscoveryRunner(
         _live.value = true
         val started = ArrayList<Job>()
         started += s.launch { mdnsSchedule() }
+        started += s.launch { probeSchedule() }
         started += s.launch {
             delay(timing.liveWindowMs)
+            // The network check's verdict lands with the end of the search, not up to a tick later (no tip flashing
+            // before the findings replace it).
+            _multicast.value = multicastNow()
             _live.value = false
         }
         synchronized(lock) { scheduleJobs.addAll(started) }
@@ -198,6 +270,31 @@ class DiscoveryRunner(
         }
     }
 
+    /** The network check's probes at [Timing.probeAtMs]: a DNS-SD enumeration every responder answers. */
+    private suspend fun probeSchedule() {
+        var at = 0L
+        for ((i, t) in timing.probeAtMs.withIndex()) {
+            delay((t - at).coerceAtLeast(0))
+            at = t
+            val l = currentLink() ?: return
+            if (!l.canQuery) return
+            if (runCatching { l.sendMdns(Mdns.probeQuery(id = 0xA110 + i)) }.isSuccess) synchronized(lock) { probesSent++ }
+        }
+    }
+
+    /** The network check's verdict now ([MulticastCheck]). */
+    private fun multicastNow(): MulticastCheck = synchronized(lock) {
+        val since = checkSince
+        val l = link
+        when {
+            othersHeard.isNotEmpty() -> MulticastCheck.Heard
+            l == null || since == null || !l.canQuery -> MulticastCheck.Unknown
+            probesSent >= 2 && clock() - since >= timing.liveWindowMs ->
+                if (gatewayHeard) MulticastCheck.GatewayOnly else MulticastCheck.Silent
+            else -> MulticastCheck.Unknown
+        }
+    }
+
     private suspend fun housekeeping() {
         while (true) {
             tickOnce()
@@ -207,6 +304,8 @@ class DiscoveryRunner(
 
     /** One housekeeping pass (the tests call it directly). */
     internal fun tickOnce() {
+        _multicast.value = multicastNow()
+        currentLink()?.let { if (it.bindRefused) _lanRefused.value = true }
         val events = synchronized(lock) { engine.tick() }
         if (events.isNotEmpty()) answered.set(true)
         val l = currentLink()
@@ -259,6 +358,14 @@ class DiscoveryRunner(
         }
     }
 
+    /**
+     * A Samsung TV just sent a wake: its REST answer is read every [Timing.hurriedSamsungMs] until [forMs] from now,
+     * even if its mDNS went quiet, so that its power state is seen as soon as it changes.
+     */
+    fun watchPower(host: String, forMs: Long) {
+        synchronized(lock) { engine.hurrySamsung(host, clock() + forMs, timing.hurriedSamsungMs) }
+    }
+
     private data class Fetch(val scope: CoroutineScope, val engine: DiscoveryEngine, val inFlight: HashSet<String>, val http: Semaphore)
 
     private fun publish() {
@@ -272,6 +379,11 @@ class DiscoveryRunner(
     }
 
     /** A device of the new run is one of the previous run's: same id, a MAC in common, or an address in common. */
+    private companion object {
+        /** Distinct other hosts kept for the network check: more says nothing more. */
+        const val MAX_HEARD = 64
+    }
+
     private fun sameDevice(a: Device, b: Device): Boolean =
         a.id == b.id || a.macs.any { it in b.macs } || a.endpoints.any { e -> e.host.isNotEmpty() && b.endpoints.any { it.host == e.host } }
 }

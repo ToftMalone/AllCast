@@ -46,6 +46,11 @@ data class Sighting(
     val activity: Activity = Activity.Unknown,
     /** What plays when [activity] is busy, as the device names it (Cast `rs`: « YouTube »). */
     val activityText: String? = null,
+    /**
+     * A MAC that Wake-on-LAN can wake the device by (Samsung's `wifiMac` on a set on Wi-Fi, a universally administered
+     * AirPlay device ID), normalised; in memory only ([DeviceMerger] picks one for a Samsung TV on standby).
+     */
+    val wakeMac: String? = null,
 )
 
 internal fun String.isIpv4(): Boolean {
@@ -69,6 +74,15 @@ object Macs {
     private fun octets(mac: String) = mac.split(':').map { it.toInt(16) }
 
     private fun format(o: List<Int>) = o.joinToString(":") { "%02X".format(it) }
+
+    /**
+     * A universally administered unicast address (first octet: bit 0x02 clear, bit 0x01 clear): a real network card's,
+     * as Wake-on-LAN needs; a randomised or derived ID sets 0x02.
+     */
+    fun isUniversal(mac: String): Boolean {
+        val first = normalize(mac)?.substring(0, 2)?.toIntOrNull(16) ?: return false
+        return first and 0x02 == 0 && first and 0x01 == 0
+    }
 
     /** The address with the locally-administered bit (0x02 of the first octet) flipped. */
     fun toggleLocal(mac: String): String = octets(mac).toMutableList().also { it[0] = it[0] xor 0x02 }.let(::format)

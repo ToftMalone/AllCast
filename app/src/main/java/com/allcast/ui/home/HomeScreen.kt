@@ -60,19 +60,29 @@ import com.allcast.ui.components.PillButton
 import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.TintedBanner
+import com.allcast.discovery.Finding
+import com.allcast.discovery.networkFindings
+import com.allcast.ui.components.SectionHeader
+import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.cs
 import com.allcast.util.P
 import com.allcast.util.S
 
 /** What the home screen shows. */
-private enum class HomeMode { Devices, NoDevice, NoAccess, WifiOff }
+private enum class HomeMode { Devices, NoDevice, NoAccess, WifiOff, NotConnected }
 
 /**
  * Accueil: the live discovery with the recommended device and the others as tiles (Main), one of them picked
- * (Accueil-selection: the shell draws the dock), nothing found (Aucun appareil trouvé), no local network access
- * (Android 17, instead of « Aucun appareil trouvé ») or Wi-Fi off.
+ * (Accueil-selection: the shell draws the dock), nothing found (Aucun appareil trouvé, with what the network check
+ * found), no local network access (Android 17, instead of « Aucun appareil trouvé »), Wi-Fi off, or Wi-Fi on but
+ * connected to no network.
  */
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -81,6 +91,9 @@ fun HomeScreen(vm: MainViewModel) {
     val discovery by vm.discovery.collectAsStateWithLifecycle()
     val mode = when {
         !discovery.wifiOn -> HomeMode.WifiOff
+        // Once the search window is over (no flash at launch, before Android names the network): Miracast screens
+        // found over Wi-Fi Direct without a network keep their cards.
+        devices.isEmpty() && !discovery.live && !discovery.wifiConnected -> HomeMode.NotConnected
         // Without the permission nothing on the network can answer: say so rather than « no device found ».
         devices.isEmpty() && !discovery.localNetwork -> HomeMode.NoAccess
         devices.isEmpty() && !discovery.live -> HomeMode.NoDevice
@@ -97,12 +110,13 @@ fun HomeScreen(vm: MainViewModel) {
         when (m) {
             HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings, requestAccess)
             HomeMode.NoDevice -> NoDeviceHome(
-                discovery.ssid, discovery.wifiDirect, onSearch, onSettings,
+                discovery, onSearch, onSettings,
                 onRescan = { vm.refreshDiscovery() },
                 onAllowNearby = requestAccess,
             )
             HomeMode.NoAccess -> NoAccessHome(onSearch, onSettings, requestAccess)
             HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
+            HomeMode.NotConnected -> NotConnectedHome(onSearch, onSettings, onRescan = { vm.refreshDiscovery() })
         }
     }
 }
@@ -136,6 +150,7 @@ private fun DevicesHome(
 
     // The protocol picked for the selected device (recomposes the card when it changes).
     vm.pick.collectAsStateWithLifecycle().value
+    val wakes by vm.wake.collectAsStateWithLifecycle()
 
     @Composable
     fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
@@ -154,6 +169,9 @@ private fun DevicesHome(
             onChoose = { vm.choose(d.id, it.protocol) },
             onSelect = { vm.select(d.id) },
             onOpen = { vm.openDevice(d.id) },
+            canWake = state == CardState.Selected && vm.canWake(d),
+            wakeState = wakes[d.id],
+            onWake = { vm.wake(d.id) },
             onExpress = {
                 // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
                 if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
@@ -255,13 +273,16 @@ private val MockNavBar: Dp = 20.dp
 
 @Composable
 private fun NoDeviceHome(
-    ssid: String?,
-    wifiDirect: WifiDirectAccess,
+    discovery: DiscoveryState,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onRescan: () -> Unit,
     onAllowNearby: () -> Unit,
 ) {
+    val ssid = discovery.ssid
+    val wifiDirect = discovery.wifiDirect
+    // What the network check found (discovery/NetworkCheck.kt): named only with evidence.
+    val findings = networkFindings(discovery.vpn, discovery.lanRefused, discovery.multicast)
     var tipHidden by rememberSaveable { mutableStateOf(false) }
     FullHeightColumn {
         HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
@@ -270,18 +291,21 @@ private fun NoDeviceHome(
             live = false,
             modifier = Modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp),
         )
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            EmptyState(
-                icon = Sym.WifiFind,
-                title = S(R.string.home_empty_title),
-                body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
-                primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
-                // Miracast TVs are only found with the nearby devices permission (Android 13+).
-                secondary = if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
-                    { SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby) }
-                } else null,
-            )
-        }
+        // Centred in the room left, between two weighted spaces: when the findings fill the page, the spaces shrink
+        // and the page scrolls, the empty state keeps its height.
+        Spacer(Modifier.weight(1f))
+        EmptyState(
+            icon = Sym.WifiFind,
+            title = S(R.string.home_empty_title),
+            body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
+            primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
+            // Miracast TVs are only found with the nearby devices permission (Android 13+).
+            secondary = if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
+                { SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby) }
+            } else null,
+            modifier = Modifier.padding(vertical = 16.dp),
+        )
+        Spacer(Modifier.weight(1f))
         // Where Wi-Fi Direct cannot be searched, the banner says Miracast screens were not looked for (an empty list
         // must not read as « no screen »); else the deep-sleep tip.
         val miracastOff = when (wifiDirect) {
@@ -289,18 +313,110 @@ private fun NoDeviceHome(
             WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
             else -> null
         }
-        AnimatedVisibility(!tipHidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        AnimatedVisibility(findings.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            // The last findings stay drawn while they fold away.
+            val last = remember { arrayOf(findings) }
+            if (findings.isNotEmpty()) last[0] = findings
+            NetworkFindings(last[0], ssid)
+        }
+        // With findings, the deep-sleep tip goes (« Your Wi-Fi looks fine » carries its advice); the Miracast notice
+        // stays, after them.
+        // (The help design adds its single « Why is no TV found? » link here, after the findings or the tip.)
+        val tip = findings.isEmpty() || miracastOff != null
+        AnimatedVisibility(tip && !tipHidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             TintedBanner(
                 icon = if (miracastOff != null) Sym.Info else Sym.Lightbulb,
                 title = S(if (miracastOff != null) R.string.home_miracast_off_title else R.string.home_tip_title),
                 body = miracastOff ?: S(R.string.home_tip_deep_sleep),
                 tint = cs.primary,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(start = 16.dp, top = if (findings.isNotEmpty()) 8.dp else 0.dp, end = 16.dp),
                 onDismiss = { tipHidden = true },
                 dismissLabel = S(R.string.home_tip_dismiss),
             )
         }
         Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).height(32.dp - MockNavBar))
+    }
+}
+
+/**
+ * « What Allcast checked »: one banner per finding (not dismissible: each is evidence), under a section header, read
+ * by TalkBack when they change.
+ */
+@Composable
+private fun NetworkFindings(findings: List<Finding>, ssid: String?) {
+    val context = LocalContext.current
+    val warning = AllcastTheme.protocols.warning
+    val vpnSettings: @Composable () -> Unit = {
+        SmallTextButton(
+            S(R.string.home_check_vpn_action),
+            onClick = { context.openSettings(Settings.ACTION_VPN_SETTINGS) },
+            modifier = Modifier.offset(x = (-12).dp),
+            icon = Sym.OpenInNew,
+        )
+    }
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+        SectionHeader(S(R.string.home_check_title), padding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp))
+        Column(
+            Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            findings.forEach { f ->
+                when (f) {
+                    Finding.VpnBlocks -> TintedBanner(
+                        Sym.VpnKey, S(R.string.home_check_vpn_blocks_title), S(R.string.home_check_vpn_blocks_body), warning,
+                        action = vpnSettings,
+                    )
+                    Finding.VpnMay -> TintedBanner(
+                        Sym.VpnKey, S(R.string.home_check_vpn_title), S(R.string.home_check_vpn_body), warning,
+                        action = vpnSettings,
+                    )
+                    Finding.Silent -> TintedBanner(
+                        Sym.Router,
+                        S(R.string.home_check_silent_title),
+                        if (ssid != null) S(R.string.home_check_silent_body, ssid) else S(R.string.home_check_silent_body_unnamed),
+                        warning,
+                    )
+                    Finding.GatewayOnly -> TintedBanner(
+                        Sym.Router, S(R.string.home_check_isolated_title), S(R.string.home_check_isolated_body), warning,
+                    )
+                    Finding.LooksFine -> TintedBanner(
+                        Sym.CheckCircle, S(R.string.home_check_ok_title), S(R.string.home_check_ok_body), cs.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Wi-Fi on, but connected to no network (WifiOffHome's layout): a button to choose one (the system's Wi-Fi panel)
+ * and one to search again.
+ */
+@Composable
+private fun NotConnectedHome(onSearch: () -> Unit, onSettings: () -> Unit, onRescan: () -> Unit) {
+    val context = LocalContext.current
+    FullHeightColumn {
+        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 72.dp - MockNavBar),
+            contentAlignment = Alignment.Center,
+        ) {
+            EmptyState(
+                icon = Sym.WifiFind,
+                title = S(R.string.home_wifi_disconnected_title),
+                body = S(R.string.home_wifi_disconnected_body),
+                primary = {
+                    PillButton(S(R.string.home_action_choose_wifi), {
+                        context.openSettings(Settings.Panel.ACTION_WIFI) || context.openSettings(Settings.ACTION_WIFI_SETTINGS)
+                    }, icon = Sym.Wifi)
+                },
+                secondary = { SmallTextButton(S(R.string.home_action_rescan), onRescan) },
+            )
+        }
     }
 }
 

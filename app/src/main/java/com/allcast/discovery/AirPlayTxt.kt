@@ -86,6 +86,8 @@ data class AirPlayInfo(
         manufacturer = manufacturer,
         kind = kind,
         macs = setOfNotNull(deviceId),
+        // Often the receiver's MAC: only a universally administered one may be woken.
+        wakeMac = deviceId?.takeIf { Macs.isUniversal(it) },
         // Bit 17 says busy; its absence says nothing (the TV may be off, or not set the bit at all).
         activity = if (sessionActive) Activity.Busy else Activity.Unknown,
     )
