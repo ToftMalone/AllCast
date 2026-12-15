@@ -117,7 +117,7 @@ data class ScreenSession(
     val heatStep: Int = 0,
     /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */
     val origin: ProtocolOrigin = ProtocolOrigin.Recommended,
-    /** Its protocol takes only a delayed stream (AirPlay's HLS): it shows the screen 15 to 20 s late. */
+    /** Its protocol takes only a delayed stream (AirPlay's HLS): it shows the screen 15 to 20 s late (about 8 to 10 s expected on an Apple TV, not measured). */
     val delayed: Boolean = false,
     /**
      * Whether the TV shows a card while the cast is paused ([TvCard]): true with the capture's GL relay, false without

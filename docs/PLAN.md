@@ -1,7 +1,7 @@
 # Allcast · plan de développement
 
-> Statut : **validé, puis construit.** La v0.1 est publiée (décembre 2026). Où en est chaque étape : le tableau d'état
-> du README (8 étapes), qui fait foi ; la correspondance avec les étapes de ce plan est au §4. Ce plan garde
+> Statut : **validé, puis construit.** La v0.5 est publiée (décembre 2026). Où en est chaque étape : le tableau d'état
+> du README (11 étapes), qui fait foi ; la correspondance avec les étapes de ce plan est au §4. Ce plan garde
 > l'architecture et les principes ; ce qui a changé depuis sa validation est dit ci-dessous.
 
 > **Décision du propriétaire (décembre 2026) : DLNA/UPnP et le mode navigateur sont retirés de l'appli.** Allcast garde
@@ -70,10 +70,10 @@ Principes :
 
 | Protocole | Photos | Vidéos | Musique | Écran | Délai écran | Notes |
 |---|---|---|---|---|---|---|
-| Google Cast | ✅ | ✅ | ✅ | ✅ Cast Streaming | ≈ 0,1–0,4 s (à mesurer) | Default Media Receiver ; client CASTV2 maison |
+| Google Cast | ✅ | ✅ | ✅ | ✅ Cast Streaming | ≈ 0,1 s (constaté sur le Freebox Player Pop) | Default Media Receiver ; client CASTV2 maison |
 | Navigateur (retiré) | ✅ | ✅ | ✅ | ✅ fMP4 + MSE | ≈ 0,3–1 s | iPhone : iOS 17.1 minimum |
 | DLNA (retiré) | ✅ | ✅ selon formats | ✅ | ⚠️ flux MPEG-TS, selon la TV | ≈ 2–10 s, différé | chaque TV est testée avant d'annoncer l'écran |
-| AirPlay | ⚠️ via lecteur vidéo | ✅ | ⚠️ récepteurs vidéo seulement | ✅ recopie d'écran en direct (type 110, sans FairPlay) ; sinon HLS différé | direct : ≈ 0,1 s visé (non mesuré) ; différé : 15–20 s | le direct marche sur la TV Philips du propriétaire ; il vise les récepteurs qui le prennent sans FairPlay (TV bâties sur le kit de récepteur d'Apple : Roku, LG…) ; son envoyé avec, pas encore entendu sur la TV ; un récepteur qui refuse le direct reçoit l'écran différé |
+| AirPlay | ⚠️ via lecteur vidéo | ✅ | ⚠️ récepteurs vidéo seulement | ✅ recopie d'écran en direct (type 110, sans FairPlay) ; sinon HLS différé | direct : ≈ 0,1 s visé (non mesuré) ; différé : 15–20 s | le direct marche sur la TV Philips du propriétaire ; il vise les récepteurs qui le prennent sans FairPlay (TV bâties sur le kit de récepteur d'Apple : Roku, LG…) ; son envoyé avec, entendu sur la TV Philips du propriétaire ; un récepteur qui refuse le direct reçoit l'écran différé |
 | Miracast | — | — | — | ↪ Smart View / diffusion Android | système | aucune API pour les applis tierces |
 
 ## 3. Écarts avec la demande initiale (validés)
@@ -86,7 +86,7 @@ Principes :
 
 ## 4. Étapes
 
-La colonne README donne l'étape correspondante du tableau d'état du README : il en compte 8 et dit où en est chacune
+La colonne README donne l'étape correspondante du tableau d'état du README : il en compte 11 (les étapes 9 à 11, l'Aide, les retraits et l'audit, sont venues ensuite) et dit où en est chacune
 (ce qui est fait, ce qui reste à vérifier sur le vrai matériel). Les étapes retirées n'y figurent pas, et la qualité
 vidéo y a été ajoutée ensuite.
 

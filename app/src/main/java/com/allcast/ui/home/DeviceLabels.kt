@@ -5,6 +5,8 @@ import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.DeviceState
 import com.allcast.model.Protocol
+import com.allcast.model.ScreenSession
+import com.allcast.model.SessionStatus
 import com.allcast.ui.components.ShapeKind
 import com.allcast.ui.components.glyph
 import com.allcast.ui.components.shape
@@ -62,6 +64,14 @@ fun deviceStateText(device: Device): String? {
  */
 fun deviceSubtitle(device: Device): String? = deviceStateText(device)
 
-/** The state alone, capitalised (« Prête », « En veille »; « État inconnu » when the device does not say). */
-fun deviceStateLine(device: Device): String =
-    (deviceStateText(device) ?: S(R.string.home_state_unknown)).replaceFirstChar { it.titlecase() }
+/**
+ * The line under a device's name on its home card and in the search results, in lower case: the cast when [casting]
+ * is this device's session (only a cast that runs says « mirroring now »; a paused or lost one says that instead),
+ * else its state ([deviceSubtitle]); null when the device says nothing of it.
+ */
+fun deviceLine(device: Device, casting: ScreenSession?): String? = when (casting?.status) {
+    null -> deviceSubtitle(device)
+    SessionStatus.Paused -> S(R.string.home_state_casting_paused)
+    SessionStatus.Lost -> S(R.string.home_state_casting_lost)
+    SessionStatus.Live, SessionStatus.Protected -> S(R.string.home_state_casting)
+}

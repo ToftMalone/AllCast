@@ -6,8 +6,11 @@ package com.allcast.model
  * Its texts never name an app, a caller or a device.
  */
 enum class TvCard {
-    /** « Paused / Resume from your phone. »: the user's pause, a call (the call is not named on the TV). */
+    /** « Paused / Resume from your phone. »: the user's own pause. */
     Paused,
+
+    /** « Paused / The picture comes back on its own. »: a call (the call is not named on the TV). */
+    Call,
 
     /** « Paused / Unlock your phone to resume. » */
     Locked,
@@ -24,7 +27,8 @@ enum class TvCard {
     companion object {
         /** The card that stands for the pause [reason] on the TV. */
         fun forPause(reason: PauseReason): TvCard = when (reason) {
-            PauseReason.User, PauseReason.Call -> Paused
+            PauseReason.User -> Paused
+            PauseReason.Call -> Call
             PauseReason.Locked -> Locked
             PauseReason.Hidden -> Hidden
             PauseReason.Heat -> Heat

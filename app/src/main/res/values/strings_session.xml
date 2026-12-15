@@ -35,7 +35,7 @@
 
     <string name="session_quality">Quality</string>
     <string name="session_quality_hint">Up to 1080p at 30 fps</string>
-    <string name="session_quality_hint_smooth">60 fps when the TV takes it, else 30 fps</string>
+    <string name="session_quality_hint_smooth">720p at 60 fps when the TV takes it, else 30 fps</string>
     <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
     <string name="session_quality_hint_max">The most the phone and the TV allow, up to 4K at 60 fps</string>
     <string name="session_quality_hint_max_hd">The most the phone and the TV allow, up to 60 fps</string>
@@ -81,16 +81,16 @@
     <string name="session_also_compatible">Also compatible</string>
     <string name="session_tv_address">TV address</string>
     <!-- Why the protocol in use is that one: recommended, picked on the selected card, or the next after a failure. -->
-    <string name="session_protocol_note">Recommended by Allcast: it is the smoothest for this TV.</string>
+    <string name="session_protocol_note">Recommended by Allcast: it is the smoothest for this device.</string>
     <string name="session_protocol_note_picked">Picked by you on the device’s card.</string>
     <!-- %1$s: the protocol tried first (« Google Cast »). -->
-    <string name="session_protocol_note_fallback">Used because %1$s failed with this TV.</string>
+    <string name="session_protocol_note_fallback">Used because %1$s failed with this device.</string>
 
     <string name="session_lost_title">Connection lost</string>
     <!-- %1$s: the device's short name ("Living room TV"). French needs a second form before a vowel. -->
-    <string name="session_lost_body">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
-    <string name="session_lost_body_device">%1$s is not responding. It may have gone to sleep or left the Wi-Fi.</string>
-    <string name="session_lost_retrying">Trying again…</string>
+    <string name="session_lost_body">%1$s is not responding. It may have gone to standby or left the Wi-Fi.</string>
+    <string name="session_lost_body_device">%1$s is not responding. It may have gone to standby or left the Wi-Fi.</string>
+    <string name="session_lost_retrying">Reconnecting…</string>
     <string name="session_reconnect">Reconnect</string>
     <string name="session_stop_cast">Stop casting</string>
 
@@ -125,7 +125,7 @@
     <string name="session_wifi_speed_value">%1$s Mb/s</string>
     <string name="session_wifi_standard">Standard</string>
     <string name="session_wifi_standard_value" translatable="false">%1$s (%2$s)</string>
-    <string name="session_wifi_footnote">The phone’s own link to the box. Allcast can’t see the TV’s.</string>
+    <string name="session_wifi_footnote">The phone’s own link to the box. Allcast cannot see the TV’s.</string>
     <string name="session_wifi_tip_title">Weak Wi-Fi link</string>
     <string name="session_wifi_tip_24">The picture may stutter. Move closer to the box or use its 5 GHz network.</string>
     <string name="session_wifi_tip_closer">The picture may stutter. Move closer to the box.</string>

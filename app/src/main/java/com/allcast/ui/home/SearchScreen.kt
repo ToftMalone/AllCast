@@ -62,7 +62,6 @@ fun SearchScreen(vm: MainViewModel) {
             modifier = Modifier.padding(start = 8.dp, top = 8.dp, end = 12.dp, bottom = 2.dp),
             placeholder = S(R.string.home_search_hint),
             autoFocus = opensEmpty,
-            clearLabel = S(R.string.home_search_clear),
             fieldLabel = S(R.string.home_search_hint),
         )
         val insets = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues()
@@ -108,7 +107,9 @@ private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, m
     val protocol = d.primary
     SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.selectOnHome(d.id) }) {
         ProtocolIconTile(protocol, deviceGlyph(d, protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
-        ResultTexts(d.name, deviceStateLine(d))
+        // The same line as on its home card (lower case, the cast first); a result row always has a second line.
+        val session = vm.session.collectAsStateWithLifecycle().value?.takeIf { vm.isCasting(d.id) }
+        ResultTexts(d.name, deviceLine(d, session) ?: S(R.string.home_state_unknown))
     }
 }
 

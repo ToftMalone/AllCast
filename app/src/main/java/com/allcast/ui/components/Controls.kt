@@ -320,7 +320,7 @@ fun SearchBar(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     autoFocus: Boolean = false,
-    clearLabel: String? = symbolLabel(Sym.Close),
+    clearLabel: String? = S(R.string.home_search_clear),
     fieldLabel: String? = null,
 ) {
     val focus = remember { FocusRequester() }

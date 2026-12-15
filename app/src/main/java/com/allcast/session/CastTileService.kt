@@ -45,7 +45,10 @@ class CastTileService : TileService() {
         job = s.launch {
             combine(app.cast.connect, app.cast.session) { c, s ->
                 val paused = s?.status == SessionStatus.Paused
-                TileView(TileMode.of(c, s), s?.deviceId ?: c?.deviceId, paused, paused && s?.pauseReason == PauseReason.Private)
+                TileView(
+                    TileMode.of(c, s), s?.deviceId ?: c?.deviceId, paused, paused && s?.pauseReason == PauseReason.Private,
+                    retrying = s?.status == SessionStatus.Lost && s.retry > 0,
+                )
             }
                 .distinctUntilChanged()
                 .collect { render(it) }
@@ -58,7 +61,13 @@ class CastTileService : TileService() {
         super.onStopListening()
     }
 
-    private data class TileView(val mode: TileMode, val deviceId: String?, val paused: Boolean = false, val privateApp: Boolean = false)
+    private data class TileView(
+        val mode: TileMode,
+        val deviceId: String?,
+        val paused: Boolean = false,
+        val privateApp: Boolean = false,
+        val retrying: Boolean = false,
+    )
 
     private fun deviceName(id: String): String? =
         app.cast.castDevice(id)?.name ?: app.discovery.snapshot.value.devices.firstOrNull { it.id == id }?.name
@@ -67,7 +76,7 @@ class CastTileService : TileService() {
         val tile = qsTile ?: return
         tile.label = getString(R.string.settings_tile_label)
         tile.state = if (view.mode == TileMode.Idle) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
-        tile.subtitle = tileSubtitle(this, view.mode, view.deviceId?.let(::deviceName)?.let(::shortName), view.paused, view.privateApp)
+        tile.subtitle = tileSubtitle(this, view.mode, view.deviceId?.let(::deviceName)?.let(::shortName), view.paused, view.privateApp, view.retrying)
         tile.icon = Icon.createWithResource(this, if (view.mode == TileMode.Casting) R.drawable.ic_tile_cast_connected else R.drawable.ic_stat_cast)
         tile.updateTile()
     }
@@ -100,9 +109,17 @@ class CastTileService : TileService() {
 
 /**
  * The tile's subtitle: the TV's [name] while casting, « Paused · <TV> » while paused, « Private app hidden » while a
- * private app is in front ([privateApp]; the tile shows on the lock screen and never names the app).
+ * private app is in front ([privateApp]; the tile shows on the lock screen and never names the app); « Reconnecting… »
+ * while Allcast tries again on its own after a loss ([retrying]), as the notification and the session page say.
  */
-internal fun tileSubtitle(context: Context, mode: TileMode, name: String?, paused: Boolean, privateApp: Boolean): String? = when (mode) {
+internal fun tileSubtitle(
+    context: Context,
+    mode: TileMode,
+    name: String?,
+    paused: Boolean,
+    privateApp: Boolean,
+    retrying: Boolean = false,
+): String? = when (mode) {
     TileMode.Idle -> null
     TileMode.Connecting -> context.getString(R.string.cast_notif_connecting)
     TileMode.Casting -> when {
@@ -111,7 +128,7 @@ internal fun tileSubtitle(context: Context, mode: TileMode, name: String?, pause
         name != null -> context.getString(R.string.cast_tile_paused_on, name)
         else -> context.getString(R.string.cast_tile_paused)
     }
-    TileMode.Lost -> context.getString(R.string.cast_tile_lost)
+    TileMode.Lost -> context.getString(if (retrying) R.string.cast_notif_title_reconnecting else R.string.cast_tile_lost)
 }
 
 /** What the tile shows and what a tap does, from the core's connection and session. */

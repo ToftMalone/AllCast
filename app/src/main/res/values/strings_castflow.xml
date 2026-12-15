@@ -18,6 +18,8 @@
     <!-- Instead of « Mirror the screen » on the page of the device being cast: opens the session's page. -->
     <string name="castflow_casting_title">Casting now</string>
     <string name="castflow_casting_body">Set the quality, pause or stop from the cast’s page.</string>
+    <string name="castflow_casting_title_paused">Cast paused</string>
+    <string name="castflow_casting_body_lost">Reconnect or stop from the cast’s page.</string>
     <string name="castflow_view_cast">View the cast</string>
     <string name="castflow_view_cast_footnote">This phone’s screen is being mirrored to this device.</string>
     <!-- The device's page once the device has left the network (title: mirror_device_gone). -->

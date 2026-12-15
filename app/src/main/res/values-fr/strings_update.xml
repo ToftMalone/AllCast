@@ -16,7 +16,7 @@
     <string name="update_install_failed_code">Échec de l’installation (code %1$s)</string>
     <string name="update_version_available">Version %1$s disponible</string>
     <string name="update_you_have">Vous avez la version %1$s.</string>
-    <string name="update_size">" %1$.1f Mo à télécharger, sans quitter l’appli."</string>
+    <string name="update_size">" %1$.1f Mo à télécharger, sans quitter l’appli."</string>
     <string name="update_whats_new">Nouveautés</string>
     <string name="update_no_notes">Pas de notes pour cette version.</string>
     <string name="update_install">Installer</string>

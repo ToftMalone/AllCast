@@ -46,7 +46,7 @@
     <!-- When Wi-Fi Direct scans are not allowed: Miracast screens are not looked for. -->
     <string name="home_miracast_off_title">Miracast screens not searched</string>
     <string name="home_miracast_off_nearby">Allow nearby devices to also find the TVs that only speak Miracast.</string>
-    <string name="home_miracast_off_location">On this Android version, finding Miracast TVs needs the precise location permission, which Allcast doesn’t ask for. You can grant it in Android’s settings, with “Use precise location” on.</string>
+    <string name="home_miracast_off_location">On this Android version, finding Miracast TVs needs the precise location permission, which Allcast does not ask for. You can grant it in Android’s settings, with “Use precise location” on.</string>
     <string name="home_miracast_off_allow">Also look for Miracast TVs</string>
 
     <string name="home_empty_title">No device found</string>
@@ -54,7 +54,7 @@
     <string name="home_empty_body_unnamed">Check that the TV is on and connected to the same Wi-Fi as this phone.</string>
     <string name="home_action_rescan">Search again</string>
     <string name="home_tip_title">Tip</string>
-    <string name="home_tip_deep_sleep">A TV in deep standby doesn’t answer: turn it on with its remote, then search again.</string>
+    <string name="home_tip_deep_sleep">A TV in deep standby does not answer: turn it on with its remote, then search again.</string>
     <string name="home_tip_dismiss">Hide this tip</string>
 
     <string name="home_wifi_off_title">Wi-Fi is off</string>
@@ -69,11 +69,11 @@
 
     <!-- Wi-Fi on but connected to no network, and the empty home screen's network check (« What Allcast checked »). -->
     <string name="home_wifi_disconnected_title">Not connected to a Wi-Fi</string>
-    <string name="home_wifi_disconnected_body">Wi-Fi is on, but this phone isn’t connected to a network. Connect it to the same Wi-Fi as your TV.</string>
+    <string name="home_wifi_disconnected_body">Wi-Fi is on, but this phone is not connected to a network. Connect it to the same Wi-Fi as your TV.</string>
     <string name="home_action_choose_wifi">Choose a network</string>
     <string name="home_check_title">What Allcast checked</string>
     <string name="home_check_vpn_blocks_title">A VPN keeps Allcast off your Wi-Fi</string>
-    <string name="home_check_vpn_blocks_body">Android doesn’t let Allcast reach your Wi-Fi while this VPN is on. Allow local network access in the VPN’s app, or turn the VPN off while you cast.</string>
+    <string name="home_check_vpn_blocks_body">Android does not let Allcast reach your Wi-Fi while this VPN is on. Allow local network access in the VPN’s app, or turn the VPN off while you cast.</string>
     <string name="home_check_vpn_title">A VPN is on</string>
     <string name="home_check_vpn_body">It may hide the TVs on your Wi-Fi. Allow local network access in the VPN’s app, or turn it off for a moment, then search again.</string>
     <string name="home_check_vpn_action">VPN settings</string>
@@ -81,7 +81,7 @@
     <string name="home_check_silent_body">No device on “%1$s” answered Allcast’s search. If the TV is on and on this Wi-Fi, a guest network or a box with “client isolation” on may keep devices from seeing each other: connect the phone to the main Wi-Fi, not the guest one.</string>
     <string name="home_check_silent_body_unnamed">No device on this Wi-Fi answered Allcast’s search. If the TV is on and on this Wi-Fi, a guest network or a box with “client isolation” on may keep devices from seeing each other: connect the phone to the main Wi-Fi, not the guest one.</string>
     <string name="home_check_isolated_title">Only the box answered</string>
-    <string name="home_check_isolated_body">Your box answers, but no other device on this Wi-Fi does. On a guest network, or with “client isolation” on, devices can’t see each other: connect the phone to the same main Wi-Fi as the TV.</string>
+    <string name="home_check_isolated_body">Your box answers, but no other device on this Wi-Fi does. On a guest network, or with “client isolation” on, devices cannot see each other: connect the phone to the same main Wi-Fi as the TV.</string>
     <string name="home_check_ok_title">Your Wi-Fi looks fine</string>
     <string name="home_check_ok_body">Other devices answer on this Wi-Fi. The TV may be off or in deep standby (turn it on with its remote), on another Wi-Fi, or have its casting feature turned off.</string>
 

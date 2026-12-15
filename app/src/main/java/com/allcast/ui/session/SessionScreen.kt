@@ -333,7 +333,8 @@ private fun PauseBanner(session: ScreenSession, quality: Quality, onHelp: (HelpT
             )
         session.privateGuard == PrivateGuard.NoAccess ->
             TintedBanner(
-                Sym.VisibilityOff,
+                // The glyph of the same warning in Settings › « Private apps »: the crossed eye means hidden.
+                Sym.Error,
                 S(R.string.session_private_noaccess_title),
                 S(R.string.session_private_noaccess_body),
                 warning,

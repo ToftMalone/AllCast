@@ -39,6 +39,7 @@
     <string name="cast_tile_paused_on">Paused · %1$s</string>
     <string name="tvcard_paused_title">Paused</string>
     <string name="tvcard_paused_body">Resume from your phone.</string>
+    <string name="tvcard_auto_body">The picture comes back on its own.</string>
     <string name="tvcard_locked_body">Unlock your phone to resume.</string>
     <string name="tvcard_hidden_body">Go back to the shared app on your phone to resume.</string>
     <string name="tvcard_heat_body">The phone is cooling down. The picture comes back on its own.</string>

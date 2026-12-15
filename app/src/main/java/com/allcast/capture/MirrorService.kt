@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  *   single-app picker brings another app to the front, and a service may not start from the background);
  * - [start]: with the consent, promoted to `mediaProjection|connectedDevice`, then the projection and the
  *   [ScreenCapture] are created (in this order, as Android 14 requires);
- * - keeps the screen on (the « Garder l’écran allumé » setting), else the processor, and the Wi-Fi awake (low
+ * - keeps the screen on (the « Écran toujours allumé » setting), else the processor, and the Wi-Fi awake (low
  *   latency, and high performance before Android 14);
  * - shows the ongoing notification, whose Pause, Arrêter and Se reconnecter drive the session through the controller;
  * - [stop]: a capture ends; the service, with the volume given back, once it runs no other capture.

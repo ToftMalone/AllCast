@@ -82,14 +82,14 @@ class AccessibilityTest {
 
     @Test fun theSessionSaysWhyItsProtocol() {
         session(ProtocolOrigin.Fallback(Protocol.GoogleCast), Protocol.AirPlay)
-        compose.onNodeWithText("Utilisé parce que Google Cast a échoué avec cette TV.").assertExists()
+        compose.onNodeWithText("Utilisé parce que Google Cast a échoué avec cet appareil.").assertExists()
         compose.onNodeWithContentDescription("Latence, valeur inconnue").assertExists()
     }
 
     @Test fun aProtocolPickedByTheUserIsSaidSo() {
         session(ProtocolOrigin.Picked, Protocol.AirPlay)
         compose.onNodeWithText("Choisi par vous sur la carte de l’appareil.").assertExists()
-        compose.onNodeWithText("Recommandé par Allcast : c’est le plus fluide pour cette TV.").assertDoesNotExist()
+        compose.onNodeWithText("Recommandé par Allcast : c’est le plus fluide pour cet appareil.").assertDoesNotExist()
     }
 
     @Test fun theDevicePageSaysItsDeviceLeft() {
@@ -189,7 +189,7 @@ class AccessibilityTest {
             section.entries.forEach { e ->
                 compose.onNode(hasText(res.getString(e.title)))
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Fermé"))
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Réduit"))
                     .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             }
         }

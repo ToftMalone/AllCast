@@ -269,9 +269,16 @@ private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSessio
                     }
                     InfoChip(session.protocol.glyph, session.protocol.label)
                 }
-                Text(S(R.string.castflow_casting_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
+                // The title and body follow the session, like the chip above them.
+                val title = when (session.status) {
+                    SessionStatus.Paused -> R.string.castflow_casting_title_paused
+                    SessionStatus.Lost -> R.string.session_lost_title
+                    else -> R.string.castflow_casting_title
+                }
+                val body = if (session.status == SessionStatus.Lost) R.string.castflow_casting_body_lost else R.string.castflow_casting_body
+                Text(S(title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(
-                    S(R.string.castflow_casting_body), Modifier.padding(top = 4.dp),
+                    S(body), Modifier.padding(top = 4.dp),
                     style = Txt.body, color = accent.onContainer.copy(alpha = 0.85f),
                 )
             }

@@ -23,7 +23,7 @@ class TvCardScreenshotTest {
         TvCardArt.render(ApplicationProvider.getApplicationContext(), card, w, h)
 
     private fun all(suffix: String) {
-        for (card in listOf(TvCard.Paused, TvCard.Locked, TvCard.Hidden, TvCard.Heat, TvCard.Private)) {
+        for (card in listOf(TvCard.Paused, TvCard.Call, TvCard.Locked, TvCard.Hidden, TvCard.Heat, TvCard.Private)) {
             val b = render(card)
             assertEquals(1920, b.width)
             assertEquals(1080, b.height)

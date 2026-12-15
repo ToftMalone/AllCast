@@ -10,7 +10,7 @@
     <string name="session_live_chip">En direct · %1$s</string>
     <string name="session_paused_chip">En pause · %1$s</string>
     <string name="session_preview_label">Ce que voit la TV</string>
-    <string name="session_preview_a11y">Aperçu : ce que montre la TV</string>
+    <string name="session_preview_a11y">Aperçu : ce que voit la TV</string>
     <string name="session_source_whole">Écran entier</string>
     <string name="session_source_app">Une seule appli</string>
     <string name="session_chip_sound_tv">Son sur la TV</string>
@@ -34,7 +34,7 @@
 
     <string name="session_quality">Qualité</string>
     <string name="session_quality_hint">Jusqu’à 1080p à 30 i⁠/⁠s</string>
-    <string name="session_quality_hint_smooth">60 i⁠/⁠s si la TV l’accepte, sinon 30 i⁠/⁠s</string>
+    <string name="session_quality_hint_smooth">720p à 60 i⁠/⁠s si la TV l’accepte, sinon 30 i⁠/⁠s</string>
     <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i⁠/⁠s</string>
     <string name="session_quality_hint_max">Le maximum que permettent le téléphone et la TV, jusqu’à la 4K à 60 i⁠/⁠s</string>
     <string name="session_quality_hint_max_hd">Le maximum que permettent le téléphone et la TV, jusqu’à 60 i⁠/⁠s</string>
@@ -54,7 +54,7 @@
     <string name="session_sync">Synchro du son</string>
     <string name="session_sync_hint">Si le son arrive avant l’image, retardez-le</string>
     <string name="session_sync_next">Appliquée entièrement à la prochaine connexion</string>
-    <string name="session_sync_unsupported">Non réglable sur le flux en différé</string>
+    <string name="session_sync_unsupported">Non réglable sur le flux différé</string>
     <string name="session_sync_value">%1$s ms</string>
     <string name="session_sync_earlier">Son plus tôt</string>
     <string name="session_sync_later">Son plus tard</string>
@@ -78,10 +78,10 @@
     <string name="session_also_compatible">Aussi compatible</string>
     <string name="session_tv_address">Adresse de la TV</string>
     <!-- Pourquoi ce protocole : recommandé, choisi sur la carte sélectionnée, ou le suivant après un échec. -->
-    <string name="session_protocol_note">Recommandé par Allcast : c’est le plus fluide pour cette TV.</string>
+    <string name="session_protocol_note">Recommandé par Allcast : c’est le plus fluide pour cet appareil.</string>
     <string name="session_protocol_note_picked">Choisi par vous sur la carte de l’appareil.</string>
     <!-- %1$s : le protocole essayé d’abord (« Google Cast »). -->
-    <string name="session_protocol_note_fallback">Utilisé parce que %1$s a échoué avec cette TV.</string>
+    <string name="session_protocol_note_fallback">Utilisé parce que %1$s a échoué avec cet appareil.</string>
 
     <string name="session_lost_title">Connexion perdue</string>
     <!-- %1$s : le nom court de l’appareil (« TV du salon »). La variante « vowel » sert devant une voyelle (élision). -->
@@ -89,7 +89,7 @@
     <string name="session_lost_body">%1$s ne répond plus. Elle s’est peut-être mise en veille ou a quitté le Wi-Fi.</string>
     <!-- Pour un nom qui n’est pas une TV (« Chromecast Bureau ») : le genre n’est pas connu. -->
     <string name="session_lost_body_device">%1$s ne répond plus. L’appareil s’est peut-être mis en veille ou a quitté le Wi-Fi.</string>
-    <string name="session_lost_retrying">Nouvelle tentative…</string>
+    <string name="session_lost_retrying">Reconnexion…</string>
     <string name="session_reconnect">Se reconnecter</string>
     <string name="session_stop_cast">Arrêter la diffusion</string>
 

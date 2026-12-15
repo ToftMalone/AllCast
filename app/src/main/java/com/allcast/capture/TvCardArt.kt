@@ -110,6 +110,7 @@ object TvCardArt {
     /** The card's title and body. */
     fun texts(card: TvCard): Pair<Int, Int> = when (card) {
         TvCard.Paused -> R.string.tvcard_paused_title to R.string.tvcard_paused_body
+        TvCard.Call -> R.string.tvcard_paused_title to R.string.tvcard_auto_body
         TvCard.Locked -> R.string.tvcard_paused_title to R.string.tvcard_locked_body
         TvCard.Hidden -> R.string.tvcard_paused_title to R.string.tvcard_hidden_body
         TvCard.Heat -> R.string.tvcard_paused_title to R.string.tvcard_heat_body

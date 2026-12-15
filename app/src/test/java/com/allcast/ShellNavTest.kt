@@ -156,19 +156,19 @@ class ShellNavTest {
         fun state(s: String) = compose.onNodeWithText(topic).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, s))
         val vm = start { it.openHelp() }
         click(topic)
-        state("Ouvert")
+        state("Développé")
         vm.open(Page.Journal)
         advance(1500)
         vm.back()
         advance(1500)
         assertEquals(Page.Help(null), vm.nav.value.page)
-        state("Ouvert")
+        state("Développé")
         // Left for the home screen: the next time it opens, it starts afresh.
         vm.home()
         advance(1500)
         vm.openHelp()
         advance(1500)
-        state("Fermé")
+        state("Réduit")
     }
 
     // snackbar-covers-bottom-actions

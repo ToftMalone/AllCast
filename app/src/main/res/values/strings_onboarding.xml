@@ -8,7 +8,7 @@
     <string name="onboarding_start">Get started</string>
 
     <string name="onboarding_permissions_title">Permissions</string>
-    <string name="onboarding_permissions_lead">Only what casting needs. Gallery photos fullscreen also needs usage access, which Settings asks for. You can change your mind at any time.</string>
+    <string name="onboarding_permissions_lead">Only what casting needs. Private apps and gallery photos fullscreen on the TV also need usage access, which Settings asks for. You can change your mind at any time.</string>
     <string name="onboarding_perm_network">Local network</string>
     <string name="onboarding_perm_network_body">Find the TVs and boxes at home</string>
     <string name="onboarding_perm_notifications">Notifications</string>
@@ -39,7 +39,7 @@
     <string name="onboarding_ready_searching">Allcast is still looking for the screens on your Wi-Fi. They will show up on the home screen.</string>
     <string name="onboarding_ready_wifi_off">Wi-Fi is off: Allcast finds your screens on your home Wi-Fi. Turn it on, and they will show up on the home screen.</string>
     <string name="onboarding_ready_no_access">Without local network access, Allcast cannot find your screens. The home screen lets you allow it.</string>
-    <string name="onboarding_ready_none">No screen found yet. Check that the TV is on and on the same Wi-Fi as this phone: the home screen can search again.</string>
+    <string name="onboarding_ready_none">No device found yet. Check that the TV is on and on the same Wi-Fi as this phone: the home screen can search again.</string>
     <string name="onboarding_found_devices">Devices found: %1$s</string>
     <string name="onboarding_more_devices">+%1$d</string>
     <string name="onboarding_open_app">Open the app</string>

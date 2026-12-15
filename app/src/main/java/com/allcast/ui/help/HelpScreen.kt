@@ -128,7 +128,8 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
             HelpEntry(HelpTopic.Black, Sym.HideImage, R.string.help_black_title, listOf(R.string.help_black_1, R.string.help_black_2)),
             HelpEntry(
                 HelpTopic.NoSound, Sym.VolumeOff, R.string.help_no_sound_title,
-                // help_no_sound_4 goes once AirPlay's live screen is heard on a real TV (README, step 5).
+                // help_no_sound_4 stays until AirPlay's live sound is heard on a second receiver brand (heard on the Philips,
+                // README step 5).
                 listOf(R.string.help_no_sound_1, R.string.help_no_sound_2, R.string.help_no_sound_3, R.string.help_no_sound_4),
             ),
             HelpEntry(

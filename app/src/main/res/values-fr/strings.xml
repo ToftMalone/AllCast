@@ -17,7 +17,7 @@
     <string name="a11y_copy">Copier</string>
     <string name="a11y_edit">Renommer</string>
     <string name="a11y_history">Historique</string>
-    <!-- Une option d’un sélecteur segmenté, lue par TalkBack : le sélecteur, l’option, sa place (« Qualité, Auto, 1 sur 3 »). -->
+    <!-- Une option d’un sélecteur segmenté, lue par TalkBack : le sélecteur, l’option, sa place (« Qualité, Auto, 1 sur 4 »). -->
     <string name="a11y_segment">%1$s, %2$s, %3$d sur %4$d</string>
     <string name="a11y_segment_unlabelled">%1$s, %2$d sur %3$d</string>
     <!-- Les points de page de la présentation. -->

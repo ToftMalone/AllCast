@@ -40,8 +40,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * Feature 4: the Help page replaces the old dialog; its topics open and close in place (TalkBack hears « Ouvert » or
- * « Fermé »); it opens on the right topic, open and in view, from where a problem shows, and back returns there; its
+ * Feature 4: the Help page replaces the old dialog; its topics open and close in place (TalkBack hears « Développé » or
+ * « Réduit »); it opens on the right topic, open and in view, from where a problem shows, and back returns there; its
  * actions; and it stores nothing and changes no selection.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -85,7 +85,7 @@ class HelpBehaviourTest {
         compose.onNode(hasText("Aide") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertIsDisplayed()
         compose.onAllNodes(isDialog()).assertCountEquals(0)
         // Opened from Settings: every topic closed.
-        stateIs("Aucune TV trouvée", "Fermé")
+        stateIs("Aucune TV trouvée", "Réduit")
         vm.back()
         compose.waitForIdle()
         assertEquals(Page.Settings, page(vm))
@@ -97,19 +97,19 @@ class HelpBehaviourTest {
         compose.onNodeWithText(body, substring = true).assertDoesNotExist()
         click("Image noire sur la TV")
         compose.onNodeWithText(body, substring = true).assertIsDisplayed()
-        stateIs("Image noire sur la TV", "Ouvert")
+        stateIs("Image noire sur la TV", "Développé")
         click("Image noire sur la TV")
-        stateIs("Image noire sur la TV", "Fermé")
+        stateIs("Image noire sur la TV", "Réduit")
         compose.onNodeWithText(body, substring = true).assertDoesNotExist()
     }
 
     @Test fun aDeepLinkOpensItsTopicInView() {
         start { it.openHelp(HelpTopic.Lost) }
         compose.onNodeWithText("Connexion perdue").assertIsDisplayed()
-        stateIs("Connexion perdue", "Ouvert")
+        stateIs("Connexion perdue", "Développé")
         compose.onNodeWithText("Une TV qui redémarre avec une autre adresse", substring = true).assertIsDisplayed()
         // The others stay closed.
-        stateIs("Image noire sur la TV", "Fermé")
+        stateIs("Image noire sur la TV", "Réduit")
     }
 
     @Test fun protectedContentLinksToTheBlackPicture() {
@@ -137,7 +137,7 @@ class HelpBehaviourTest {
         compose.onAllNodesWithText(link).assertCountEquals(1)
         click(link)
         assertEquals(Page.Help(HelpTopic.NoTv), page(vm))
-        stateIs("Aucune TV trouvée", "Ouvert")
+        stateIs("Aucune TV trouvée", "Développé")
         vm.back()
         compose.waitForIdle()
         assertEquals(Page.Home, page(vm))

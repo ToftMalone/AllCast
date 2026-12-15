@@ -17,6 +17,8 @@
     <string name="castflow_mirror_footnote">Android vous demandera de confirmer le partage.</string>
     <string name="castflow_casting_title">Diffusion en cours</string>
     <string name="castflow_casting_body">Réglez la qualité, mettez en pause ou arrêtez depuis la page de la diffusion.</string>
+    <string name="castflow_casting_title_paused">Diffusion en pause</string>
+    <string name="castflow_casting_body_lost">Reconnectez-vous ou arrêtez depuis la page de la diffusion.</string>
     <string name="castflow_view_cast">Voir la diffusion</string>
     <string name="castflow_view_cast_footnote">L’écran de ce téléphone est dupliqué sur cet appareil.</string>
     <!-- La page d’un appareil qui a quitté le réseau (titre : mirror_device_gone). -->
@@ -47,7 +49,7 @@
     <string name="castflow_pin_tv_caption">Code %1$s</string>
     <string name="castflow_pin_title">Saisissez le code affiché sur la TV</string>
     <string name="castflow_pin_body">Il apparaît sur %1$s. Il n’est redemandé qu’après la fermeture d’Allcast.</string>
-    <string name="castflow_pin_group">Code à 4 chiffres</string>
+    <string name="castflow_pin_group">Code à 4 chiffres</string>
     <plurals name="castflow_pin_typed">
         <item quantity="one">%1$d chiffre saisi sur 4</item>
         <item quantity="other">%1$d chiffres saisis sur 4</item>

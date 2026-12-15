@@ -90,8 +90,11 @@ object MockupData {
     /** The mockup's mountain lake, the picture of the session's preview. */
     val screenPicture: Bitmap by lazy { MockupArt.Lake.toBitmap() }
 
-    /** The figures of the mockup's « Infos techniques ». */
-    val stats = SessionStats(1080, 60, 8.4, 120)
+    /**
+     * The figures of the mockup's « Infos techniques », at 30 fps (the mockup's 60 predates « Auto », which the seeded
+     * quality is and which sends at most 30 fps).
+     */
+    val stats = SessionStats(1080, 30, 8.4, 120)
 }
 
 /** Seeds the mockups' devices and discovery (what most screens show). */

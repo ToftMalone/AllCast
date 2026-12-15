@@ -39,7 +39,7 @@
     <string name="help_black_1">Some apps forbid copying their screen: streaming services, banking apps, some games. Android then gives Allcast a black picture, and the TV shows black while that app is in front. Allcast cannot get around it.</string>
     <string name="help_black_2">To watch such a video on the TV, use the app’s own Cast button or the TV’s own app.</string>
     <string name="help_no_sound_title">No sound on the TV</string>
-    <string name="help_no_sound_1">The sound goes to the TV when “Sound on the TV” is on and Allcast may record audio (Android calls it the microphone, but only the phone’s own sound is taken). Otherwise it stays on the phone, and the session page says so.</string>
+    <string name="help_no_sound_1">The sound goes to the TV when “Sound on the TV” is on and Allcast may record audio (Android calls it the microphone, but only the phone’s own sound is taken). Otherwise it stays on the phone, and the cast’s page says so.</string>
     <string name="help_no_sound_2">Android lets Allcast take the sound of media, games and apps, never of calls. An app may also forbid it: its sound then stays on the phone. After 5 s of silence only, Allcast gives the phone its volume back.</string>
     <string name="help_no_sound_3">Check the TV’s volume: while the sound goes to the TV, the phone’s volume keys move the TV’s own volume, where its protocol lets Allcast set it.</string>
     <string name="help_no_sound_4">With AirPlay’s live screen, the sound is new and not yet heard on every TV. If the TV stays silent, copy the technical log for the developer.</string>
@@ -55,14 +55,14 @@
     <string name="help_locked_2_old">The cast pauses, the TV shows “Paused”, and it resumes on its own once the phone is unlocked.</string>
     <string name="help_paused_title">What the TV shows during a pause</string>
     <string name="help_paused_1">During a pause (by you, a call, the lock screen, the shared app out of sight, or the heat), the TV shows a “Paused” card instead of the last picture, so nothing private stays on it. The card says what brings the picture back, never who is calling.</string>
-    <string name="help_paused_2">With AirPlay’s delayed stream, the card shows 15 to 20 s later, like the rest. A phone that cannot draw the card keeps the last picture on the TV, and the session page says so.</string>
+    <string name="help_paused_2">With AirPlay’s delayed stream, the card shows as late as the rest. A phone that cannot draw the card keeps the last picture on the TV, and the cast’s page says so.</string>
     <string name="help_lost_title">Connection lost</string>
     <string name="help_lost_1">The TV stopped answering: it may have gone to standby, or the phone or the TV left the Wi-Fi. Allcast tries again by itself; “Reconnect” tries at once.</string>
     <string name="help_lost_2">A TV that restarts with another address is found again there. If it keeps failing, move closer to the box, then copy the technical log for the developer.</string>
     <string name="help_slow_title">Choppy picture or long delay</string>
-    <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. If you picked “Smooth”, “High quality” or “Max” on the session page, go back to “Auto”, or close what uses the network heavily.</string>
+    <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. If you picked “Smooth”, “High quality” or “Max” on the cast’s page or in Settings, go back to “Auto”, or close what uses the network heavily.</string>
     <string name="help_slow_2">Technical info shows the phone’s Wi-Fi link: band, signal, speed and standard. If it is weak, move closer to the box or use its 5 GHz network.</string>
-    <string name="help_slow_3">A hot phone sends fewer frames on purpose, and the session page says so.</string>
+    <string name="help_slow_3">A hot phone sends fewer frames per second or a smaller picture on purpose, and the cast’s page says so.</string>
     <string name="help_single_app_title">A single app or the whole screen</string>
     <string name="help_single_app_1">“Whole screen” sends everything, notifications included: turn on “Do not disturb” to keep them to yourself, and mark private apps in Settings.</string>
     <string name="help_single_app_2">“A single app” sends only the app you choose; the rest stays private. If you leave it, the TV shows “Paused” and casting resumes when you come back.</string>
@@ -72,6 +72,6 @@
     <string name="help_private_apps_2">Allcast needs usage access to know which app is in front. The very first moment of an app may still reach the TV before it is hidden, and so can its notifications while you are in another app; Android’s recent apps screen can show its last picture.</string>
     <string name="help_private_apps_3">With “A single app”, nothing else is captured, so this setting does not apply.</string>
     <string name="help_keeps_title">What Allcast keeps</string>
-    <string name="help_keeps_1">No device: no saved TV, no favourite, no history. The list is made anew each time, and the protocol you pick is forgotten once the TV is deselected. Only the app’s own settings are kept (theme, quality, private apps…).</string>
-    <string name="help_keeps_2">Nothing leaves your local network except what a protocol needs and the update check (GitHub). No account, no analytics, no backup. The technical log stays in memory until Allcast closes.</string>
+    <string name="help_keeps_1">No device: no saved TV, no favorite, no history. The list is made anew each time, and the protocol you pick is forgotten once the TV is deselected. Only the app’s own settings are kept (theme, quality, private apps…).</string>
+    <string name="help_keeps_2">Nothing leaves your local network except what a protocol needs, the update check and the release notes (GitHub). No account, no analytics, no backup. The technical log stays in memory until Allcast closes.</string>
 </resources>

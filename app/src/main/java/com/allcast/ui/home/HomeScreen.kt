@@ -175,13 +175,7 @@ private fun DevicesHome(
             device = d,
             protocol = d.primary,
             hero = isHero,
-            // Only a cast that runs says so: a paused or lost one says that instead.
-            subtitle = when (castingSession?.status) {
-                null -> deviceSubtitle(d)
-                SessionStatus.Paused -> S(R.string.home_state_casting_paused)
-                SessionStatus.Lost -> S(R.string.home_state_casting_lost)
-                SessionStatus.Live, SessionStatus.Protected -> S(R.string.home_state_casting)
-            },
+            subtitle = deviceLine(d, castingSession),
             state = state,
             choices = choices,
             chosen = chosen,
@@ -251,19 +245,16 @@ private fun DevicesHome(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        TintedBanner(
-                            icon = Sym.Info,
-                            title = S(R.string.home_miracast_off_title),
-                            body = miracastOff.orEmpty(),
-                            tint = cs.primary,
-                            onDismiss = { noticeHidden = true },
-                            dismissLabel = S(R.string.home_tip_dismiss),
-                        )
-                        if (discovery.wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
-                            SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby)
-                        }
-                    }
+                    TintedBanner(
+                        icon = Sym.Info,
+                        title = S(R.string.home_miracast_off_title),
+                        body = miracastOff.orEmpty(),
+                        tint = cs.primary,
+                        onDismiss = { noticeHidden = true },
+                        dismissLabel = S(R.string.home_tip_dismiss),
+                        // Its action in the banner, like every other banner's.
+                        action = miracastAllow(discovery.wifiDirect, onAllowNearby),
+                    )
                 }
             }
         }
@@ -286,6 +277,16 @@ private fun FullHeightColumn(content: @Composable androidx.compose.foundation.la
         }
     }
 }
+
+/**
+ * The Miracast banner's action: Miracast TVs are only found with the nearby devices permission (Android 13+), asked
+ * from there; null when that permission is not what is missing.
+ */
+private fun miracastAllow(access: WifiDirectAccess, onAllowNearby: () -> Unit): (@Composable () -> Unit)? =
+    if (access != WifiDirectAccess.NeedsNearbyPermission) null
+    else {
+        { SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby, Modifier.offset(x = (-12).dp)) }
+    }
 
 /** The mockups end 20 dp above the frame for the navigation bar; on a device, its real height takes that place. */
 private val MockNavBar: Dp = 20.dp
@@ -319,17 +320,10 @@ private fun NoDeviceHome(
             title = S(R.string.home_empty_title),
             body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
             primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
-            // Miracast TVs are only found with the nearby devices permission (Android 13+). Then, unless the network
-            // check's findings carry it, Help's « Why is no TV found? » (one link on the page).
-            secondary = if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission || findings.isEmpty()) {
-                {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (wifiDirect == WifiDirectAccess.NeedsNearbyPermission) {
-                            SmallTextButton(S(R.string.home_miracast_off_allow), onAllowNearby)
-                        }
-                        if (findings.isEmpty()) HelpLink(S(R.string.help_link_no_tv), HelpTopic.NoTv, onHelp)
-                    }
-                }
+            // Unless the network check's findings carry it, Help's « Why is no TV found? » (one link on the page). The
+            // nearby devices permission (Miracast TVs, Android 13+) is asked from the Miracast banner below.
+            secondary = if (findings.isEmpty()) {
+                { HelpLink(S(R.string.help_link_no_tv), HelpTopic.NoTv, onHelp) }
             } else null,
             modifier = Modifier.padding(vertical = 16.dp),
         )
@@ -366,6 +360,7 @@ private fun NoDeviceHome(
                 modifier = Modifier.padding(start = 16.dp, top = if (findings.isNotEmpty()) 8.dp else 0.dp, end = 16.dp),
                 onDismiss = { tipHidden = true },
                 dismissLabel = S(R.string.home_tip_dismiss),
+                action = if (miracastOff != null) miracastAllow(wifiDirect, onAllowNearby) else null,
             )
         }
         Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).height(32.dp - MockNavBar))

@@ -17,5 +17,5 @@
     <string name="other_miracast_open_smart_view">Open Smart View</string>
     <string name="other_miracast_open_cast">Open cast settings</string>
     <string name="other_miracast_open_failed">Android’s cast settings could not be opened</string>
-    <string name="other_miracast_smart_view_failed">Smart View did not open: swipe down from the top of the screen and tap Smart View in Quick settings.</string>
+    <string name="other_miracast_smart_view_failed">Smart View did not open: swipe down from the top of the screen and tap Smart View in Quick Settings.</string>
 </resources>

@@ -64,7 +64,7 @@ class CastController(
     private val host: CastHost,
     val registry: CastRegistry,
     private val scope: CoroutineScope,
-    /** Waits before each reconnection attempt after a loss («  Nouvelle tentative… »). */
+    /** Waits before each reconnection attempt after a loss (« Reconnexion… »). */
     private val backoffMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000),
     /** The technical journal (Réglages, « Journal technique »): in memory only. */
     val journal: CastJournal = CastJournal(),
@@ -1015,7 +1015,7 @@ class CastController(
     }
 
     /**
-     * « Nouvelle tentative… »: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to the
+     * « Reconnexion… »: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to the
      * TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait before
      * one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped while
      * it connects) closes the connection it opened. [immediate] (asked by the user): the first attempt waits for

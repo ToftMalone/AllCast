@@ -10,7 +10,7 @@
     <string name="update_wrong_sha256">Wrong SHA-256 fingerprint: file corrupt or tampered with</string>
     <string name="update_download_failed">Download failed: %1$s</string>
     <string name="update_install_failed">Installation failed: %1$s</string>
-    <string name="update_install_cancelled">Installation cancelled</string>
+    <string name="update_install_cancelled">Installation canceled</string>
     <string name="update_signature_differs">Signature differs from the installed version: uninstall it, then install the update.</string>
     <string name="update_not_enough_storage">Not enough storage</string>
     <string name="update_install_failed_code">Installation failed (code %1$s)</string>

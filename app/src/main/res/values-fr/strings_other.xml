@@ -15,7 +15,7 @@
     <string name="other_miracast_why_title">Pourquoi pas directement ici ?</string>
     <string name="other_miracast_why_body">Miracast passe par le Wi-Fi Direct du téléphone, que seul Android peut piloter. L’image sera tout aussi belle.</string>
     <string name="other_miracast_open_smart_view">Ouvrir Smart View</string>
-    <string name="other_miracast_open_cast">Ouvrir la diffusion</string>
-    <string name="other_miracast_open_failed">Impossible d’ouvrir la diffusion d’Android</string>
+    <string name="other_miracast_open_cast">Ouvrir les réglages de diffusion</string>
+    <string name="other_miracast_open_failed">Impossible d’ouvrir les réglages de diffusion d’Android</string>
     <string name="other_miracast_smart_view_failed">Smart View ne s’est pas ouvert : balayez l’écran vers le bas depuis le haut et touchez Smart View dans les paramètres rapides.</string>
 </resources>

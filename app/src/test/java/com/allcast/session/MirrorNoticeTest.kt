@@ -101,7 +101,7 @@ class MirrorNoticeTest {
 
     @Test fun everyPauseHasItsCard() {
         assertEquals(com.allcast.model.TvCard.Paused, com.allcast.model.TvCard.forPause(PauseReason.User))
-        assertEquals(com.allcast.model.TvCard.Paused, com.allcast.model.TvCard.forPause(PauseReason.Call))
+        assertEquals(com.allcast.model.TvCard.Call, com.allcast.model.TvCard.forPause(PauseReason.Call))
         assertEquals(com.allcast.model.TvCard.Locked, com.allcast.model.TvCard.forPause(PauseReason.Locked))
         assertEquals(com.allcast.model.TvCard.Hidden, com.allcast.model.TvCard.forPause(PauseReason.Hidden))
         assertEquals(com.allcast.model.TvCard.Heat, com.allcast.model.TvCard.forPause(PauseReason.Heat))

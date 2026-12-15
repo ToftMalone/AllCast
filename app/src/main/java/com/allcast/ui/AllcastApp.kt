@@ -188,7 +188,7 @@ private fun MainShell(vm: MainViewModel) {
     val cardBounds = remember { mutableStateMapOf<String, Rect>() }
     val pageOpen = nav.page != Page.Home
 
-    // Keeps the phone awake while a session runs (Réglages › Garder l’écran allumé).
+    // Keeps the phone awake while a session runs (Réglages › Écran toujours allumé).
     val keepAwake = AllcastTheme.settings.keepScreenOn && session != null
     val view = LocalView.current
     DisposableEffect(keepAwake) {

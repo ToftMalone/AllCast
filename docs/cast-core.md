@@ -163,7 +163,7 @@ interface MirrorSource {
   4. The controller moves to step 2 and calls `connection.startMirroring(source)`. It should return once the first
      picture is on its way. Then the session is `Live` and the session page opens.
   5. While live, the controller follows `link`. On `Lost(e)` with `e.retryable`, it retries with a backoff of 1, 2, 4,
-     8 and 15 s (`ScreenSession.retry`, « Nouvelle tentative… »). Each retry closes the old connection, calls
+     8 and 15 s (`ScreenSession.retry`, « Reconnexion… »). Each retry closes the old connection, calls
      `connect()` again (no progress shown) and `startMirroring()` again with the **same** capture. `Closed` ends the
      session (« La TV a arrêté la diffusion »). « Réessayer » on the lost page restarts the retries.
   6. Pause: the capture stops drawing new frames (the encoder repeats the last one), and audio turns to silence. The
@@ -279,7 +279,7 @@ interface MirrorSource {
   - `prepare()` starts it as `connectedDevice` before the consent;
   - `start(grant, …)` promotes it to `mediaProjection|connectedDevice`, then calls `getMediaProjection`, then creates
     the `ScreenCapture`;
-  - it holds a dim wake lock when « Garder l’écran allumé » is on, and Wi-Fi low-latency and high-performance locks
+  - it holds a dim wake lock when « Écran toujours allumé » is on, and Wi-Fi low-latency and high-performance locks
     (the high-performance one let go while the TV is lost and no attempt runs, taken again on reconnection);
   - the notification's Pause, Arrêter and Se reconnecter call the controller; the notification is posted again only
     when what it shows changes (`MirrorNotice`), its running time being the notification's own chronometer;
