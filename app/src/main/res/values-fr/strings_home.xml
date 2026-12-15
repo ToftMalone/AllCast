@@ -49,7 +49,7 @@
     <string name="home_wifi_off_title">Le Wi-Fi est désactivé</string>
     <string name="home_wifi_off_body">Allcast trouve vos écrans sur le Wi-Fi de la maison. Activez-le pour commencer.</string>
     <string name="home_action_enable_wifi">Activer le Wi-Fi</string>
-    <string name="home_action_wifi_settings">Paramètres Wi-Fi</string>
+    <string name="home_action_wifi_settings">Réglages Wi-Fi</string>
 
     <string name="home_search_hint">Rechercher un appareil</string>
     <string name="home_search_clear">Effacer</string>

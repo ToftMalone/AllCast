@@ -42,5 +42,5 @@
     <string name="onboarding_ready_none">Aucun appareil trouvé pour l’instant. Vérifiez que la TV est allumée et sur le même Wi-Fi que ce téléphone : l’écran d’accueil peut relancer la recherche.</string>
     <string name="onboarding_found_devices">Appareils trouvés\u00A0: %1$s</string>
     <string name="onboarding_more_devices">+%1$d</string>
-    <string name="onboarding_open_app">Ouvrir l’app</string>
+    <string name="onboarding_open_app">Ouvrir l’appli</string>
 </resources>

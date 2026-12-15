@@ -107,7 +107,7 @@ private fun TextStyle.css() = copy(lineHeightStyle = LineHeightStyle(LineHeightS
 
 /**
  * The three onboarding screens (design/spec/04 §1–3) in a pager: swipe or the CTA moves on, « Passer » (pages 1 and
- * 2) and « Ouvrir l’app » (page 3) end the onboarding through [onDone]. The top row, the page dots and the CTA stay
+ * 2) and « Ouvrir l’appli » (page 3) end the onboarding through [onDone]. The top row, the page dots and the CTA stay
  * put while the pages slide under them.
  */
 @Composable

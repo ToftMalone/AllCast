@@ -60,7 +60,7 @@ class OnboardingFlowTest {
         compose.onNodeWithText("Continuer").performClick()
         compose.onNodeWithText("C’est prêt").assertIsDisplayed()
         assertFalse(done())
-        compose.onNodeWithText("Ouvrir l’app").performClick()
+        compose.onNodeWithText("Ouvrir l’appli").performClick()
         assertTrue(becomesDone())
     }
 
