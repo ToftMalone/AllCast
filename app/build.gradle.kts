@@ -120,6 +120,10 @@ val testDebugJvmTest = tasks.register<Test>("testDebugJvmTest") {
     // Plain JVM tests read the French texts, as in testDebugUnitTest.
     systemProperty("allcast.strings", file("src/main/res/values-fr").path)
     systemProperty("allcast.jvmTests", "true")
+    // A few tests here still run on Robolectric (CastNotificationsTest): offline too, from build/robolectric-jars.
+    dependsOn(robolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-jars").get().asFile.path)
     jvmArgs("-Duser.language=fr", "-Duser.country=FR")
 }
 // `test` and `check` run both (AGP creates `test` with the variants, hence the lazy lookup by name).
