@@ -153,6 +153,10 @@ class VideoEncoder private constructor(
 
     companion object {
         private const val TAG = "AllcastEncoder"
+        /** A still picture is repeated by the codec this long after it (µs), each repeat stamped this much later… */
+        const val REPEAT_AFTER_US = 100_000L
+        /** …this many times at most (GraphicBufferSource). */
+        const val MAX_REPEATS = 10
 
         /** The hardware H.264 encoder, else any. */
         private fun encoderName(): String? {
@@ -204,7 +208,7 @@ class VideoEncoder private constructor(
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, c.keyFrameIntervalS)
                 // A still screen keeps sending frames for a while (receivers time out without them), 10 per second;
                 // Android repeats a picture ten times at most (GraphicBufferSource), until the next one.
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_AFTER_US)
                 if (level >= 1) {
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)

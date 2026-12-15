@@ -108,6 +108,21 @@ class FrameBusTest {
         assertEquals(1_400L, waiting.await())
     }
 
+    @Test fun awaitKeyFrameTakesOnlyTheCardsOwnPicture() = runBlocking {
+        // The card drawn at 1 000 µs; the encoder's repeat of the screen's last picture (500 µs + 100 ms) takes the
+        // key frame asked for: stamped after the card, it is not the card, and the TV would keep the screen.
+        val card = CardPictures().apply { drawn(1_000_000, before = 500_000) }
+        val bus = FrameBus()
+        val waiting = async(Dispatchers.Default) { bus.awaitKeyFrame(1_000, 2_000, card::contains) }
+        delay(50)
+        bus.publish(video(100_500, true))
+        delay(50)
+        assertTrue(waiting.isActive)
+        // The card drawn again as a key frame.
+        bus.publish(video(250_000, true))
+        assertEquals(250_000L, waiting.await())
+    }
+
     @Test fun awaitKeyFrameGivesUpAfterItsTimeAndWhenTheBusCloses() = runBlocking {
         val bus = FrameBus()
         assertNull(bus.awaitKeyFrame(0, 30))

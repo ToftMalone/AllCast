@@ -206,8 +206,8 @@ class ScreenCapture(
     }
 
     // The TV card and the private apps (the capture's thread, unless said).
-    /** The card the controller asked for (a pause), null for none. */
-    private var pauseCard: TvCard? = null
+    /** The card the controller asked for (a pause), null for none. Read from any thread ([bus]'s key frame requests). */
+    @Volatile private var pauseCard: TvCard? = null
     /** The card the relay shows now. */
     private var shownCard: TvCard? = null
     /** The cards drawn, by card and frame size. */
@@ -250,10 +250,13 @@ class ScreenCapture(
             val (w, h) = screenSize()
             screenW = w; screenH = h
             dpi = context.resources.displayMetrics.densityDpi
-            // A key frame asked for while the card shows: the card is drawn again for it (the screen sends nothing).
+            // A key frame asked for while the card shows and stays: the card is drawn again as one (the screen sends
+            // nothing), the request made right before its picture goes (GlRelay.keyFrameRequester). Decided on the card
+            // wanted, not only on the relay's: a card about to go is not drawn again (the screen's first picture after
+            // it asks for its own key frame).
             bus.keyFrameRequester = {
-                encoder?.requestKeyFrame()
-                relay?.takeIf { it.cardOn }?.redrawCard()
+                val r = relay
+                if (r != null && r.cardOn && (privateCardOn || pauseCard != null)) r.redrawCard() else encoder?.requestKeyFrame()
             }
             scope.launch {
                 // A protocol starts or stops carrying the sound: the phone's mute follows.
@@ -352,6 +355,7 @@ class ScreenCapture(
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
             r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
             r.onCropSettled = { bus.requestKeyFrame() }
+            r.keyFrameRequester = { encoder?.requestKeyFrame() }
             r.steadyReadback = gallery != null
         }
         val r = relay
@@ -550,8 +554,7 @@ class ScreenCapture(
         }
         val bmp = art(want) ?: return -1L
         shownCard = want
-        // The card's picture is the key frame: asked of the encoder itself (the bus would redraw the old card first).
-        encoder?.requestKeyFrame()
+        // The card's picture is the key frame: the relay asks for it right before that picture goes.
         val ns = r.showCard(bmp)
         // What the TV shows, for the session page.
         val pw = PREVIEW_CARD_WIDTH
@@ -566,19 +569,26 @@ class ScreenCapture(
             applyCard()
         }
         if (card == null || ns <= 0 || idle) return null
-        // Its key frame, encoded: asked again (and the card drawn again) if the encoder took the request elsewhere.
+        val pictures = relay?.cardPictures ?: return null
+        // Its key frame, encoded: one of the card's own pictures, never a repeat of the screen's last picture stamped
+        // after it (the encoder may have taken the request there). Asked again (the card drawn again as a key frame)
+        // until it comes.
+        // The key frames turned down, for the log (an encoder that re-times its pictures shows here).
+        val turnedDown = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        val accept = { pts: Long -> pictures.contains(pts).also { if (!it && turnedDown.size < 8) turnedDown += pts } }
         var left = CARD_KEY_TIMEOUT_MS
         while (left > 0) {
             val step = minOf(left, CARD_KEY_RETRY_MS)
-            bus.awaitKeyFrame(ns / 1000, step)?.let { return it }
+            bus.awaitKeyFrame(ns / 1000, step, accept)?.let { return it }
             left -= step
             if (left > 0) onControl(Unit) {
                 if (!closed && relay?.cardOn == true) {
-                    encoder?.requestKeyFrame()
+                    Log.i(TAG, "TV card: no key frame of the card yet (drawn at ${ns / 1000} µs, key frames turned down: $turnedDown), drawn again as one")
                     relay?.redrawCard()
                 }
             }
         }
+        Log.i(TAG, "TV card: no key frame of the card in $CARD_KEY_TIMEOUT_MS ms (drawn at ${ns / 1000} µs, key frames turned down: $turnedDown)")
         return null
     }
 

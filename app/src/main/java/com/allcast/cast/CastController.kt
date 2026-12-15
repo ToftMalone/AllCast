@@ -698,9 +698,11 @@ class CastController(
      * it is gone); the session says the first reason (PauseReason.shown) and counts the paused time out of its clock.
      *
      * With the TV card (CaptureHandle.cardsOnTv), a pause shows its card ([TvCard.forPause]) instead of the frozen
-     * screen: the capture stops drawing the screen, draws the card and waits for its key frame, then the receiver is
-     * paused (Google Cast: once it acknowledged the card) and, when nothing is taken while paused, nothing more is
-     * encoded. A lost TV gets no card (it is gone).
+     * screen: the capture stops drawing the screen, draws the card (again and again while it shows) and waits for its
+     * key frame, then the receiver is told (PauseCard): the card's pictures and the silence keep going to it, whatever
+     * the protocol, so that it shows the card. Once the card went for [CARD_SETTLE_MS], a hot phone, or a receiver that
+     * takes nothing while paused (Google Cast: it keeps the card it shows), stops encoding until the pause ends. A lost
+     * TV gets no card (it is gone).
      */
     private fun applyHolds(run: MirrorRun) {
         if (mirror !== run) return
@@ -745,14 +747,19 @@ class CastController(
         }
     }
 
-    /** Nothing at all is encoded when nobody takes the paused stream: the TV lost, the phone too hot, or a receiver that takes nothing while paused. */
+    /**
+     * Nothing at all is encoded when nobody takes the paused stream: the TV lost, the phone too hot, or a receiver that
+     * takes nothing while paused. With a card, only once it went for [CARD_SETTLE_MS] ([showCard]).
+     */
     private fun idleWanted(run: MirrorRun): Boolean =
         (run.holds.isNotEmpty() || run.lost) && (run.lost || PauseReason.Heat in run.holds ||
             run.link?.connection?.capabilities?.framesWhilePaused == false)
 
     /**
      * Shows [card] on the TV for the pause that holds (entering a pause, or its reason changed): the idle lifted, the
-     * screen stopped, the card drawn and its key frame awaited, the receiver paused after it, then idle if wanted.
+     * screen stopped, the card drawn and its key frame awaited, the receiver told after it (the card's pictures keep
+     * going), then idle if wanted (a hot phone, a receiver that takes nothing while paused), once the card went for
+     * [CARD_SETTLE_MS] unchanged: the encoder does not run for the whole pause (a locked phone overnight).
      */
     private fun showCard(run: MirrorRun, capture: CaptureHandle, card: TvCard) {
         run.cardJob?.cancel()
@@ -773,13 +780,18 @@ class CastController(
             val pts = capture.showCard(card)
             if (pts == null) {
                 log(run.device, run.impl.protocol, CastJournal.Step.Pause, CastJournal.Outcome.Failed,
-                    detail = "the « Paused » card was not encoded in time: the TV keeps the last picture")
+                    detail = "the « Paused » card was not encoded in time: it is drawn again and keeps going, the TV may show it late")
             }
             if (!run.lost) {
                 run.receiverPaused = true
-                run.link?.connection?.setMirrorPaused(true, pts)
+                run.link?.connection?.setMirrorPaused(true, PauseCard(pts))
             }
-            if (idleWanted(run)) setIdle(run, true)
+            if (idleWanted(run)) {
+                // The card's pictures go on a while first: a receiver shows a frame once later ones pushed it through
+                // its decoder and its clock (the sound's) reached it. Stopped at once, the TV would keep the screen.
+                delay(CARD_SETTLE_MS)
+                if (mirror === run && run.card == card && idleWanted(run)) setIdle(run, true)
+            }
         }
     }
 
@@ -1191,6 +1203,12 @@ class CastController(
         const val MAX_KEY_LINES = 6
         /** How long after a call ends the picture resumes (the dialer's « Call ended » screen, a mode that flickers). */
         const val CALL_END_GRACE_MS = 3_000L
+        /**
+         * How long the TV card's pictures and silence keep going before the phone stops encoding (a hot phone, a
+         * receiver that takes nothing while paused): well past a real receiver's own delay (about a second on an
+         * Android TV box), so that it shows the card and keeps it.
+         */
+        const val CARD_SETTLE_MS = 5_000L
     }
 }
 

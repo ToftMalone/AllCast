@@ -32,9 +32,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * - « clock »: Sender Reports every [SR_INTERVAL_US] (they also keep the receiver's inactivity timer at bay while
  *   paused), kickstarts, the figures for [stats], and the link check; it sleeps until the next one is due.
  *
- * Paused: no frame is sent (RTCP goes on); on resume the video waits for a key frame, which is asked for. Paused after
- * the TV card ([setPaused] with its key frame's time): the video goes on until the card's key frame is sent and the
- * receiver acknowledged it (or [PAUSE_DEADLINE_US] passed), the sound is dropped meanwhile; then nothing more.
+ * Paused ([setPaused]): no frame is sent (RTCP goes on); on resume the video waits for a key frame, which is asked
+ * for. The TV card instead ([showCard]): nothing stops, the card's pictures and the sound's silence keep going for as
+ * long as it shows. A real receiver (Chromium's, an Android TV's) shows a frame at its RTP time plus its playout delay,
+ * on a clock driven by the sound, once later frames pushed it out of its hardware decoder: a lone key frame followed by
+ * nothing (no picture, no sound) is never shown, and the TV keeps the last picture of the screen.
  */
 class MirrorSession(
     private val bus: FrameBus,
@@ -75,13 +77,16 @@ class MirrorSession(
 
     @Volatile private var paused = false
 
-    /** A pause that waits for the TV card's key frame to reach the receiver ([setPaused] with afterKeyUs). Guarded by [lock]. */
-    private class Pausing(val afterKeyUs: Long, val deadlineUs: Long, val done: CompletableDeferred<Boolean>) {
+    /** The TV card shows ([showCard]): everything goes on being sent. */
+    @Volatile private var card = false
+
+    /** Waits for the TV card's key frame to reach the receiver ([showCard]), for the journal. Guarded by [lock]. */
+    private class CardWait(val afterKeyUs: Long, val deadlineUs: Long, val done: CompletableDeferred<Boolean>) {
         /** The card's key frame, once sent; -1 before. */
         var cardFrameId = -1L
     }
 
-    private var pausing: Pausing? = null
+    private var cardWait: CardWait? = null
     /** The last key frame sent: its capture time (µs) and frame id, so a pause can find a card already sent. */
     private var lastKeyPtsUs = Long.MIN_VALUE
     private var lastKeyFrameId = -1L
@@ -117,66 +122,77 @@ class MirrorSession(
     fun setAudioDelayUs(us: Long) { audioDelayUs = maxOf(0L, us) }
 
     /**
-     * Pauses ([p]) or resumes sending. With [afterKeyUs] (the TV card's key frame time), the pause waits until that key
-     * frame (or a later one) was sent and the receiver acknowledged it, [PAUSE_DEADLINE_US] at most: the TV keeps the
-     * card rather than the last frame of the screen. The result completes once the pause took effect: true when the
-     * receiver had the card, false when the deadline passed (or no card was waited for, or the pause was cancelled
-     * by a resume). Resuming while such a pause waits cancels it.
+     * Pauses ([p]: nothing is sent, the TV keeps the last picture) or resumes sending (from the TV card too). After a
+     * pause the video waits for a key frame, which is asked for; after the card the pictures simply go on.
      */
-    fun setPaused(p: Boolean, afterKeyUs: Long? = null): Deferred<Boolean> {
+    fun setPaused(p: Boolean) {
         var cancelled: CompletableDeferred<Boolean>? = null
-        val result: Deferred<Boolean>
+        var askKey = false
         synchronized(lock) {
-            val waiting = pausing
+            cancelled = cardWait?.done
+            cardWait = null
+            card = false
             if (p) {
-                if (paused) return CompletableDeferred(false)
-                if (waiting != null) return waiting.done
-                if (afterKeyUs != null) {
-                    val d = CompletableDeferred<Boolean>()
-                    pausing = Pausing(afterKeyUs, nowUs() + PAUSE_DEADLINE_US, d).also {
-                        // The card's key frame may have left before the pause was asked.
-                        if (lastKeyFrameId >= 0 && lastKeyPtsUs >= afterKeyUs) it.cardFrameId = lastKeyFrameId
-                    }
-                    result = d
-                } else {
-                    paused = true
-                    return CompletableDeferred(false)
-                }
-            } else {
-                if (waiting != null) {
-                    pausing = null
-                    cancelled = waiting.done
-                } else if (!paused) {
-                    return CompletableDeferred(false)
-                }
+                paused = true
+            } else if (paused) {
                 paused = false
                 waitingForKey = true
-                result = CompletableDeferred(false)
+                askKey = true
             }
         }
         cancelled?.complete(false)
-        if (!p) requestKeyFrame()
+        if (askKey) requestKeyFrame()
+        wakeClock()
+    }
+
+    /**
+     * The TV card shows instead of the screen: its pictures and the sound's silence keep being sent, as live frames,
+     * for as long as it shows (until [setPaused]). [keyFrameUs]: the card's key frame time. The result completes true
+     * once that key frame (or a later one) was sent and the receiver acknowledged it, false after [PAUSE_DEADLINE_US]
+     * (or at once without [keyFrameUs]; or when the card goes meanwhile): only for the journal, the frames go on anyway.
+     */
+    fun showCard(keyFrameUs: Long?): Deferred<Boolean> {
+        var cancelled: CompletableDeferred<Boolean>? = null
+        var askKey = false
+        val result = CompletableDeferred<Boolean>()
+        synchronized(lock) {
+            cancelled = cardWait?.done
+            cardWait = null
+            card = true
+            if (paused) {
+                // A plain pause before (no card then): from a key frame on, as after any pause.
+                paused = false
+                waitingForKey = true
+                askKey = true
+            }
+            if (keyFrameUs != null) {
+                cardWait = CardWait(keyFrameUs, nowUs() + PAUSE_DEADLINE_US, result).also {
+                    // The card's key frame may have left before the receiver was told.
+                    if (lastKeyFrameId >= 0 && lastKeyPtsUs >= keyFrameUs) it.cardFrameId = lastKeyFrameId
+                }
+            }
+        }
+        cancelled?.complete(false)
+        if (keyFrameUs == null) result.complete(false)
+        if (askKey) requestKeyFrame()
         wakeClock()
         return result
     }
 
-    /** Ends a pause that waits for the card once the receiver has it, or its deadline passed. Under [lock]. */
-    private fun settlePausing(now: Long): CompletableDeferred<Boolean>? {
-        val w = pausing ?: return null
+    /** Ends the wait for the card's key frame once the receiver has it, or its deadline passed. Under [lock]. */
+    private fun settleCard(now: Long): Pair<CompletableDeferred<Boolean>, Boolean>? {
+        val w = cardWait ?: return null
         val acked = w.cardFrameId >= 0 && video.isAcked(w.cardFrameId)
         if (!acked && now < w.deadlineUs) return null
-        pausing = null
-        paused = true
-        cardAcked = acked
-        return w.done
+        cardWait = null
+        return w.done to acked
     }
 
-    /** Whether nothing is sent now (a pause that waits for the card is not one yet). */
+    /** Whether nothing is sent now. */
     val isPaused: Boolean get() = paused
 
-    /** Whether the last pause after a card saw the receiver acknowledge it. */
-    @Volatile var cardAcked = false
-        private set
+    /** Whether the TV card shows (its pictures and the silence are sent). */
+    val cardShowing: Boolean get() = card
 
     private fun pump(sub: FrameSubscription) {
         while (running.get()) {
@@ -193,8 +209,6 @@ class MirrorSession(
         var wake = false
         synchronized(lock) {
             if (paused) return
-            // Pausing after the card: its pictures go on, the sound is already the pause's.
-            if (pausing != null && f.track == Track.Audio) return
             if (baseUs == Long.MIN_VALUE) baseUs = f.ptsUs
             when (f.track) {
                 Track.Video -> {
@@ -205,7 +219,7 @@ class MirrorSession(
                     if (video.enqueue(f.data, rtp, ref, f.key, now)) {
                         lastVideoRtp = rtp
                         if (f.key) { lastKeyPtsUs = f.ptsUs; lastKeyFrameId = video.lastFrameId }
-                        pausing?.let { w -> if (w.cardFrameId < 0 && f.key && f.ptsUs >= w.afterKeyUs) w.cardFrameId = video.lastFrameId }
+                        cardWait?.let { w -> if (w.cardFrameId < 0 && f.key && f.ptsUs >= w.afterKeyUs) w.cardFrameId = video.lastFrameId }
                         waitingForKey = false
                         videoFrames++
                         firstVideo.countDown()
@@ -264,9 +278,9 @@ class MirrorSession(
         val settled = synchronized(lock) {
             if (video.onRtcp(packet, now).pictureLost) pictureLost = true
             audio?.onRtcp(packet, now)
-            settlePausing(now)
+            settleCard(now)
         }
-        settled?.complete(cardAcked)
+        settled?.let { (d, acked) -> d.complete(acked) }
         if (pictureLost) requestKeyFrame()
     }
 
@@ -289,9 +303,9 @@ class MirrorSession(
                     video.kickstart(now)
                     audio?.kickstart(now)
                 }
-                settlePausing(now)
+                settleCard(now)
             }
-            settled?.complete(cardAcked)
+            settled?.let { (d, acked) -> d.complete(acked) }
             if (now >= nextStats) {
                 publishStats()
                 synchronized(lock) { video.fractionLost }?.let { l -> onBitrateHint?.invoke(l) }
@@ -305,7 +319,7 @@ class MirrorSession(
                 } else {
                     val kick = if (paused) Long.MAX_VALUE
                     else minOf(video.nextKickstartUs() ?: Long.MAX_VALUE, audio?.nextKickstartUs() ?: Long.MAX_VALUE)
-                    minOf(nextReport, nextStats, kick, lastRtcp + rtcpTimeoutUs + 1, pausing?.deadlineUs ?: Long.MAX_VALUE)
+                    minOf(nextReport, nextStats, kick, lastRtcp + rtcpTimeoutUs + 1, cardWait?.deadlineUs ?: Long.MAX_VALUE)
                         .coerceIn(now + MIN_CLOCK_SLEEP_US, now + SR_INTERVAL_US)
                         .also { clockPlannedUs = it }
                 }
@@ -370,7 +384,7 @@ class MirrorSession(
     }
 
     fun close() {
-        synchronized(lock) { pausing?.also { pausing = null } }?.done?.complete(false)
+        synchronized(lock) { cardWait?.also { cardWait = null } }?.done?.complete(false)
         if (!running.compareAndSet(true, false)) {
             runCatching { socket.close() }
             return
@@ -385,7 +399,7 @@ class MirrorSession(
     companion object {
         /** Open Screen `kRtcpReportInterval`. */
         const val SR_INTERVAL_US = 500_000L
-        /** How long a pause waits for the receiver to acknowledge the TV card's key frame. */
+        /** How long the journal waits for the receiver to acknowledge the TV card's key frame. */
         const val PAUSE_DEADLINE_US = 1_500_000L
         /** The clock thread's shortest sleep (a kickstart already due is sent on the next turn). */
         const val MIN_CLOCK_SLEEP_US = 2_000L

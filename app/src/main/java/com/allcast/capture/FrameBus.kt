@@ -115,20 +115,21 @@ class FrameBus {
         if (closed) return
         for (s in subscriptions) s.offer(frame)
         if (frame.track == Track.Video && frame.key && keyWaiters.isNotEmpty()) {
-            for (w in keyWaiters) if (frame.ptsUs >= w.atOrAfterUs) w.done.complete(frame.ptsUs)
+            for (w in keyWaiters) if (frame.ptsUs >= w.atOrAfterUs && w.accept(frame.ptsUs)) w.done.complete(frame.ptsUs)
         }
     }
 
-    private class KeyWaiter(val atOrAfterUs: Long, val done: CompletableDeferred<Long?>)
+    private class KeyWaiter(val atOrAfterUs: Long, val accept: (Long) -> Boolean, val done: CompletableDeferred<Long?>)
 
     private val keyWaiters = CopyOnWriteArrayList<KeyWaiter>()
 
     /**
-     * Waits until the encoder publishes a video key frame stamped [atOrAfterUs] or later (the TV card's own picture,
-     * ScreenCapture.showCard), and returns its time (µs); null after [timeoutMs] or once the bus closes.
+     * Waits until the encoder publishes a video key frame stamped [atOrAfterUs] or later that [accept]s takes (the TV
+     * card's own picture, ScreenCapture.showCard: not a repeat of the screen's last picture stamped after the card), and
+     * returns its time (µs); null after [timeoutMs] or once the bus closes.
      */
-    suspend fun awaitKeyFrame(atOrAfterUs: Long, timeoutMs: Long): Long? {
-        val w = KeyWaiter(atOrAfterUs, CompletableDeferred())
+    suspend fun awaitKeyFrame(atOrAfterUs: Long, timeoutMs: Long, accept: (Long) -> Boolean = { true }): Long? {
+        val w = KeyWaiter(atOrAfterUs, accept, CompletableDeferred())
         keyWaiters += w
         try {
             if (closed) return null

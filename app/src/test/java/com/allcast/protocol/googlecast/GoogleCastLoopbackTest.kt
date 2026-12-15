@@ -12,6 +12,7 @@ import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
+import com.allcast.cast.PauseCard
 import com.allcast.cast.ConnectStep
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
@@ -573,6 +574,16 @@ class GoogleCastLoopbackTest {
             assertTrue(udp.senderReports.get() > reports)
             assertEquals(CastResult.Done, c.setMirrorPaused(false))
             waitFor(what = "frames after resume") { udp.packets.size > count + 5 }
+
+            // Paused with the TV card: its pictures and the sound go on (a receiver given a lone key frame then
+            // nothing keeps the last picture of the screen), each picture on the chain after the one before.
+            assertEquals(CastResult.Done, c.setMirrorPaused(true, PauseCard(null)))
+            val cardVideo = udp.packets.count { it.ssrc == videoSsrc }
+            val cardAudio = udp.packets.count { it.ssrc == audioSsrc }
+            Thread.sleep(600)
+            assertTrue("card pictures while paused", udp.packets.count { it.ssrc == videoSsrc } > cardVideo + 5)
+            assertTrue("sound while paused", udp.packets.count { it.ssrc == audioSsrc } > cardAudio + 5)
+            assertEquals(CastResult.Done, c.setMirrorPaused(false))
 
             c.stopMirroring()
             c.close()

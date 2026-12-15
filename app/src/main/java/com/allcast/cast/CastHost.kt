@@ -50,7 +50,8 @@ interface CaptureHandle : MirrorSource {
      * While paused or lost, encodes nothing at all ([idle]) rather than repeats and silence: the TV is gone or too hot,
      * or its protocol takes nothing while paused (ConnectionCapabilities.framesWhilePaused). The video encoder is
      * suspended, the sound is not encoded; lifted, the next picture is a key frame. Told before [setPaused] (false).
-     * With a card, set only once the card's key frame went ([showCard]), so that the TV keeps the card.
+     * With a card, only once the card's pictures went for a few seconds (CastController.CARD_SETTLE_MS), so that the TV
+     * shows the card and keeps it.
      */
     fun setIdle(idle: Boolean) {}
 
@@ -58,9 +59,10 @@ interface CaptureHandle : MirrorSource {
     val cardsOnTv: Boolean get() = false
 
     /**
-     * Shows [card] instead of the screen (null: the screen again, at once). Returns the card's key frame time (µs, the
-     * encoder's output time) once it is encoded, or null: no relay, an idle encoder, or a second passed. A private app
-     * in sight ([privateApp]) keeps the Private card whatever is asked here.
+     * Shows [card] instead of the screen (null: the screen again, at once): drawn at once and again a few times a
+     * second for as long as it shows. Returns the time (µs, the encoder's output time) of a key frame that is the card's
+     * own picture, once it is encoded, or null: no relay, an idle encoder, or a second passed. A private app in sight
+     * ([privateApp]) keeps the Private card whatever is asked here.
      */
     suspend fun showCard(card: TvCard?): Long? = null
 

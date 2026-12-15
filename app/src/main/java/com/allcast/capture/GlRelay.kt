@@ -40,8 +40,11 @@ import java.util.concurrent.TimeUnit
  *   with a short eased move from the full screen and back. The frame's size never changes: the encoder, its parameter
  *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike;
  * - [showCard]: a picture (the TV card, TvCardArt.kt) is drawn full frame instead of the screen, paused or not, at once
- *   and again every [CARD_REPEAT_MS] (the encoder repeats a still frame for a second at most), and on every key frame
- *   asked for ([redrawCard]); the screen's frames are still taken (and read back) but not drawn meanwhile.
+ *   and again every [CARD_REPEAT_MS] for as long as it shows (a steady stream of the card: a receiver shows a frame
+ *   only once later ones follow it), and on every key frame asked for ([redrawCard]); each card picture is stamped
+ *   where the encoder takes it ([FramePacer.keptTs]), the key frame asked for right before the picture that must be
+ *   one ([keyFrameRequester]), and its times kept ([cardPictures]) so that only the card's own key frame confirms it.
+ *   The screen's frames are still taken (and read back) but not drawn meanwhile.
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -111,21 +114,35 @@ class GlRelay private constructor(
         runCatching { drawOutput(pacer.lateTs(newestTs)) }.onFailure { Log.w(TAG, "newest frame", it) }
     }
 
-    /** The pause ended: the screen as it is now goes at once, even if it does not change (a still screen sends none). */
+    /**
+     * The pause or the card ended: the screen as it is now goes at once, even if it does not change (a still screen
+     * sends none), as a key frame. Stamped where the encoder takes it ([FramePacer.keptTs]): stamped within a frame of
+     * the card's last picture (a key frame's redraw, a tick), the codec would drop it and repeat the card until the
+     * screen changes.
+     */
     private val drawResumed = Runnable {
         if (closed || frames == 0L) return@Runnable
-        runCatching { drawOutput(System.nanoTime()) }.onFailure { Log.w(TAG, "resumed frame", it) }
+        runCatching { drawOutput(pacer.keptTs(System.nanoTime()), key = true) }.onFailure { Log.w(TAG, "resumed frame", it) }
     }
 
     /** A card is drawn instead of the screen ([showCard]). */
     @Volatile var cardOn = false
         private set
 
-    /** Draws the card again: the encoder repeats a still frame for a second at most, and a key frame may be asked. */
+    /** The presentation times of the card's pictures drawn since it showed (ScreenCapture waits for its key frame). */
+    val cardPictures = CardPictures()
+
+    /**
+     * Asks the encoder for a key frame; called on the GL thread right before the picture that must be one (the card's,
+     * or the screen's first one after the card or a pause).
+     */
+    @Volatile var keyFrameRequester: (() -> Unit)? = null
+
+    /** Draws the card again, a few times a second while it shows: the receiver keeps getting decodable pictures. */
     private val cardTick = object : Runnable {
         override fun run() {
             if (closed || !cardOn) return
-            runCatching { drawCard(System.nanoTime()) }.onFailure { Log.w(TAG, "card frame", it) }
+            runCatching { drawCard(System.nanoTime(), key = false) }.onFailure { Log.w(TAG, "card frame", it) }
             handler.removeCallbacks(this)
             handler.postDelayed(this, CARD_REPEAT_MS)
         }
@@ -252,15 +269,17 @@ class GlRelay private constructor(
         content = rect
         pacer.intervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
         // A new encoder while the card shows: it gets the card at once (ScreenCapture then gives it at the new size).
-        if (cardOn) runCatching { drawCard(System.nanoTime()) }.onFailure { Log.w(TAG, "card on new output", it) }
+        if (cardOn) runCatching { drawCard(System.nanoTime(), key = true) }.onFailure { Log.w(TAG, "card on new output", it) }
     }
 
     /**
-     * Draws [bitmap] full frame instead of the screen from now on, at once, paused or not, and returns its presentation
-     * time (ns, the encoder's output time × 1000); -1 when there is no encoder surface (or the GL thread did not
-     * answer). Null: the screen again (drawn at once unless [paused]); returns 0.
+     * Draws [bitmap] full frame instead of the screen from now on, at once (as a key frame), paused or not, and returns
+     * its presentation time (ns, the encoder's output time × 1000); -1 when there is no encoder surface (or the GL
+     * thread did not answer). Null: the screen again (drawn at once unless [paused]); returns 0.
      */
     fun showCard(bitmap: Bitmap?): Long = runOnGlResult(-1L) {
+        // Another picture: the times of the one before are not this one's.
+        cardPictures.clear()
         if (bitmap == null) {
             val was = cardOn
             cardOn = false
@@ -286,17 +305,17 @@ class GlRelay private constructor(
             handler.removeCallbacks(drawNewest)
         }
         handler.removeCallbacks(drawResumed)
-        val pts = if (encoderSurface == EGL14.EGL_NO_SURFACE) -1L else drawCard(System.nanoTime())
+        val pts = if (encoderSurface == EGL14.EGL_NO_SURFACE) -1L else drawCard(System.nanoTime(), key = true)
         handler.removeCallbacks(cardTick)
         handler.postDelayed(cardTick, CARD_REPEAT_MS)
         pts
     }
 
-    /** Draws the card again now (a key frame was asked for: it is the card's picture that must go). */
+    /** Draws the card again now, as a key frame (one was asked for: it is the card's picture that must be it). */
     fun redrawCard() {
         handler.post {
             if (closed || !cardOn) return@post
-            runCatching { drawCard(System.nanoTime()) }.onFailure { Log.w(TAG, "card redraw", it) }
+            runCatching { drawCard(System.nanoTime(), key = true) }.onFailure { Log.w(TAG, "card redraw", it) }
         }
     }
 
@@ -368,14 +387,17 @@ class GlRelay private constructor(
         }
     }
 
-    /** Draws the current texture into the encoder's surface, with the crop as it is now, at [ts] (ns, monotonic). */
-    private fun drawOutput(ts: Long) {
+    /**
+     * Draws the current texture into the encoder's surface, with the crop as it is now, at [ts] (ns, monotonic); a key
+     * frame asked for it, right before it goes, when [key].
+     */
+    private fun drawOutput(ts: Long, key: Boolean = false) {
         if (pending) {
             pending = false
             handler.removeCallbacks(drawNewest)
         }
         if (encoderSurface == EGL14.EGL_NO_SURFACE) return
-        if (cardOn) { drawCard(ts); return }
+        if (cardOn) { drawCard(ts, key = key); return }
         if (paused) return
         val now = SystemClock.elapsedRealtime()
         val t = CropMath.ease(progress(now))
@@ -393,12 +415,18 @@ class GlRelay private constructor(
         draw(flip = false, texCoords = cropTex)
         // Redraws between the screen's frames: the times only go forward.
         val pts = pacer.drawn(ts)
+        if (key) keyFrameRequester?.invoke()
         EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
         EGL14.eglSwapBuffers(display, encoderSurface)
     }
 
-    /** Draws the card full frame into the encoder's surface at [ts] (ns); returns its presentation time, -1 without a surface. */
-    private fun drawCard(ts: Long): Long {
+    /**
+     * Draws the card full frame into the encoder's surface for [ts] (ns), a key frame asked for it when [key]; returns
+     * its presentation time, -1 without a surface. Stamped where the encoder takes it ([FramePacer.keptTs]): a picture
+     * stamped within a frame of the last one, or before the codec's repeat of it, would be dropped before the encoder,
+     * and the key frame asked for would land on a repeat of the screen's last picture.
+     */
+    private fun drawCard(ts: Long, key: Boolean): Long {
         if (encoderSurface == EGL14.EGL_NO_SURFACE || cardTex == 0) return -1L
         EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
         GLES20.glViewport(0, 0, frameWidth, frameHeight)
@@ -413,7 +441,12 @@ class GlRelay private constructor(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cardTex)
         GLES20.glUniform1i(cUTex, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        val pts = pacer.drawn(ts)
+        val before = pacer.lastNs
+        val pts = pacer.drawn(pacer.keptTs(ts))
+        cardPictures.drawn(pts, before)
+        // Asked right before the picture goes, not before it is drawn: the codec's repeat of the screen's last picture
+        // cannot take it meanwhile.
+        if (key) keyFrameRequester?.invoke()
         EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
         EGL14.eglSwapBuffers(display, encoderSurface)
         return pts
@@ -520,8 +553,12 @@ class GlRelay private constructor(
         /** The crop's move. */
         private const val CROP_MS = 350L
         private const val FRAME_MS = 16L
-        /** The card is drawn again this often: the encoder repeats a still frame for about a second only. */
-        const val CARD_REPEAT_MS = 1_000L
+        /**
+         * The card is drawn again this often while it shows (4 a second, the codec's repeats in between: a still
+         * picture, a few hundred bytes a frame). Not a multiple of the codec's repeat interval, so that a redraw never
+         * falls right on a repeat.
+         */
+        const val CARD_REPEAT_MS = 250L
 
         private const val VERTEX = """
             attribute vec4 aPos;
@@ -608,8 +645,88 @@ internal class FramePacer(var intervalNs: Long = 1_000_000_000L / 30) {
     /** A picture drawn for [ts]: its presentation time, never back nor the same as the last one. */
     fun drawn(ts: Long): Long = maxOf(ts, lastNs + 1_000).also { lastNs = it }
 
+    /**
+     * The time to stamp a picture that must reach the encoder (a card's, the screen's first after a card or a pause)
+     * drawn at [now] (ns) with, so that the encoder takes it: at least a frame after
+     * the last picture drawn (the codec drops what comes sooner, KEY_MAX_FPS_TO_ENCODER), and after the codec's repeats
+     * of that picture already due by now or within [REPEAT_GUARD_NS] (stamped [VideoEncoder.REPEAT_AFTER_US] apart,
+     * [VideoEncoder.MAX_REPEATS] at most: a picture stamped before one goes back in time). Never earlier than [now]; a
+     * card drawn again a while later ([GlRelay.CARD_REPEAT_MS]) is stamped [now] itself (no drift ahead).
+     */
+    fun keptTs(now: Long): Long {
+        var floor = lastNs + intervalNs
+        if (lastNs > 0 && now > lastNs) {
+            val repeatNs = VideoEncoder.REPEAT_AFTER_US * 1_000
+            val due = ((now + REPEAT_GUARD_NS - lastNs) / repeatNs).coerceAtMost(VideoEncoder.MAX_REPEATS.toLong())
+            if (due > 0) floor = maxOf(floor, lastNs + due * repeatNs + REPEAT_GAP_NS)
+        }
+        return maxOf(now, floor)
+    }
+
     companion object {
         /** A frame may come this much before its turn and be drawn (the screen's timing jitters). */
         const val SLACK_NS = 2_000_000L
+        /** A codec repeat due this soon counts as gone (it may reach the encoder before the card's picture). */
+        const val REPEAT_GUARD_NS = 5_000_000L
+        /** A card's picture comes at least this long after a repeat of the picture before. */
+        const val REPEAT_GAP_NS = 1_000_000L
+    }
+}
+
+/**
+ * The presentation times of the TV card's pictures (GlRelay draws them, the encoder publishes them): whether an encoded
+ * key frame is the card's own picture, and not the picture before the card (the screen's, or another card's) or the
+ * codec's repeat of it (KEY_REPEAT_PREVIOUS_FRAME_AFTER) stamped after the card's first draw. Told by order, not by
+ * exact times: while the card shows nothing else is drawn, so any key frame stamped from the card's first draw on is
+ * the card's, unless it is stamped where a repeat of the picture before falls ([VideoEncoder.REPEAT_AFTER_US] apart,
+ * [VideoEncoder.MAX_REPEATS] at most, within [REPEAT_TOLERANCE_US]). An encoder that re-times its repeats only makes
+ * such a repeat pass for the card. Any thread.
+ */
+class CardPictures {
+    /** The card's first picture (µs), -1 when none was drawn. */
+    private var firstUs = -1L
+    /** The picture before it (µs), -1 when none. */
+    private var beforeUs = -1L
+
+    /** A card picture drawn at [ptsNs] (ns, as given to eglPresentationTimeANDROID), [before] the picture before it (ns, 0 for none). */
+    @Synchronized fun drawn(ptsNs: Long, before: Long) {
+        if (firstUs >= 0) return
+        firstUs = ptsNs / 1_000
+        beforeUs = if (before > 0) before / 1_000 else -1L
+    }
+
+    /** Another card, or the screen again: no picture is the card's any more. */
+    @Synchronized fun clear() {
+        firstUs = -1L
+        beforeUs = -1L
+    }
+
+    /** The first card picture's time (µs), null when none was drawn. */
+    @Synchronized fun firstUs(): Long? = firstUs.takeIf { it >= 0 }
+
+    /** Whether the encoded frame stamped [ptsUs] is one of the card's pictures. */
+    @Synchronized fun contains(ptsUs: Long): Boolean {
+        if (firstUs < 0 || ptsUs < firstUs - TOLERANCE_US) return false
+        if (beforeUs < 0) return true
+        val off = ptsUs - beforeUs
+        val k = (off + VideoEncoder.REPEAT_AFTER_US / 2) / VideoEncoder.REPEAT_AFTER_US
+        val repeat = k in 1..VideoEncoder.MAX_REPEATS.toLong() &&
+            kotlin.math.abs(off - k * VideoEncoder.REPEAT_AFTER_US) <= REPEAT_TOLERANCE_US
+        // The card's own first draw, or a repeat of it, even if it falls where a repeat of the picture before would.
+        return !repeat || cardSlot(ptsUs)
+    }
+
+    /** Whether [ptsUs] is the card's first draw or the codec's repeat of it, as stamped. */
+    private fun cardSlot(ptsUs: Long): Boolean {
+        val off = ptsUs - firstUs
+        val k = (off + TOLERANCE_US) / VideoEncoder.REPEAT_AFTER_US
+        return k <= VideoEncoder.MAX_REPEATS && kotlin.math.abs(off - k * VideoEncoder.REPEAT_AFTER_US) <= TOLERANCE_US
+    }
+
+    private companion object {
+        /** ns to µs, and the codec's own rounding. */
+        const val TOLERANCE_US = 1L
+        /** How far from its slot a repeat of the picture before may be stamped and still be taken for one. */
+        const val REPEAT_TOLERANCE_US = 500L
     }
 }

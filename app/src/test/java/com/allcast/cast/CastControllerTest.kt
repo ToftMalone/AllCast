@@ -188,10 +188,10 @@ class CastControllerTest {
         var trace: MutableList<String>? = null
         /** A pause after the card waits for it (the receiver slow to acknowledge the card). */
         var pauseGate: CompletableDeferred<Unit>? = null
-        override suspend fun setMirrorPaused(paused: Boolean, lastPictureUs: Long?): CastResult<Unit> {
+        override suspend fun setMirrorPaused(paused: Boolean, card: PauseCard?): CastResult<Unit> {
             calls += "paused $paused"
-            trace?.add("receiver $paused" + (lastPictureUs?.let { " $it" } ?: ""))
-            if (paused && lastPictureUs != null) pauseGate?.await()
+            trace?.add("receiver $paused" + (card?.let { " " + (it.keyFrameUs?.toString() ?: "card") } ?: ""))
+            if (paused && card != null) pauseGate?.await()
             return CastResult.Done
         }
         override suspend fun stopMirroring() { calls += "stopMirroring" }
@@ -1542,18 +1542,31 @@ class CastControllerTest {
         return w to capture
     }
 
-    @Test fun aPauseOnACastLinkShowsTheCardThenStopsEncoding() = runTest {
+    @Test fun aPauseOnACastLinkShowsTheCardThenStopsEncodingOnceItWent() = runTest {
         val (w, capture) = cardWorld(castLike)
         assertEquals(true, w.cast.session.value?.tvCard)
         w.cast.togglePause()
-        advanceUntilIdle()
-        // The screen stops, the card is drawn and encoded, the receiver has it, then nothing is encoded.
-        assertEquals(listOf("pause", "card Paused", "receiver true 5000", "idle"), capture.trace)
+        runCurrent()
+        // The screen stops, the card is drawn and encoded, the receiver is told: the card's pictures keep going a
+        // while (a receiver given one key frame then nothing keeps the last picture of the screen)…
+        assertEquals(listOf("pause", "card Paused", "receiver true 5000"), capture.trace)
+        assertFalse(capture.idleNow)
+        advanceTimeBy(CastController.CARD_SETTLE_MS - 1)
+        runCurrent()
+        assertFalse(capture.idleNow)
+        // …then nothing is encoded for the rest of the pause (a phone locked overnight): the TV keeps the card.
+        advanceTimeBy(2)
+        runCurrent()
+        assertTrue(capture.idleNow)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(capture.idleNow)
         capture.trace.clear()
         w.cast.togglePause()
         advanceUntilIdle()
-        // Encoding first, the card off, the screen, a key frame, the receiver.
+        // Encoding again, the card off, the screen, a key frame, the receiver.
         assertEquals(listOf("active", "card null", "resume", "key", "receiver false"), capture.trace)
+        assertFalse(capture.idleNow)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         w.done()
     }
@@ -1595,6 +1608,44 @@ class CastControllerTest {
         }
     }
 
+    @Test fun aHotPhoneStopsEncodingOnlyOnceTheCardWentForAWhile() = runTest {
+        // Google Cast: stopping right after the card's key frame would leave the TV on the last picture of the screen.
+        val (w, capture) = cardWorld(castLike)
+        w.host.phone.thermal.value = ThermalGovernor.CRITICAL
+        runCurrent()
+        assertTrue(capture.trace.toString(), "receiver true 5000" in capture.trace)
+        assertFalse(capture.idleNow)
+        advanceTimeBy(CastController.CARD_SETTLE_MS - 1)
+        runCurrent()
+        assertFalse(capture.idleNow)
+        advanceTimeBy(2)
+        runCurrent()
+        assertTrue(capture.idleNow)
+        // Cooler, still paused by nothing else: the screen again, encoding first.
+        capture.trace.clear()
+        w.host.phone.thermal.value = ThermalGovernor.NONE
+        advanceUntilIdle()
+        assertFalse(capture.idleNow)
+        assertEquals("active", capture.trace.first())
+        w.done()
+    }
+
+    @Test fun theHeatEndingWhileTheUserPausesBringsTheCardBack() = runTest {
+        val (w, capture) = cardWorld(castLike)
+        w.cast.togglePause()
+        advanceUntilIdle()
+        w.host.phone.thermal.value = ThermalGovernor.CRITICAL
+        advanceUntilIdle()
+        assertTrue(capture.idleNow)
+        capture.trace.clear()
+        w.host.phone.thermal.value = ThermalGovernor.NONE
+        advanceUntilIdle()
+        // The user's card again, encoded and kept coming a while, then nothing more.
+        assertEquals(listOf("active", "receiver false", "card Paused", "receiver true 5000", "idle"), capture.trace)
+        assertTrue(capture.idleNow)
+        w.done()
+    }
+
     @Test fun aLostTvGetsNoCardAndTheNewLinkGetsItAgain() = runTest {
         val w = World(this, FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(castLike)) }))
         w.host.cards = true
@@ -1620,7 +1671,9 @@ class CastControllerTest {
         assertEquals(listOf("mirror", "paused true"), w.conn().calls)
         val card = capture.trace.lastIndexOf("card Paused")
         assertTrue(capture.trace.toString(), card >= 0 && capture.trace.lastIndexOf("receiver true 5000") > card)
-        assertTrue(capture.idleNow && capture.pausedNow)
+        // The card went to the new link a while, then nothing more is encoded.
+        assertTrue(capture.pausedNow)
+        assertTrue(capture.idleNow)
         w.done()
     }
 
@@ -1631,8 +1684,10 @@ class CastControllerTest {
         capture.trace.clear()
         w.host.phone.locked.value = true
         advanceUntilIdle()
-        // The receiver takes the new card's key frame (unpaused for it), then pauses again; nothing encoded after.
+        // Encoding again (the first card had gone for its while), the receiver takes the new card (its key frame, then
+        // its pictures a while), as for the first one, then nothing more.
         assertEquals(listOf("active", "receiver false", "card Locked", "receiver true 5000", "idle"), capture.trace)
+        assertTrue(capture.idleNow)
         w.done()
     }
 
@@ -1703,7 +1758,7 @@ class CastControllerTest {
         assertEquals(PauseReason.User, w.cast.session.value?.pauseReason)
         val card = capture.trace.indexOf("card Paused")
         assertTrue(capture.trace.toString(), card >= 0 && capture.trace.lastIndexOf("receiver true 5000") > card)
-        assertTrue(capture.idleNow)
+        assertTrue(capture.trace.lastIndexOf("idle") > card)
         w.done()
     }
 
@@ -1727,8 +1782,13 @@ class CastControllerTest {
         val (w, capture) = cardWorld(castLike)
         capture.cardPts = null
         w.cast.togglePause()
+        runCurrent()
+        // The receiver is told the card shows all the same: its pictures keep going (the relay draws it again and again)
+        // a while, then nothing more.
+        assertEquals(listOf("pause", "card Paused", "receiver true card"), capture.trace)
+        assertFalse(capture.idleNow)
         advanceUntilIdle()
-        assertEquals(listOf("pause", "card Paused", "receiver true", "idle"), capture.trace)
+        assertTrue(capture.idleNow)
         assertTrue(w.journal.entries.value.any {
             it.step == CastJournal.Step.Pause && it.outcome == CastJournal.Outcome.Failed && it.detail!!.contains("not encoded in time")
         })

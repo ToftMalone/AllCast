@@ -11,6 +11,7 @@ import com.allcast.cast.ConnectionCapabilities
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorLinkStats
 import com.allcast.cast.MirrorSource
+import com.allcast.cast.PauseCard
 import com.allcast.cast.SoundSync
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.CastJournal
@@ -50,7 +51,9 @@ class GoogleCastConnection internal constructor(
 
     override val protocol: Protocol = Protocol.GoogleCast
 
-    // Paused, MirrorSession sends nothing: the capture need not encode then.
+    // Paused without the TV card, MirrorSession sends nothing: the capture need not encode then. With the card, its
+    // pictures and the silence keep going (MirrorSession.showCard), until the capture stops encoding a few seconds later
+    // (CastController.CARD_SETTLE_MS): the receiver keeps the card it shows.
     override val capabilities: ConnectionCapabilities = ConnectionCapabilities(delayedMirror = false, framesWhilePaused = false)
 
     private val _link = MutableStateFlow<LinkState>(LinkState.Connected)
@@ -280,17 +283,25 @@ class GoogleCastConnection internal constructor(
         return CastResult.Done
     }
 
-    override suspend fun setMirrorPaused(paused: Boolean, lastPictureUs: Long?): CastResult<Unit> {
+    override suspend fun setMirrorPaused(paused: Boolean, card: PauseCard?): CastResult<Unit> {
         val m = mirror ?: return CastResult.Done
-        // Paused after the TV card: returns once the receiver acknowledged its key frame (or the deadline passed).
-        val acked = m.setPaused(paused, if (paused) lastPictureUs else null).await()
-        // Not paused now: a resume cancelled the pause meanwhile (nothing to say).
-        if (paused && lastPictureUs != null && m.isPaused) {
+        if (!paused || card == null) {
+            m.setPaused(paused)
+            return CastResult.Done
+        }
+        // The TV card: its pictures and the silence keep going; this waits only to tell the journal whether the
+        // receiver has its key frame (received, which is not yet shown: the frames after it bring it on screen).
+        val received = m.showCard(card.keyFrameUs).await()
+        // The card gone meanwhile (a resume): nothing to say.
+        if (m.cardShowing) {
             context.journal(
                 CastJournal.Step.Status,
-                if (acked) CastJournal.Outcome.Ok else CastJournal.Outcome.Failed,
-                if (acked) "the receiver acknowledged the « Paused » card: nothing more is sent until the cast resumes"
-                else "the receiver did not acknowledge the « Paused » card within ${MirrorSession.PAUSE_DEADLINE_US / 1000} ms: it may keep the last picture",
+                if (received) CastJournal.Outcome.Ok else CastJournal.Outcome.Failed,
+                when {
+                    received -> "the receiver received the « Paused » card's key frame: its pictures and silence go on for a few seconds, then the TV keeps it"
+                    card.keyFrameUs == null -> "the « Paused » card's key frame was not seen in time: its pictures go on for a few seconds all the same"
+                    else -> "the receiver did not acknowledge the « Paused » card's key frame within ${MirrorSession.PAUSE_DEADLINE_US / 1000} ms: its pictures go on for a few seconds all the same"
+                },
             )
         }
         return CastResult.Done
