@@ -8,11 +8,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import com.allcast.capture.focus.UsageAccess
 import com.allcast.data.AppEntry
 import com.allcast.data.InstalledApps
+import com.allcast.data.Quality
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -93,6 +95,42 @@ class SettingsBehaviourTest {
         } finally {
             InstalledApps.override = null
             UsageAccess.override = null
+        }
+    }
+
+    /** « Max » sits next to the other qualities: tapped, it is stored and the page says what it does. */
+    @Test
+    fun maxQualityIsStoredAndExplained() {
+        val app = ApplicationProvider.getApplicationContext<FakeApp>()
+        runBlocking {
+            app.settings.setOnboardingDone(true)
+            app.settings.setQuality(Quality.Auto)
+        }
+        try {
+            val vm = MainViewModel(app)
+            vm.seedMockup()
+            vm.open(Page.Settings)
+            compose.setContent { AllcastApp(vm, rose = true, systemBars = PaddingValues(top = 32.dp, bottom = 20.dp)) }
+            compose.waitForIdle()
+            compose.onNodeWithText("Diffusion").assertIsDisplayed()
+            compose.onNodeWithText("Qualité par défaut").assertIsDisplayed()
+            // A segment is named for TalkBack (« Qualité par défaut, Max, 4 sur 4 »): the 4th, next to the others.
+            compose.onNode(hasContentDescription("Qualité par défaut", substring = true) and hasContentDescription("Max, 4 sur 4", substring = true)).performClick()
+            var stored: Quality? = null
+            var tries = 0
+            while (stored != Quality.Max && tries++ < 80) {
+                if (tries > 1) Thread.sleep(25)
+                compose.waitForIdle()
+                ShadowLooper.idleMainLooper()
+                stored = runBlocking { app.settings.settings.first().quality }
+            }
+            assertEquals(Quality.Max, stored)
+            compose.waitForIdle()
+            compose.onNodeWithText("Max\u00a0: le plus de lignes et d’images par seconde", substring = true).assertIsDisplayed()
+            // « Résolution maximale » says it does not bind Max.
+            compose.onNodeWithText("Sans effet sur Max", substring = true).assertIsDisplayed()
+        } finally {
+            runBlocking { app.settings.setQuality(Quality.Auto) }
         }
     }
 

@@ -209,7 +209,8 @@ class GoogleCastConnection internal constructor(
             maxHeight = allowed.mode.height,
             maxFps = allowed.mode.fps,
             maxBitrate = maxBitrate,
-            keyFrameIntervalS = 1,
+            maxPixelsPerSecond = allowed.pixelsPerSecond,
+            keyFrameIntervalS = KEY_FRAME_INTERVAL_S,
             canvas = Canvas.Landscape,
             audio = if (audioOffer != null) AudioCodec.Aac else null,
             audioSampleRate = audioOffer?.timebase ?: 48_000,
@@ -223,7 +224,8 @@ class GoogleCastConnection internal constructor(
         context.journal(
             CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok,
             "video: offered H.264 up to $offered; receiver allows ${allowed.mode} (${allowed.why}); " +
-                "capture sends ${v.width}×${v.height}@${v.fps} (${context.settings.quality}, max ${context.settings.maxResolution.lines} lines)",
+                "capture sends ${v.width}×${v.height}@${v.fps} (${context.settings.quality}, " +
+                if (context.settings.quality == Quality.Max) "the most the phone and the receiver allow)" else "max ${context.settings.maxResolution.lines} lines)",
         )
         // Audio is sent only as offered: AAC-LC at the offered rate and channels.
         val aac = format.audio?.takeIf {
@@ -233,8 +235,12 @@ class GoogleCastConnection internal constructor(
 
         val session = try {
             withContext(Dispatchers.IO) {
-                val socket = MirrorSession.openSocket(context.localAddress, host, answer.udpPort, context.network)
-                val out = MirrorSession.udpSender(socket)
+                val socket = MirrorSession.openSocket(
+                    context.localAddress, host, answer.udpPort, context.network, MirrorSession.sendBufferFor(maxBitrate),
+                )
+                // Sent once the session's lock is let go: a send that waits (a key frame bigger than the room left in
+                // the socket's buffer) does not hold up the receiver's acknowledgements and retransmissions.
+                val out = HeldSends.wrap(MirrorSession.udpSender(socket))
                 val ntp = NtpClock()
                 val video = StreamSender(
                     ssrc = videoOffer.ssrc, receiverSsrc = videoReceiverSsrc, payloadType = videoOffer.payloadType,
@@ -246,7 +252,10 @@ class GoogleCastConnection internal constructor(
                     payloadType = audioOffer.payloadType, crypto = FrameCrypto(audioOffer.aesKey, audioOffer.aesIvMask),
                     timebase = audioOffer.timebase, targetDelayMs = audioOffer.targetDelayMs, ntp = ntp, sendPacket = out,
                 ) else null
-                val rate = RateControl(maxBitrate, source::setBitrate)
+                // A share of what the capture's quality sends, not a figure: the first loss report lowers what is really
+                // sent, a calm link brings it back to the quality's own and no further, and a quality or heat change
+                // mid-session keeps the share (ScreenCapture.setBitrateShare).
+                val rate = RateControl(source::setBitrateShare)
                 videoDelayMs = SoundSync.videoDelayMs(syncOffsetMs)
                 val sync = SoundSync.plan(syncOffsetMs, videoDelayMs)
                 MirrorSession(
@@ -271,8 +280,15 @@ class GoogleCastConnection internal constructor(
                 "sound sync ${SoundSync.label(syncOffsetMs)}: picture stamped ${videoDelayMs} ms later, sound ${SoundSync.plan(syncOffsetMs, videoDelayMs).audioDelayMs} ms later",
             )
         }
+        val notes = LatencyNotes(videoOffer.targetDelayMs)
+        val statsFromMs = System.nanoTime() / 1_000_000
         mirrorStatsJob = context.scope.launch(Dispatchers.Default) {
-            session.stats.collect { s -> _mirrorStats.value = MirrorLinkStats(latencyMs = s.playoutDelayMs) }
+            session.stats.collect { s ->
+                _mirrorStats.value = MirrorLinkStats(latencyMs = s.playoutDelayMs)
+                for (l in notes.next(s, System.nanoTime() / 1_000_000 - statsFromMs)) {
+                    context.journal(CastJournal.Step.Status, if (l.ok) CastJournal.Outcome.Ok else CastJournal.Outcome.Failed, l.text)
+                }
+            }
         }
         val sent = withContext(Dispatchers.IO) { session.awaitFirstFrame(timing.firstFrameTimeoutMs) }
         if (!sent || mirror !== session) {
@@ -332,27 +348,33 @@ class GoogleCastConnection internal constructor(
     }
 
     /**
-     * Simple loss-driven rate control on the receiver reports (once a second): over ~10 % loss, 20 % less; under
-     * ~2 % for 5 reports in a row, 10 % more, up to the maximum.
+     * Simple loss-driven rate control on the receiver reports (once a second), as a share of the running quality's own
+     * bitrate: over ~10 % loss, 20 % less (down to [MIN_SHARE]; the capture never goes below 1 Mbit/s); under ~2 % for 5
+     * reports in a row, 10 % more, up to all of it.
      */
-    private class RateControl(private val max: Int, private val set: (Int) -> Unit) {
-        private var current = max
+    internal class RateControl(private val set: (Double) -> Unit) {
+        var share = 1.0
+            private set
         private var calm = 0
 
         fun onLoss(fraction: Int) {
             when {
                 fraction > 26 -> {
                     calm = 0
-                    val next = maxOf(MIN_VIDEO_BITRATE, current * 4 / 5)
-                    if (next != current) { current = next; set(next) }
+                    val next = maxOf(MIN_SHARE, share * 0.8)
+                    if (next != share) { share = next; set(next) }
                 }
-                fraction < 5 -> if (++calm >= 5 && current < max) {
+                fraction < 5 -> if (++calm >= 5 && share < 1.0) {
                     calm = 0
-                    current = minOf(max, current * 11 / 10)
-                    set(current)
+                    share = minOf(1.0, share * 1.1)
+                    set(share)
                 }
                 else -> calm = 0
             }
+        }
+
+        companion object {
+            const val MIN_SHARE = 0.1
         }
     }
 
@@ -374,12 +396,23 @@ class GoogleCastConnection internal constructor(
         /** Above 1080 lines: twice the bits (Open Screen scales its maximum with the size, `effective_bit_rate`). */
         const val MAX_VIDEO_BITRATE_UHD = 20_000_000
 
-        /** What is offered when the capture does not say what it can make: the settings alone, at most 1080p. */
+        /**
+         * What is offered when the capture does not say what it can make: the settings alone, at most 1080p (« Max »:
+         * 1080p60, whatever « Résolution maximale » says).
+         */
         internal fun fallbackCeiling(settings: AppSettings): VideoMode {
-            val (w, h) = if (settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
-            return VideoMode(w, h, if (settings.quality == Quality.Smooth) 60 else 30)
+            val max = settings.quality == Quality.Max
+            val (w, h) = if (max || settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
+            return VideoMode(w, h, if (max || settings.quality == Quality.Smooth) 60 else 30)
         }
         const val MIN_VIDEO_BITRATE = 1_000_000
+        /**
+         * A key frame every this many seconds, as a safety net: a key frame is a burst several times a frame's size that
+         * comes late at the receiver, and receivers built on Open Screen ask for one when they need it (PLI), as a new
+         * subscriber, a resume or a refused frame do; older receivers recover by NACK only and may never ask, so a lost
+         * frame there freezes the picture until the next one. 2 s: half the old bursts (1 s), a freeze of 2 s at most.
+         */
+        const val KEY_FRAME_INTERVAL_S = 2
         const val VOLUME_TIMEOUT_MS = 3_000L
     }
 }

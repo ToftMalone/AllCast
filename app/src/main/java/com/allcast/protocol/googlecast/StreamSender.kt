@@ -10,8 +10,14 @@ import java.security.SecureRandom
  *   before a round trip since they were last sent), and the receiver's checkpoint and CST2 ACKs free them;
  * - a « kickstart » re-sends the last packet of the newest frame when the receiver has not acknowledged it for a
  *   while (it may have lost the frame's tail and not know the frame exists);
- * - RTCP: a Sender Report on request ([senderReport]); receiver reports give the round-trip time, Cast feedback the
- *   receiver's playout delay, PLI asks for a key frame.
+ * - a frame is refused when the media already in flight (sent, not acknowledged up to the receiver's checkpoint) spans
+ *   more than [maxInFlightUs] plus the round trip and a NACK's turn ([inFlightBudgetUs]; Open Screen's
+ *   `MAX_DURATION_IN_FLIGHT`, looser here: our frames are refused after they were encoded, which costs a key frame),
+ *   and only once the round trip is measured (a receiver whose acknowledgements are not timed yet is not judged): on a
+ *   link that stalls, the picture skips ahead instead of running late;
+ * - RTCP: a Sender Report on request ([senderReport]), and one in front of the frames sent while the round trip is not
+ *   known yet (the receiver times nothing before it has one: Open Screen's sender does the same); receiver reports give
+ *   the round-trip time, Cast feedback the receiver's playout delay, PLI asks for a key frame.
  *
  * Not thread-safe: [MirrorSession] calls it under its own lock.
  */
@@ -41,6 +47,31 @@ class StreamSender(
     }
 
     private val history = HashMap<Long, Pending>()
+    /**
+     * The media time sent up to each frame (µs since the first, each step between frames at most
+     * [MAX_FRAME_STEP_US]: a still screen or a pause does not count), by frame id modulo its size.
+     */
+    private val mediaUs = LongArray(256)
+
+    /** Frames refused because too much media was in flight ([maxInFlightUs]). */
+    var refusedInFlight = 0L
+        private set
+
+    /** The most media that may be in flight (µs) on a link with no delay: [IN_FLIGHT_BUDGETS] times the playout delay. */
+    val maxInFlightUs: Long get() = maxOf(targetDelayMs * 1000L * IN_FLIGHT_BUDGETS, MIN_IN_FLIGHT_US)
+
+    /**
+     * The media allowed in flight now (µs): [maxInFlightUs], plus the round trip (an acknowledgement takes it to come
+     * back) and [NACK_TURN_US] (a lost packet's NACK and its retransmission); null while the round trip is not measured.
+     */
+    val inFlightBudgetUs: Long? get() = if (roundTripUs > 0) maxInFlightUs + roundTripUs + NACK_TURN_US else null
+
+    /** What the first refusal in flight found (for the journal), null before one. */
+    var firstRefusal: String? = null
+        private set
+
+    /** When the receiver's checkpoint last moved (µs; the first frame's send time before it ever did). */
+    private var checkpointMovedUs = 0L
     private var sequence = random.nextInt(0x10000)
 
     var lastEnqueuedFrameId = -1L
@@ -91,13 +122,35 @@ class StreamSender(
 
     /**
      * Sends a frame. [referenceUs] is its capture time (monotonic µs), [rtpTimestamp] its RTP time. Returns false
-     * when it was not sent: too many frames are waiting for acknowledgement (`kMaxUnackedFrames`), or it is too big.
+     * when it was not sent: too many frames are waiting for acknowledgement (`kMaxUnackedFrames`), too much media is
+     * in flight ([maxInFlightUs]), or it is too big. With [reportFirst], a Sender Report goes in front of its packets
+     * while the round trip is not known yet (at most every [EARLY_REPORT_INTERVAL_US]).
      */
-    fun enqueue(data: ByteArray, rtpTimestamp: Long, referenceUs: Long, key: Boolean, nowUs: Long): Boolean {
+    fun enqueue(data: ByteArray, rtpTimestamp: Long, referenceUs: Long, key: Boolean, nowUs: Long, reportFirst: Boolean = false): Boolean {
         val frameId = lastEnqueuedFrameId + 1
         if (frameId - checkpointFrameId > MAX_UNACKED_FRAMES) return false
         val count = CastRtp.packetCount(data.size)
         if (count < 0) return false
+        val media = if (hasFrames) {
+            val stepUs = (rtpTimestamp - lastRtpTimestamp).coerceAtLeast(0) * 1_000_000L / timebase
+            mediaUs[(lastEnqueuedFrameId and 0xFF).toInt()] + minOf(stepUs, MAX_FRAME_STEP_US)
+        } else 0L
+        // In flight: from the first frame the receiver has not checked in (the checkpoint's next) to this one.
+        val oldest = checkpointFrameId + 1
+        val budget = inFlightBudgetUs
+        val span = if (oldest <= lastEnqueuedFrameId) media - mediaUs[(oldest and 0xFF).toInt()] else 0L
+        if (budget != null && span > budget) {
+            refusedInFlight++
+            if (firstRefusal == null) {
+                firstRefusal = "${span / 1000} ms of media in flight past the ${budget / 1000} ms allowed " +
+                    "(${maxInFlightUs / 1000} + round trip ${roundTripUs / 1000} + ${NACK_TURN_US / 1000}); " +
+                    "${lastEnqueuedFrameId - checkpointFrameId} frames not checked in, the receiver's checkpoint last moved " +
+                    "${(nowUs - checkpointMovedUs) / 1000} ms ago"
+            }
+            return false
+        }
+        if (!hasFrames) checkpointMovedUs = nowUs
+        mediaUs[(frameId and 0xFF).toInt()] = media
         val encrypted = crypto.crypt(frameId, data)
         val p = Pending(frameId, rtpTimestamp and 0xFFFFFFFFL, key, if (key) frameId else frameId - 1, encrypted, count)
         history[frameId] = p
@@ -106,9 +159,13 @@ class StreamSender(
         lastRtpTimestamp = rtpTimestamp
         lastReferenceUs = referenceUs
         hasFrames = true
+        if (reportFirst && roundTripUs == 0L && nowUs - lastReportUs >= EARLY_REPORT_INTERVAL_US) senderReport(nowUs)?.let(sendPacket)
         for (i in 0 until count) send(p, i, nowUs)
         return true
     }
+
+    /** When the last Sender Report was made (µs), Long.MIN_VALUE / 2 before the first. */
+    private var lastReportUs = Long.MIN_VALUE / 2
 
     private fun send(p: Pending, packetId: Int, nowUs: Long) {
         val packet = CastRtp.packet(
@@ -135,6 +192,7 @@ class StreamSender(
         if (!hasFrames) return null
         val rtp = lastRtpTimestamp + (nowUs - lastReferenceUs) * timebase / 1_000_000L
         val t = ntp.ntp(nowUs)
+        lastReportUs = nowUs
         reportTimes[NtpClock.reportId(t)] = nowUs
         while (reportTimes.size > 16) reportTimes.remove(reportTimes.keys.first())
         return CastRtcp.senderReport(ssrc, t, rtp and 0xFFFFFFFFL, packetCount and 0xFFFFFFFFL, octetCount and 0xFFFFFFFFL)
@@ -175,6 +233,7 @@ class StreamSender(
         }
         r.checkpointFrameId?.let { cp ->
             if (cp <= lastEnqueuedFrameId) {
+                if (cp > checkpointFrameId) checkpointMovedUs = nowUs
                 while (checkpointFrameId < cp) {
                     checkpointFrameId++
                     history.remove(checkpointFrameId)
@@ -224,5 +283,18 @@ class StreamSender(
     companion object {
         /** Open Screen `kMaxUnackedFrames`: the 8-bit frame ids on the wire cannot span more. */
         const val MAX_UNACKED_FRAMES = 120
+        /** Open Screen `kMaxUnpausedFrameDuration`: a longer step between two frames counts as this much in flight. */
+        const val MAX_FRAME_STEP_US = 50_000L
+        /**
+         * Media in flight allowed, in playout delays (100 ms: 300 ms). Open Screen allows 2/3 of one (at least 81.7
+         * ms), but it skips a frame before encoding it; here a refused frame stops the picture until the next key
+         * frame, so only a link that really stalls (far past what the receiver could still play on time) refuses.
+         */
+        const val IN_FLIGHT_BUDGETS = 3
+        const val MIN_IN_FLIGHT_US = 250_000L
+        /** A lost packet's turn on top of the round trip: the receiver's NACK, then its retransmission (µs). */
+        const val NACK_TURN_US = 100_000L
+        /** While the round trip is unknown, a Sender Report goes in front of a frame at most this often. */
+        const val EARLY_REPORT_INTERVAL_US = 50_000L
     }
 }

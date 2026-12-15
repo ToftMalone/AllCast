@@ -209,9 +209,17 @@ class AudioCapture(
             buf.put(pcm)
             encoder.queueInputBuffer(inIndex, 0, pcm.size, ptsUs, 0)
         }
-        while (true) {
-            val out = encoder.dequeueOutputBuffer(info, 0)
-            if (out < 0) break
+        // An output is waited for a little (the encoder works on its own thread: polled at once, an encoder that gives
+        // each block's frame back at once would give it only with the next block, 21 ms later); once one came, the rest,
+        // already there, is taken without waiting. An AAC encoder that holds a frame or two (its own delay) has the
+        // previous block's frame ready: no wait at all, and no gain either.
+        var waitUs = if (inIndex >= 0) OUTPUT_WAIT_US else 0L
+        var turns = 0
+        while (turns++ < MAX_OUTPUT_TURNS) {
+            val out = encoder.dequeueOutputBuffer(info, waitUs)
+            if (out == MediaCodec.INFO_TRY_AGAIN_LATER) break
+            if (out < 0) continue // format or buffers changed
+            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) waitUs = 0
             val buf = encoder.getOutputBuffer(out)
             if (buf != null && info.size > 0) {
                 buf.position(info.offset)
@@ -245,5 +253,9 @@ class AudioCapture(
         const val FRAME_BYTES = 1024 * 2 * 2
         const val RETRY_NS = 2_000_000_000L
         const val MAX_TOLD = 20
+        /** How long an output is waited for once a block is queued (µs), until the first one comes. */
+        const val OUTPUT_WAIT_US = 5_000L
+        /** Outputs taken after one block at most (there are one or two). */
+        const val MAX_OUTPUT_TURNS = 8
     }
 }

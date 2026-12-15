@@ -92,7 +92,7 @@ class LiveScreenTest {
         @Volatile private var running = true
         private val keyNow = java.util.concurrent.atomic.AtomicBoolean(true)
         override fun requestKeyFrame() { keyNow.set(true) }
-        override fun setBitrate(bitsPerSecond: Int) {}
+        override fun setBitrateShare(share: Double) {}
         fun stop() { running = false }
         override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
             this.request = request

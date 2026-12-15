@@ -60,7 +60,7 @@
     <string name="help_lost_1">La TV ne répond plus : elle est peut-être passée en veille, ou le téléphone ou la TV a quitté le Wi-Fi. Allcast réessaie de lui-même ; « Se reconnecter » réessaie tout de suite. Avec deux TV, l’autre continue, et chacune a son propre « Se reconnecter ».</string>
     <string name="help_lost_2">Une TV qui redémarre avec une autre adresse y est retrouvée. Si l’échec persiste, rapprochez-vous de la box, puis copiez le journal technique pour le développeur.</string>
     <string name="help_slow_title">Image saccadée ou en retard</string>
-    <string name="help_slow_1">L’image passe par votre Wi-Fi : une liaison faible la rend saccadée. Si vous avez choisi « Fluide » ou « Haute qualité » sur la page de la diffusion, revenez à « Auto », ou fermez ce qui charge le réseau.</string>
+    <string name="help_slow_1">L’image passe par votre Wi-Fi : une liaison faible la rend saccadée. Si vous avez choisi « Fluide », « Haute qualité » ou « Max » sur la page de la diffusion, revenez à « Auto », ou fermez ce qui charge le réseau.</string>
     <string name="help_slow_2">Les infos techniques montrent la liaison Wi-Fi du téléphone : bande, signal, débit et norme. Si elle est faible, rapprochez-vous de la box ou utilisez son réseau 5 GHz.</string>
     <string name="help_slow_3">Un téléphone chaud envoie moins d’images exprès, et la page de la diffusion le dit. Avec deux TV, l’image est celle qu’accepte la TV la moins capable.</string>
     <string name="help_single_app_title">Une seule appli ou l’écran entier</string>

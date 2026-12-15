@@ -134,6 +134,7 @@ object CastStreaming {
             add(width to height)
             // Smaller 16:9 sizes the receiver may prefer (Chrome offers several): an Open Screen receiver decodes the
             // largest offered size within its own limit (receiver_session.cc `SelectDecodeResolution`).
+            if (height > 1440) add(2560 to 1440)
             if (height > 1080) add(1920 to 1080)
             if (height > 720) add(1280 to 720)
         }

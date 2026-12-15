@@ -13,6 +13,7 @@ import android.graphics.Paint
 import androidx.compose.ui.graphics.asImageBitmap
 import com.allcast.data.AppEntry
 import com.allcast.data.AppSettings
+import com.allcast.data.Quality
 import com.allcast.data.InstalledApps
 import com.allcast.model.Protocol
 import com.allcast.data.ThemeMode
@@ -75,6 +76,14 @@ class SettingsScreenshotTest {
     @Test
     @Config(qualifiers = "+h1980dp-night")
     fun reglagesSombre() = compose.shot("Reglages-sombre", dark = true, nav = settings, setup = ::mockup)
+
+    /** « Max » selected (the owner's request, not in the mockup): its subtitle, and « Résolution maximale »'s. */
+    @Test
+    @Config(qualifiers = "+h1980dp")
+    fun reglagesMax() = compose.shot("Reglages-max", nav = settings) {
+        settingsAs(usageAccess = true)
+        runBlocking { ApplicationProvider.getApplicationContext<FakeApp>().settings.setQuality(Quality.Max) }
+    }
 
     /** « Photos en plein écran sur la TV » on, without usage access: the row says why and opens Android's settings. */
     @Test

@@ -65,10 +65,10 @@ class AccessibilityTest {
 
     @Test fun eachSegmentSaysItsControlAndItsPlace() {
         start { it.open(Page.Settings) }
-        compose.onNodeWithContentDescription("Qualité par défaut, Auto, 1 sur 3")
+        compose.onNodeWithContentDescription("Qualité par défaut, Auto, 1 sur 4")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsSelected()
-        compose.onNodeWithContentDescription("Qualité par défaut, Fluide, 2 sur 3").assertIsNotSelected()
+        compose.onNodeWithContentDescription("Qualité par défaut, Fluide, 2 sur 4").assertIsNotSelected()
         // The label itself is not read a second time.
         compose.onNodeWithText("Fluide").assertDoesNotExist()
     }

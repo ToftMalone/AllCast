@@ -1,6 +1,9 @@
 package com.allcast.protocol.googlecast
 
 import com.allcast.cast.VideoMode
+import com.allcast.data.AppSettings
+import com.allcast.data.MaxResolution
+import com.allcast.data.Quality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,14 +49,27 @@ class CastVideoLimitsTest {
         assertEquals(VideoMode(1920, 1080, 30), CastVideoLimits.of(answer(video(null, null, 30.0)), uhd60).mode)
     }
 
-    @Test fun pixelRateLowersTheRateFirstThenTheSize() {
-        // 4K at 30 fits 3840 × 2160 × 30; 60 does not: 30.
-        val r = CastVideoLimits.of(answer(video(3840, 2160, 60.0, 3840.0 * 2160 * 30)), uhd60)
-        assertEquals(VideoMode(3840, 2160, 30), r.mode)
-        // 1080p30's pixel rate: 1080p at 30.
-        val s = CastVideoLimits.of(answer(video(3840, 2160, 60.0, 1920.0 * 1080 * 30)), uhd60)
-        assertEquals(30, s.mode.fps)
-        assertTrue(s.mode.toString(), s.mode.width <= 1920 && s.mode.height <= 1080 && s.mode.height >= 1072)
+    @Test fun pixelRateIsPassedNotApplied() {
+        // 1080p30's pixel rate on a 4K60 decoder: the size and the rate stay bounds each, the pixel rate goes to the
+        // capture (StreamRequest.maxPixelsPerSecond), which splits it as the quality wants (720p60 or 1080p30).
+        val r = CastVideoLimits.of(answer(video(3840, 2160, 60.0, 1920.0 * 1080 * 30)), uhd60)
+        assertEquals(uhd60, r.mode)
+        assertEquals(1920.0 * 1080 * 30, r.pixelsPerSecond!!, 0.0)
+        assertTrue(r.why, r.why.contains("maxPixelsPerSecond 62208000"))
+    }
+
+    @Test fun noPixelRateStatedMeansFourKThirtyAtMost() {
+        // A 4K60 panel says nothing of its H.264 decoder's rate: 4K30's pixel rate (level 5.1) bounds it, so the capture
+        // sends 4K30 or 1440p60, never 4K60.
+        val r = CastVideoLimits.of(answer(video(3840, 2160, 60.0), CastStreaming.Display(3840, 2160, 60.0)), uhd60)
+        assertEquals(uhd60, r.mode)
+        assertEquals(3840.0 * 2160 * 30, r.pixelsPerSecond!!, 0.0)
+        assertTrue(r.why, r.why.contains("no maxPixelsPerSecond: at most 248832000 pixels/s"))
+        // A receiver that states 4K60's rate gets it.
+        assertEquals(3840.0 * 2160 * 60, CastVideoLimits.of(answer(video(3840, 2160, 60.0, 3840.0 * 2160 * 60)), uhd60).pixelsPerSecond!!, 0.0)
+        // Under it (1080p60), nothing is said.
+        val hd = CastVideoLimits.of(answer(video(1920, 1080, 60.0)), uhd60)
+        assertTrue(hd.why, "no maxPixelsPerSecond" !in hd.why)
     }
 
     @Test fun answerDisplayAndPixelRateAreRead() {
@@ -79,7 +95,15 @@ class CastVideoLimitsTest {
 
     @Test fun theOfferListsSmallerSizesUnderFourK() {
         val o = CastStreaming.offer(1, 3840, 2160, 60, 20_000_000, audio = false)
-        assertEquals(listOf(3840 to 2160, 1920 to 1080, 1280 to 720), o.video!!.resolutions)
+        assertEquals(listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720), o.video!!.resolutions)
+        assertEquals(listOf(2560 to 1440, 1920 to 1080, 1280 to 720), CastStreaming.offer(1, 2560, 1440, 60, 20_000_000, audio = false).video!!.resolutions)
+        assertEquals(listOf(1920 to 1080, 1280 to 720), CastStreaming.offer(1, 1920, 1080, 60, 10_000_000, audio = false).video!!.resolutions)
         assertEquals("60000/1000", o.video!!.toJson()["maxFrameRate"])
+    }
+
+    @Test fun theFallbackOfferForMaxIs1080p60() {
+        assertEquals(VideoMode(1920, 1080, 60), GoogleCastConnection.fallbackCeiling(AppSettings(quality = Quality.Max, maxResolution = MaxResolution.P720)))
+        assertEquals(VideoMode(1280, 720, 60), GoogleCastConnection.fallbackCeiling(AppSettings(quality = Quality.Smooth, maxResolution = MaxResolution.P720)))
+        assertEquals(VideoMode(1920, 1080, 30), GoogleCastConnection.fallbackCeiling(AppSettings(quality = Quality.High, maxResolution = MaxResolution.P2160)))
     }
 }

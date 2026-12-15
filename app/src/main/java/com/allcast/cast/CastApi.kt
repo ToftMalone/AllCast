@@ -255,6 +255,11 @@ data class StreamRequest(
     val maxFps: Int = 60,
     /** bit/s */
     val maxBitrate: Int = 20_000_000,
+    /**
+     * The most pixels per second the receiver decodes (width × height × fps), null when it does not say: a budget the
+     * capture splits between lines and rate as the Qualité setting wants (720p60 or 1080p30 from the same budget).
+     */
+    val maxPixelsPerSecond: Double? = null,
     /** Key frame every this many seconds (an HLS segment's length; 1-2 s for low latency). */
     val keyFrameIntervalS: Int = 2,
     val canvas: Canvas = Canvas.Landscape,
@@ -302,13 +307,17 @@ interface MirrorSource {
     /** A key frame soon (a receiver lost packets or a new reader joined). */
     fun requestKeyFrame()
 
-    /** Changes the target bitrate on the fly (congestion control), within the request's maximum. */
-    fun setBitrate(bitsPerSecond: Int)
+    /**
+     * Congestion control: the encoder sends [share] (0 to 1) of the running quality's own bitrate, within the request's
+     * maximum, at once and after any restart of the encoder (a quality or heat change) until told otherwise.
+     */
+    fun setBitrateShare(share: Double)
 
     /**
      * The largest landscape frame and the highest rate this capture could make for a receiver that took anything,
      * whatever the Qualité setting becomes during the session: the « Résolution maximale » setting, the phone's encoder
-     * and its screen (never upscaled past 1080 lines) decide it. What a protocol offers; null: not known (1080p30).
+     * and its screen (never upscaled past 1080 lines) decide it, and « Max »'s own reach when it is the quality as this is
+     * read. What a protocol offers; null: not known (1080p30).
      */
     val ceiling: VideoMode? get() = null
 

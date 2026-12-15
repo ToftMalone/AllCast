@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 enum class ThemeMode { System, Light, Dark }
 
 /** Image quality of a screen session: Auto adapts to the Wi-Fi. */
-enum class Quality { Auto, Smooth, High }
+enum class Quality { Auto, Smooth, High, Max }
 
 /** Highest resolution sent to a TV. */
 enum class MaxResolution(val lines: Int) { P720(720), P1080(1080), P2160(2160) }

@@ -570,6 +570,9 @@ class CastController(
         capture.soundCarried?.let { carried ->
             run.scope.launch { carried.collect { c -> _session.update { it?.copy(soundCarried = c) } } }
         }
+        capture.reach?.let { reach ->
+            run.scope.launch { reach.collect { r -> _session.update { it?.copy(reach = r) } } }
+        }
         run.scope.launch {
             capture.protectedContent.collect { prot ->
                 _session.update { s ->

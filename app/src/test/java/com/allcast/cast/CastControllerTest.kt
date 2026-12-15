@@ -88,7 +88,7 @@ class CastControllerTest {
             return CastResult.Ok(StreamFormat(MuxFixtures.video, MuxFixtures.audio))
         }
         override fun requestKeyFrame() { keyFrames++; trace += "key" }
-        override fun setBitrate(bitsPerSecond: Int) = Unit
+        override fun setBitrateShare(share: Double) = Unit
         /** setPaused and the heat steps that restart the encoder, in order. */
         val ops = ArrayList<String>()
         override fun setPaused(paused: Boolean) {

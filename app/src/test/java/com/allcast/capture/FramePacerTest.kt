@@ -69,4 +69,22 @@ class FramePacerTest {
         assertEquals(drawn.map { it.pts }.sorted(), drawn.map { it.pts })
         assertEquals(drawn.size, drawn.map { it.pts }.distinct().size)
     }
+
+    @Test fun a90HzScreenGives60Fps() {
+        // Before, a frame that came too soon waited half a frame past its turn, and a 90 Hz screen gave 45 fps.
+        val drawn = play(60, screen(90, 91))
+        assertEquals(61, drawn.size)
+        // Each picture goes at its turn at the latest, none more than one of the screen's frames old.
+        assertTrue(drawn.zipWithNext().all { (a, b) -> b.pts - a.pts >= 1_000_000_000L / 60 - FramePacer.SLACK_NS })
+        assertTrue(drawn.all { it.pts - it.stamp < 1_000_000_000L / 90 })
+    }
+
+    @Test fun aLoneChangeWaitsOnlyUntilItsTurn() {
+        // 60 fps: the screen changes 5 ms after the last picture, then stays still. It goes at its turn (16.7 ms), not
+        // half a frame later; the timer fires within the margin after it.
+        val pacer = FramePacer(1_000_000_000L / 60)
+        pacer.drawn(1_000_000_000L)
+        val wait = pacer.waitMs(1_005_000_000L)
+        assertTrue("waited $wait ms", wait in 12..17)
+    }
 }

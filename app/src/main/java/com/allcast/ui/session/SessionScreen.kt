@@ -63,6 +63,10 @@ import com.allcast.model.Endpoint
 import com.allcast.model.PauseReason
 import com.allcast.model.HelpTopic
 import com.allcast.model.PrivateGuard
+import com.allcast.capture.QualityPolicy
+import com.allcast.capture.VideoEncoder
+import com.allcast.model.QualityReach
+import com.allcast.model.ReachLimit
 import com.allcast.ui.help.HelpLink
 import com.allcast.model.TvCard
 import com.allcast.capture.TvCardArt
@@ -225,7 +229,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 },
             )
         }
-        PauseBanner(session, vm::openHelp)
+        PauseBanner(session, settings.quality, vm::openHelp)
         // The lock screen's, the heat's and the hidden app's pauses end on their own: no Reprendre for them.
         val canToggle = session.pauseReason.let { it == null || it == PauseReason.User || it == PauseReason.Call }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -256,6 +260,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 sync = settings.soundSyncMs,
                 syncApplied = session.soundSync,
                 onSync = vm::setSoundSync,
+                reach = session.reach,
             )
         }
         val wifiLink by vm.wifiLink.collectAsStateWithLifecycle()
@@ -276,7 +281,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
  * an exit animation: the private app's name never stays on the (mirrored) page after it left.
  */
 @Composable
-private fun PauseBanner(session: ScreenSession, onHelp: (HelpTopic) -> Unit) {
+private fun PauseBanner(session: ScreenSession, quality: Quality, onHelp: (HelpTopic) -> Unit) {
     val warning = AllcastTheme.protocols.warning
     // What the TV shows instead, and why the frozen picture stays: Help's « What the TV shows during a pause ».
     val pausedHelp: @Composable () -> Unit = {
@@ -350,7 +355,15 @@ private fun PauseBanner(session: ScreenSession, onHelp: (HelpTopic) -> Unit) {
             TintedBanner(
                 Sym.Speed,
                 S(R.string.session_heat_title),
-                S(if (session.heatStep >= 2) R.string.session_heat_body_lines else R.string.session_heat_body_fps),
+                S(
+                    when {
+                        session.heatStep >= 2 -> R.string.session_heat_body_lines
+                        // « Max » above 1080p at more than 30 fps loses lines first, its rate kept (QualityPolicy).
+                        quality == Quality.Max && session.reach?.let { QualityPolicy.heatDropsLines(it.lines, it.fps) } == true ->
+                            R.string.session_heat_body_size
+                        else -> R.string.session_heat_body_fps
+                    },
+                ),
                 warning,
                 live,
             )
@@ -427,7 +440,7 @@ private fun rememberElapsed(session: ScreenSession): Long {
 }
 
 /**
- * « Qualité » (Auto / Fluide / Haute qualité), « Son sur la TV » and, while the sound goes to the TV, « Synchro du
+ * « Qualité » (Auto / Fluide / Haute qualité / Max), « Son sur la TV » and, while the sound goes to the TV, « Synchro du
  * son » ([sync] ms, by [SoundSync.STEP_MS]; [syncApplied]: how the running stream took it). Without RECORD_AUDIO
  * ([needsPermission]) the switch shows off and says why; turning it on asks for the permission.
  */
@@ -441,18 +454,35 @@ private fun CastSettingsCard(
     sync: Int = 0,
     syncApplied: SyncApply? = null,
     onSync: (Int) -> Unit = {},
+    reach: QualityReach? = null,
 ) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
+    // « Max » says 4K only where this phone can make it (as Settings).
+    val context = LocalContext.current
+    val can4k = remember { VideoEncoder.canMake4k(context) }
     SectionCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(top = 12.dp, bottom = 14.dp)) {
             Text(S(R.string.session_quality), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
             Text(
-                S(
+                // « Max » says what it got with this TV and phone, and what kept it from more, once the capture knows.
+                if (quality == Quality.Max && reach != null) {
+                    S(
+                        when (reach.by) {
+                            ReachLimit.Tv -> R.string.session_quality_reach_tv
+                            ReachLimit.Phone -> R.string.session_quality_reach_phone
+                            ReachLimit.Both -> R.string.session_quality_reach_both
+                            ReachLimit.Offer -> R.string.session_quality_reach_offer
+                            ReachLimit.Top -> R.string.session_quality_reach_top
+                        },
+                        reach.lines, reach.fps,
+                    )
+                } else S(
                     when (quality) {
                         Quality.Auto -> R.string.session_quality_hint
                         Quality.Smooth -> R.string.session_quality_hint_smooth
                         Quality.High -> R.string.session_quality_hint_high
+                        Quality.Max -> if (can4k) R.string.session_quality_hint_max else R.string.session_quality_hint_max_hd
                     },
                 ),
                 style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
@@ -461,6 +491,7 @@ private fun CastSettingsCard(
                     Segment(Quality.Auto, S(R.string.session_quality_auto)),
                     Segment(Quality.Smooth, S(R.string.session_quality_smooth)),
                     Segment(Quality.High, S(R.string.session_quality_high)),
+                    Segment(Quality.Max, S(R.string.session_quality_max)),
                 ),
                 selected = quality,
                 onSelect = onQuality,

@@ -138,6 +138,9 @@ fun SettingsScreen(vm: MainViewModel) {
             // Diffusion.
             SettingsSectionHeader(S(R.string.settings_section_cast))
             SettingsGroup {
+                // 4K only where this phone can make it (its encoder, its screen's lines); else a stored 4K reads 1080p.
+                val context = LocalContext.current
+                val can4k = remember { VideoEncoder.canMake4k(context) }
                 SettingsRow(
                     0, 6, Sym.HighQuality, S(R.string.settings_quality),
                     S(
@@ -145,6 +148,7 @@ fun SettingsScreen(vm: MainViewModel) {
                             Quality.Auto -> R.string.settings_quality_sub
                             Quality.Smooth -> R.string.settings_quality_sub_smooth
                             Quality.High -> R.string.settings_quality_sub_high
+                            Quality.Max -> if (can4k) R.string.settings_quality_sub_max else R.string.settings_quality_sub_max_hd
                         },
                     ),
                     bottom = {
@@ -153,6 +157,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                 Segment(Quality.Auto, S(R.string.settings_quality_auto)),
                                 Segment(Quality.Smooth, S(R.string.settings_quality_smooth)),
                                 Segment(Quality.High, S(R.string.settings_quality_high)),
+                                Segment(Quality.Max, S(R.string.settings_quality_max)),
                             ),
                             selected = settings.quality,
                             onSelect = { v -> vm.updateSettings { setQuality(v) } },
@@ -162,12 +167,16 @@ fun SettingsScreen(vm: MainViewModel) {
                         )
                     },
                 )
-                // 4K only where this phone can make it (its encoder, its screen's lines); else a stored 4K reads 1080p.
-                val context = LocalContext.current
-                val can4k = remember { VideoEncoder.canMake4k(context) }
                 SettingsRow(
                     1, 6, Sym.AspectRatio, S(R.string.settings_resolution),
-                    S(if (can4k) R.string.settings_resolution_sub_4k else R.string.settings_resolution_sub),
+                    S(
+                        when {
+                            // « Max » sends the most the phone and the TV allow, whatever this says.
+                            settings.quality == Quality.Max -> R.string.settings_resolution_sub_max
+                            can4k -> R.string.settings_resolution_sub_4k
+                            else -> R.string.settings_resolution_sub
+                        },
+                    ),
                     bottom = {
                         SegmentedControl(
                             options = listOfNotNull(

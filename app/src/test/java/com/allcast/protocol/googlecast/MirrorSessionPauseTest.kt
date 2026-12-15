@@ -44,6 +44,13 @@ class MirrorSessionPauseTest {
         session.onRtcp(ByteArray(b.size) { b[it].toByte() })
     }
 
+    /** The same for the sound stream (a receiver acknowledges it too: unacknowledged, it stops at 300 ms in flight). */
+    private fun ackAudio() {
+        val cp = audio.lastFrameId.toInt() and 0xFF
+        val b = listOf(0x80 or 15, 206, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 'C'.code, 'A'.code, 'S'.code, 'T'.code, cp, 0, 0, 100)
+        session.onRtcp(ByteArray(b.size) { b[it].toByte() })
+    }
+
     @Test fun theCardKeepsComingAfterItsKeyFrameIsAcknowledged() {
         v(0, key = true)
         v(33_000)
@@ -73,9 +80,11 @@ class MirrorSessionPauseTest {
             v(100_000 + i * 100_000L)
             assertTrue("card picture $i", videoPackets.size > sent)
             assertEquals(3L + i, video.lastFrameId)
+            ack(video.lastFrameId.toInt() and 0xFF)
             val sound = audioPackets.size
             a(100_000 + i * 100_000L + 10_000)
             assertTrue("silence $i", audioPackets.size > sound)
+            ackAudio()
         }
         assertEquals(keyRequests, 0)
     }

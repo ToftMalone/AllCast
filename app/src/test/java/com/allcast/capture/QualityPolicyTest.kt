@@ -1,9 +1,12 @@
 package com.allcast.capture
 
+import android.media.MediaCodecInfo.CodecProfileLevel
 import com.allcast.cast.Canvas
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
+import com.allcast.model.QualityReach
+import com.allcast.model.ReachLimit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -97,10 +100,16 @@ class QualityPolicyTest {
         assertEquals(VideoMode(3840, 2160, 60), QualityPolicy.ceiling(1440, 3200, 2160, all))
         assertEquals(VideoMode(1920, 1080, 60), QualityPolicy.ceiling(1440, 3200, 1080, all))
         assertEquals(VideoMode(1280, 720, 60), QualityPolicy.ceiling(1440, 3200, 720, all))
+        // « Max » is in it only when it is the quality at the start: the encoder's and the screen's most, whatever
+        // « Résolution maximale » says; no other quality offers 4K60 at 20 Mbit/s to a receiver.
+        assertEquals(VideoMode(3840, 2160, 60), QualityPolicy.ceiling(1440, 3200, 720, all, withMax = true))
+        assertEquals(VideoMode(3840, 2160, 60), QualityPolicy.ceiling(1440, 3200, 1080, all, withMax = true))
         // 60 fps nowhere: the ceiling says 30.
         assertEquals(VideoMode(3840, 2160, 30), QualityPolicy.ceiling(1440, 3200, 2160, caps(2160) { 30 }))
         // An encoder without 4K: 1440 at most.
         assertEquals(1440, QualityPolicy.ceiling(1440, 3200, 2160, caps(1440) { 60 }).height)
+        // The encoder's limits unknown: 1080p60, as before.
+        assertEquals(VideoMode(1920, 1080, 60), QualityPolicy.ceiling(1440, 3200, 1080))
     }
 
     @Test fun fourKIsOfferedOnlyWhenItCanHappen() {
@@ -145,5 +154,159 @@ class QualityPolicyTest {
         // An encoder that falls back to 30 fps for « Fluide »: the heat halves that 30, down to 15.
         val smooth30 = QualityPolicy.config(1080, 2400, StreamRequest(maxFps = 60), Quality.Smooth, 1080, caps(2160) { 30 }, heat = 1)
         assertEquals(15, smooth30.fps)
+    }
+
+    // « Max »: the most lines and frames per second the encoder, the screen and the receiver allow together.
+
+    private val uhd60 = StreamRequest(maxWidth = 3840, maxHeight = 2160, maxFps = 60)
+
+    private fun EncoderConfig.mode() = VideoMode(width, height, fps)
+
+    @Test fun maxIs2160At60WhenEverythingAllows() {
+        val c = QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 1080, caps(2160) { 60 })
+        assertEquals(VideoMode(3840, 2160, 60), c.mode())
+        // 49.8 Mbit/s at 0.10 bit per pixel: the receiver's 20 Mbit/s.
+        assertEquals(20_000_000, c.bitrate)
+        // A portrait phone pillar-boxed: its 2160 lines, 972 wide.
+        assertEquals(ContentRect(1434, 0, 972, 2160), c.content)
+    }
+
+    @Test fun maxKeepsSixtyDownTo1080() {
+        // 4K and 1440 only at 30, 1080 at 60: 1080p60 rather than 4K30.
+        val c = QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 1080, caps(2160) { lines -> if (lines > 1080) 30 else 60 })
+        assertEquals(VideoMode(1920, 1080, 60), c.mode())
+    }
+
+    @Test fun maxTakes1440At60UnderA4k30PerformancePoint() {
+        // An encoder rated 3840 × 2160 at 30 (249 Mpx/s): 1440p60 (221 Mpx/s) fits, 2160p60 does not.
+        val pp = EncoderCaps { w, h, f -> minOf(w, h) <= 2160 && w.toLong() * h * f <= 3840L * 2160 * 30 }
+        assertEquals(VideoMode(2560, 1440, 60), QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 1080, pp).mode())
+    }
+
+    @Test fun maxFallsTo30AtTheMostLinesBelow1080p60() {
+        // An encoder with no 60 fps at 1080 lines: 30 fps at the most lines (4K), not 720p60 (that is « Fluide »).
+        val c = QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 1080, caps(2160) { lines -> if (lines >= 1080) 30 else 60 })
+        assertEquals(VideoMode(3840, 2160, 30), c.mode())
+        assertEquals(60, QualityPolicy.config(1440, 3200, uhd60, Quality.Smooth, 1080, caps(2160) { lines -> if (lines >= 1080) 30 else 60 }).fps)
+    }
+
+    @Test fun theReceiversPixelRateIsSplitByEachQuality() {
+        // A receiver whose decoder takes 1080p30's pixel rate (62.2 Mpx/s) on a 4K display at 60.
+        val r = uhd60.copy(maxPixelsPerSecond = 1920.0 * 1080 * 30)
+        val all = caps(2160) { 60 }
+        assertEquals(VideoMode(1920, 1080, 30), QualityPolicy.config(1440, 3200, r, Quality.Max, 2160, all).mode())
+        assertEquals(VideoMode(1280, 720, 60), QualityPolicy.config(1440, 3200, r, Quality.Smooth, 2160, all).mode())
+        assertEquals(VideoMode(1920, 1080, 30), QualityPolicy.config(1440, 3200, r, Quality.High, 2160, all).mode())
+        assertEquals(VideoMode(1920, 1080, 30), QualityPolicy.config(1440, 3200, r, Quality.Auto, 2160, all).mode())
+        // 4K30's rate: 4K at 30 for Max, but 1440p60 fits it too, and keeps the rate.
+        val k = uhd60.copy(maxPixelsPerSecond = 3840.0 * 2160 * 30)
+        assertEquals(VideoMode(2560, 1440, 60), QualityPolicy.config(1440, 3200, k, Quality.Max, 2160, all).mode())
+        // Less than 540p30: the frame shrinks into it.
+        val tiny = uhd60.copy(maxPixelsPerSecond = 640.0 * 360 * 30)
+        val t = QualityPolicy.config(1440, 3200, tiny, Quality.Max, 2160, all)
+        assertEquals(30, t.fps)
+        assertTrue(t.toString(), t.width.toDouble() * t.height * t.fps <= 640.0 * 360 * 30 && t.height >= 344)
+    }
+
+    @Test fun maxIgnoresTheResolutionSetting() {
+        assertEquals(2160, QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 720, caps(2160) { 60 }).height)
+    }
+
+    @Test fun maxNeverUpscales() {
+        // A 720 × 1600 screen: its 1600 lines, at 60.
+        assertEquals(VideoMode(2848, 1600, 60), QualityPolicy.config(720, 1600, uhd60, Quality.Max, 2160, caps(2160) { 60 }).mode())
+        // A 1080p receiver: 1080p60 (a smaller receiver bounds the frame, never the rate).
+        assertEquals(VideoMode(1920, 1080, 60), QualityPolicy.config(1440, 3200, StreamRequest(maxFps = 60), Quality.Max, 2160, caps(2160) { 60 }).mode())
+        assertEquals(VideoMode(1280, 720, 60), QualityPolicy.config(1440, 3200, StreamRequest(1280, 720, 60), Quality.Max, 2160, caps(2160) { 60 }).mode())
+    }
+
+    @Test fun maxWithUnknownEncoderStopsAt1080() {
+        assertEquals(VideoMode(1920, 1080, 60), QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 2160).mode())
+    }
+
+    @Test fun maxOnAThirtyFpsReceiver() {
+        assertEquals(VideoMode(3840, 2160, 30), QualityPolicy.config(1440, 3200, uhd60.copy(maxFps = 30), Quality.Max, 1080, caps(2160) { 60 }).mode())
+        // AirPlay's live screen: 1080 lines at the receiver's maxFPS (30 when unstated, 60 on an Apple TV).
+        assertEquals(VideoMode(1920, 1080, 30), QualityPolicy.config(1080, 2400, StreamRequest(maxFps = 30, maxBitrate = 10_000_000), Quality.Max, 1080, caps(2160) { 60 }).mode())
+        assertEquals(VideoMode(1920, 1080, 60), QualityPolicy.config(1080, 2400, StreamRequest(maxFps = 60, maxBitrate = 10_000_000), Quality.Max, 1080, caps(2160) { 60 }).mode())
+    }
+
+    @Test fun maxNativeCanvasInPortrait() {
+        // A receiver that takes the phone's own aspect: the screen's own size, never more.
+        val c = QualityPolicy.config(1080, 2400, uhd60.copy(maxWidth = 4096, maxHeight = 4096, canvas = Canvas.Native), Quality.Max, 720, caps(2160) { 60 })
+        assertEquals(VideoMode(1088, 2400, 60), c.mode())
+        // Landscape, a 2160-line bound on the short side: the same.
+        val l = QualityPolicy.config(2400, 1080, uhd60.copy(maxWidth = 4096, maxHeight = 4096, canvas = Canvas.Native), Quality.Max, 720, caps(2160) { 60 })
+        assertEquals(VideoMode(2400, 1080, 60), l.mode())
+    }
+
+    @Test fun maxBitrate() {
+        // 0.10 bit per pixel at 60 fps: 1080p60 is 12.4 Mbit/s, within a 20 Mbit/s receiver.
+        assertEquals(12_441_600, QualityPolicy.config(1440, 3200, StreamRequest(maxFps = 60), Quality.Max, 1080, caps(2160) { 60 }).bitrate)
+        // The receiver's 10 Mbit/s bounds it.
+        assertEquals(10_000_000, QualityPolicy.config(1440, 3200, StreamRequest(maxFps = 60, maxBitrate = 10_000_000), Quality.Max, 1080, caps(2160) { 60 }).bitrate)
+        // At 30 fps, as « Haute qualité »: 0.16.
+        assertEquals(9_953_280, QualityPolicy.config(1440, 3200, StreamRequest(maxFps = 30), Quality.Max, 1080, caps(2160) { 60 }).bitrate)
+    }
+
+    @Test fun heatOnMax() {
+        val all = caps(2160) { 60 }
+        // Above 1080p at 60: the first step takes a rung of lines off and keeps the rate; the second halves it.
+        assertEquals(VideoMode(2560, 1440, 60), QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 1080, all, heat = 1).mode())
+        assertEquals(VideoMode(2560, 1440, 30), QualityPolicy.config(1440, 3200, uhd60, Quality.Max, 1080, all, heat = 2).mode())
+        assertTrue(QualityPolicy.heatDropsLines(2160, 60))
+        assertTrue(QualityPolicy.heatDropsLines(1440, 60))
+        assertTrue(!QualityPolicy.heatDropsLines(1080, 60) && !QualityPolicy.heatDropsLines(2160, 30))
+        // 4K30 (a 30 fps receiver): as the others, half the rate.
+        assertEquals(VideoMode(3840, 2160, 15), QualityPolicy.config(1440, 3200, uhd60.copy(maxFps = 30), Quality.Max, 1080, all, heat = 1).mode())
+        val hd = StreamRequest(maxFps = 60)
+        assertEquals(VideoMode(1920, 1080, 30), QualityPolicy.config(1440, 3200, hd, Quality.Max, 1080, all, heat = 1).mode())
+        assertEquals(VideoMode(1280, 720, 30), QualityPolicy.config(1440, 3200, hd, Quality.Max, 1080, all, heat = 2).mode())
+    }
+
+    @Test fun reachSaysWhatBoundsMax() {
+        val all = caps(2160) { 60 }
+        assertEquals(QualityReach(2160, 60, ReachLimit.Top), QualityPolicy.reach(1440, 3200, uhd60, all))
+        // A 1080p30 TV, a 4K60 phone: the TV.
+        assertEquals(QualityReach(1080, 30, ReachLimit.Tv), QualityPolicy.reach(1440, 3200, StreamRequest(maxFps = 30), all))
+        // A 4K60 TV, a phone that encodes 1080p60 at most: the phone.
+        assertEquals(QualityReach(1080, 60, ReachLimit.Phone), QualityPolicy.reach(1440, 3200, uhd60, caps(1080) { 60 }))
+        // A 4K30 TV and a 1440p60 phone: both (1440 for the phone, 30 for the TV).
+        assertEquals(QualityReach(1440, 30, ReachLimit.Both), QualityPolicy.reach(1440, 3200, uhd60.copy(maxFps = 30), caps(1440) { 60 }))
+        // The TV's pixel rate.
+        assertEquals(QualityReach(1080, 30, ReachLimit.Tv), QualityPolicy.reach(1440, 3200, uhd60.copy(maxPixelsPerSecond = 1920.0 * 1080 * 30), all))
+    }
+
+    @Test fun congestionControlTakesAShareOfTheQualitysOwnBitrate() {
+        // « Fluide » 720p60 (4.4 Mbit/s): all of it at most, whatever the receiver's 20 Mbit/s.
+        val smooth = QualityPolicy.config(1080, 2400, StreamRequest(), Quality.Smooth, 1080)
+        assertEquals(4_423_680, smooth.bitrate)
+        assertEquals(4_423_680, QualityPolicy.sharedBitrate(1.0, smooth.bitrate, 20_000_000))
+        assertEquals(4_423_680, QualityPolicy.sharedBitrate(2.0, smooth.bitrate, 20_000_000))
+        assertEquals(3_538_944, QualityPolicy.sharedBitrate(0.8, smooth.bitrate, 20_000_000))
+        assertEquals(2_000_000, QualityPolicy.sharedBitrate(1.0, smooth.bitrate, 2_000_000))
+        assertEquals(QualityPolicy.MIN_BITRATE, QualityPolicy.sharedBitrate(0.01, smooth.bitrate, null))
+        // The same share of a heavier quality after a switch (Max 1080p60, 12.4 Mbit/s): never the old quality's figure.
+        assertEquals(9_953_280, QualityPolicy.sharedBitrate(0.8, 12_441_600, 20_000_000))
+    }
+
+    @Test fun levelsAbove1080p60AreAskedOnlyWhenTheCodecListsThem() {
+        assertTrue(VideoEncoder.levelListed(CodecProfileLevel.AVCLevel52, null))
+        assertTrue(VideoEncoder.levelListed(CodecProfileLevel.AVCLevel52, CodecProfileLevel.AVCLevel52))
+        assertTrue(!VideoEncoder.levelListed(CodecProfileLevel.AVCLevel52, CodecProfileLevel.AVCLevel51))
+        assertTrue(VideoEncoder.levelListed(CodecProfileLevel.AVCLevel51, CodecProfileLevel.AVCLevel51))
+        // Up to 4.2 (1080p60), as before levels were checked, whatever the codec lists.
+        assertTrue(VideoEncoder.levelListed(CodecProfileLevel.AVCLevel42, CodecProfileLevel.AVCLevel41))
+    }
+
+    @Test fun h264LevelFitsTheFrameAndItsRate() {
+        assertEquals(CodecProfileLevel.AVCLevel31, VideoEncoder.levelFor(1280, 720, 30))
+        assertEquals(CodecProfileLevel.AVCLevel4, VideoEncoder.levelFor(1280, 720, 60))
+        assertEquals(CodecProfileLevel.AVCLevel4, VideoEncoder.levelFor(1920, 1080, 30))
+        assertEquals(CodecProfileLevel.AVCLevel42, VideoEncoder.levelFor(1920, 1080, 60))
+        assertEquals(CodecProfileLevel.AVCLevel5, VideoEncoder.levelFor(2560, 1440, 30))
+        assertEquals(CodecProfileLevel.AVCLevel51, VideoEncoder.levelFor(2560, 1440, 60))
+        assertEquals(CodecProfileLevel.AVCLevel51, VideoEncoder.levelFor(3840, 2160, 30))
+        assertEquals(CodecProfileLevel.AVCLevel52, VideoEncoder.levelFor(3840, 2160, 60))
     }
 }

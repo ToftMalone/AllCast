@@ -336,7 +336,7 @@ class GoogleCastLoopbackTest {
     private class FakeSource(override val ceiling: VideoMode? = null, val sends: VideoMode = VideoMode(1280, 720, 30)) : MirrorSource {
         override val bus = FrameBus()
         val keyRequests = AtomicInteger()
-        val bitrates = CopyOnWriteArrayList<Int>()
+        val shares = CopyOnWriteArrayList<Double>()
         var request: StreamRequest? = null
         val published = ConcurrentHashMap<Long, ByteArray>() // pts → Annex-B
         private val running = AtomicBoolean(true)
@@ -376,7 +376,7 @@ class GoogleCastLoopbackTest {
         }
 
         override fun requestKeyFrame() { keyRequests.incrementAndGet(); wantKey = true }
-        override fun setBitrate(bitsPerSecond: Int) { bitrates += bitsPerSecond }
+        override fun setBitrateShare(share: Double) { shares += share }
         fun stop() { running.set(false) }
     }
 
@@ -457,7 +457,7 @@ class GoogleCastLoopbackTest {
             val c = connect(ctx)
             assertEquals(CastResult.Done, c.startMirroring(source))
             val video = receiver.offer!!.obj("offer")!!.objects("supportedStreams").first { it.str("type") == "video_source" }
-            assertEquals(listOf(3840 to 2160, 1920 to 1080, 1280 to 720), video.objects("resolutions").map { it.int("width")!! to it.int("height")!! })
+            assertEquals(listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720), video.objects("resolutions").map { it.int("width")!! to it.int("height")!! })
             assertEquals("60000/1000", video.str("maxFrameRate"))
             assertEquals(GoogleCastConnection.MAX_VIDEO_BITRATE_UHD, video.int("maxBitRate"))
             val req = source.request!!
@@ -466,6 +466,45 @@ class GoogleCastLoopbackTest {
             assertTrue(ctx.journal.toString(), ctx.journal.any {
                 it.startsWith("StartMirroring Ok video: offered H.264 up to 3840×2160@60; receiver allows 3840×2160@60") &&
                     it.contains("capture sends 3840×2160@30 (High, max 2160 lines)")
+            })
+            c.close()
+        } finally {
+            source.stop(); udp.close()
+        }
+    }
+
+    /**
+     * « Max » with a 4K60 display whose decoder states 1080p30's pixel rate: the size and the rate stay bounds each, the
+     * pixel rate reaches the capture as a budget (it splits it as the quality wants), and the journal says what Max does.
+     */
+    @Test fun maxGetsTheReceiversPixelRateAsABudget() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        receiver.answerResult = { o ->
+            val a = receiver.defaultAnswer(o)
+            @Suppress("UNCHECKED_CAST")
+            val answer = (a["answer"] as Map<String, Any?>) + mapOf(
+                "constraints" to mapOf(
+                    "video" to mapOf(
+                        "maxDimensions" to mapOf("width" to 3840, "height" to 2160, "frameRate" to 60),
+                        "maxPixelsPerSecond" to 1920.0 * 1080 * 30, "maxBitRate" to 20_000_000,
+                    ),
+                ),
+                "display" to mapOf("dimensions" to mapOf("width" to 3840, "height" to 2160, "frameRate" to 60)),
+            )
+            a + ("answer" to answer)
+        }
+        val source = FakeSource(ceiling = VideoMode(3840, 2160, 60), sends = VideoMode(1920, 1080, 30))
+        try {
+            val ctx = Ctx(AppSettings(quality = Quality.Max, maxResolution = MaxResolution.P1080))
+            val c = connect(ctx)
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            val req = source.request!!
+            assertEquals(VideoMode(3840, 2160, 60), VideoMode(req.maxWidth, req.maxHeight, req.maxFps))
+            assertEquals(1920.0 * 1080 * 30, req.maxPixelsPerSecond!!, 0.0)
+            assertTrue(ctx.journal.toString(), ctx.journal.any {
+                it.contains("receiver allows 3840×2160@60 (display 3840×2160@60, maxDimensions 3840×2160@60, maxPixelsPerSecond 62208000)") &&
+                    it.contains("capture sends 1920×1080@30 (Max, the most the phone and the receiver allow)")
             })
             c.close()
         } finally {
@@ -514,7 +553,7 @@ class GoogleCastLoopbackTest {
             // The ANSWER's constraints reached the capture.
             val req = source.request!!
             assertEquals(1280, req.maxWidth); assertEquals(720, req.maxHeight); assertEquals(30, req.maxFps)
-            assertEquals(6_000_000, req.maxBitrate); assertEquals(1, req.keyFrameIntervalS); assertEquals(AudioCodec.Aac, req.audio)
+            assertEquals(6_000_000, req.maxBitrate); assertEquals(2, req.keyFrameIntervalS); assertEquals(AudioCodec.Aac, req.audio)
 
             val streams = receiver.offer!!.obj("offer")!!.objects("supportedStreams")
             val videoSsrc = streams.first { it.str("type") == "video_source" }.long("ssrc")!!

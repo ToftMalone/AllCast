@@ -78,6 +78,12 @@ interface CaptureHandle : MirrorSource {
 
     /** Whether the private apps are watched, and why not; null when the capture does not say. */
     val privateGuard: StateFlow<PrivateGuard>? get() = null
+    /**
+     * What « Max » reaches for the receiver's request (QualityPolicy.reach): known once a protocol opened the capture,
+     * null before; null for a capture that does not say.
+     */
+    val reach: StateFlow<com.allcast.model.QualityReach?>? get() = null
+
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)
 

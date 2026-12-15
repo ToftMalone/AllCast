@@ -157,6 +157,42 @@ object H264 {
     }
 
     /**
+     * [annexB] with the first SPS before its first slice replaced by [replace] of it (the SPS without start code);
+     * [annexB] itself when there is none or [replace] gives it back unchanged.
+     */
+    inline fun replaceLeadingSps(annexB: ByteArray, replace: (ByteArray) -> ByteArray): ByteArray {
+        val n = annexB.size
+        var prev = -1
+        var i = 0
+        while (i <= n) {
+            val boundary = i + 2 < n && annexB[i].toInt() == 0 && annexB[i + 1].toInt() == 0 && annexB[i + 2].toInt() == 1
+            if (boundary || i == n) {
+                if (prev >= 0) {
+                    var e = i
+                    while (e > prev && annexB[e - 1].toInt() == 0) e--
+                    if (e > prev && (annexB[prev].toInt() and 0x1F) == NAL_SPS) {
+                        val old = annexB.copyOfRange(prev, e)
+                        val new = replace(old)
+                        if (new.contentEquals(old)) return annexB
+                        val out = ByteArray(n - old.size + new.size)
+                        System.arraycopy(annexB, 0, out, 0, prev)
+                        System.arraycopy(new, 0, out, prev, new.size)
+                        System.arraycopy(annexB, e, out, prev + new.size, n - e)
+                        return out
+                    }
+                }
+                if (i == n) return annexB
+                prev = i + 3
+                if (prev < n && (annexB[prev].toInt() and 0x1F) in NAL_SLICE..NAL_IDR) return annexB
+                i += 3
+            } else {
+                i++
+            }
+        }
+        return annexB
+    }
+
+    /**
      * The size of [annexB] as AVCC (each NAL unit after a 4-byte length) without the units [skip] (a bit per NAL
      * type), read in place.
      */
@@ -293,8 +329,199 @@ object H264 {
         return out.toByteArray()
     }
 
+    /**
+     * What an SPS says about the decoder's output order (VUI `bitstream_restriction`): how many frames may come before
+     * one in output order ([maxNumReorderFrames]) and how many the decoder holds at most ([maxDecFrameBuffering]).
+     */
+    data class Restriction(val maxNumReorderFrames: Int, val maxDecFrameBuffering: Int)
+
+    /**
+     * Where an SPS's VUI sits, as read from its RBSP (emulation prevention bytes removed): the bit of
+     * `vui_parameters_present_flag`, the bit of `bitstream_restriction_flag` (-1 without VUI) and the restriction, the
+     * stream's `max_num_ref_frames` and `pic_order_cnt_type`.
+     */
+    internal class SpsLayout(
+        val rbsp: ByteArray,
+        val vuiFlagBit: Int,
+        val restrictionFlagBit: Int,
+        val restriction: Restriction?,
+        val maxNumRefFrames: Int,
+        val picOrderCntType: Int,
+    )
+
+    /** [SpsLayout] of an SPS NAL (without start code); null when it is not one or cannot be read whole. */
+    internal fun spsLayout(sps: ByteArray): SpsLayout? = runCatching {
+        if (type(sps) != NAL_SPS || sps.size < 4) return null
+        val rbsp = unescape(sps.copyOfRange(1, sps.size))
+        val r = BitReader(rbsp)
+        val profile = r.bits(8)
+        r.bits(16) // constraint flags, level_idc
+        r.ue()
+        if (profile in setOf(100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)) {
+            val chroma = r.ue()
+            if (chroma == 3) r.bits(1)
+            r.ue(); r.ue(); r.bits(1)
+            if (r.bits(1) == 1) {
+                repeat(if (chroma != 3) 8 else 12) { i ->
+                    if (r.bits(1) == 1) {
+                        var last = 8
+                        var next = 8
+                        repeat(if (i < 6) 16 else 64) {
+                            if (next != 0) next = (last + r.se() + 256) % 256
+                            last = if (next == 0) last else next
+                        }
+                    }
+                }
+            }
+        }
+        r.ue() // log2_max_frame_num_minus4
+        val poc = r.ue()
+        when (poc) {
+            0 -> r.ue()
+            1 -> {
+                r.bits(1); r.se(); r.se()
+                repeat(r.ue()) { r.se() }
+            }
+        }
+        val refs = r.ue()
+        r.bits(1) // gaps_in_frame_num_value_allowed_flag
+        r.ue(); r.ue()
+        if (r.bits(1) == 0) r.bits(1) // frame_mbs_only_flag, mb_adaptive_frame_field_flag
+        r.bits(1) // direct_8x8_inference_flag
+        if (r.bits(1) == 1) repeat(4) { r.ue() } // frame cropping
+        val vuiFlagBit = r.pos
+        if (r.bits(1) == 0) return SpsLayout(rbsp, vuiFlagBit, -1, null, refs, poc)
+        if (r.bits(1) == 1 && r.bits(8) == 255) r.bits(32) // aspect ratio, sar_width/height
+        if (r.bits(1) == 1) r.bits(1) // overscan
+        if (r.bits(1) == 1) { r.bits(4); if (r.bits(1) == 1) r.bits(24) } // video signal type, colour description
+        if (r.bits(1) == 1) { r.ue(); r.ue() } // chroma location
+        if (r.bits(1) == 1) { r.bits(32); r.bits(32); r.bits(1) } // timing info
+        fun hrd() {
+            val count = r.ue() + 1
+            r.bits(8)
+            repeat(count) { r.ue(); r.ue(); r.bits(1) }
+            r.bits(20)
+        }
+        val nal = r.bits(1) == 1
+        if (nal) hrd()
+        val vcl = r.bits(1) == 1
+        if (vcl) hrd()
+        if (nal || vcl) r.bits(1) // low_delay_hrd_flag
+        r.bits(1) // pic_struct_present_flag
+        val restrictionFlagBit = r.pos
+        val restriction = if (r.bits(1) == 1) {
+            r.bits(1); r.ue(); r.ue(); r.ue(); r.ue()
+            Restriction(r.ue(), r.ue())
+        } else null
+        // What follows must be the RBSP's stop bit (else the SPS was not read right).
+        if (r.bits(1) != 1) return null
+        SpsLayout(rbsp, vuiFlagBit, restrictionFlagBit, restriction, refs, poc)
+    }.getOrNull()
+
+    /** The output-order limits an SPS states (VUI `bitstream_restriction`), null when it states none or is unreadable. */
+    fun restriction(sps: ByteArray): Restriction? = spsLayout(sps)?.restriction
+
+    /**
+     * [sps] (a NAL without start code) rewritten to state [restriction] (null: none), its other fields kept bit for bit:
+     * without a VUI, one is added that holds only the restriction. With no [restriction] and not [keepVui], the VUI is
+     * left out altogether (as many encoders write it: the tests). Null when the SPS cannot be read.
+     */
+    internal fun withRestriction(sps: ByteArray, restriction: Restriction?, keepVui: Boolean = true): ByteArray? {
+        val l = spsLayout(sps) ?: return null
+        val w = BitWriter()
+        w.copy(l.rbsp, 0, l.vuiFlagBit)
+        if (restriction == null && (l.restrictionFlagBit < 0 || !keepVui)) {
+            w.bits(0, 1) // no VUI, as it was
+        } else {
+            w.bits(1, 1)
+            // The VUI's fields before the restriction as they were; without a VUI, all absent (8 flags at 0).
+            if (l.restrictionFlagBit >= 0) w.copy(l.rbsp, l.vuiFlagBit + 1, l.restrictionFlagBit) else w.bits(0, 8)
+            if (restriction == null) {
+                w.bits(0, 1)
+            } else {
+                w.bits(1, 1)
+                w.bits(1, 1) // motion_vectors_over_pic_boundaries_flag
+                w.ue(2) // max_bytes_per_pic_denom
+                w.ue(1) // max_bits_per_mb_denom
+                w.ue(16); w.ue(16) // log2_max_mv_length_horizontal / vertical
+                w.ue(restriction.maxNumReorderFrames)
+                w.ue(restriction.maxDecFrameBuffering)
+            }
+        }
+        w.bits(1, 1) // rbsp_stop_one_bit, then zeros to the byte
+        return byteArrayOf(sps[0]) + escape(w.toByteArray())
+    }
+
+    /**
+     * [sps] stating that no frame is ever reordered and the decoder holds no more than the reference frames (VUI
+     * `bitstream_restriction`: `max_num_reorder_frames` 0, `max_dec_frame_buffering` = `max_num_ref_frames`): a decoder
+     * then outputs each frame as soon as it is decoded. Without it a conforming decoder may hold as many frames as the
+     * level allows before it shows one (4 at 1080p, 9 at 720p for level 4), and TV decoders do. What WebRTC
+     * (`sps_vui_rewriter.cc`) and Moonlight do. Only for a stream without B-frames (the encoder's KEY_MAX_B_FRAMES 0).
+     * [sps] itself when it already states a restriction (the encoder knows better), or cannot be read, or the rewritten
+     * one would not read back the same.
+     */
+    fun lowLatencySps(sps: ByteArray): ByteArray {
+        val l = spsLayout(sps) ?: return sps
+        if (l.restriction != null) return sps
+        val out = withRestriction(sps, Restriction(0, maxOf(1, l.maxNumRefFrames))) ?: return sps
+        val before = parseSps(sps)
+        val after = parseSps(out)
+        val back = spsLayout(out)
+        val same = before != null && before == after && back != null && back.maxNumRefFrames == l.maxNumRefFrames &&
+            back.restriction == Restriction(0, maxOf(1, l.maxNumRefFrames))
+        return if (same) out else sps
+    }
+
+    /** Adds emulation prevention bytes (00 00 0x with x ≤ 3 → 00 00 03 0x), the inverse of [unescape]. */
+    fun escape(rbsp: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(rbsp.size + 8)
+        var zeros = 0
+        for (b in rbsp) {
+            val v = b.toInt() and 0xFF
+            if (zeros >= 2 && v <= 3) { out.write(3); zeros = 0 }
+            out.write(v)
+            zeros = if (v == 0) zeros + 1 else 0
+        }
+        return out.toByteArray()
+    }
+
+    private class BitWriter {
+        private val out = ByteArrayOutputStream()
+        private var cur = 0
+        private var n = 0
+
+        fun bits(v: Long, count: Int) {
+            for (i in count - 1 downTo 0) {
+                cur = (cur shl 1) or ((v ushr i).toInt() and 1)
+                if (++n == 8) { out.write(cur); cur = 0; n = 0 }
+            }
+        }
+
+        fun bits(v: Int, count: Int) = bits(v.toLong() and 0xFFFFFFFFL, count)
+
+        fun ue(v: Int) {
+            val x = v.toLong() + 1
+            val len = 64 - java.lang.Long.numberOfLeadingZeros(x)
+            bits(0L, len - 1)
+            bits(x, len)
+        }
+
+        /** Bits [from] until [to] of [data], as they are. */
+        fun copy(data: ByteArray, from: Int, to: Int) {
+            for (p in from until to) bits((data[p ushr 3].toInt() ushr (7 - (p and 7))) and 1, 1)
+        }
+
+        /** The bits written, the last byte padded with zeros. */
+        fun toByteArray(): ByteArray {
+            if (n > 0) { out.write(cur shl (8 - n)); cur = 0; n = 0 }
+            return out.toByteArray()
+        }
+    }
+
     private class BitReader(private val data: ByteArray) {
-        private var pos = 0
+        var pos = 0
+            private set
 
         fun bits(n: Int): Int {
             var v = 0

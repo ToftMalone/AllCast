@@ -4,7 +4,10 @@ import com.allcast.cast.Canvas
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
+import com.allcast.model.QualityReach
+import com.allcast.model.ReachLimit
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Where the phone's picture sits in the encoded frame (the rest is black: pillar or letter boxes). */
 data class ContentRect(val x: Int, val y: Int, val width: Int, val height: Int)
@@ -50,20 +53,28 @@ fun interface EncoderCaps {
  * - « Haute qualité » ([Quality.High]): up to the « Résolution maximale » setting (and the receiver), 30 fps, more bits.
  * - « Auto »: 1080 lines (or less if the setting or the receiver says so) at 30 fps; the protocol may lower the
  *   bitrate as the Wi-Fi allows (MirrorSource.setBitrate).
+ * - « Max » ([Quality.Max], [max]): the most lines and frames per second the encoder, the screen and the receiver allow
+ *   together, up to [MAX_LINES] at [MAX_FPS], whatever « Résolution maximale » says.
  * Above 1080 lines, a frame is never taller than the screen's long side (the portrait picture's height in a landscape
- * frame): more lines would only upscale. The encoder's limits ([EncoderCaps]) come last: the rate drops to 30 first
- * (but for « Fluide », which keeps its rate and loses lines), then the lines, by steps (1440, 1080, 720, 540).
+ * frame): more lines would only upscale. The encoder's limits ([EncoderCaps]) and the receiver's pixel rate
+ * ([StreamRequest.maxPixelsPerSecond]) come last: the rate drops to 30 first (but for « Fluide », which keeps its rate
+ * and loses lines), then the lines, by steps (1440, 1080, 720, 540).
  * Landscape canvas: a 16:9 frame with the phone's picture fitted inside (a portrait phone is pillar-boxed); native
  * canvas: the phone's own aspect. Sides are aligned (width to 16, height to 8) as hardware encoders want.
  *
  * [heat] (ThermalGovernor's step) lightens it for a hot phone: 1 halves the frame rate (15 fps at least, enforced by
- * the encoder), 2 also takes a third of the lines off. The bitrate follows from the smaller figures.
+ * the encoder), 2 also takes a third of the lines off. « Max » above 1080 lines at more than 30 fps first loses a rung
+ * of lines instead (2160p60 to 1440p60), its rate kept; its next step is the first one of the others. The bitrate
+ * follows from the smaller figures.
  */
 object QualityPolicy {
     const val MIN_BITRATE = 1_000_000
     const val HD_LINES = 1080
     const val SMOOTH_FPS = 60
     const val BASE_FPS = 30
+    /** The most « Max » sends: 4K lines, 60 frames per second (what receivers' panels show; AirPlay's own maximum). */
+    const val MAX_LINES = 2160
+    const val MAX_FPS = 60
     /** The lowest frame rate the heat steps down to. */
     const val HEAT_MIN_FPS = 15
     private val STEPS = intArrayOf(1440, 1080, 720, 540)
@@ -81,10 +92,21 @@ object QualityPolicy {
             Quality.Smooth -> Triple(720, SMOOTH_FPS, 0.08)
             Quality.High -> Triple(maxLines, BASE_FPS, 0.16)
             Quality.Auto -> Triple(HD_LINES, BASE_FPS, 0.10)
+            Quality.Max -> {
+                val (top, f) = max(screenWidth, screenHeight, request, caps)
+                var l = top
+                var left = heat
+                // Hot, above 1080 lines at more than 30 fps: the first step takes a rung of lines off and keeps the rate
+                // (what « Max » was chosen for; 4K30 would still be the heaviest 30 fps mode); the next steps as usual.
+                // The lines the frame really has (a smaller receiver bounds them below the ladder's rung).
+                val real = frame(screenWidth, screenHeight, request, l).let { (w, h) -> minOf(w, h) }
+                if (left >= 1 && heatDropsLines(real, f)) { l = STEPS.first { it < real }; left-- }
+                return finish(screenWidth, screenHeight, request, l, f, if (f > BASE_FPS) MAX_BPP_FAST else MAX_BPP, left)
+            }
         }
         var lines = minOf(qualityLines, maxLines, usefulLines(screenWidth, screenHeight))
         var fps = minOf(qualityFps, request.maxFps).coerceAtLeast(1)
-        fun fits(l: Int, f: Int) = frame(screenWidth, screenHeight, request, l).let { (w, h) -> caps.supports(w, h, f) }
+        fun fits(l: Int, f: Int) = fits(screenWidth, screenHeight, request, caps, l, f)
         fun smaller(l: Int) = STEPS.filter { it < l }
         if (fps > BASE_FPS && !fits(lines, fps)) {
             // « Fluide » keeps its rate with fewer lines (down to 540); else, and the others at once, 30 fps.
@@ -93,27 +115,104 @@ object QualityPolicy {
         }
         // Then the lines, by steps; when none fits, the encoder's own refusal decides (VideoEncoder.create scales down).
         if (!fits(lines, fps)) lines = smaller(lines).firstOrNull { fits(it, fps) } ?: lines
-        var size = frame(screenWidth, screenHeight, request, lines)
-        // The heat steps lighten what was negotiated (quality, ceiling, receiver, encoder), never replace it: the rate
-        // is halved from the negotiated one, and a third of the lines the frame really has (its short side) goes.
-        if (heat >= 1) fps = minOf(fps, maxOf(HEAT_MIN_FPS, fps / 2))
-        if (heat >= 2) size = frame(screenWidth, screenHeight, request, minOf(size.first, size.second) * 2 / 3)
-        val (w, h) = size
-        val bitrate = (w.toDouble() * h * fps * bitsPerPixel).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
-        return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(screenWidth, screenHeight, w, h), capFps = heat >= 1)
+        return finish(screenWidth, screenHeight, request, lines, fps, bitsPerPixel, heat)
     }
 
     /**
-     * The landscape frame and rate the capture could reach for a receiver with no limit, whatever the quality: what a
-     * protocol offers ([com.allcast.cast.MirrorSource.ceiling]).
+     * « Max »: the lines and rate (before the heat) for [request], from the most down. The top is [MAX_LINES], or the
+     * screen's long side when it is shorter (no upscale), or 1080 when the encoder's limits are not known (as the 4K
+     * setting, which needs them); the rate is the receiver's, at most [MAX_FPS]. When the encoder or the receiver's
+     * pixel rate cannot take both at their most:
+     * 1. the rate is kept and the lines go down, but not below 1080: 2160p60, 1440p60, 1080p60 (judder shows on a
+     *    phone's moving picture far more than 1440 lines against 2160; 1440p60 fits under a 4K30 performance point);
+     * 2. else 30 fps at the most lines that fit: 2160p30, 1440p30, 1080p30, then 720p30, 540p30 (below 1080p60, the
+     *    lines count more on a TV; 720p60 is « Fluide »'s own);
+     * 3. else the top at 30, the encoder's own refusal deciding (VideoEncoder.create scales down).
      */
-    fun ceiling(screenWidth: Int, screenHeight: Int, maxLines: Int, caps: EncoderCaps = EncoderCaps.Any): VideoMode {
-        val open = StreamRequest(maxWidth = 7680, maxHeight = 4320, maxFps = SMOOTH_FPS)
-        val high = config(screenWidth, screenHeight, open, Quality.High, maxLines, caps)
-        val smooth = config(screenWidth, screenHeight, open, Quality.Smooth, maxLines, caps)
-        val auto = config(screenWidth, screenHeight, open, Quality.Auto, maxLines, caps)
-        val biggest = listOf(high, auto, smooth).maxBy { it.height }
-        return VideoMode(biggest.width, biggest.height, maxOf(high.fps, auto.fps, smooth.fps))
+    private fun max(sw: Int, sh: Int, request: StreamRequest, caps: EncoderCaps): Pair<Int, Int> {
+        val top = minOf(if (caps === EncoderCaps.Any) HD_LINES else MAX_LINES, usefulLines(sw, sh))
+        val ladder = listOf(top) + STEPS.filter { it < top }
+        val hi = minOf(MAX_FPS, request.maxFps).coerceAtLeast(1)
+        val lo = minOf(BASE_FPS, hi)
+        fun fits(l: Int, f: Int) = fits(sw, sh, request, caps, l, f)
+        if (hi > BASE_FPS) ladder.firstOrNull { it >= HD_LINES && fits(it, hi) }?.let { return it to hi }
+        return (ladder.firstOrNull { fits(it, lo) } ?: top) to lo
+    }
+
+    /**
+     * Whether « Max » at [lines] and [fps] meets the phone's first heat step with fewer lines (2160 to 1440, 1440 to
+     * 1080), its rate kept, rather than with half the rate (the session page says so).
+     */
+    fun heatDropsLines(lines: Int, fps: Int): Boolean = lines > HD_LINES && fps > BASE_FPS
+
+    /** The encoder takes the frame for [lines] at [fps], within the receiver's pixel rate. */
+    private fun fits(sw: Int, sh: Int, request: StreamRequest, caps: EncoderCaps, lines: Int, fps: Int): Boolean =
+        frame(sw, sh, request, lines).let { (w, h) -> caps.supports(w, h, fps) && withinPixelRate(request, w, h, fps) }
+
+    private fun withinPixelRate(request: StreamRequest, w: Int, h: Int, fps: Int) =
+        request.maxPixelsPerSecond?.let { w.toDouble() * h * fps <= it } ?: true
+
+    /** The frame for [lines] at [fps], lightened for the [heat], with its bitrate: what every mode ends with. */
+    private fun finish(sw: Int, sh: Int, request: StreamRequest, lines: Int, negotiatedFps: Int, bitsPerPixel: Double, heat: Int): EncoderConfig {
+        var fps = negotiatedFps
+        var size = frame(sw, sh, request, lines)
+        // Nothing on the ladder within the receiver's pixel rate (a receiver that states less than 540p30): the frame
+        // shrinks to it, as Open Screen's sender does.
+        if (!withinPixelRate(request, size.first, size.second, fps)) {
+            val k = sqrt(request.maxPixelsPerSecond!! / (size.first.toDouble() * size.second * fps))
+            size = ((size.first * k).toInt() / 16 * 16).coerceAtLeast(16) to ((size.second * k).toInt() / 8 * 8).coerceAtLeast(8)
+        }
+        // The heat steps lighten what was negotiated (quality, ceiling, receiver, encoder), never replace it: the rate
+        // is halved from the negotiated one, and a third of the lines the frame really has (its short side) goes.
+        if (heat >= 1) fps = minOf(fps, maxOf(HEAT_MIN_FPS, fps / 2))
+        if (heat >= 2) size = frame(sw, sh, request, minOf(size.first, size.second) * 2 / 3)
+        val (w, h) = size
+        val bitrate = (w.toDouble() * h * fps * bitsPerPixel).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
+        return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(sw, sh, w, h), capFps = heat >= 1)
+    }
+
+    /**
+     * What « Max » gets for [request] (before the heat) and what bounds it ([QualityReach.by]): Allcast's own top
+     * ([MAX_LINES] at [MAX_FPS]), the phone (its encoder, its screen: what it would make for a receiver that took
+     * anything), the TV (what it stated), or both.
+     */
+    fun reach(screenWidth: Int, screenHeight: Int, request: StreamRequest, caps: EncoderCaps = EncoderCaps.Any): QualityReach {
+        fun mode(r: StreamRequest, c: EncoderCaps) = config(screenWidth, screenHeight, r, Quality.Max, HD_LINES, c).let { VideoMode(it.width, it.height, it.fps) }
+        val got = mode(request, caps)
+        val open = StreamRequest(maxWidth = 7680, maxHeight = 4320, maxFps = MAX_FPS, canvas = request.canvas)
+        val phone = mode(open, caps)
+        // The TV's alone: an encoder that takes anything (not [EncoderCaps.Any], which stops at 1080 lines).
+        val tv = mode(request, EncoderCaps { _, _, _ -> true })
+        val by = when {
+            got.lines >= MAX_LINES && got.fps >= MAX_FPS -> ReachLimit.Top
+            got == phone -> ReachLimit.Phone
+            got == tv -> ReachLimit.Tv
+            else -> ReachLimit.Both
+        }
+        return QualityReach(got.lines, got.fps, by)
+    }
+
+    /**
+     * The bitrate the encoder gets when congestion control allows [share] of the running quality's own ([quality], its
+     * EncoderConfig's; MirrorSource.setBitrateShare): never above it nor the receiver's maximum ([receiver]), never
+     * below [MIN_BITRATE]. A share, not a figure: it holds across a quality or heat change (a new encoder gets the same
+     * share of its own bitrate), and a calm link raises it back to the quality's own, never past it (more bits than the
+     * quality wants would only cost Wi-Fi airtime, so latency).
+     */
+    fun sharedBitrate(share: Double, quality: Int, receiver: Int?): Int =
+        (quality * share.coerceIn(0.0, 1.0)).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, minOf(quality, receiver ?: Int.MAX_VALUE)))
+
+    /**
+     * The landscape frame and rate the capture could reach for a receiver with no limit, whatever the quality among
+     * « Auto », « Fluide » and « Haute qualité » becomes: what a protocol offers ([com.allcast.cast.MirrorSource.ceiling]).
+     * « Max » is in it only [withMax] (the quality at the start is « Max »): its 4K60 at 20 Mbit/s is offered to no
+     * receiver that was not asked for it. A switch to « Max » later in the session gets what was offered then.
+     */
+    fun ceiling(screenWidth: Int, screenHeight: Int, maxLines: Int, caps: EncoderCaps = EncoderCaps.Any, withMax: Boolean = false): VideoMode {
+        val open = StreamRequest(maxWidth = 7680, maxHeight = 4320, maxFps = MAX_FPS)
+        val modes = Quality.entries.filter { withMax || it != Quality.Max }.map { config(screenWidth, screenHeight, open, it, maxLines, caps) }
+        val biggest = modes.maxBy { it.height }
+        return VideoMode(biggest.width, biggest.height, modes.maxOf { it.fps })
     }
 
     /** The most lines worth sending: 1080, or the screen's long side when it is longer (never an upscale above 1080). */
@@ -122,6 +221,10 @@ object QualityPolicy {
     /** 4K (3840 × 2160 at 30 fps) can be made: the encoder takes it and the screen has the lines for it. */
     fun canMake4k(screenWidth: Int, screenHeight: Int, caps: EncoderCaps): Boolean =
         usefulLines(screenWidth, screenHeight) >= 2160 && caps.supports(3840, 2160, BASE_FPS)
+
+    /** « Max »'s bits per pixel: as « Haute qualité » at 30 fps; less at 60, where consecutive frames differ less. */
+    private const val MAX_BPP = 0.16
+    private const val MAX_BPP_FAST = 0.10
 
     private fun frame(screenWidth: Int, screenHeight: Int, request: StreamRequest, lines: Int): Pair<Int, Int> =
         when (request.canvas) {

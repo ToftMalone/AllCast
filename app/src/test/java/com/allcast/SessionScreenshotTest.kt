@@ -4,11 +4,16 @@ import android.graphics.Bitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.capture.TvCardArt
+import com.allcast.data.AppSettings
+import com.allcast.data.Quality
 import com.allcast.model.PauseReason
+import com.allcast.model.QualityReach
+import com.allcast.model.ReachLimit
 import com.allcast.model.PrivateGuard
 import com.allcast.model.SessionStatus
 import com.allcast.model.TvCard
 import com.allcast.model.WifiLink
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,13 +46,17 @@ class SessionScreenshotTest {
         guard: PrivateGuard = PrivateGuard.Off,
         app: String? = null,
         preview: (() -> Bitmap)? = null,
+        quality: Quality = AppSettings().quality,
+        reach: QualityReach? = null,
     ) =
         compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
+            // The store outlives a test in the same JVM: the quality is set every time.
+            runBlocking { ApplicationProvider.getApplicationContext<FakeApp>().settings.setQuality(quality) }
             vm.sessionInfoExpanded.value = expanded
             vm.seedMockupSession(
                 "tv-salon", elapsedMs = shown - ADVANCE - FIRST_FRAME + 500, status = status,
                 pauseReason = reason, tvCard = tvCard, privateGuard = guard, privateApp = app,
-                preview = preview?.invoke() ?: MockupData.screenPicture,
+                preview = preview?.invoke() ?: MockupData.screenPicture, reach = reach,
             )
         }
 
@@ -58,6 +67,19 @@ class SessionScreenshotTest {
     }
 
     @Test fun session() = session("Session", dark = false)
+
+    /** « Max » (not in the mockup, the owner's request): what it got with this TV, and that the TV bounds it. */
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1200dp-xhdpi")
+    fun sessionMax() = session("Session-max", dark = false, quality = Quality.Max, reach = QualityReach(1080, 60, ReachLimit.Tv))
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h1200dp-xhdpi")
+    fun sessionMaxEnglish() = session("Session-max-en", dark = false, quality = Quality.Max, reach = QualityReach(1080, 60, ReachLimit.Phone))
+
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1200dp-night-xhdpi")
+    fun sessionMaxDark() = session("Session-max-sombre", dark = true, quality = Quality.Max, reach = QualityReach(2160, 60, ReachLimit.Top))
     @Test fun sessionDark() = session("Session-sombre", dark = true)
 
     @Test @Config(qualifiers = "+h1216dp")

@@ -29,15 +29,24 @@
     <string name="session_paused_hidden_body">Revenez-y : la diffusion reprend d’elle-même.</string>
     <string name="session_heat_title">Qualité réduite : le téléphone chauffe</string>
     <string name="session_heat_body_fps">Allcast envoie moins d’images par seconde pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
+    <string name="session_heat_body_size">Allcast envoie une image plus petite, au même nombre d’images par seconde, pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
     <string name="session_heat_body_lines">Allcast envoie moins d’images par seconde et une image plus petite pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
 
     <string name="session_quality">Qualité</string>
     <string name="session_quality_hint">Jusqu’à 1080p à 30 i/s</string>
     <string name="session_quality_hint_smooth">60 i/s si la TV l’accepte, sinon 30 i/s</string>
     <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i/s</string>
+    <string name="session_quality_hint_max">Le maximum que permettent le téléphone et la TV, jusqu’à la 4K à 60 i/s</string>
+    <string name="session_quality_hint_max_hd">Le maximum que permettent le téléphone et la TV, jusqu’à 60 i/s</string>
+    <string name="session_quality_reach_tv">La TV accepte jusqu’à %1$dp à %2$d i/s</string>
+    <string name="session_quality_reach_phone">Ce téléphone envoie jusqu’à %1$dp à %2$d i/s</string>
+    <string name="session_quality_reach_both">La TV et ce téléphone permettent jusqu’à %1$dp à %2$d i/s</string>
+    <string name="session_quality_reach_offer">%1$dp à %2$d i/s pour l’instant : cette diffusion a commencé dans une autre qualité. Lancez-la en Max pour plus</string>
+    <string name="session_quality_reach_top">%1$dp à %2$d i/s, le maximum qu’Allcast envoie</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Fluide</string>
     <string name="session_quality_high">Haute qualité</string>
+    <string name="session_quality_max">Max</string>
     <string name="session_sound_tv">Son sur la TV</string>
     <string name="session_sound_tv_on">Le téléphone reste silencieux</string>
     <string name="session_sound_tv_off">Le son reste sur le téléphone</string>

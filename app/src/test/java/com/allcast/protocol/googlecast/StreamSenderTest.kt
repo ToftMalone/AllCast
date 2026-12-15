@@ -122,4 +122,71 @@ class StreamSenderTest {
         assertNotNull(s.fractionLost)
         assertTrue("rtt ${s.roundTripUs}", s.roundTripUs in 19_000..21_000)
     }
+
+    /** A Sender Report made at [atUs], answered by the receiver [rttUs] later at once: the round trip is [rttUs]. */
+    private fun measureRoundTrip(s: StreamSender, atUs: Long, rttUs: Long) {
+        s.senderReport(atUs)!!
+        val id = NtpClock.reportId(ntp.ntp(atUs))
+        val rr = ArrayList<Int>()
+        rr += listOf(0x81, 201, 0, 7, 0, 0, 0, 2, 0, 0, 0, 1, 0x00, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+        for (shift in listOf(24, 16, 8, 0)) rr += ((id ushr shift) and 0xFF).toInt()
+        rr += listOf(0, 0, 0, 0)
+        s.onRtcp(ByteArray(rr.size) { rr[it].toByte() }, atUs + rttUs)
+    }
+
+    @Test fun refusesFramesOnceTheReceiverIsFarBehind() {
+        val s = sender()
+        assertEquals(300_000L, s.maxInFlightUs)
+        assertNull(s.inFlightBudgetUs)
+        assertTrue(s.enqueue(ByteArray(100), 0, 0, true, 0))
+        measureRoundTrip(s, 1_000, 20_000)
+        // 300 ms, the 20 ms round trip and a NACK's 100 ms.
+        assertEquals(420_000L, s.inFlightBudgetUs)
+        // 30 fps, nothing acknowledged: 400 ms in flight are taken, the next frame (433 ms) is refused.
+        for (i in 1..12) assertTrue("frame $i", s.enqueue(ByteArray(100), i * 3000L, i * 33_333L, false, i * 33_333L))
+        assertNull(s.firstRefusal)
+        assertFalse(s.enqueue(ByteArray(100), 39_000, 433_333, false, 433_333))
+        assertEquals(1, s.refusedInFlight)
+        assertEquals(12, s.lastFrameId)
+        assertTrue(s.firstRefusal!!, s.firstRefusal!!.startsWith("433 ms of media in flight past the 420 ms allowed") &&
+            s.firstRefusal!!.contains("13 frames not checked in") && s.firstRefusal!!.contains("last moved 433 ms ago"))
+        // The receiver checks frames 0 to 5 in: room again.
+        s.onRtcp(feedback(5), 440_000)
+        assertTrue(s.enqueue(ByteArray(100), 39_000, 433_333, true, 440_000))
+    }
+
+    @Test fun nothingIsRefusedInFlightBeforeTheRoundTripIsKnown() {
+        val s = sender()
+        // A receiver that has not answered a Sender Report yet: 30 frames (a second) unacknowledged all go.
+        for (i in 0..29) assertTrue("frame $i", s.enqueue(ByteArray(100), i * 3000L, i * 33_333L, i == 0, i * 33_333L))
+        assertEquals(0, s.refusedInFlight)
+    }
+
+    @Test fun aStillScreenCountsAtMost50MsPerFrameInFlight() {
+        val s = sender()
+        assertTrue(s.enqueue(ByteArray(10), 0, 0, true, 0))
+        measureRoundTrip(s, 1_000, 20_000)
+        // A frame a second (the screen does not move): each counts 50 ms, eight fit in 420 ms.
+        for (i in 1..8) assertTrue("frame $i", s.enqueue(ByteArray(10), i * 90_000L, i * 1_000_000L, false, i * 1_000_000L))
+        assertFalse(s.enqueue(ByteArray(10), 9 * 90_000L, 9_000_000, false, 9_000_000))
+    }
+
+    @Test fun aSenderReportGoesBeforeTheFirstFramesWhileTheRoundTripIsUnknown() {
+        val s = sender()
+        assertTrue(s.enqueue(ByteArray(100), 0, 1_000, true, 1_000, reportFirst = true))
+        assertEquals(2, sent.size)
+        assertEquals(200, sent[0][1].toInt() and 0xFF) // RTCP SR first
+        assertNotNull(CastRtp.parse(sent[1]))
+        // Not more often than every 50 ms.
+        sent.clear()
+        s.enqueue(ByteArray(100), 3000, 34_333, false, 34_333, reportFirst = true)
+        assertEquals(1, sent.size)
+        sent.clear()
+        s.enqueue(ByteArray(100), 6000, 67_666, false, 67_666, reportFirst = true)
+        assertEquals(200, sent[0][1].toInt() and 0xFF)
+        // Without reportFirst (the tests above), frames only.
+        sent.clear()
+        s.enqueue(ByteArray(100), 9000, 200_000, false, 200_000)
+        assertEquals(1, sent.size)
+    }
 }

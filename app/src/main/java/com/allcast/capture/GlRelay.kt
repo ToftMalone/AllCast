@@ -624,9 +624,11 @@ class GlRelay private constructor(
 /**
  * Which of the screen's frames GlRelay draws for the encoder, and when: at its rate at most ([intervalNs]), by the
  * frames' own timestamps (the encoder would drop the others, KEY_MAX_FPS_TO_ENCODER, after the GPU drew them). A frame
- * that comes too soon waits until half a frame past its turn: the screen's next frame, when it comes on time, is drawn
- * instead, at once (the freshest picture, no added delay); with none, the waiting frame goes then, stamped with its
- * turn, so the last picture always reaches the TV. The GL thread only.
+ * that comes too soon waits until its turn, and [MARGIN_NS] more for the screen's frame stamped then to reach the GL
+ * thread: that one, when it comes on time, is drawn instead, at once (the freshest picture, no added delay); with none,
+ * the newest frame goes then, stamped with its turn, so the last picture always reaches the TV with no more than that
+ * margin of delay, and a 90 Hz screen still gives 60 frames per second (two of its frames in three, each restamped to
+ * its turn, rather than one in two: 45). The GL thread only.
  */
 internal class FramePacer(var intervalNs: Long = 1_000_000_000L / 30) {
     /** The presentation time of the last picture drawn (they only go forward). */
@@ -636,8 +638,12 @@ internal class FramePacer(var intervalNs: Long = 1_000_000_000L / 30) {
     /** Whether a frame stamped [ts] is drawn now; else it waits [waitMs] for a newer one. */
     fun onTime(ts: Long): Boolean = ts >= lastNs + intervalNs - SLACK_NS
 
-    /** How long a frame stamped [ts] that came too soon waits before it is drawn itself (ms, from its arrival). */
-    fun waitMs(ts: Long): Long = ((lastNs + intervalNs + intervalNs / 2 - ts) / 1_000_000).coerceAtLeast(1)
+    /**
+     * How long a frame stamped [ts] that came too soon waits before the newest frame is drawn (ms, from its arrival):
+     * until a frame stamped at its turn would have arrived (frames reach the GL thread about as late after their stamp),
+     * and [MARGIN_NS] more.
+     */
+    fun waitMs(ts: Long): Long = ((lastNs + intervalNs + MARGIN_NS - ts + 999_999) / 1_000_000).coerceAtLeast(1)
 
     /** The presentation time of a waiting frame stamped [ts], drawn late: its turn. */
     fun lateTs(ts: Long): Long = maxOf(ts, lastNs + intervalNs)
@@ -666,6 +672,8 @@ internal class FramePacer(var intervalNs: Long = 1_000_000_000L / 30) {
     companion object {
         /** A frame may come this much before its turn and be drawn (the screen's timing jitters). */
         const val SLACK_NS = 2_000_000L
+        /** How much later than its turn a waiting frame is drawn, for the frame stamped at the turn to arrive first. */
+        const val MARGIN_NS = 4_000_000L
         /** A codec repeat due this soon counts as gone (it may reach the encoder before the card's picture). */
         const val REPEAT_GUARD_NS = 5_000_000L
         /** A card's picture comes at least this long after a repeat of the picture before. */

@@ -40,6 +40,22 @@ data class SessionStats(
     val latencyMs: Int? = null,
 )
 
+/**
+ * What « Max » reached for this receiver (capture/QualityPolicy.reach), before the heat: its lines (the frame's short
+ * side), its rate, and what kept it from more.
+ */
+data class QualityReach(val lines: Int, val fps: Int, val by: ReachLimit)
+
+/**
+ * What keeps « Max » from more: the TV (what it stated), the phone (its encoder, its screen), both, what the cast
+ * offered the TV when it started in another quality ([Offer]: a new cast in « Max » gets more), or nothing.
+ */
+enum class ReachLimit {
+    Tv, Phone, Both, Offer,
+    /** Allcast's own most: 2160 lines at 60 fps. */
+    Top,
+}
+
 /** How a sound sync offset was taken by the running stream. */
 enum class SyncApply {
     /** In effect now. */
@@ -95,6 +111,8 @@ data class ScreenSession(
     val soundSync: SyncApply? = null,
     /** Why it is paused (PauseReason.shown), null when it is not. */
     val pauseReason: PauseReason? = null,
+    /** What « Max » reaches with this TV and phone, and what bounds it; null until the capture runs. */
+    val reach: QualityReach? = null,
     /** How far the quality was stepped down for the phone's heat: 0 not, 1 fewer frames, 2 fewer lines too. */
     val heatStep: Int = 0,
     /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */

@@ -64,6 +64,18 @@ class MirrorSession(
         val roundTripMs: Int? = null,
         val videoFramesSent: Long = 0,
         val retransmissions: Long = 0,
+        /** The sound stream's playout delay from the receiver's Cast feedback (null without sound or before one). */
+        val audioPlayoutDelayMs: Int? = null,
+        /** Frames refused because the receiver was far behind ([StreamSender.maxInFlightUs]), video and sound. */
+        val videoRefused: Long = 0,
+        val audioRefused: Long = 0,
+        /** Video frames the bus dropped for this session because they queued too long ([BUS_MAX_LATENCY_MS]). */
+        val busResets: Int = 0,
+        /** From capture to the frame's first packet sent over the last second (ms): average and most. */
+        val sendDelayAvgMs: Int? = null,
+        val sendDelayMaxMs: Int? = null,
+        /** What the first picture frame refused in flight found ([StreamSender.firstRefusal]), null before one. */
+        val firstRefusal: String? = null,
     )
 
     private val lock = Any()
@@ -93,7 +105,13 @@ class MirrorSession(
     /** The sound's share of « Synchro du son » (µs, never negative), changed live by [setAudioDelayUs]. */
     @Volatile private var audioDelayUs = 0L
     private var waitingForKey = true
+    /** When the session last asked for a key frame it waits for ([waitingForKey]; µs). Under [lock]. */
+    private var keyAskedUs = Long.MIN_VALUE / 2
     private var videoFrames = 0L
+    /** Capture-to-send delays of the video frames sent since the last figures (µs), for [Stats]. Under [lock]. */
+    private var delaySumUs = 0L
+    private var delayMaxUs = 0L
+    private var delayCount = 0
     private var baseUs = Long.MIN_VALUE
     private var lastVideoRtp = -1L
     private var lastAudioRtp = -1L
@@ -104,7 +122,7 @@ class MirrorSession(
         if (!running.compareAndSet(false, true)) return
         startedUs = nowUs()
         val tracks = if (audio != null) setOf(Track.Video, Track.Audio) else setOf(Track.Video)
-        val sub = bus.subscribe("googlecast", tracks, maxLatencyMs = 500)
+        val sub = bus.subscribe("googlecast", tracks, maxLatencyMs = BUS_MAX_LATENCY_MS)
         subscription = sub
         threads += Thread({ pump(sub) }, "cast-stream-pump")
         threads += Thread({ rtcpLoop() }, "cast-stream-rtcp")
@@ -138,6 +156,7 @@ class MirrorSession(
                 paused = false
                 waitingForKey = true
                 askKey = true
+                keyAskedUs = nowUs()
             }
         }
         cancelled?.complete(false)
@@ -164,6 +183,7 @@ class MirrorSession(
                 paused = false
                 waitingForKey = true
                 askKey = true
+                keyAskedUs = nowUs()
             }
             if (keyFrameUs != null) {
                 cardWait = CardWait(keyFrameUs, nowUs() + PAUSE_DEADLINE_US, result).also {
@@ -207,28 +227,42 @@ class MirrorSession(
         var askKey = false
         var kickAt: Long? = null
         var wake = false
-        synchronized(lock) {
+        HeldSends.holding { synchronized(lock) {
             if (paused) return
             if (baseUs == Long.MIN_VALUE) baseUs = f.ptsUs
             when (f.track) {
-                Track.Video -> {
-                    if (waitingForKey && !f.key) return
+                Track.Video -> if (waitingForKey && !f.key) {
+                    // Still no key frame: asked for again once per [REFUSED_KEY_GAP_US] (the one asked may have been
+                    // refused too).
+                    if (now - keyAskedUs >= REFUSED_KEY_GAP_US) {
+                        keyAskedUs = now
+                        askKey = true
+                    }
+                } else {
                     val ref = f.ptsUs + videoDelayUs
                     var rtp = (ref - baseUs) * CastStreaming.VIDEO_TIMEBASE / 1_000_000L
                     if (rtp <= lastVideoRtp) rtp = lastVideoRtp + 1
-                    if (video.enqueue(f.data, rtp, ref, f.key, now)) {
+                    if (video.enqueue(f.data, rtp, ref, f.key, now, reportFirst = true)) {
                         lastVideoRtp = rtp
                         if (f.key) { lastKeyPtsUs = f.ptsUs; lastKeyFrameId = video.lastFrameId }
                         cardWait?.let { w -> if (w.cardFrameId < 0 && f.key && f.ptsUs >= w.afterKeyUs) w.cardFrameId = video.lastFrameId }
                         waitingForKey = false
                         videoFrames++
+                        val d = now - f.ptsUs
+                        delaySumUs += d
+                        delayMaxUs = maxOf(delayMaxUs, d)
+                        delayCount++
                         firstVideo.countDown()
                         kickAt = video.nextKickstartUs()
                     } else {
                         // Dropped (the receiver is far behind): the frames after it cannot be decoded until the
-                        // next key frame.
+                        // next key frame, asked for once per [REFUSED_KEY_GAP_US] (each would be refused as well while
+                        // the receiver stays behind, and a key frame is the heaviest of frames).
                         waitingForKey = true
-                        askKey = true
+                        if (now - keyAskedUs >= REFUSED_KEY_GAP_US) {
+                            keyAskedUs = now
+                            askKey = true
+                        }
                     }
                 }
                 Track.Audio -> {
@@ -241,15 +275,15 @@ class MirrorSession(
                         if (lastAudioRtp - rtp > a.timebase / AUDIO_SKIP_DIVISOR) return
                         rtp = lastAudioRtp + 1
                     }
-                    if (a.enqueue(Aac.withAdts(cfg, f.data), rtp, ref, true, now)) {
+                    if (a.enqueue(Aac.withAdts(cfg, f.data), rtp, ref, true, now, reportFirst = true)) {
                         lastAudioRtp = rtp
                         kickAt = a.nextKickstartUs()
                     }
                 }
             }
             // This frame's kickstart comes before the clock's planned wake-up: it plans again.
-            wake = kickAt != null && kickAt < clockPlannedUs
-        }
+            wake = kickAt.let { k -> k != null && k < clockPlannedUs }
+        } }
         if (wake) wakeClock()
         if (askKey) requestKeyFrame()
     }
@@ -275,10 +309,12 @@ class MirrorSession(
     internal fun onRtcp(packet: ByteArray) {
         val now = nowUs()
         var pictureLost = false
-        val settled = synchronized(lock) {
-            if (video.onRtcp(packet, now).pictureLost) pictureLost = true
-            audio?.onRtcp(packet, now)
-            settleCard(now)
+        val settled = HeldSends.holding {
+            synchronized(lock) {
+                if (video.onRtcp(packet, now).pictureLost) pictureLost = true
+                audio?.onRtcp(packet, now)
+                settleCard(now)
+            }
         }
         settled?.let { (d, acked) -> d.complete(acked) }
         if (pictureLost) requestKeyFrame()
@@ -298,12 +334,14 @@ class MirrorSession(
                 sendReports(now)
                 nextReport = now + SR_INTERVAL_US
             }
-            val settled = synchronized(lock) {
-                if (!paused) {
-                    video.kickstart(now)
-                    audio?.kickstart(now)
+            val settled = HeldSends.holding {
+                synchronized(lock) {
+                    if (!paused) {
+                        video.kickstart(now)
+                        audio?.kickstart(now)
+                    }
+                    settleCard(now)
                 }
-                settleCard(now)
             }
             settled?.let { (d, acked) -> d.complete(acked) }
             if (now >= nextStats) {
@@ -363,13 +401,25 @@ class MirrorSession(
     }
 
     private fun publishStats() {
+        val resets = subscription?.resets ?: 0
         _stats.value = synchronized(lock) {
             Stats(
                 playoutDelayMs = video.receiverPlayoutDelayMs,
                 roundTripMs = video.roundTripUs.takeIf { it > 0 }?.let { (it / 1000).toInt() },
                 videoFramesSent = videoFrames,
                 retransmissions = video.retransmitted + (audio?.retransmitted ?: 0),
-            )
+                audioPlayoutDelayMs = audio?.receiverPlayoutDelayMs,
+                videoRefused = video.refusedInFlight,
+                audioRefused = audio?.refusedInFlight ?: 0,
+                busResets = resets,
+                sendDelayAvgMs = if (delayCount > 0) (delaySumUs / delayCount / 1000).toInt() else null,
+                sendDelayMaxMs = if (delayCount > 0) (delayMaxUs / 1000).toInt() else null,
+                firstRefusal = video.firstRefusal,
+            ).also {
+                delaySumUs = 0
+                delayMaxUs = 0
+                delayCount = 0
+            }
         }
     }
 
@@ -397,6 +447,27 @@ class MirrorSession(
     }
 
     companion object {
+        /**
+         * The most video the bus may queue for this session before it skips to the next key frame (ms): past the
+         * playout delay (100 ms) a frame is already late, so a pump that falls behind (a send that blocks on a stalled
+         * link) skips ahead rather than letting the picture run half a second late.
+         */
+        const val BUS_MAX_LATENCY_MS = 250L
+        /**
+         * The socket's send buffer: room for a key frame and more, not much more (1 MiB at 10 Mbit/s held up to 800 ms
+         * of picture on a slow link, hidden from the loss figures). A send beyond it waits, outside the session's lock
+         * ([HeldSends]). [sendBufferFor] scales it with the bitrate.
+         */
+        const val SEND_BUFFER_BYTES = 256 * 1024
+        /** The send buffer holds this much of the stream at its most ([sendBufferFor]): a 4K key frame fits. */
+        const val SEND_BUFFER_US = 200_000L
+        /** A frame refused in flight asks for a key frame at most this often (µs). */
+        const val REFUSED_KEY_GAP_US = 500_000L
+
+        /** The send buffer for a stream of at most [maxBitrate] bit/s: [SEND_BUFFER_US] of it, [SEND_BUFFER_BYTES] at least. */
+        fun sendBufferFor(maxBitrate: Int): Int =
+            maxOf(SEND_BUFFER_BYTES.toLong(), maxBitrate.toLong() / 8 * SEND_BUFFER_US / 1_000_000L).toInt()
+
         /** Open Screen `kRtcpReportInterval`. */
         const val SR_INTERVAL_US = 500_000L
         /** How long the journal waits for the receiver to acknowledge the TV card's key frame. */
@@ -410,12 +481,14 @@ class MirrorSession(
          * A UDP socket on the phone's Wi-Fi address (when known), through [network] when given (the Wi-Fi that reaches
          * the receiver, even when the default network is mobile data), connected to the receiver.
          */
-        fun openSocket(localAddress: String?, host: String, port: Int, network: CastNetwork? = null): DatagramSocket {
+        fun openSocket(
+            localAddress: String?, host: String, port: Int, network: CastNetwork? = null, sendBufferBytes: Int = SEND_BUFFER_BYTES,
+        ): DatagramSocket {
             val s = DatagramSocket(null as java.net.SocketAddress?)
             try {
                 network?.bind(s)
                 s.bind(if (localAddress != null) InetSocketAddress(localAddress, 0) else InetSocketAddress(0))
-                runCatching { s.sendBufferSize = 1 shl 20 }
+                runCatching { s.sendBufferSize = sendBufferBytes }
                 runCatching { s.trafficClass = 0x88 } // DSCP AF41, as Open Screen marks Cast Streaming.
                 s.connect(InetSocketAddress(host, port))
             } catch (e: Exception) {

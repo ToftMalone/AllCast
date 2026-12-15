@@ -23,6 +23,8 @@ import com.allcast.capture.focus.GalleryFocus
 import com.allcast.capture.focus.PrivateWatch
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
+import com.allcast.model.QualityReach
+import com.allcast.model.ReachLimit
 import com.allcast.model.PrivateGuard
 import com.allcast.model.ScreenSource
 import com.allcast.model.TvCard
@@ -75,7 +77,7 @@ class ScreenCapture(
     private val context: Context,
     private val projection: MediaProjection,
     soundOnTv: Boolean,
-    private var quality: Quality,
+    @Volatile private var quality: Quality,
     private val maxLines: Int,
     photoSetting: Flow<Boolean> = flowOf(false),
     /** Whole screen or a single app: private apps are only watched for the whole screen (a single app shows nothing else). */
@@ -101,6 +103,8 @@ class ScreenCapture(
     override val notes: Flow<String> = _notes.receiveAsFlow()
     private val _soundCarried = MutableStateFlow(false)
     override val soundCarried: StateFlow<Boolean> = _soundCarried.asStateFlow()
+    private val _reach = MutableStateFlow<QualityReach?>(null)
+    override val reach: StateFlow<QualityReach?> = _reach.asStateFlow()
     private val _hidden = MutableStateFlow(false)
     override val contentHidden: StateFlow<Boolean> = _hidden.asStateFlow()
     private val _privateApp = MutableStateFlow<String?>(null)
@@ -276,8 +280,28 @@ class ScreenCapture(
         }
     }
 
-    // Read once, at the start: the screen's lines do not change with its rotation (the long side counts).
-    override val ceiling: VideoMode = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps)
+    /** The ceiling a protocol last read (what it offered), null before: tells « Max » what that offer kept it from. */
+    @Volatile private var offered: VideoMode? = null
+
+    // The screen's lines do not change with its rotation (the long side counts); « Max » is in it when it is the
+    // quality as the protocol reads it (at the OFFER).
+    override val ceiling: VideoMode
+        get() = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps, withMax = quality == Quality.Max).also { offered = it }
+
+    /**
+     * What « Max » reaches for [req]. When the protocol's offer was made for another quality (« Max » chosen during the
+     * session) and the receiver took all of it, the limit is that offer, not the TV: a new cast in « Max » would get more.
+     */
+    private fun reachFor(req: StreamRequest): QualityReach {
+        val r = QualityPolicy.reach(screenW, screenH, req, VideoEncoder.caps)
+        val o = offered ?: return r
+        if (r.by != ReachLimit.Tv && r.by != ReachLimit.Both) return r
+        // The receiver stated less than was offered: that is its own limit.
+        if (req.maxHeight < o.height || req.maxFps < o.fps) return r
+        val top = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps, withMax = true)
+        val more = QualityPolicy.reach(screenW, screenH, req.copy(maxWidth = top.width, maxHeight = top.height, maxFps = top.fps), VideoEncoder.caps)
+        return if (more.lines > r.lines || more.fps > r.fps) r.copy(by = ReachLimit.Offer) else r
+    }
 
     private fun screenSize(): Pair<Int, Int> {
         val wm = context.getSystemService(android.view.WindowManager::class.java)
@@ -342,9 +366,10 @@ class ScreenCapture(
     private fun startEncoder(): Boolean {
         val req = request ?: return false
         val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, VideoEncoder.caps, heat)
+        _reach.value = reachFor(req)
         val old = encoder
         generation++
-        val enc = VideoEncoder.create(config, bus, generation, screenW, screenH) ?: run {
+        val enc = VideoEncoder.create(config, bus, generation, screenW, screenH, onNote = ::note) ?: run {
             Log.w(TAG, "no encoder for $config")
             return false
         }
@@ -352,6 +377,8 @@ class ScreenCapture(
         // A new encoder (the quality or the screen changed) while idle encodes nothing either.
         if (idle) enc.suspend(true)
         encoder = enc
+        // Congestion control's share holds for the new encoder's own bitrate.
+        if (bitrateShare < 1.0) applyShare(enc)
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
             r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
             r.onCropSettled = { bus.requestKeyFrame() }
@@ -684,10 +711,18 @@ class ScreenCapture(
 
     override fun requestKeyFrame() = bus.requestKeyFrame(force = true)
 
-    override fun setBitrate(bitsPerSecond: Int) {
-        val max = request?.maxBitrate ?: bitsPerSecond
-        encoder?.setBitrate(bitsPerSecond.coerceIn(QualityPolicy.MIN_BITRATE, max))
+    /** Congestion control's share of the quality's own bitrate (1: all of it). The capture's thread. */
+    private var bitrateShare = 1.0
+
+    override fun setBitrateShare(share: Double) {
+        control.post {
+            bitrateShare = share.coerceIn(0.0, 1.0)
+            encoder?.let(::applyShare)
+        }
     }
+
+    private fun applyShare(enc: VideoEncoder) =
+        enc.setBitrate(QualityPolicy.sharedBitrate(bitrateShare, enc.config.bitrate, request?.maxBitrate))
 
     override fun setPaused(paused: Boolean) {
         control.post {

@@ -30,15 +30,24 @@
     <string name="session_paused_hidden_body">Go back to it: casting resumes on its own.</string>
     <string name="session_heat_title">Quality lowered: the phone is hot</string>
     <string name="session_heat_body_fps">Allcast sends fewer frames per second to cool the phone. The quality goes back up once it has cooled down.</string>
+    <string name="session_heat_body_size">Allcast sends a smaller picture, at the same frames per second, to cool the phone. The quality goes back up once it has cooled down.</string>
     <string name="session_heat_body_lines">Allcast sends fewer frames per second and a smaller picture to cool the phone. The quality goes back up once it has cooled down.</string>
 
     <string name="session_quality">Quality</string>
     <string name="session_quality_hint">Up to 1080p at 30 fps</string>
     <string name="session_quality_hint_smooth">60 fps when the TV takes it, else 30 fps</string>
     <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
+    <string name="session_quality_hint_max">The most the phone and the TV allow, up to 4K at 60 fps</string>
+    <string name="session_quality_hint_max_hd">The most the phone and the TV allow, up to 60 fps</string>
+    <string name="session_quality_reach_tv">The TV takes up to %1$dp at %2$d fps</string>
+    <string name="session_quality_reach_phone">This phone sends up to %1$dp at %2$d fps</string>
+    <string name="session_quality_reach_both">The TV and this phone allow up to %1$dp at %2$d fps</string>
+    <string name="session_quality_reach_offer">%1$dp at %2$d fps for now: this cast started in another quality. Start it in Max for more</string>
+    <string name="session_quality_reach_top">%1$dp at %2$d fps, the most Allcast sends</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Smooth</string>
     <string name="session_quality_high">High quality</string>
+    <string name="session_quality_max">Max</string>
     <string name="session_sound_tv">Sound on the TV</string>
     <string name="session_sound_tv_on">The phone stays silent</string>
     <string name="session_sound_tv_off">The sound stays on the phone</string>
