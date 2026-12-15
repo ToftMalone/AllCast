@@ -20,12 +20,12 @@
     <string name="cast_notif_lost">Connection to %1$s lost</string>
     <!-- The live notification: the running time is the notification's own chronometer. -->
     <string name="cast_notif_on">On %1$s</string>
-    <string name="cast_notif_paused_call">On %1$s · Paused during the call</string>
-    <string name="cast_notif_paused_locked">On %1$s · Paused while the phone is locked</string>
-    <string name="cast_notif_paused_heat">On %1$s · Paused: the phone is too hot</string>
+    <string name="cast_notif_paused_call">On %1$s · During the call</string>
+    <string name="cast_notif_paused_locked">On %1$s · While the phone is locked</string>
+    <string name="cast_notif_paused_heat">On %1$s · The phone is too hot</string>
     <string name="cast_notif_paused_hidden">On %1$s · The TV waits for the shared app: go back to it</string>
-    <!-- Paused by the user, with the time cast so far (the chronometer is hidden while paused). -->
-    <string name="cast_notif_paused_user">On %1$s · Paused after %2$s</string>
+    <!-- Paused by the user, with the time cast so far (the chronometer is hidden while paused); the title says « paused ». -->
+    <string name="cast_notif_paused_user">On %1$s · %2$s</string>
     <!-- The notification's title, after the state (live: settings_notif_title_screen). -->
     <string name="cast_notif_title_paused">Casting paused</string>
     <string name="cast_notif_title_reconnecting">Reconnecting…</string>
@@ -43,10 +43,7 @@
     <string name="tvcard_locked_body">Unlock your phone to resume.</string>
     <string name="tvcard_hidden_body">Go back to the shared app on your phone to resume.</string>
     <string name="tvcard_heat_body">The phone is cooling down. The picture comes back on its own.</string>
-    <string name="tvcard_private_title">Private app hidden</string>
+    <string name="cast_private_hidden">Private app hidden</string>
     <string name="tvcard_private_body">An app marked private is open on the phone. The picture comes back when you leave it.</string>
-    <string name="cast_notif_title_private">Private app hidden</string>
-    <string name="cast_notif_private">On %1$s · Private app hidden on the TV: %2$s</string>
-    <string name="cast_notif_private_unnamed">On %1$s · Private app hidden on the TV</string>
-    <string name="cast_tile_private">Private app hidden</string>
+    <string name="cast_notif_private">On %1$s · %2$s</string>
 </resources>

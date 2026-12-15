@@ -179,7 +179,7 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp)) {
             DropdownMenu(menu && !lost, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
-                    text = { Text(S(R.string.help_menu), style = Txt.body) },
+                    text = { Text(S(R.string.help_title), style = Txt.body) },
                     leadingIcon = { Symbol(Sym.Help, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
                     onClick = { menu = false; vm.openHelp() },
                 )
@@ -187,11 +187,6 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
                     text = { Text(S(R.string.session_menu_settings), style = Txt.body) },
                     leadingIcon = { Symbol(Sym.Settings, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
                     onClick = { menu = false; vm.open(Page.Settings) },
-                )
-                DropdownMenuItem(
-                    text = { Text(S(R.string.session_menu_stop), style = Txt.body) },
-                    leadingIcon = { Symbol(Sym.Stop, size = 24.dp, tint = cs.onSurfaceVariant, description = null) },
-                    onClick = { menu = false; vm.stopSession() },
                 )
             }
         }
@@ -231,10 +226,8 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             )
         }
         PauseBanner(session, settings.quality, vm::openHelp)
-        // The lock screen's, the heat's and the hidden app's pauses end on their own: no Reprendre for them.
-        val canToggle = session.pauseReason.let { it == null || it == PauseReason.User || it == PauseReason.Call }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (canToggle) OutlinedPillButton(
+            if (session.canTogglePause) OutlinedPillButton(
                 S(if (paused) R.string.session_resume else R.string.session_pause),
                 onClick = { haptics.tick(); vm.togglePause() },
                 modifier = Modifier.weight(1f),
@@ -244,7 +237,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             )
             PillButton(
                 S(R.string.session_stop),
-                onClick = { vm.stopSession() },
+                onClick = { haptics.confirm(); vm.stopSession() },
                 modifier = Modifier.weight(1f),
                 icon = Sym.Stop,
                 bg = accent.accent,
@@ -414,7 +407,7 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: and
                 Sym.ScreenShare,
                 S(if (session.source == ScreenSource.WholeScreen) R.string.session_source_whole else R.string.session_source_app),
             )
-            if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_chip_sound_tv))
+            if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_sound_tv))
             else InfoChip(Sym.VolumeOff, S(R.string.session_chip_sound_phone))
             if (session.privateGuard == PrivateGuard.Watching) InfoChip(Sym.VisibilityOff, S(R.string.session_chip_private))
             // A delayed stream: why the TV is behind.
@@ -491,10 +484,10 @@ private fun CastSettingsCard(
                 style = Txt.caption.cssLineBox(), color = cs.onSurfaceVariant)
             SegmentedControl(
                 options = listOf(
-                    Segment(Quality.Auto, S(R.string.session_quality_auto)),
-                    Segment(Quality.Smooth, S(R.string.session_quality_smooth)),
-                    Segment(Quality.High, S(R.string.session_quality_high)),
-                    Segment(Quality.Max, S(R.string.session_quality_max)),
+                    Segment(Quality.Auto, S(R.string.settings_quality_auto)),
+                    Segment(Quality.Smooth, S(R.string.settings_quality_smooth)),
+                    Segment(Quality.High, S(R.string.settings_quality_high)),
+                    Segment(Quality.Max, S(R.string.settings_quality_max)),
                 ),
                 selected = quality,
                 onSelect = onQuality,

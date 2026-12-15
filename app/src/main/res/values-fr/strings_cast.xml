@@ -20,12 +20,12 @@
     <string name="cast_notif_lost">Connexion à %1$s perdue</string>
     <!-- La notification en direct : la durée est le chronomètre de la notification. -->
     <string name="cast_notif_on">Sur %1$s</string>
-    <string name="cast_notif_paused_call">Sur %1$s · En pause pendant l’appel</string>
-    <string name="cast_notif_paused_locked">Sur %1$s · En pause tant que le téléphone est verrouillé</string>
-    <string name="cast_notif_paused_heat">Sur %1$s · En pause : le téléphone est trop chaud</string>
+    <string name="cast_notif_paused_call">Sur %1$s · Pendant l’appel</string>
+    <string name="cast_notif_paused_locked">Sur %1$s · Tant que le téléphone est verrouillé</string>
+    <string name="cast_notif_paused_heat">Sur %1$s · Le téléphone est trop chaud</string>
     <string name="cast_notif_paused_hidden">Sur %1$s · La TV attend l’appli partagée : revenez-y</string>
-    <!-- Mise en pause par l’utilisateur, avec la durée diffusée jusque-là (le chronomètre est masqué pendant la pause). -->
-    <string name="cast_notif_paused_user">Sur %1$s · En pause après %2$s</string>
+    <!-- Mise en pause par l’utilisateur, avec la durée diffusée jusque-là (le chronomètre est masqué pendant la pause) ; le titre dit « en pause ». -->
+    <string name="cast_notif_paused_user">Sur %1$s · %2$s</string>
     <!-- Le titre de la notification, selon l’état (en direct : settings_notif_title_screen). -->
     <string name="cast_notif_title_paused">Diffusion en pause</string>
     <string name="cast_notif_title_reconnecting">Reconnexion…</string>
@@ -43,10 +43,7 @@
     <string name="tvcard_locked_body">Déverrouillez votre téléphone pour reprendre.</string>
     <string name="tvcard_hidden_body">Revenez à l’appli partagée sur votre téléphone pour reprendre.</string>
     <string name="tvcard_heat_body">Le téléphone refroidit. L’image revient d’elle-même.</string>
-    <string name="tvcard_private_title">Appli privée masquée</string>
+    <string name="cast_private_hidden">Appli privée masquée</string>
     <string name="tvcard_private_body">Une appli marquée privée est ouverte sur le téléphone. L’image revient dès que vous la quittez.</string>
-    <string name="cast_notif_title_private">Appli privée masquée</string>
-    <string name="cast_notif_private">Sur %1$s · Appli privée masquée sur la TV : %2$s</string>
-    <string name="cast_notif_private_unnamed">Sur %1$s · Appli privée masquée sur la TV</string>
-    <string name="cast_tile_private">Appli privée masquée</string>
+    <string name="cast_notif_private">Sur %1$s · %2$s</string>
 </resources>

@@ -160,7 +160,8 @@ fun SettingsScreen(vm: MainViewModel) {
                                 Segment(Quality.Max, S(R.string.settings_quality_max)),
                             ),
                             selected = settings.quality,
-                            onSelect = { v -> vm.updateSettings { setQuality(v) } },
+                            // Saved and given to a running cast, as on the session page.
+                            onSelect = { v -> vm.setQuality(v) },
                             modifier = Modifier.fillMaxWidth(),
                             equalWidths = false,
                             label = S(R.string.settings_quality),
@@ -192,7 +193,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     },
                 )
                 SwitchRow(2, 6, Sym.VolumeUp, S(R.string.settings_sound), S(R.string.settings_sound_sub), settings.soundOnTv) { v ->
-                    vm.updateSettings { setSoundOnTv(v) }
+                    vm.setSoundOnTv(v)
                 }
                 GalleryRow(3, 6, settings.galleryFullscreen) { v -> vm.updateSettings { setGalleryFullscreen(v) } }
                 PrivateAppsRow(4, 6, settings.privateApps) { vm.open(Page.PrivateApps) }
@@ -229,7 +230,8 @@ fun SettingsScreen(vm: MainViewModel) {
             vm.updater,
             // In the view model's scope, so closing the dialog does not cut the check short.
             onCheck = { vm.viewModelScope.launch { vm.updater.check(autoInstall = false, force = true) } },
-            onDismiss = { dialog = null },
+            // Its failed check goes with it: nothing else shows it.
+            onDismiss = { vm.updater.forgetFailedCheck(); dialog = null },
         )
         null -> Unit
     }

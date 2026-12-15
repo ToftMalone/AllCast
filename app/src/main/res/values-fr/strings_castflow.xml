@@ -20,7 +20,6 @@
     <string name="castflow_casting_title_paused">Diffusion en pause</string>
     <string name="castflow_casting_body_lost">Reconnectez-vous ou arrêtez depuis la page de la diffusion.</string>
     <string name="castflow_view_cast">Voir la diffusion</string>
-    <string name="castflow_view_cast_footnote">L’écran de ce téléphone est dupliqué sur cet appareil.</string>
     <!-- La page d’un appareil qui a quitté le réseau (titre : mirror_device_gone). -->
     <string name="castflow_gone_body">Il s’est peut-être mis en veille ou a quitté le Wi-Fi. Allumez-le, puis relancez la recherche.</string>
     <string name="castflow_mirror_not_supported">Cet appareil ne reçoit pas la duplication de l’écran.</string>

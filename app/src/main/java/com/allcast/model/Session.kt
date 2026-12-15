@@ -132,5 +132,12 @@ data class ScreenSession(
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false
 
+    /**
+     * Pause / Reprendre is offered (the session page and the notification): not while lost, nor while the lock screen,
+     * the heat, a hidden app or a private app holds the pause, which all end on their own.
+     */
+    val canTogglePause: Boolean
+        get() = status != SessionStatus.Lost && (pauseReason == null || pauseReason == PauseReason.User || pauseReason == PauseReason.Call)
+
     fun elapsed(now: Long): Long = (now - startedAt - pausedTotalMs - (pausedSince?.let { now - it } ?: 0)).coerceAtLeast(0)
 }

@@ -59,10 +59,10 @@ class HelpStringsTest {
             .fold(emptyMap<String, String>()) { acc, f -> acc + strings(f) }
         val quotes = mapOf(
             "help_locked_2_new" to listOf("settings_awake"),
-            "help_slow_1" to listOf("session_quality_smooth", "session_quality_high", "session_quality_max", "session_quality_auto"),
+            "help_slow_1" to listOf("settings_quality_smooth", "settings_quality_high", "settings_quality_max", "settings_quality_auto"),
             "help_no_sound_1" to listOf("settings_sound"),
             "help_lost_1" to listOf("session_reconnect"),
-            "help_private_apps_1" to listOf("tvcard_private_title"),
+            "help_private_apps_1" to listOf("cast_private_hidden"),
             "help_locked_2_old" to listOf("tvcard_paused_title"),
             "help_delay_title" to listOf("castflow_chip_delayed"),
         )

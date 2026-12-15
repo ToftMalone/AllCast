@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** The mirroring notification's title follows the state, and the user's own pause says « En pause après … ». */
+/** The mirroring notification's title follows the state, and the user's own pause says the time cast so far. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "fr", application = FakeApp::class)
 class CastNotificationsTest {
@@ -30,9 +30,9 @@ class CastNotificationsTest {
         assertEquals("Diffusion de l’écran en cours" to "Sur TV du salon", shown(live))
         // The user's pause: the time cast so far (12:47), frozen.
         val paused = live.copy(status = SessionStatus.Paused, pauseReason = PauseReason.User, pausedSince = 768_000)
-        assertEquals("Diffusion en pause" to "Sur TV du salon · En pause après 12:47", shown(paused))
+        assertEquals("Diffusion en pause" to "Sur TV du salon · 12:47", shown(paused))
         assertEquals(
-            "Diffusion en pause" to "Sur TV du salon · En pause pendant l’appel",
+            "Diffusion en pause" to "Sur TV du salon · Pendant l’appel",
             shown(paused.copy(pauseReason = PauseReason.Call)),
         )
         assertEquals("Reconnexion…" to "Connexion à TV du salon perdue", shown(live.copy(status = SessionStatus.Lost, retry = 2)))
@@ -42,16 +42,16 @@ class CastNotificationsTest {
 
     @Test fun aPrivateAppIsNamedOnThePhoneButNotOnTheLockScreen() {
         val private = live.copy(status = SessionStatus.Paused, pauseReason = PauseReason.Private, pausedSince = 768_000, privateApp = "Ma Banque")
-        assertEquals("Appli privée masquée" to "Sur TV du salon · Appli privée masquée sur la TV : Ma Banque", shown(private))
+        assertEquals("Appli privée masquée" to "Sur TV du salon · Ma Banque", shown(private))
         val n = CastNotifications.mirroring(app, com.allcast.capture.MirrorService::class.java, MirrorNotice.of(private, "TV du salon"), 2_000, 0)
         assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
         val public = n.publicVersion!!
-        assertEquals("Sur TV du salon · Appli privée masquée sur la TV", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("Sur TV du salon", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         // No Pause / Reprendre: only Arrêter.
         assertEquals(1, n.actions.size)
-        // Its name not known: the unnamed text.
+        // Its name not known: only the TV, the title says the rest.
         assertEquals(
-            "Appli privée masquée" to "Sur TV du salon · Appli privée masquée sur la TV",
+            "Appli privée masquée" to "Sur TV du salon",
             shown(private.copy(privateApp = null)),
         )
     }

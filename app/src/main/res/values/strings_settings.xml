@@ -88,7 +88,6 @@
     <string name="settings_notif_pause">Pause</string>
     <string name="settings_notif_resume">Resume</string>
     <string name="settings_notif_stop">Stop</string>
-    <string name="settings_tile_label" translatable="false">Allcast</string>
     <string name="settings_private">Private apps</string>
     <string name="settings_private_sub_none">None: the TV shows every app</string>
     <plurals name="settings_private_sub_count">

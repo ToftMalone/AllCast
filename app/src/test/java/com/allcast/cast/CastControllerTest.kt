@@ -982,6 +982,26 @@ class CastControllerTest {
         w.done()
     }
 
+    /** « Arrêter » while a new mirror waits for its consent: nothing comes up after it. */
+    @Test fun stopAlsoEndsTheRunWaitingForItsConsent() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        assertTrue(w.cast.requests.value is CastController.Request.Consent)
+        w.cast.stopSession()
+        advanceUntilIdle()
+        assertNull(w.cast.requests.value)
+        assertNull(w.cast.session.value)
+        // The consent given late starts nothing.
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertNull(w.cast.session.value)
+        assertNull(w.cast.connect.value)
+        w.done()
+    }
+
     /** « Dupliquer l’écran » while a session runs: the consent declined or cancelled leaves that session alone. */
     @Test fun aNewMirrorEndsTheRunningSessionOnlyOnceConsented() = runTest {
         val w = World(this)

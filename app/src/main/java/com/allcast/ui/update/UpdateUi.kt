@@ -142,8 +142,11 @@ fun UpdateBanner(updater: AppUpdater, modifier: Modifier = Modifier) {
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    val visible = when (state) {
-        is UpdateState.Downloading, is UpdateState.NeedsPermission, is UpdateState.Installing, is UpdateState.Failed -> true
+    // A failed check (no update known: info null) is said by « À propos » alone, which asked for it; a failed
+    // download or install is the banner's.
+    val visible = when (val s = state) {
+        is UpdateState.Downloading, is UpdateState.NeedsPermission, is UpdateState.Installing -> true
+        is UpdateState.Failed -> s.info != null
         else -> false
     }
     AnimatedVisibility(visible, modifier, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {

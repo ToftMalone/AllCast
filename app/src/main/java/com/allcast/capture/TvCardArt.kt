@@ -114,7 +114,7 @@ object TvCardArt {
         TvCard.Locked -> R.string.tvcard_paused_title to R.string.tvcard_locked_body
         TvCard.Hidden -> R.string.tvcard_paused_title to R.string.tvcard_hidden_body
         TvCard.Heat -> R.string.tvcard_paused_title to R.string.tvcard_heat_body
-        TvCard.Private -> R.string.tvcard_private_title to R.string.tvcard_private_body
+        TvCard.Private -> R.string.cast_private_hidden to R.string.tvcard_private_body
     }
 
     private fun font(context: Context, id: Int): Typeface =

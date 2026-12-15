@@ -5,7 +5,6 @@
     <string name="session_subtitle_paused">Mirroring paused</string>
     <string name="session_subtitle_lost">Mirroring interrupted</string>
     <string name="session_menu_settings">Settings</string>
-    <string name="session_menu_stop">Stop casting</string>
 
     <string name="session_live_chip">Live · %1$s</string>
     <string name="session_paused_chip">Paused · %1$s</string>
@@ -13,7 +12,6 @@
     <string name="session_preview_a11y">Preview: what the TV shows</string>
     <string name="session_source_whole">Whole screen</string>
     <string name="session_source_app">A single app</string>
-    <string name="session_chip_sound_tv">Sound on the TV</string>
     <string name="session_chip_sound_phone">Sound on the phone</string>
 
     <string name="session_pause">Pause</string>
@@ -44,10 +42,6 @@
     <string name="session_quality_reach_both">The TV and this phone allow up to %1$dp at %2$d fps</string>
     <string name="session_quality_reach_offer">%1$dp at %2$d fps for now: this cast started in another quality. Start it in Max for more</string>
     <string name="session_quality_reach_top">%1$dp at %2$d fps, the most Allcast sends</string>
-    <string name="session_quality_auto">Auto</string>
-    <string name="session_quality_smooth">Smooth</string>
-    <string name="session_quality_high">High quality</string>
-    <string name="session_quality_max">Max</string>
     <string name="session_sound_tv">Sound on the TV</string>
     <string name="session_sound_tv_on">The phone stays silent</string>
     <string name="session_sound_tv_off">The sound stays on the phone</string>

@@ -1115,6 +1115,15 @@ class CastController(
 
     /** « Annuler » on « Connexion en cours », or the code screen closed. */
     fun cancelConnect() {
+        if (cancelStarting() && _session.value == null) emit(Event.LeaveCastFlow)
+    }
+
+    /**
+     * Cancels what has not started yet: the run waiting for its consent (also the new one [reconnect] asks for while a
+     * lost session waits), the one connecting, and their requests (consent, code). A session that runs goes on.
+     * True when a run was cancelled.
+     */
+    private fun cancelStarting(): Boolean {
         pinAnswer?.complete(null)
         if (_requests.value is Request.Consent) _requests.value = null
         _connect.value = null
@@ -1126,12 +1135,11 @@ class CastController(
         val connecting = mirror?.takeIf { _session.value == null }
         if (connecting != null) mirror = null
         val runs = listOfNotNull(asked, connecting)
-        if (runs.isEmpty()) return
         runs.forEach { run ->
             run.scope.cancel()
             scope.launch { release(run) }
         }
-        if (_session.value == null) emit(Event.LeaveCastFlow)
+        return runs.isNotEmpty()
     }
 
     /** The code typed on the code screen; false when no protocol is waiting for one. */
@@ -1159,12 +1167,18 @@ class CastController(
         hold(run, PauseReason.User, false, "resumed by the user")
     }
 
-    /** « Arrêter »: the session ends (the notification, the tile and the page all call this). */
+    /**
+     * « Arrêter », the one stop (the notification, the tile and the page all call this): the session ends, and so does
+     * whatever was starting, a new consent asked by [reconnect] included, so nothing comes up after the user stopped.
+     * Stopped while connecting, the pages leave the cast flow, as « Annuler » does.
+     */
     fun stopSession() {
-        val run = mirror
+        val run = mirror?.takeIf { _session.value != null }
+        val cancelled = cancelStarting()
         if (run == null) {
             _session.value = null
             _preview.value = null
+            if (cancelled) emit(Event.LeaveCastFlow)
             return
         }
         scope.launch { end(run, null) }

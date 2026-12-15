@@ -101,7 +101,7 @@ object CastNotifications {
         val title = when {
             notice.status == SessionStatus.Lost && notice.retrying -> R.string.cast_notif_title_reconnecting
             notice.status == SessionStatus.Lost -> R.string.cast_notif_title_lost
-            privateApp -> R.string.cast_notif_title_private
+            privateApp -> R.string.cast_private_hidden
             notice.status == SessionStatus.Paused -> R.string.cast_notif_title_paused
             else -> R.string.settings_notif_title_screen
         }
@@ -113,7 +113,7 @@ object CastNotifications {
                 PauseReason.Heat -> context.getString(R.string.cast_notif_paused_heat, name)
                 PauseReason.Hidden -> context.getString(R.string.cast_notif_paused_hidden, name)
                 PauseReason.Private -> notice.privateApp?.let { context.getString(R.string.cast_notif_private, name, it) }
-                    ?: context.getString(R.string.cast_notif_private_unnamed, name)
+                    ?: context.getString(R.string.cast_notif_on, name)
                 else -> context.getString(R.string.cast_notif_paused_user, name, clock(notice.frozenMs ?: 0))
             }
             else -> context.getString(R.string.cast_notif_on, name)
@@ -220,13 +220,9 @@ data class MirrorNotice(
     val protocol: Protocol? = null,
     /** The private app in front (its label), while a private app holds the pause; never on the lock screen's version. */
     val privateApp: String? = null,
+    /** Pause / Reprendre is offered: [ScreenSession.canTogglePause], the session page's own rule. */
+    val canToggle: Boolean = false,
 ) {
-    /**
-     * Pause / Reprendre is offered: not while lost, nor while the lock screen, the heat, a hidden app or a private app
-     * holds the pause.
-     */
-    val canToggle: Boolean
-        get() = status != SessionStatus.Lost && (status != SessionStatus.Paused || reason == PauseReason.User || reason == PauseReason.Call)
 
     companion object {
         fun of(session: ScreenSession, deviceName: String): MirrorNotice {
@@ -242,6 +238,7 @@ data class MirrorNotice(
                 deviceId = session.deviceId,
                 protocol = session.protocol,
                 privateApp = if (status == SessionStatus.Paused && session.pauseReason == PauseReason.Private) session.privateApp else null,
+                canToggle = session.canTogglePause,
             )
         }
 

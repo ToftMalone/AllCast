@@ -5,7 +5,6 @@
     <string name="session_subtitle_paused">Duplication en pause</string>
     <string name="session_subtitle_lost">Duplication interrompue</string>
     <string name="session_menu_settings">Réglages</string>
-    <string name="session_menu_stop">Arrêter la diffusion</string>
 
     <string name="session_live_chip">En direct · %1$s</string>
     <string name="session_paused_chip">En pause · %1$s</string>
@@ -13,7 +12,6 @@
     <string name="session_preview_a11y">Aperçu : ce que voit la TV</string>
     <string name="session_source_whole">Écran entier</string>
     <string name="session_source_app">Une seule appli</string>
-    <string name="session_chip_sound_tv">Son sur la TV</string>
     <string name="session_chip_sound_phone">Son sur le téléphone</string>
 
     <string name="session_pause">Pause</string>
@@ -43,10 +41,6 @@
     <string name="session_quality_reach_both">La TV et ce téléphone permettent jusqu’à %1$dp à %2$d i⁠/⁠s</string>
     <string name="session_quality_reach_offer">%1$dp à %2$d i⁠/⁠s pour l’instant : cette diffusion a commencé dans une autre qualité. Lancez-la en Max pour plus</string>
     <string name="session_quality_reach_top">%1$dp à %2$d i⁠/⁠s, le maximum qu’Allcast envoie</string>
-    <string name="session_quality_auto">Auto</string>
-    <string name="session_quality_smooth">Fluide</string>
-    <string name="session_quality_high">Haute qualité</string>
-    <string name="session_quality_max">Max</string>
     <string name="session_sound_tv">Son sur la TV</string>
     <string name="session_sound_tv_on">Le téléphone reste silencieux</string>
     <string name="session_sound_tv_off">Le son reste sur le téléphone</string>

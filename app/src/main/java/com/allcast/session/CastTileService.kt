@@ -74,7 +74,7 @@ class CastTileService : TileService() {
 
     private fun render(view: TileView) {
         val tile = qsTile ?: return
-        tile.label = getString(R.string.settings_tile_label)
+        tile.label = getString(R.string.app_title)
         tile.state = if (view.mode == TileMode.Idle) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
         tile.subtitle = tileSubtitle(this, view.mode, view.deviceId?.let(::deviceName)?.let(::shortName), view.paused, view.privateApp, view.retrying)
         tile.icon = Icon.createWithResource(this, if (view.mode == TileMode.Casting) R.drawable.ic_tile_cast_connected else R.drawable.ic_stat_cast)
@@ -124,7 +124,7 @@ internal fun tileSubtitle(
     TileMode.Connecting -> context.getString(R.string.cast_notif_connecting)
     TileMode.Casting -> when {
         !paused -> name
-        privateApp -> context.getString(R.string.cast_tile_private)
+        privateApp -> context.getString(R.string.cast_private_hidden)
         name != null -> context.getString(R.string.cast_tile_paused_on, name)
         else -> context.getString(R.string.cast_tile_paused)
     }

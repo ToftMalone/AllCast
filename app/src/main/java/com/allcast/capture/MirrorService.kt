@@ -77,12 +77,13 @@ class MirrorService : Service() {
             ACTION_START -> begin()
             CastNotifications.ACTION_PAUSE -> app.cast.togglePause()
             CastNotifications.ACTION_RECONNECT -> app.cast.reconnect()
+            // The user's « Arrêter » (notification): ends the session, or the connection under way.
             CastNotifications.ACTION_STOP -> {
-                app.cast.cancelConnect()
                 app.cast.stopSession()
                 if (capture == null) shutdown()
             }
-            ACTION_STOP -> stopRequested()
+            // The core's teardown of one capture (stop()).
+            ACTION_SHUTDOWN -> stopRequested()
             null -> shutdown() // Restarted by the system after the process died: there is no session to go on with.
         }
         return START_NOT_STICKY
@@ -293,7 +294,7 @@ class MirrorService : Service() {
         private const val TAG = "AllcastMirror"
         private const val ACTION_PREPARE = "com.allcast.action.MIRROR_PREPARE"
         private const val ACTION_START = "com.allcast.action.MIRROR_START"
-        private const val ACTION_STOP = "com.allcast.action.MIRROR_SHUTDOWN"
+        private const val ACTION_SHUTDOWN = "com.allcast.action.MIRROR_SHUTDOWN"
         private const val MAX_WAKE_MS = 12 * 60 * 60 * 1000L
 
         /** The start request handed to the service (same process). */
@@ -341,7 +342,7 @@ class MirrorService : Service() {
         /** Stops [capture] (null: the run had none) and the service once it runs no other one ([stopRequested]). */
         fun stop(context: Context, capture: CaptureHandle?) {
             synchronized(stops) { stops += capture }
-            runCatching { context.startService(Intent(context, MirrorService::class.java).setAction(ACTION_STOP)) }
+            runCatching { context.startService(Intent(context, MirrorService::class.java).setAction(ACTION_SHUTDOWN)) }
                 .onFailure {
                     Log.w(TAG, "stop", it)
                     // The service cannot be reached: close the capture from here at least.

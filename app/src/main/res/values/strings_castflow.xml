@@ -21,7 +21,6 @@
     <string name="castflow_casting_title_paused">Cast paused</string>
     <string name="castflow_casting_body_lost">Reconnect or stop from the cast’s page.</string>
     <string name="castflow_view_cast">View the cast</string>
-    <string name="castflow_view_cast_footnote">This phone’s screen is being mirrored to this device.</string>
     <!-- The device's page once the device has left the network (title: mirror_device_gone). -->
     <string name="castflow_gone_body">It may have gone to standby or left the Wi-Fi. Turn it on, then search again.</string>
     <string name="castflow_mirror_not_supported">This device does not receive screen mirroring.</string>

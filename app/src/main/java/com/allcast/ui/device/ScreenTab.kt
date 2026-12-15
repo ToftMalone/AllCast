@@ -282,21 +282,14 @@ private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSessio
                     style = Txt.body, color = accent.onContainer.copy(alpha = 0.85f),
                 )
             }
-            Column {
-                PillButton(
-                    S(R.string.castflow_view_cast),
-                    onClick = { haptics.tick(); vm.openSession() },
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = Sym.ScreenShare,
-                    bg = accent.accent,
-                    fg = accent.onAccent,
-                )
-                Text(
-                    S(R.string.castflow_view_cast_footnote),
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-                )
-            }
+            PillButton(
+                S(R.string.castflow_view_cast),
+                onClick = { haptics.tick(); vm.openSession() },
+                modifier = Modifier.fillMaxWidth(),
+                icon = Sym.ScreenShare,
+                bg = accent.accent,
+                fg = accent.onAccent,
+            )
         }
     }
 }
