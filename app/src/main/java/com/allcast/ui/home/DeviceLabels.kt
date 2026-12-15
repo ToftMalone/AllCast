@@ -25,6 +25,17 @@ fun deviceGlyph(device: Device, protocol: Protocol): String = when {
 fun deviceShape(device: Device, protocol: Protocol): ShapeKind =
     if (device.kind == DeviceKind.Dongle && protocol == Protocol.GoogleCast) ShapeKind.RoundedSquare else protocol.shape
 
+/**
+ * The first step of the connecting checklist, naming what the device is when known: « TV trouvée sur le Wi-Fi »,
+ * « Box trouvée… », « Enceinte trouvée… », else « Appareil trouvé sur le Wi-Fi ».
+ */
+fun foundStepLabel(kind: DeviceKind?): Int = when (kind) {
+    DeviceKind.Tv -> R.string.castflow_step_found_tv
+    DeviceKind.SetTopBox -> R.string.castflow_step_found_box
+    DeviceKind.Speaker -> R.string.castflow_step_found_speaker
+    else -> R.string.castflow_step_found
+}
+
 /** In French, the device is « la TV », « la box », « l’enceinte » (feminine) or « le Chromecast », « l’ordinateur ». */
 private val Device.feminine: Boolean
     get() = kind == DeviceKind.Tv || kind == DeviceKind.SetTopBox || kind == DeviceKind.Speaker

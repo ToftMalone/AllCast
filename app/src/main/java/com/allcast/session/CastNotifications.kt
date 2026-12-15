@@ -49,9 +49,12 @@ object CastNotifications {
     const val OPEN_SESSION = "session"
     const val OPEN_HOME = "home"
 
+    /**
+     * Creates the channel, or renames it in the current language (the phone's language may have changed since): on an
+     * existing channel, Android updates only its name and description and keeps the user's settings.
+     */
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL) != null) return
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.settings_notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
                 description = context.getString(R.string.settings_notif_channel_desc)

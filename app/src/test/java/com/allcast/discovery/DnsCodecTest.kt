@@ -112,6 +112,32 @@ class DnsCodecTest {
         assertEquals("10.0.0.1", (m.answers[0] as DnsRecord.A).address)
     }
 
+    /**
+     * A label cut in the middle of a UTF-8 character (a long TV name truncated at 63 bytes): decoded, it would no
+     * longer fit in 63 bytes when written back (known answers, follow-ups), so the record is dropped (read as an unknown one).
+     */
+    @Test fun aLabelThatCannotBeWrittenBackIsMalformed() {
+        val cut = ByteArray(61) { 'a'.code.toByte() } + byteArrayOf(0xE2.toByte(), 0x82.toByte())
+        val p = Packet().header(0, 0x8400, 0, 2, 0, 0)
+        val service = p.at
+        p.labels("_googlecast", "_tcp", "local").end().rr(DnsType.PTR, 1, 120, rdata { label("Salon"); ptr(service) })
+        p.ptr(service).rr(DnsType.PTR, 1, 120, rdata { u8(cut.size); raw(cut); ptr(service) })
+        val m = DnsCodec.parse(p.bytes())!!
+        assertEquals(2, m.answers.size)
+        assertTrue(m.answers[0] is DnsRecord.Ptr)
+        assertTrue(m.answers[1] is DnsRecord.Other)
+        // A full 63-byte label in well-formed UTF-8 still reads and writes back.
+        val full = "é".repeat(31) + "a"
+        val q = Packet().header(0, 0x8400, 0, 1, 0, 0)
+        val at = q.at
+        q.labels("_googlecast", "_tcp", "local").end().rr(DnsType.PTR, 1, 120, rdata { label(full); ptr(at) })
+        val ok = DnsCodec.parse(q.bytes())!!
+        assertTrue(ok.complete)
+        val target = (ok.answers.single() as DnsRecord.Ptr).target
+        assertEquals(full, target.first)
+        assertTrue(DnsCodec.parse(DnsCodec.encode(ok))!!.complete)
+    }
+
     @Test fun forwardPointerIsMalformed() {
         val p = Packet().header(0, 0x8400, 0, 1, 0, 0)
         p.ptr(40).rr(DnsType.A, 1, 120, byteArrayOf(10, 0, 0, 1))

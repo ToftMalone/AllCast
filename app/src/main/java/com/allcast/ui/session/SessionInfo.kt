@@ -1,5 +1,8 @@
 package com.allcast.ui.session
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -70,13 +73,15 @@ fun SessionTechInfo(
     modifier: Modifier = Modifier,
     /** The phone's Wi-Fi link (MainViewModel.wifiLink), null while unknown or not on a Wi-Fi. */
     wifiLink: WifiLink? = null,
-    /** Reading the Wi-Fi link starts while the figures are open, and stops when they close or leave. */
+    /** Reading the Wi-Fi link runs while the figures are open and the app is seen, and stops when they close or leave. */
     onWatchWifi: (Boolean) -> Unit = {},
     /** Opens Help (the weak Wi-Fi tip's « Improve the picture »). */
     onHelp: ((HelpTopic) -> Unit)? = null,
 ) {
-    DisposableEffect(expanded) {
-        onWatchWifi(expanded)
+    // Only while the app is seen: a stopped activity keeps its composition (the user in another app during a cast).
+    val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+    DisposableEffect(expanded, started) {
+        onWatchWifi(expanded && started)
         onDispose { onWatchWifi(false) }
     }
     val haptics = AllcastTheme.haptics

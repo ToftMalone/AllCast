@@ -118,6 +118,56 @@ class AirPlayCodecsTest {
         assertTrue(runCatching { Plist.decodeBinary(loop) }.exceptionOrNull() is Plist.Invalid)
     }
 
+    /** Arrays that each point twice at the next one, 32 deep: a few hundred bytes that must not expand to 2^33 reads. */
+    @Test(timeout = 10_000) fun bplistSharedReferencesAreBounded() {
+        val o = java.io.ByteArrayOutputStream()
+        o.write("bplist00".toByteArray())
+        val offsets = ArrayList<Int>()
+        for (i in 0 until 32) {
+            offsets += o.size()
+            o.write(0xA2); o.write(i + 1); o.write(i + 1)
+        }
+        offsets += o.size()
+        o.write(0x00)
+        val table = o.size()
+        offsets.forEach { o.write(it) }
+        o.write(ByteArray(6))
+        o.write(1); o.write(1)
+        fun long(v: Int) { for (k in 7 downTo 0) o.write((v.toLong() ushr (8 * k)).toInt() and 0xFF) }
+        long(offsets.size); long(0); long(table)
+        val bomb = o.toByteArray()
+        assertTrue(runCatching { Plist.decodeBinary(bomb) }.exceptionOrNull() is Plist.Invalid)
+        assertNull(Plist.decodeOrNull(bomb))
+    }
+
+    /** One array of 30 000 references to the same 30 KB string: within the object budget, but 900 MB of copies. */
+    @Test(timeout = 10_000) fun bplistRepeatedLongStringIsBounded() {
+        val o = java.io.ByteArrayOutputStream()
+        o.write("bplist00".toByteArray())
+        val n = 30_000
+        val len = 30_000
+        val arrayAt = o.size()
+        o.write(0xAF); o.write(0x11); o.write(n ushr 8); o.write(n and 0xFF)
+        repeat(n) { o.write(1) }
+        val stringAt = o.size()
+        o.write(0x5F); o.write(0x11); o.write(len ushr 8); o.write(len and 0xFF)
+        o.write(ByteArray(len) { 'a'.code.toByte() })
+        val table = o.size()
+        fun sized(v: Int, k: Int) { for (i in k - 1 downTo 0) o.write((v ushr (8 * i)) and 0xFF) }
+        sized(arrayAt, 4); sized(stringAt, 4)
+        o.write(ByteArray(6))
+        o.write(4); o.write(1)
+        fun long(v: Int) { for (k in 7 downTo 0) o.write((v.toLong() ushr (8 * k)).toInt() and 0xFF) }
+        long(2); long(0); long(table)
+        val bomb = o.toByteArray()
+        assertTrue(runCatching { Plist.decodeBinary(bomb) }.exceptionOrNull() is Plist.Invalid)
+        assertNull(Plist.decodeOrNull(bomb))
+        // The same array with a handful of references still decodes.
+        val small = bomb.copyOf()
+        small[arrayAt + 2] = 0; small[arrayAt + 3] = 3
+        assertEquals(3, (Plist.decode(small) as List<*>).size)
+    }
+
     @Test fun xmlPlaybackInfoFromSpec() {
         val xml = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

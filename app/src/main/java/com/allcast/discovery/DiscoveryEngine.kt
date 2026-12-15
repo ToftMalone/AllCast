@@ -155,8 +155,10 @@ class DiscoveryEngine(
     fun airplayProbeQueries(id: Int = 0): List<ByteArray> = Mdns.query(listOf(Mdns.AirPlay, Mdns.Raop), unicastResponse = true, id = id)
 
     /** The body of `GET http://[ip]:7000/info`. */
-    fun onAirPlayInfo(ip: String, body: ByteArray) {
-        val plist = Plist.decodeOrNull(body)
+    fun onAirPlayInfo(ip: String, body: ByteArray) = onAirPlayInfoDecoded(ip, Plist.decodeOrNull(body))
+
+    /** The same with the body already decoded ([Plist.decodeOrNull]; the runner decodes outside its lock). */
+    fun onAirPlayInfoDecoded(ip: String, plist: Any?) {
         val info = AirPlayTxt.fromInfo(ip, plist) ?: return
         airplayInfo[ip] = Timed(info, clock())
     }

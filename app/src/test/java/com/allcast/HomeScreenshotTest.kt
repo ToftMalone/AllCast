@@ -23,6 +23,14 @@ class HomeScreenshotTest {
     @Test fun selection() = compose.shot("Accueil-selection", nav = NavState(selected = "tv-salon"))
     @Test fun selectionDark() = compose.shot("Accueil-selection-sombre", dark = true, nav = NavState(selected = "tv-salon"))
 
+    // No mockup: the living-room TV being cast, its card selected (« duplication en cours », « Voir la diffusion »).
+    private val casting: (MainViewModel) -> Unit = { vm ->
+        vm.seedMockupSession("tv-salon", elapsedMs = 60_000)
+        vm.navigate { NavState(selected = "tv-salon") }
+    }
+    @Test fun selectionCasting() = compose.shot("Accueil-selection-diffusion", setup = casting)
+    @Test fun selectionCastingDark() = compose.shot("Accueil-selection-diffusion-sombre", dark = true, setup = casting)
+
     @Test fun search() = compose.shot("Recherche", nav = NavState(page = Page.Search), setup = searching)
     @Test fun searchDark() = compose.shot("Recherche-sombre", dark = true, nav = NavState(page = Page.Search), setup = searching)
 

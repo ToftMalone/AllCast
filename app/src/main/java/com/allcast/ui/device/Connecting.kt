@@ -55,6 +55,7 @@ import com.allcast.ui.components.ProtocolShape
 import com.allcast.ui.components.PulseRings
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
+import com.allcast.ui.home.foundStepLabel
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.Sym
@@ -101,7 +102,7 @@ fun ConnectingScreen(vm: MainViewModel, id: String) {
                 )
             }
             StepChecklist(
-                listOf(R.string.castflow_step_found, R.string.castflow_step_secure, R.string.castflow_step_image).mapIndexed { i, label ->
+                listOf(foundStepLabel(device?.kind), R.string.castflow_step_secure, R.string.castflow_step_image).mapIndexed { i, label ->
                     S(label) to when {
                         i < step -> StepState.Done
                         i == step -> StepState.Running

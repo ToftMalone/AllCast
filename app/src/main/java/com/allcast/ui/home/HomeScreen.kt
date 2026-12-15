@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +55,7 @@ import com.allcast.Page
 import com.allcast.R
 import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
+import com.allcast.model.SessionStatus
 import com.allcast.discovery.WifiDirectAccess
 import com.allcast.ui.components.DiscoveryStatusRow
 import com.allcast.ui.components.EmptyState
@@ -153,18 +157,31 @@ private fun DevicesHome(
 
     // The protocol picked for the selected device (recomposes the card when it changes).
     vm.pick.collectAsStateWithLifecycle().value
+    // The device being cast: its card says so, and its button opens the session.
+    val session = vm.session.collectAsStateWithLifecycle().value
 
     @Composable
     fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
         val state = stateOf(d)
+        val castingSession = session?.takeIf { vm.isCasting(d.id) }
+        val casting = castingSession != null
         // Shown once the card is selected; computed always, so that they leave with the card's closing animation.
         val choices = vm.mirrorChoices(d)
         val chosen = vm.chosen(d)
+        // The selected card is brought into view (a device picked in Recherche may be below the fold).
+        val reveal = remember { BringIntoViewRequester() }
+        LaunchedEffect(state == CardState.Selected) { if (state == CardState.Selected) reveal.bringIntoView() }
         DeviceCard(
             device = d,
             protocol = d.primary,
             hero = isHero,
-            subtitle = deviceSubtitle(d),
+            // Only a cast that runs says so: a paused or lost one says that instead.
+            subtitle = when (castingSession?.status) {
+                null -> deviceSubtitle(d)
+                SessionStatus.Paused -> S(R.string.home_state_casting_paused)
+                SessionStatus.Lost -> S(R.string.home_state_casting_lost)
+                SessionStatus.Live, SessionStatus.Protected -> S(R.string.home_state_casting)
+            },
             state = state,
             choices = choices,
             chosen = chosen,
@@ -172,12 +189,15 @@ private fun DevicesHome(
             onSelect = { vm.select(d.id) },
             onOpen = { vm.openDevice(d.id) },
             onExpress = {
+                // Being cast: its session's page.
+                if (casting) vm.openSession()
                 // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
-                if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
+                else if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
                 // Refused when the device has just left the list, or when none of its protocols receives a screen.
                 else if (!vm.startMirroring(d.id)) toaster.show(if (vm.device(d.id) == null) deviceGone else notReceivable)
             },
-            modifier = modifier,
+            castingProtocol = castingSession?.protocol,
+            modifier = modifier.bringIntoViewRequester(reveal),
         )
     }
 
@@ -452,6 +472,7 @@ private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: 
                 title = S(R.string.home_permission_title),
                 body = S(R.string.home_permission_body),
                 primary = { PillButton(S(R.string.home_permission_action), onAllow, icon = Sym.Lan) },
+                iconFilled = true, // `lan` is FILL 1 in the spec.
             )
         }
     }

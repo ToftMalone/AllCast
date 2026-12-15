@@ -162,8 +162,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun pop(): Boolean {
         val s = _nav.value
         if (s.page == Page.Home) {
-            if (s.selected != null) { navigate { it.copy(selected = null) }; return true }
-            return false
+            if (s.selected == null) return false
+            navigate { it.copy(selected = null) }
+            // A selection whose device has left the list shows nothing (no lifted card, no dock): Back goes on.
+            return device(s.selected) != null
         }
         val prev = trail.removeLastOrNull() ?: Page.Home
         _nav.value = s.copy(page = prev)
@@ -172,6 +174,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The page "back" returns to. */
     fun previousPage(): Page = trail.lastOrNull() ?: Page.Home
+
+    /** The pages "back" goes through, oldest first (the current page not included). */
+    fun backTrail(): List<Page> = trail.toList()
 
     fun open(page: Page) = navigate { it.copy(page = page) }
 
@@ -294,7 +299,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             CastController.Event.LeaveCastFlow -> leaveCastFlow()
             // The session page leaves by itself once the session is gone.
             CastController.Event.SessionEnded -> Unit
-            is CastController.Event.Notice -> _notices.tryEmit(e.message)
+            // The code screen says a wrong code itself, under the code (the snackbar would cover its keypad).
+            is CastController.Event.Notice -> if (e.message != R.string.cast_pin_wrong) _notices.tryEmit(e.message)
         }
     }
 
@@ -303,7 +309,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         while (_nav.value.page.let { it is Page.Connecting || it is Page.Pin }) pop()
     }
 
-    /** From the notification: the session when it runs, else the home screen. */
+    /** Whether the session running (lost included) is the one on the device [id]. */
+    fun isCasting(id: String?): Boolean = id != null && session.value?.deviceId == id
+
+    /** From the notification, the home card or the device page: the session when it runs, else the home screen. */
     fun openSession() {
         if (session.value != null) open(Page.Session) else home()
     }
@@ -316,6 +325,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val connect: StateFlow<ConnectState?> = g.cast.connect
 
+    /** The code a protocol waits for (its attempt: past the first, the code typed before was wrong); null otherwise. */
+    val pin: StateFlow<CastController.PinRequest?> = g.cast.pin
+
     val session: StateFlow<ScreenSession?> = g.cast.session
 
     /** The latest picture sent to the TV, shown small on the session page; null until the capture has one. */
@@ -326,9 +338,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * asks for one). False when Allcast cannot mirror to [id] yet (no implemented protocol of the device mirrors): the
      * caller says so. The protocol picked on the home screen goes first ([chosen]); when it fails, the core falls back
      * to the rest of the ranking. Not for a device mirrored through the system's panel ([MirrorChoice.throughSystem]):
-     * its page offers that panel.
+     * its page offers that panel. For the device already being cast, the session's page opens instead.
      */
     fun startMirroring(id: String): Boolean {
+        if (isCasting(id)) { open(Page.Session); return true }
         val d = device(id) ?: return false
         val choice = chosen(d)?.takeIf { !it.throughSystem }
         return cast.startMirroring(d, _source.value, choice?.protocol)
@@ -472,6 +485,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         wifiLinkJob?.cancel()
         _wifiLink.value = link
     }
+
+    /** A protocol waiting for a code on [request]'s device (its attempt past the first: the code before was wrong). */
+    @VisibleForTesting
+    internal fun seedPin(request: CastController.PinRequest?) = cast.seedPin(request)
 
     @VisibleForTesting
     internal fun seedJournal(entries: List<com.allcast.cast.CastJournal.Entry>) = cast.seedJournal(entries)

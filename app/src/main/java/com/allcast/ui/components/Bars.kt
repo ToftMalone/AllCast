@@ -99,7 +99,7 @@ fun DeviceTopBar(
                 Text(
                     subtitle,
                     if (subtitleLive) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
-                    style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -279,7 +279,10 @@ private val TabClosed = 48.dp
 private val TabIcon = 24.dp
 private val TabGap = 6.dp
 
-/** 150 dp scrim behind the dock: `background` from transparent to 92 % to opaque, as in All Radio Tools. */
+/**
+ * 150 dp scrim behind the dock: `background` from transparent to 92 % to opaque, as in All Radio Tools. Its top fifth
+ * (30 dp) stays clear, so the last item of a page, which stops at the 128 dp dock space, is never tinted.
+ */
 @Composable
 fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 150.dp) {
     val bg = cs.background
@@ -287,6 +290,10 @@ fun BottomFadeScrim(modifier: Modifier = Modifier, height: Dp = 150.dp) {
         modifier
             .fillMaxWidth()
             .height(height)
-            .background(Brush.verticalGradient(listOf(Color.Transparent, bg.copy(alpha = 0.92f), bg))),
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent, 0.2f to Color.Transparent, 0.6f to bg.copy(alpha = 0.92f), 1f to bg,
+                ),
+            ),
     )
 }

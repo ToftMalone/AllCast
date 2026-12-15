@@ -11,6 +11,8 @@
     <string name="home_action_mirror">Mirror the screen</string>
     <!-- The same action in a half-width tile. -->
     <string name="home_action_mirror_short">Mirror</string>
+    <!-- The selected card of the device being cast: opens the session's page. -->
+    <string name="home_action_view_cast">View the cast</string>
     <string name="home_a11y_select">Select</string>
     <string name="home_a11y_open">Open</string>
     <string name="home_separator" translatable="false">" · "</string>
@@ -30,6 +32,10 @@
     <string name="home_state_busy_with_f">busy with %1$s</string>
     <string name="home_state_busy_with_m">busy with %1$s</string>
     <string name="home_state_standby">on standby</string>
+    <!-- The device this phone is casting to now, under its name on its card. -->
+    <string name="home_state_casting">mirroring now</string>
+    <string name="home_state_casting_paused">mirroring paused</string>
+    <string name="home_state_casting_lost">connection lost</string>
     <!-- In the search results, for a device that says nothing of its state. -->
     <string name="home_state_unknown">state unknown</string>
 

@@ -152,10 +152,21 @@ class CastControllerTest {
         var capture: FakeCapture? = null
         /** The captures made can draw the TV card. */
         var cards = false
-        override fun prepareCapture() { prepared++ }
-        override suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
-            CastResult.Ok(FakeCapture(cards).also { capture = it; captures += it; it.sound = soundOnTv })
-        override fun stopCapture(capture: CaptureHandle?) { stopped++; stoppedCaptures += capture; (capture as? FakeCapture)?.close() }
+        /** Every call, in order: "prepare", "start", "stop <index of the capture, or null>". */
+        val calls = ArrayList<String>()
+        override fun prepareCapture() { prepared++; calls += "prepare" }
+        /** As MirrorService: one projection at a time, the new one closes the one before. */
+        override suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> {
+            calls += "start"
+            capture?.close()
+            return CastResult.Ok(FakeCapture(cards).also { capture = it; captures += it; it.sound = soundOnTv })
+        }
+        override fun stopCapture(capture: CaptureHandle?) {
+            stopped++
+            stoppedCaptures += capture
+            calls += "stop ${captures.indexOf(capture).takeIf { it >= 0 }}"
+            (capture as? FakeCapture)?.close()
+        }
     }
 
     private class FakeConnection(
@@ -528,10 +539,13 @@ class CastControllerTest {
         assertEquals(1 + 5, proto.connects)
         assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
         assertEquals(0, w.cast.session.value?.retry)
-        // « Réessayer »: the same capture, no new consent.
+        // « Réessayer »: the same capture, no new consent, at once (no backoff before the first attempt).
         proto.behaviour = { CastResult.Ok(FakeConnection()) }
+        val t0 = testScheduler.currentTime
         w.cast.reconnect()
-        advanceUntilIdle()
+        runCurrent()
+        assertEquals(t0, testScheduler.currentTime)
+        assertEquals(1 + 5 + 1, proto.connects)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         assertEquals(1, w.host.prepared)
         w.done()
@@ -968,6 +982,50 @@ class CastControllerTest {
         w.done()
     }
 
+    /** « Dupliquer l’écran » while a session runs: the consent declined or cancelled leaves that session alone. */
+    @Test fun aNewMirrorEndsTheRunningSessionOnlyOnceConsented() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val first = w.host.captures.single()
+        val prepared = w.host.prepared
+        // Declined.
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        assertTrue(w.cast.requests.value is CastController.Request.Consent)
+        assertEquals(prepared, w.host.prepared)
+        w.cast.onConsent(null)
+        advanceUntilIdle()
+        assertFalse(first.closed)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(listOf("mirror"), w.conn().calls)
+        // Cancelled (« Arrêter » of the connection, or the dialog dropped): the same.
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        w.cast.cancelConnect()
+        advanceUntilIdle()
+        assertNull(w.cast.requests.value)
+        assertFalse(first.closed)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(w.events.any { it is CastController.Event.LeaveCastFlow || it is CastController.Event.SessionEnded })
+        // A consent that comes too late (the run was cancelled) starts nothing and ends nothing.
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertEquals(1, w.host.captures.size)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // Granted: the running session ends, then the new one starts.
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertTrue(first.closed)
+        assertEquals(2, w.host.captures.size)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(w.host.captures.last().closed)
+        assertEquals(listOf("mirror", "stopMirroring", "close", "closed"), w.proto!!.connections[0].calls)
+        w.done()
+    }
+
     @Test fun aTeardownThatHangsOnlyDelaysTheNextSession() = runTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         var n = 0
@@ -976,25 +1034,81 @@ class CastControllerTest {
         w.mirror()
         advanceUntilIdle()
         val first = w.host.captures.single()
-        // A new session replaces the running one, whose TV never answers the teardown.
+        // A new session replaces the running one, whose TV never answers the teardown. The running one goes on
+        // until the consent is given.
         assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
         runCurrent()
-        assertTrue(first.closed)
-        assertNull(w.cast.requests.value)
-        advanceTimeBy(CastController.RELEASE_WAIT_MS + 1)
         assertTrue(w.cast.requests.value is CastController.Request.Consent)
-        assertTrue(w.journal.entries.value.any { it.step == CastJournal.Step.Link && it.error == "Timeout" })
+        assertFalse(first.closed)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
         runCurrent()
+        // The old capture goes on (the service stays in the foreground) until the new one replaces it.
+        assertFalse(first.closed)
+        assertEquals(1, w.host.captures.size)
+        advanceTimeBy(CastController.RELEASE_WAIT_MS + 1)
+        assertTrue(w.journal.entries.value.any { it.step == CastJournal.Step.Link && it.error == "Timeout" })
+        runCurrent()
         val second = w.host.captures.last()
+        assertTrue(second !== first)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         // The old teardown ends late: it touches nothing of the new session.
         gate.complete(Unit)
         advanceUntilIdle()
         assertFalse(second.closed)
+        assertTrue(first.closed)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
-        assertEquals(listOf<CaptureHandle?>(first), w.host.stoppedCaptures)
+        assertTrue(w.host.stoppedCaptures.isEmpty())
         assertTrue(w.notices().isEmpty())
+        w.done()
+    }
+
+    /**
+     * A running session replaced: its capture is not stopped before the new one starts (the stop would end the
+     * foreground service, which a single-app consent could not start again from the background); the new capture
+     * replaces it.
+     */
+    @Test fun aReplacedSessionKeepsTheServiceUntilTheNewCaptureStarts() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val first = w.host.captures.single()
+        w.host.calls.clear()
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.SingleApp))
+        runCurrent()
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertEquals(listOf("start"), w.host.calls)
+        assertTrue(first.closed)
+        assertFalse(w.host.captures.last().closed)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /** The replacing run cancelled before its capture starts: the capture it took over is stopped then. */
+    @Test fun aReplacementCancelledBeforeItsCaptureStopsTheOldOne() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var n = 0
+        val proto = FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(closeGate = if (n++ == 0) gate else null)) })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        val first = w.host.captures.single()
+        w.host.calls.clear()
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        runCurrent()
+        // The old TV takes its time to answer the teardown; the user cancels meanwhile.
+        assertFalse(first.closed)
+        w.cast.cancelConnect()
+        runCurrent()
+        assertTrue(first.closed)
+        assertEquals(listOf("stop 0"), w.host.calls)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, w.host.captures.size)
+        assertNull(w.cast.session.value)
         w.done()
     }
 

@@ -47,7 +47,7 @@
     <string name="help_airplay_code_1">An AirPlay TV may show a 4-digit code: type it in Allcast. It is asked again only after Allcast has been closed, as Allcast keeps nothing.</string>
     <string name="help_airplay_code_2">A wrong code is refused: type the one shown on the TV again. No code on the TV? Check that its AirPlay setting lets this phone in, then start again.</string>
     <string name="help_delay_title">Live or “15 to 20 s behind”</string>
-    <string name="help_delay_1">Live protocols follow the phone closely: about a second with Google Cast (as seen on a Freebox Player Pop); AirPlay’s own screen mirroring aims at less.</string>
+    <string name="help_delay_1">Live protocols follow the phone closely: about a tenth of a second with Google Cast (as seen on a Freebox Player Pop), and AirPlay’s own screen mirroring is live too.</string>
     <string name="help_delay_2">Some AirPlay TVs only take a video stream: the TV then shows the screen 15 to 20 s late. It suits photos and slides, not games or typing. Allcast uses it only when no live protocol works.</string>
     <string name="help_locked_title">When the phone locks</string>
     <string name="help_locked_1">While the phone is locked or its screen is off, the TV gets no new picture.</string>
@@ -57,12 +57,12 @@
     <string name="help_paused_1">During a pause (by you, a call, the lock screen, the shared app out of sight, or the heat), the TV shows a “Paused” card instead of the last picture, so nothing private stays on it. The card says what brings the picture back, never who is calling.</string>
     <string name="help_paused_2">With AirPlay’s delayed stream, the card shows 15 to 20 s later, like the rest. A phone that cannot draw the card keeps the last picture on the TV, and the session page says so.</string>
     <string name="help_lost_title">Connection lost</string>
-    <string name="help_lost_1">The TV stopped answering: it may have gone to standby, or the phone or the TV left the Wi-Fi. Allcast tries again by itself; “Reconnect” tries at once. With two TVs, the other one goes on, and each has its own Reconnect.</string>
+    <string name="help_lost_1">The TV stopped answering: it may have gone to standby, or the phone or the TV left the Wi-Fi. Allcast tries again by itself; “Reconnect” tries at once.</string>
     <string name="help_lost_2">A TV that restarts with another address is found again there. If it keeps failing, move closer to the box, then copy the technical log for the developer.</string>
     <string name="help_slow_title">Choppy picture or long delay</string>
     <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. If you picked “Smooth”, “High quality” or “Max” on the session page, go back to “Auto”, or close what uses the network heavily.</string>
     <string name="help_slow_2">Technical info shows the phone’s Wi-Fi link: band, signal, speed and standard. If it is weak, move closer to the box or use its 5 GHz network.</string>
-    <string name="help_slow_3">A hot phone sends fewer frames on purpose, and the session page says so. With two TVs, the picture is the one the weaker TV takes.</string>
+    <string name="help_slow_3">A hot phone sends fewer frames on purpose, and the session page says so.</string>
     <string name="help_single_app_title">A single app or the whole screen</string>
     <string name="help_single_app_1">“Whole screen” sends everything, notifications included: turn on “Do not disturb” to keep them to yourself, and mark private apps in Settings.</string>
     <string name="help_single_app_2">“A single app” sends only the app you choose; the rest stays private. If you leave it, the TV shows “Paused” and casting resumes when you come back.</string>

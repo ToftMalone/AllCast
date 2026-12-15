@@ -47,7 +47,7 @@
     <string name="help_airplay_code_1">Une TV AirPlay peut afficher un code à 4 chiffres : tapez-le dans Allcast. Il n’est redemandé qu’après la fermeture d’Allcast, qui ne garde rien.</string>
     <string name="help_airplay_code_2">Un code faux est refusé : retapez celui affiché sur la TV. Pas de code sur la TV ? Vérifiez que son réglage AirPlay accepte ce téléphone, puis recommencez.</string>
     <string name="help_delay_title">En direct ou « avec 15 à 20 s de retard »</string>
-    <string name="help_delay_1">Les protocoles en direct suivent le téléphone de près : environ une seconde avec Google Cast (constaté sur un Freebox Player Pop) ; la recopie d’écran d’AirPlay vise moins.</string>
+    <string name="help_delay_1">Les protocoles en direct suivent le téléphone de près : environ un dixième de seconde avec Google Cast (constaté sur un Freebox Player Pop), et la recopie d’écran d’AirPlay est aussi en direct.</string>
     <string name="help_delay_2">Certaines TV AirPlay ne prennent qu’un flux vidéo : la TV montre alors l’écran avec 15 à 20 s de retard. Cela convient aux photos et aux diapos, pas aux jeux ni à la saisie. Allcast ne l’utilise que si aucun protocole en direct ne marche.</string>
     <string name="help_locked_title">Quand le téléphone se verrouille</string>
     <string name="help_locked_1">Tant que le téléphone est verrouillé ou son écran éteint, la TV ne reçoit plus d’image.</string>
@@ -57,12 +57,12 @@
     <string name="help_paused_1">Pendant une pause (la vôtre, un appel, le verrouillage, l’appli partagée hors de vue ou la chaleur), la TV affiche un écran « En pause » au lieu de la dernière image : rien de privé n’y reste. Cet écran dit ce qui ramène l’image, jamais qui appelle.</string>
     <string name="help_paused_2">Avec le flux en différé d’AirPlay, cet écran s’affiche 15 à 20 s plus tard, comme le reste. Un téléphone qui ne peut pas le dessiner laisse la dernière image sur la TV, et la page de la diffusion le dit.</string>
     <string name="help_lost_title">Connexion perdue</string>
-    <string name="help_lost_1">La TV ne répond plus : elle est peut-être passée en veille, ou le téléphone ou la TV a quitté le Wi-Fi. Allcast réessaie de lui-même ; « Se reconnecter » réessaie tout de suite. Avec deux TV, l’autre continue, et chacune a son propre « Se reconnecter ».</string>
+    <string name="help_lost_1">La TV ne répond plus : elle est peut-être passée en veille, ou le téléphone ou la TV a quitté le Wi-Fi. Allcast réessaie de lui-même ; « Se reconnecter » réessaie tout de suite.</string>
     <string name="help_lost_2">Une TV qui redémarre avec une autre adresse y est retrouvée. Si l’échec persiste, rapprochez-vous de la box, puis copiez le journal technique pour le développeur.</string>
     <string name="help_slow_title">Image saccadée ou en retard</string>
     <string name="help_slow_1">L’image passe par votre Wi-Fi : une liaison faible la rend saccadée. Si vous avez choisi « Fluide », « Haute qualité » ou « Max » sur la page de la diffusion, revenez à « Auto », ou fermez ce qui charge le réseau.</string>
     <string name="help_slow_2">Les infos techniques montrent la liaison Wi-Fi du téléphone : bande, signal, débit et norme. Si elle est faible, rapprochez-vous de la box ou utilisez son réseau 5 GHz.</string>
-    <string name="help_slow_3">Un téléphone chaud envoie moins d’images exprès, et la page de la diffusion le dit. Avec deux TV, l’image est celle qu’accepte la TV la moins capable.</string>
+    <string name="help_slow_3">Un téléphone chaud envoie moins d’images exprès, et la page de la diffusion le dit.</string>
     <string name="help_single_app_title">Une seule appli ou l’écran entier</string>
     <string name="help_single_app_1">« Écran entier » envoie tout, notifications comprises : activez « Ne pas déranger » pour les garder pour vous, et marquez des applis privées dans les réglages.</string>
     <string name="help_single_app_2">« Une seule appli » n’envoie que l’appli choisie ; le reste reste privé. Si vous la quittez, la TV affiche « En pause » et la diffusion reprend à votre retour.</string>

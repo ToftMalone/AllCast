@@ -267,7 +267,11 @@ object DnsCodec {
                         if (p + 1 + len > end) throw Malformed
                         total += len + 1
                         if (total > 255) throw Malformed
-                        labels += String(b, p + 1, len, Charsets.UTF_8)
+                        val label = String(b, p + 1, len, Charsets.UTF_8)
+                        // Bytes that are not UTF-8 decode to U+FFFD (3 bytes): a label that no longer fits in 63 bytes
+                        // could not be written back (known answers, follow-up questions), so the record is dropped.
+                        if (label.toByteArray(Charsets.UTF_8).size > 63) throw Malformed
+                        labels += label
                         p += 1 + len
                     }
                     0xC0 -> {

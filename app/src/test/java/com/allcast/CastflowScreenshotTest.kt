@@ -37,6 +37,14 @@ class CastflowScreenshotTest {
     @Test fun ecranStandby() = compose.shot("Ecran-veille", nav = standbyTab, setup = standby)
     @Test fun ecranStandbyDark() = compose.shot("Ecran-veille-sombre", dark = true, nav = standbyTab, setup = standby)
 
+    // No mockup: the page of the TV being cast (« Voir la diffusion » instead of « Dupliquer l’écran »).
+    private val casting: (MainViewModel) -> Unit = { vm ->
+        vm.seedMockupSession("tv-salon", elapsedMs = 60_000)
+        vm.navigate { screenTab }
+    }
+    @Test fun ecranCasting() = compose.shot("Ecran-diffusion", setup = casting)
+    @Test fun ecranCastingDark() = compose.shot("Ecran-diffusion-sombre", dark = true, setup = casting)
+
     // The mockup shows the second step in progress, as the protocol would report it.
     private val connecting: (MainViewModel) -> Unit = { vm ->
         vm.seedConnection(ConnectState("tv-salon", com.allcast.model.Protocol.GoogleCast, step = 1))
@@ -49,6 +57,14 @@ class CastflowScreenshotTest {
     // The Apple TV asks for a code; the mockup shows its first two digits typed.
     @Test fun pin() = pinShot("Connexion-PIN", dark = false)
     @Test fun pinDark() = pinShot("Connexion-PIN-sombre", dark = true)
+
+    // No mockup: the code typed before was wrong; the page says it under the code (not in the snackbar).
+    private val wrongPin: (MainViewModel) -> Unit = { vm ->
+        vm.seedPin(com.allcast.cast.CastController.PinRequest("appletv-chambre", com.allcast.model.Protocol.AirPlay, attempt = 2))
+        vm.navigate { NavState(selected = "appletv-chambre", page = Page.Pin("appletv-chambre")) }
+    }
+    @Test fun pinWrong() = compose.shot("Connexion-PIN-incorrect", setup = wrongPin)
+    @Test fun pinWrongDark() = compose.shot("Connexion-PIN-incorrect-sombre", dark = true, setup = wrongPin)
 
     private fun pinShot(name: String, dark: Boolean) {
         compose.shot(name, dark = dark) { it.navigate { NavState(selected = "appletv-chambre", page = Page.Pin("appletv-chambre")) } }

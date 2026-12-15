@@ -14,11 +14,11 @@
 
     <string name="settings_section_cast">Diffusion</string>
     <string name="settings_quality">Qualité par défaut</string>
-    <string name="settings_quality_sub">Auto : jusqu’à 1080p à 30 i/s</string>
-    <string name="settings_quality_sub_smooth">Fluide : 720p à 60 i/s si la TV l’accepte, sinon 30 i/s</string>
-    <string name="settings_quality_sub_high">Haute qualité : jusqu’à la résolution maximale, à 30 i/s</string>
-    <string name="settings_quality_sub_max">Max : le plus de lignes et d’images par seconde que permettent le téléphone et la TV, jusqu’à la 4K à 60 i/s ; chauffe et use davantage la batterie</string>
-    <string name="settings_quality_sub_max_hd">Max : le plus de lignes et d’images par seconde que permettent le téléphone et la TV, jusqu’à 60 i/s ; chauffe et use davantage la batterie</string>
+    <string name="settings_quality_sub">Auto : jusqu’à 1080p à 30 i⁠/⁠s</string>
+    <string name="settings_quality_sub_smooth">Fluide : 720p à 60 i⁠/⁠s si la TV l’accepte, sinon 30 i⁠/⁠s</string>
+    <string name="settings_quality_sub_high">Haute qualité : jusqu’à la résolution maximale, à 30 i⁠/⁠s</string>
+    <string name="settings_quality_sub_max">Max : le plus de lignes et d’images par seconde que permettent le téléphone et la TV, jusqu’à la 4K à 60 i⁠/⁠s ; chauffe et use davantage la batterie</string>
+    <string name="settings_quality_sub_max_hd">Max : le plus de lignes et d’images par seconde que permettent le téléphone et la TV, jusqu’à 60 i⁠/⁠s ; chauffe et use davantage la batterie</string>
     <string name="settings_quality_auto">Auto</string>
     <string name="settings_quality_smooth">Fluide</string>
     <string name="settings_quality_high">Haute qualité</string>

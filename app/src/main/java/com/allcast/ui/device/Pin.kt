@@ -47,7 +47,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.LineBreak
@@ -131,7 +133,19 @@ fun PinScreen(vm: MainViewModel, id: String) {
                     style = Txt.stateBody.copy(lineBreak = LineBreak.Heading), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
             }
-            PinBoxes(code, Modifier.padding(top = 24.dp, bottom = 16.dp))
+            // Past the first attempt the code typed was wrong: said here, under the code, rather than in the snackbar
+            // that would cover the keypad. TalkBack reads it when it appears.
+            val wrong = (vm.pin.collectAsStateWithLifecycle().value?.takeIf { it.deviceId == id }?.attempt ?: 1) > 1
+            PinBoxes(code, Modifier.padding(top = 24.dp, bottom = if (wrong) 8.dp else 16.dp))
+            if (wrong) {
+                Text(
+                    S(R.string.cast_pin_wrong),
+                    Modifier
+                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    style = Txt.supporting.copy(lineBreak = LineBreak.Heading), color = cs.error, textAlign = TextAlign.Center,
+                )
+            }
         }
         NumericKeypad(
             onDigit = { d -> if (code.length < PIN_LENGTH) { haptics.tick(); code += d } },

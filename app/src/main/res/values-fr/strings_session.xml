@@ -33,16 +33,16 @@
     <string name="session_heat_body_lines">Allcast envoie moins d’images par seconde et une image plus petite pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
 
     <string name="session_quality">Qualité</string>
-    <string name="session_quality_hint">Jusqu’à 1080p à 30 i/s</string>
-    <string name="session_quality_hint_smooth">60 i/s si la TV l’accepte, sinon 30 i/s</string>
-    <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i/s</string>
-    <string name="session_quality_hint_max">Le maximum que permettent le téléphone et la TV, jusqu’à la 4K à 60 i/s</string>
-    <string name="session_quality_hint_max_hd">Le maximum que permettent le téléphone et la TV, jusqu’à 60 i/s</string>
-    <string name="session_quality_reach_tv">La TV accepte jusqu’à %1$dp à %2$d i/s</string>
-    <string name="session_quality_reach_phone">Ce téléphone envoie jusqu’à %1$dp à %2$d i/s</string>
-    <string name="session_quality_reach_both">La TV et ce téléphone permettent jusqu’à %1$dp à %2$d i/s</string>
-    <string name="session_quality_reach_offer">%1$dp à %2$d i/s pour l’instant : cette diffusion a commencé dans une autre qualité. Lancez-la en Max pour plus</string>
-    <string name="session_quality_reach_top">%1$dp à %2$d i/s, le maximum qu’Allcast envoie</string>
+    <string name="session_quality_hint">Jusqu’à 1080p à 30 i⁠/⁠s</string>
+    <string name="session_quality_hint_smooth">60 i⁠/⁠s si la TV l’accepte, sinon 30 i⁠/⁠s</string>
+    <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i⁠/⁠s</string>
+    <string name="session_quality_hint_max">Le maximum que permettent le téléphone et la TV, jusqu’à la 4K à 60 i⁠/⁠s</string>
+    <string name="session_quality_hint_max_hd">Le maximum que permettent le téléphone et la TV, jusqu’à 60 i⁠/⁠s</string>
+    <string name="session_quality_reach_tv">La TV accepte jusqu’à %1$dp à %2$d i⁠/⁠s</string>
+    <string name="session_quality_reach_phone">Ce téléphone envoie jusqu’à %1$dp à %2$d i⁠/⁠s</string>
+    <string name="session_quality_reach_both">La TV et ce téléphone permettent jusqu’à %1$dp à %2$d i⁠/⁠s</string>
+    <string name="session_quality_reach_offer">%1$dp à %2$d i⁠/⁠s pour l’instant : cette diffusion a commencé dans une autre qualité. Lancez-la en Max pour plus</string>
+    <string name="session_quality_reach_top">%1$dp à %2$d i⁠/⁠s, le maximum qu’Allcast envoie</string>
     <string name="session_quality_auto">Auto</string>
     <string name="session_quality_smooth">Fluide</string>
     <string name="session_quality_high">Haute qualité</string>
@@ -60,13 +60,13 @@
     <string name="session_sync_later">Son plus tard</string>
 
     <string name="session_info_title">Infos techniques</string>
-    <string name="session_info_summary">%1$s · %2$dp · %3$d i/s</string>
+    <string name="session_info_summary">%1$s · %2$dp · %3$d i⁠/⁠s</string>
     <string name="session_info_expanded">Développé</string>
     <string name="session_info_collapsed">Réduit</string>
     <string name="session_metric_resolution">Résolution</string>
     <string name="session_unit_resolution">p</string>
     <string name="session_metric_fps">Images par seconde</string>
-    <string name="session_unit_fps">i/s</string>
+    <string name="session_unit_fps">i⁠/⁠s</string>
     <string name="session_metric_bitrate">Débit</string>
     <string name="session_unit_bitrate">Mb/s</string>
     <string name="session_metric_latency">Latence</string>

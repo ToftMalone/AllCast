@@ -51,4 +51,9 @@ interface Discovery {
     fun refresh()
     /** A cast or a playback runs: no Wi-Fi Direct scan meanwhile (it takes the radio off-channel). */
     fun setCasting(casting: Boolean)
+    /**
+     * What a Cast receiver said of itself when Allcast connected to it (standby, running app), keyed by its Cast
+     * device id (`castId`): the device's state follows it for a while (DiscoveryEngine.onCastStatus).
+     */
+    fun onCastStatus(castId: String, status: CastReceiverStatus)
 }

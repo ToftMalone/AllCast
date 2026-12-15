@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -68,6 +69,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -160,8 +162,16 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 }
                 com.allcast.ui.update.UpdateBanner(vm.updater, Modifier.align(Alignment.TopCenter))
                 if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater)
-                val dock = settings.onboardingDone && dockVisible(vm.nav.collectAsStateWithLifecycle().value)
-                Snackbar(toaster, dock, Modifier.align(Alignment.BottomCenter))
+                val nav = vm.nav.collectAsStateWithLifecycle().value
+                vm.devices.collectAsStateWithLifecycle().value
+                val dock = settings.onboardingDone && dockVisible(nav, vm.device(nav.selected) != null)
+                // Above the dock, or above the bottom action of a page without it.
+                val lift = when {
+                    dock -> 108.dp
+                    !settings.onboardingDone -> 24.dp
+                    else -> snackbarLift(nav.page)
+                }
+                Snackbar(toaster, lift, Modifier.align(Alignment.BottomCenter))
             }
         }
     }
@@ -230,15 +240,20 @@ private fun MainShell(vm: MainViewModel) {
             throw e
         }
     }
-    BackHandler(enabled = !closesToHome && (pageOpen || nav.selected != null)) { vm.back() }
+    ShellBackHandler(vm, enabled = !closesToHome, pageOpen = pageOpen, selected = nav.selected)
 
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    // The home screen leaves the composition while a page covers it: its scroll and the notices dismissed come back
+    // with it.
+    val homeState = rememberSaveableStateHolder()
     CompositionLocalProvider(LocalCardBounds provides cardBounds) {
         Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
             val homeVisible = shown == null || progress.value < 1f || back.value > 0f || progress.isRunning
             // A pane of its own: TalkBack names the home screen when it comes back.
             val homeTitle = S(R.string.app_title)
-            if (homeVisible) Box(Modifier.fillMaxSize().semantics { paneTitle = homeTitle }) { HomeScreen(vm) }
+            if (homeVisible) Box(Modifier.fillMaxSize().semantics { paneTitle = homeTitle }) {
+                homeState.SaveableStateProvider("home") { HomeScreen(vm) }
+            }
 
             val s = shown
             if (s != null) {
@@ -283,14 +298,39 @@ private fun MainShell(vm: MainViewModel) {
     }
 }
 
+/**
+ * Plain back: a page that does not close onto the home screen, or the selection on the home screen while its device
+ * is listed (a selection whose device left the list shows nothing: Back goes on). Follows discovery's list on its own,
+ * so the shell's pages are not recomposed with it.
+ */
+@Composable
+private fun ShellBackHandler(vm: MainViewModel, enabled: Boolean, pageOpen: Boolean, selected: String?) {
+    vm.devices.collectAsStateWithLifecycle().value
+    val selectionShown = selected != null && vm.device(selected) != null
+    BackHandler(enabled = enabled && (pageOpen || selectionShown)) { vm.back() }
+}
+
 /** True when going back from the current page lands on the home screen. */
 private fun MainViewModel.backTargetIsHome(): Boolean = previousPage() == Page.Home
 
+/** A page's key: one per device page, one per other kind of page (Help's topic is where it opens, not another page). */
+private fun pageKey(p: Page): String = if (p is Page.Device) "device:${p.id}" else p::class.java.name
+
+/**
+ * The open page. Each page keeps its state (scroll, topics open…) while a page opened from it is on top, so Back
+ * finds it as it was left; a page no longer on the way back forgets it, and the next time it opens it starts afresh.
+ */
 @Composable
 private fun PageHost(vm: MainViewModel, page: Page) {
+    val holder = rememberSaveableStateHolder()
+    val kept = remember { mutableSetOf<String>() }
+    LaunchedEffect(page) {
+        val live = (vm.backTrail() + page).mapTo(HashSet(), ::pageKey)
+        kept.filter { it !in live }.forEach { holder.removeState(it); kept.remove(it) }
+    }
     AnimatedContent(
         targetState = page,
-        contentKey = { if (it is Page.Device) "device:${it.id}" else it::class },
+        contentKey = ::pageKey,
         transitionSpec = {
             (fadeIn(tween(400, 90, Motion.Emphasized)) + slideInVertically(tween(400, 90, Motion.Emphasized)) { it / 60 })
                 .togetherWith(fadeOut(tween(90)))
@@ -300,8 +340,12 @@ private fun PageHost(vm: MainViewModel, page: Page) {
         // On a page, the cards rise into place as they appear (All Radio Tools' PageColumn). Each page is a pane:
         // TalkBack says its name when it opens.
         val title = paneTitleOf(vm, p)
+        val key = pageKey(p)
+        kept += key
         Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-            CompositionLocalProvider(LocalCardEntrance provides true) { PageContent(vm, p) }
+            holder.SaveableStateProvider(key) {
+                CompositionLocalProvider(LocalCardEntrance provides true) { PageContent(vm, p) }
+            }
         }
     }
 }
@@ -394,8 +438,8 @@ private fun DeviceGonePage(vm: MainViewModel, name: String?) {
 private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     val page = nav.page
     val onDevicePage = page is Page.Device
-    val visible = dockVisible(nav)
     vm.devices.collectAsStateWithLifecycle().value
+    val visible = dockVisible(nav, vm.device(nav.selected) != null)
     // The last device shown is kept, so the dock still leaves with its animation when the device drops off the list.
     val current = vm.device((page as? Page.Device)?.id ?: nav.selected)
     var last by remember { mutableStateOf(current) }
@@ -428,8 +472,24 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     }
 }
 
-/** Whether the dock shows: on the home screen once a device is picked, and on its pages. */
-private fun dockVisible(nav: NavState) = (nav.page == Page.Home && nav.selected != null) || nav.page is Page.Device
+/**
+ * Whether the dock shows: on the home screen once a device is picked and while it is still listed ([present]; the
+ * selection is kept, so the dock comes back with the device), and on its pages.
+ */
+private fun dockVisible(nav: NavState, present: Boolean) =
+    (nav.page == Page.Home && nav.selected != null && present) || nav.page is Page.Device
+
+/**
+ * How far above the navigation bar the snackbar sits on a page without the dock: above the page's own bottom action
+ * (Connexion's « Annuler », the code screen's keypad), else near the bottom.
+ */
+private fun snackbarLift(page: Page): Dp = when (page) {
+    // « Annuler »: 20 dp from the bottom, 48 dp tall, and 8 dp of air.
+    is Page.Connecting -> 76.dp
+    // The keypad: four 56 dp rows 8 dp apart on a 16 dp margin, and 8 dp of air.
+    is Page.Pin -> 272.dp
+    else -> 24.dp
+}
 
 /**
  * The shell's snackbar (All Radio Tools' look): every message and error of the app. TalkBack hears it (a polite live
@@ -437,7 +497,7 @@ private fun dockVisible(nav: NavState) = (nav.page == Page.Home && nav.selected 
  * from a base that grows with the text (4 s for a short one, up to 10 s for the longest).
  */
 @Composable
-private fun Snackbar(toaster: Toaster, dock: Boolean, modifier: Modifier) {
+private fun Snackbar(toaster: Toaster, lift: Dp, modifier: Modifier) {
     val msg = toaster.message
     val serial = toaster.serial
     val y = remember { Animatable(1f) }
@@ -459,8 +519,7 @@ private fun Snackbar(toaster: Toaster, dock: Boolean, modifier: Modifier) {
     Row(
         modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
-            // Above the dock, or near the bottom where the dock is hidden.
-            .padding(start = 16.dp, end = 16.dp, bottom = if (dock) 108.dp else 24.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = lift)
             .fillMaxWidth()
             .graphicsLayer {
                 translationY = y.value * 20.dp.toPx()

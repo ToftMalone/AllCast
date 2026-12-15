@@ -1,6 +1,7 @@
 package com.allcast.discovery
 
 import com.allcast.model.Device
+import com.allcast.protocol.airplay.Plist
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -227,7 +228,7 @@ class DiscoveryRunner(
         publish()
     }
 
-    /** A CASTV2 receiver status (when a later step reads them). */
+    /** A CASTV2 receiver status, read when Allcast connects to the receiver (Discovery.onCastStatus). */
     fun onCastStatus(castId: String, status: CastReceiverStatus) {
         synchronized(lock) { engine.onCastStatus(castId, status) }
         publish()
@@ -261,7 +262,8 @@ class DiscoveryRunner(
             val l = currentLink() ?: return
             // Questions with the QU bit, from the ephemeral port: legacy-unicast and QU-honouring responders reply to
             // us; the others multicast, which the 5353 listener hears (discovery.md, corrections 2).
-            val packets = synchronized(lock) { engine.mdnsQueries(unicastResponse = true, id = id++ and 0xFFFF) }
+            // One record that cannot be written back must not end the queries for good.
+            val packets = runCatching { synchronized(lock) { engine.mdnsQueries(unicastResponse = true, id = id++ and 0xFFFF) } }.getOrDefault(emptyList())
             packets.forEach { runCatching { l.sendMdns(it) } }
             delay(interval)
             interval = (interval * 2).coerceAtMost(timing.mdnsMaxIntervalMs)
@@ -311,7 +313,7 @@ class DiscoveryRunner(
             // Refresh questions every tick (the cache asks each record once per refresh point); the questions for what
             // answers left out only after answers came or services changed.
             val missing = answered.getAndSet(false)
-            val q = synchronized(lock) { engine.mdnsFollowUps(unicastResponse = true, missing = missing) }
+            val q = runCatching { synchronized(lock) { engine.mdnsFollowUps(unicastResponse = true, missing = missing) } }.getOrDefault(emptyList())
             q.forEach { runCatching { l.sendMdns(it) } }
             val airplay = synchronized(lock) { engine.airplayProbes().map { it to engine.airplayProbeQueries(id = 0) } }
             for ((ip, packets) in airplay) {
@@ -319,7 +321,9 @@ class DiscoveryRunner(
                 packets.forEach { runCatching { l.sendMdnsTo(ip, it) } }
                 fetch("a:$ip") { e ->
                     val body = l.airplayInfo(ip)
-                    apply(e) { if (body != null) it.onAirPlayInfo(ip, body) else it.onAirPlayInfoFailed(ip) }
+                    // Decoded here, not under the runner's lock.
+                    val plist = body?.let { Plist.decodeOrNull(it) }
+                    apply(e) { if (body != null) it.onAirPlayInfoDecoded(ip, plist) else it.onAirPlayInfoFailed(ip) }
                 }
             }
             val samsung = synchronized(lock) { engine.samsungProbes() }

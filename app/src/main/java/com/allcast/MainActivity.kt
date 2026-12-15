@@ -28,7 +28,6 @@ class MainActivity : ComponentActivity() {
 
     /** A system dialog of the cast flow is showing (kept across a recreation, so that it is not asked twice). */
     private var asking = false
-    private var pendingConsent: CastController.Request.Consent? = null
 
     // The screen capture consent, then the controller connects.
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -39,10 +38,13 @@ class MainActivity : ComponentActivity() {
     // RECORD_AUDIO for « Son sur la TV » (playback capture; the microphone is never recorded).
     private val audio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         asking = false
-        // After a recreation the consent waiting for this answer is still the controller's request.
-        val c = pendingConsent ?: cast?.requests?.value as? CastController.Request.Consent
-        pendingConsent = null
-        if (c != null) askConsent(c) else cast?.onAudioPermission(granted)
+        // The controller's request as it is now (also after a recreation): a cast cancelled while this dialog showed
+        // (« Arrêter » in the notification) asks for no consent any more, and nothing follows.
+        when (val r = cast?.requests?.value) {
+            is CastController.Request.Consent -> askConsent(r)
+            CastController.Request.AudioPermission -> cast?.onAudioPermission(granted)
+            null -> Unit
+        }
     }
 
     private fun hasAudio() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -58,10 +60,8 @@ class MainActivity : ComponentActivity() {
         asking = true
         when (request) {
             is CastController.Request.Consent ->
-                if (request.audio && !hasAudio()) {
-                    pendingConsent = request
-                    audio.launch(Manifest.permission.RECORD_AUDIO)
-                } else askConsent(request)
+                if (request.audio && !hasAudio()) audio.launch(Manifest.permission.RECORD_AUDIO)
+                else askConsent(request)
             CastController.Request.AudioPermission -> audio.launch(Manifest.permission.RECORD_AUDIO)
         }
     }

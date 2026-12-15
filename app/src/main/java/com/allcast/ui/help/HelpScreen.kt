@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -192,13 +193,16 @@ fun HelpScreen(vm: MainViewModel, topic: HelpTopic? = null) {
     val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val density = LocalDensity.current
 
+    // Once: back on this page (from a page opened from it), it is where the user left it.
+    var broughtUp by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(topic) {
-        if (topic == null) return@LaunchedEffect
+        if (topic == null || broughtUp == topic.name) return@LaunchedEffect
         // Once laid out (positions are measured before rise()'s offset).
         withFrameNanos { }
         val y = tops[topic] ?: return@LaunchedEffect
         val target = (y - with(density) { 8.dp.toPx() }).roundToInt().coerceAtLeast(0)
         scroll.scrollTo(target)
+        broughtUp = topic.name
     }
 
     Column(Modifier.fillMaxSize()) {

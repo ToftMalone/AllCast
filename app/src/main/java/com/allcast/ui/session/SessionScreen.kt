@@ -80,6 +80,7 @@ import com.allcast.model.SyncApply
 import com.allcast.cast.SoundSync
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.style.TextAlign
+import com.allcast.ui.device.CenteredScrollColumn
 import com.allcast.ui.device.nameInSentence
 import com.allcast.ui.device.shortName
 import com.allcast.ui.components.AllcastSwitch
@@ -342,6 +343,7 @@ private fun PauseBanner(session: ScreenSession, quality: Quality, onHelp: (HelpT
                         S(R.string.settings_gallery_access),
                         onClick = { UsageAccess.openSettings(context) },
                         modifier = Modifier.offset(x = (-12).dp),
+                        color = warning,
                         icon = Sym.OpenInNew,
                     )
                 },
@@ -628,11 +630,9 @@ private fun signed(ms: Int): String = when {
 private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
-    // The mockup keeps the block 96 dp above the bottom of the frame, navigation bar included.
-    Column(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 76.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
+    // The mockup keeps the block 96 dp above the bottom of the frame, navigation bar included. It scrolls when it does
+    // not fit (large fonts, landscape), so « Arrêter la diffusion » and the help link stay reachable.
+    CenteredScrollColumn(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 76.dp)) {
         EmptyState(
             icon = Sym.LinkOff,
             title = S(R.string.session_lost_title),

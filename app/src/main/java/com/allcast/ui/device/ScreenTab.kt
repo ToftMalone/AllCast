@@ -63,7 +63,9 @@ import com.allcast.R
 import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
 import com.allcast.model.DeviceState
+import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
+import com.allcast.model.SessionStatus
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.home.deviceStateText
 import com.allcast.ui.components.HeroCard
@@ -78,6 +80,7 @@ import com.allcast.ui.components.glyph
 import com.allcast.ui.components.selectionRing
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
+import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
@@ -88,7 +91,8 @@ private val singleAppSupported get() = Build.VERSION.SDK_INT >= 34
 
 /**
  * Écran tab of a device (design/spec/02-cast-flow.md §2): what to mirror (whole screen or one app), the « Ne pas
- * déranger » tip, then « Dupliquer l’écran ». The dock below is the shell's.
+ * déranger » tip, then « Dupliquer l’écran » ([CastingScreenTab] for the device being cast). The dock below is the
+ * shell's.
  */
 @Composable
 fun DeviceScreenTab(vm: MainViewModel, device: Device) {
@@ -107,6 +111,12 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     var tipDismissed by rememberSaveable(d.id) { mutableStateOf(false) }
+    // The device being cast: its session's state and protocol, and the way to its page, rather than a new cast.
+    val session = vm.session.collectAsStateWithLifecycle().value?.takeIf { vm.isCasting(d.id) }
+    if (session != null) {
+        ProvideAccent(session.protocol) { CastingScreenTab(vm, d, session) }
+        return
+    }
     val dndOn = rememberDoNotDisturb()
 
     Column(Modifier.fillMaxSize()) {
@@ -216,6 +226,66 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 )
                 Text(
                     S(if (canMirror) R.string.castflow_mirror_footnote else R.string.castflow_mirror_not_supported),
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The Écran tab of the device being cast: the session's state and protocol, and « Voir la diffusion » (its page holds
+ * the quality, the pause and the stop). No source to pick: nothing here would change the running session.
+ */
+@Composable
+private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSession) {
+    val accent = AllcastTheme.accent
+    val haptics = AllcastTheme.haptics
+    Column(Modifier.fillMaxSize()) {
+        StatusBarSpace()
+        DeviceTopBar(
+            title = d.name,
+            subtitle = S(R.string.castflow_screen_subtitle, session.protocol.label),
+            onBack = { vm.back() },
+            trailingIcon = null,
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 128.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            HeroCard {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (session.status) {
+                        SessionStatus.Paused -> StatusChip(S(R.string.session_subtitle_paused), cs.outline)
+                        SessionStatus.Lost -> StatusChip(S(R.string.session_subtitle_lost), AllcastTheme.protocols.warning)
+                        else -> StatusChip(S(R.string.session_subtitle_live), AllcastTheme.protocols.live, blink = true)
+                    }
+                    InfoChip(session.protocol.glyph, session.protocol.label)
+                }
+                Text(S(R.string.castflow_casting_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
+                Text(
+                    S(R.string.castflow_casting_body), Modifier.padding(top = 4.dp),
+                    style = Txt.body, color = accent.onContainer.copy(alpha = 0.85f),
+                )
+            }
+            Column {
+                PillButton(
+                    S(R.string.castflow_view_cast),
+                    onClick = { haptics.tick(); vm.openSession() },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Sym.ScreenShare,
+                    bg = accent.accent,
+                    fg = accent.onAccent,
+                )
+                Text(
+                    S(R.string.castflow_view_cast_footnote),
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )

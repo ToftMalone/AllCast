@@ -10,6 +10,7 @@
     <string name="home_badge_recommended">Recommandé</string>
     <string name="home_action_mirror">Dupliquer l’écran</string>
     <string name="home_action_mirror_short">Dupliquer</string>
+    <string name="home_action_view_cast">Voir la diffusion</string>
     <string name="home_a11y_select">Sélectionner</string>
     <string name="home_a11y_open">Ouvrir</string>
 
@@ -24,6 +25,9 @@
     <string name="home_state_busy_with_f">occupée par %1$s</string>
     <string name="home_state_busy_with_m">occupé par %1$s</string>
     <string name="home_state_standby">en veille</string>
+    <string name="home_state_casting">duplication en cours</string>
+    <string name="home_state_casting_paused">duplication en pause</string>
+    <string name="home_state_casting_lost">connexion perdue</string>
     <string name="home_state_unknown">état inconnu</string>
 
     <string name="home_permission_title">Allcast a besoin de l’accès au réseau local</string>

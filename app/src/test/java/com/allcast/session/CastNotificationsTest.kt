@@ -61,4 +61,16 @@ class CastNotificationsTest {
         assertEquals("En pause · TV du salon", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = true, privateApp = false))
         assertEquals("TV du salon", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = false, privateApp = false))
     }
+
+    /** A channel made in another language (the phone's language changed since) takes the current one's name. */
+    @Test fun theChannelFollowsTheLanguage() {
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(
+            android.app.NotificationChannel(CastNotifications.CHANNEL, "Cast in progress", android.app.NotificationManager.IMPORTANCE_LOW),
+        )
+        CastNotifications.ensureChannel(app)
+        val channel = nm.getNotificationChannel(CastNotifications.CHANNEL)
+        assertEquals("Diffusion en cours", channel.name.toString())
+        assertEquals(app.getString(com.allcast.R.string.settings_notif_channel_desc), channel.description)
+    }
 }

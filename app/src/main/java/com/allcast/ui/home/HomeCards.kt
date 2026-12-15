@@ -139,7 +139,13 @@ fun DeviceCard(
     onOpen: () -> Unit,
     onExpress: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * The protocol of the session that casts to the device (null: none). No protocol to recommend or pick then, and
+     * the button, in that protocol's colours, opens the session (« Voir la diffusion »).
+     */
+    castingProtocol: Protocol? = null,
 ) {
+    val casting = castingProtocol != null
     val roles = AllcastTheme.protocols[protocol]
     val bounds = LocalCardBounds.current
     val haptics = AllcastTheme.haptics
@@ -183,7 +189,7 @@ fun DeviceCard(
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     },
                 )
-                if (hero) {
+                if (hero && !casting) {
                     Badge(
                         S(R.string.home_badge_recommended), roles.accent, roles.onAccent,
                         Modifier.padding(start = 8.dp).graphicsLayer { alpha = dimmed(CardDim.TEXT, dim) },
@@ -214,14 +220,21 @@ fun DeviceCard(
                 exit = fadeOut(tween(120)) + shrinkVertically(spring(0.9f, 500f), Alignment.Top),
             ) {
                 Column {
-                    if (choices.isNotEmpty() && chosen != null) {
+                    if (!casting && choices.isNotEmpty() && chosen != null) {
                         ProtocolChoices(choices, chosen, onChoose, roles, Modifier.padding(top = 14.dp))
                     }
-                    ProvideAccent(protocol) {
+                    ProvideAccent(castingProtocol ?: protocol) {
                         ExpressButton(
-                            S(if (hero) R.string.home_action_mirror else R.string.home_action_mirror_short),
+                            S(
+                                when {
+                                    casting -> R.string.home_action_view_cast
+                                    hero -> R.string.home_action_mirror
+                                    else -> R.string.home_action_mirror_short
+                                },
+                            ),
                             onExpress,
                             Modifier.padding(top = 14.dp),
+                            icon = if (casting) Sym.ScreenShare else Sym.Cast,
                         )
                     }
                 }

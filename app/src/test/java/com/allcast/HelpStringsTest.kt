@@ -121,4 +121,16 @@ class HelpStringsTest {
             }
         }
     }
+
+    /** Mirroring to two TVs was removed: Help must not describe it. */
+    @Test fun noTwoTvsLeft() {
+        en.forEach { (name, text) -> assertFalse("$name still speaks of two TVs", "two TVs" in text) }
+        fr.forEach { (name, text) -> assertFalse("fr:$name still speaks of two TVs", "deux TV" in text) }
+    }
+
+    /** Google Cast's delay as measured on a Freebox Player Pop (about 100 ms at 1080p60), not a second. */
+    @Test fun castDelayIsTheMeasuredOne() {
+        assertTrue("a tenth of a second" in en.getValue("help_delay_1"))
+        assertTrue("un dixième de seconde" in fr.getValue("help_delay_1"))
+    }
 }

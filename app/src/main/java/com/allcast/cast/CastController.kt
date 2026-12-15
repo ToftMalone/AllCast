@@ -338,6 +338,15 @@ class CastController(
         /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
         var releasing = false
         val released = CompletableDeferred<Unit>()
+        /**
+         * The capture of the session this run replaces, still running until this run's own capture starts (the
+         * service closes it then: one projection at a time). It keeps the service in the foreground meanwhile: a
+         * single-app consent leaves Allcast in the background, where the service could not start again. Stopped by
+         * this run's teardown when it ends without a capture of its own.
+         */
+        var handover: CaptureHandle? = null
+        /** Its capture went to the run that replaces it ([handover]): its teardown leaves the capture alone. */
+        var handedOver = false
     }
 
     private var pending: MirrorRun? = null
@@ -367,23 +376,27 @@ class CastController(
     }
 
     private fun begin(run: MirrorRun) {
-        val old = mirror
         pending?.scope?.cancel()
         pending = run
         scope.launch {
-            // One session at a time: a new one replaces the running one. Its capture stops at once; the new session
-            // waits for its network teardown (a TV may serve one sender at a time), a few seconds at most.
-            if (old != null) scope.launch(start = CoroutineStart.UNDISPATCHED) { end(old, null) }
+            // A session being torn down: the consent waits for its network teardown (a TV may serve one sender at a
+            // time), a few seconds at most. A session that runs goes on until the consent is given ([onConsent]): a
+            // consent declined or cancelled leaves it untouched.
             awaitReleases()
             if (pending !== run) return@launch
-            host.prepareCapture()
+            // A session whose capture runs keeps the service in the foreground (with its own notification): no
+            // preparing then.
+            if (mirror?.capture?.takeIf { it.ended.value == null } == null) host.prepareCapture()
             _requests.value = Request.Consent(run.source, host.settings().soundOnTv)
         }
     }
 
-    /** Waits until the sessions being torn down are, [RELEASE_WAIT_MS] at most (then they finish on their own). */
-    private suspend fun awaitReleases() {
-        val runs = releasing.toList()
+    /**
+     * Waits until the sessions being torn down are, [RELEASE_WAIT_MS] at most (then they finish on their own).
+     * [also]: one whose teardown is starting.
+     */
+    private suspend fun awaitReleases(also: MirrorRun? = null) {
+        val runs = (releasing.toList() + listOfNotNull(also)).distinct().filter { !it.released.isCompleted }
         if (runs.isEmpty()) return
         val done = withTimeoutOrNull(RELEASE_WAIT_MS) { runs.forEach { it.released.await() } }
         if (done == null) runs.filter { !it.released.isCompleted }.forEach { r ->
@@ -404,8 +417,20 @@ class CastController(
             run.scope.cancel()
             return
         }
+        // One session at a time: the new one replaces the running one, now that the consent is given. Its capture
+        // stops at once; the new session waits for its network teardown, a few seconds at most.
+        val old = mirror
+        if (old != null) {
+            run.handover = (old.capture ?: old.handover)?.takeIf { it.ended.value == null }
+            old.handedOver = run.handover != null
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { end(old, null) }
+        }
         mirror = run
-        run.scope.launch { runMirror(run, grant, audioGranted) }
+        run.scope.launch {
+            if (old != null) awaitReleases(old)
+            if (mirror !== run) return@launch
+            runMirror(run, grant, audioGranted)
+        }
     }
 
     private suspend fun runMirror(run: MirrorRun, grant: ProjectionGrant, audioGranted: Boolean) {
@@ -512,7 +537,8 @@ class CastController(
         releasing += run
         withContext(NonCancellable) {
             try {
-                host.stopCapture(run.capture)
+                // A capture handed over to the next run is its to stop; a handover this run never replaced is stopped.
+                if (!run.handedOver) host.stopCapture(run.capture ?: run.handover)
                 run.linkJob?.cancel()
                 run.link?.let { l ->
                     val t0 = host.now()
@@ -978,8 +1004,10 @@ class CastController(
                     else -> return
                 }
             }
+            // The user's own « Réessayer » tries at once; a loss the link reports waits for the first backoff.
+            val immediate = retry
             retry = false
-            if (!reconnect(run, capture)) {
+            if (!reconnect(run, capture, immediate)) {
                 setLost(run, true, 0)
                 return
             }
@@ -990,12 +1018,13 @@ class CastController(
      * « Nouvelle tentative… »: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to the
      * TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait before
      * one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped while
-     * it connects) closes the connection it opened.
+     * it connects) closes the connection it opened. [immediate] (asked by the user): the first attempt waits for
+     * nothing.
      */
-    private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle): Boolean {
+    private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle, immediate: Boolean = false): Boolean {
         for ((i, wait) in backoffMs.withIndex()) {
             setLost(run, true, i + 1)
-            withTimeoutOrNull(wait) {
+            if (!(i == 0 && immediate)) withTimeoutOrNull(wait) {
                 // A list that ends without the TV elsewhere (no discovery) leaves the wait to its full length.
                 if (host.devices.firstOrNull { moved(run, it) != null } == null) awaitCancellation()
             }
@@ -1088,15 +1117,21 @@ class CastController(
     fun cancelConnect() {
         pinAnswer?.complete(null)
         if (_requests.value is Request.Consent) _requests.value = null
-        val run = mirror ?: pending
         _connect.value = null
         _pin.value = null
-        if (run == null || _session.value != null) return
+        // The run waiting for its consent, and the one connecting (a session that runs is not cancelled here: it
+        // goes on, « Arrêter » ends it).
+        val asked = pending
         pending = null
-        mirror = null
-        run.scope.cancel()
-        scope.launch { release(run) }
-        emit(Event.LeaveCastFlow)
+        val connecting = mirror?.takeIf { _session.value == null }
+        if (connecting != null) mirror = null
+        val runs = listOfNotNull(asked, connecting)
+        if (runs.isEmpty()) return
+        runs.forEach { run ->
+            run.scope.cancel()
+            scope.launch { release(run) }
+        }
+        if (_session.value == null) emit(Event.LeaveCastFlow)
     }
 
     /** The code typed on the code screen; false when no protocol is waiting for one. */
@@ -1145,7 +1180,7 @@ class CastController(
         if (run == null || capture == null || capture.ended.value != null) {
             val s = _session.value ?: return
             val device = run?.device ?: return
-            // begin() ends the old session before asking for a new consent. The protocol that mirrored goes first again.
+            // The old session ends once the new consent is given (onConsent). The protocol that mirrored goes first again.
             start(device, s.source, s.protocol, "the protocol of the lost session", s.origin)
             return
         }
@@ -1181,6 +1216,10 @@ class CastController(
     }
 
     internal fun seedJournal(entries: List<CastJournal.Entry>) = journal.seed(entries)
+
+    internal fun seedPin(request: PinRequest?) {
+        _pin.value = request
+    }
 
     /**
      * Runs [block] and ignores its failure, but not this coroutine's cancellation: that goes on to the caller (a

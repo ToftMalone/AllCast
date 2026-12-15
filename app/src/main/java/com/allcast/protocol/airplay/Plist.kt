@@ -29,6 +29,8 @@ object Plist {
 
     private const val MAX_DEPTH = 32
     private const val MAX_OBJECTS = 100_000
+    /** The least of the bytes a binary plist may produce (its data and strings): 8 times its size, else this. */
+    private const val MIN_OUTPUT_BYTES = 1L shl 20
 
     fun isBinary(b: ByteArray): Boolean = b.size >= 8 && String(b, 0, 8, Charsets.US_ASCII) == "bplist00"
 
@@ -155,8 +157,25 @@ object Plist {
     }
 
     private class Reader(val b: ByteArray, val offsets: LongArray, val refSize: Int, val end: Int) {
+        /**
+         * Objects left to read: references are followed as a tree, so a few hundred bytes of arrays that point twice
+         * at the next one would otherwise expand to billions of reads.
+         */
+        var budget = MAX_OBJECTS
+        /**
+         * Bytes of data and strings left to produce: each reference to one copies it again, so a wide array that
+         * points many times at one long string would otherwise expand to gigabytes within the object budget.
+         */
+        var bytes = maxOf(b.size.toLong() * 8, MIN_OUTPUT_BYTES)
+
+        fun produce(n: Int) {
+            bytes -= n
+            if (bytes < 0) throw Invalid("too large")
+        }
+
         fun read(ref: Int, depth: Int): Any? {
             if (depth > MAX_DEPTH) throw Invalid("too deep")
+            if (--budget < 0) throw Invalid("too many objects")
             if (ref !in offsets.indices) throw Invalid("bad ref")
             val off = offsets[ref].toInt()
             if (off < 8 || off >= end) throw Invalid("bad offset")
@@ -186,10 +205,10 @@ object Plist {
                     }
                 }
                 0x3 -> { need(off + 1, 8); PlistDate(java.lang.Double.longBitsToDouble(readLong(b, off + 1, 8))) }
-                0x4 -> { val (len, start) = length(off, lo); need(start, len); b.copyOfRange(start, start + len) }
-                0x5 -> { val (len, start) = length(off, lo); need(start, len); String(b, start, len, Charsets.US_ASCII) }
-                0x6 -> { val (len, start) = length(off, lo); need(start, len * 2); String(b, start, len * 2, Charsets.UTF_16BE) }
-                0x7 -> { val (len, start) = length(off, lo); need(start, len); String(b, start, len, Charsets.UTF_8) }
+                0x4 -> { val (len, start) = length(off, lo); need(start, len); produce(len); b.copyOfRange(start, start + len) }
+                0x5 -> { val (len, start) = length(off, lo); need(start, len); produce(len); String(b, start, len, Charsets.US_ASCII) }
+                0x6 -> { val (len, start) = length(off, lo); need(start, len * 2); produce(len * 2); String(b, start, len * 2, Charsets.UTF_16BE) }
+                0x7 -> { val (len, start) = length(off, lo); need(start, len); produce(len); String(b, start, len, Charsets.UTF_8) }
                 0x8 -> { need(off + 1, lo + 1); Uid(readLong(b, off + 1, lo + 1)) }
                 0xA -> {
                     val (len, start) = length(off, lo)

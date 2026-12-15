@@ -109,6 +109,7 @@ fun JournalScreen(vm: MainViewModel) {
                     S(R.string.settings_journal_empty_title),
                     S(R.string.settings_journal_empty_body),
                     Modifier.padding(top = 48.dp),
+                    iconFilled = true,
                 )
             } else {
                 SettingsGroup {

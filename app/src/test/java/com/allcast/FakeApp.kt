@@ -35,6 +35,9 @@ class FakeDiscovery : Discovery {
     override fun stop() = Unit
     override fun refresh() { refreshes++ }
     override fun setCasting(casting: Boolean) { castingNow = casting }
+    /** The Cast receiver statuses handed over, in order. */
+    val castStatuses = ArrayList<Pair<String, com.allcast.discovery.CastReceiverStatus>>()
+    override fun onCastStatus(castId: String, status: com.allcast.discovery.CastReceiverStatus) { castStatuses += castId to status }
 }
 
 /**

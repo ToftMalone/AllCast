@@ -8,10 +8,16 @@ package com.allcast.cast
  * peut recevoir l’écran »), never pretend.
  */
 object Protocols {
-    fun registry(): CastRegistry = CastRegistry(
+    /**
+     * [onCastStatus]: where a Cast receiver's own status goes when Allcast connects to it (discovery, whose device
+     * state follows it: standby, running app).
+     */
+    fun registry(
+        onCastStatus: ((castId: String, status: com.allcast.discovery.CastReceiverStatus) -> Unit)? = null,
+    ): CastRegistry = CastRegistry(
         listOfNotNull<CastProtocol>(
             // Google Cast (com.allcast.protocol.googlecast)
-            com.allcast.protocol.googlecast.GoogleCastProtocol(),
+            com.allcast.protocol.googlecast.GoogleCastProtocol(onReceiverStatus = onCastStatus),
             // AirPlay (com.allcast.protocol.airplay)
             com.allcast.protocol.airplay.AirPlayProtocol(),
         ),

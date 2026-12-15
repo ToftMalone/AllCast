@@ -53,6 +53,7 @@ import com.allcast.ui.components.SearchBar
 import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.TintedBanner
+import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
@@ -126,23 +127,24 @@ fun PrivateAppsScreen(vm: MainViewModel) {
                     },
                 )
             }
+            // Without usage access nothing is hidden: an amber warning, with its own glyph (the intro above has
+            // `visibility_off`).
             if (!granted) item(key = "access") {
-                Column(Modifier.padding(top = 12.dp)) {
-                    SettingsGroup {
-                        SettingsRow(
-                            0, 1, Sym.Info, S(R.string.settings_private_access_title), S(R.string.settings_private_access_body),
-                            bottom = {
-                                // The button's own 12 dp padding sits left of the text column.
-                                SmallTextButton(
-                                    S(R.string.settings_gallery_access),
-                                    onClick = { UsageAccess.openSettings(context) },
-                                    modifier = Modifier.offset(x = (-12).dp),
-                                    icon = Sym.OpenInNew,
-                                )
-                            },
+                val warning = AllcastTheme.protocols.warning
+                TintedBanner(
+                    Sym.Error, S(R.string.settings_private_access_title), S(R.string.settings_private_access_body), warning,
+                    Modifier.padding(top = 12.dp),
+                    action = {
+                        // The button's own 12 dp padding sits left of the text column.
+                        SmallTextButton(
+                            S(R.string.settings_gallery_access),
+                            onClick = { UsageAccess.openSettings(context) },
+                            modifier = Modifier.offset(x = (-12).dp),
+                            color = warning,
+                            icon = Sym.OpenInNew,
                         )
-                    }
-                }
+                    },
+                )
             }
             item(key = "search") {
                 SearchBar(

@@ -15,6 +15,10 @@
     <string name="castflow_dnd_dismiss">Masquer ce conseil</string>
     <string name="castflow_mirror">Dupliquer l’écran</string>
     <string name="castflow_mirror_footnote">Android vous demandera de confirmer le partage.</string>
+    <string name="castflow_casting_title">Diffusion en cours</string>
+    <string name="castflow_casting_body">Réglez la qualité, mettez en pause ou arrêtez depuis la page de la diffusion.</string>
+    <string name="castflow_view_cast">Voir la diffusion</string>
+    <string name="castflow_view_cast_footnote">L’écran de ce téléphone est dupliqué sur cet appareil.</string>
     <!-- La page d’un appareil qui a quitté le réseau (titre : mirror_device_gone). -->
     <string name="castflow_gone_body">Il s’est peut-être mis en veille ou a quitté le Wi-Fi. Allumez-le, puis relancez la recherche.</string>
     <string name="castflow_mirror_not_supported">Cet appareil ne reçoit pas la duplication de l’écran.</string>
@@ -24,6 +28,9 @@
     <string name="castflow_connecting_subtitle">%1$s · quelques secondes</string>
     <string name="castflow_steps">Étapes</string>
     <string name="castflow_step_found">Appareil trouvé sur le Wi-Fi</string>
+    <string name="castflow_step_found_tv">TV trouvée sur le Wi-Fi</string>
+    <string name="castflow_step_found_box">Box trouvée sur le Wi-Fi</string>
+    <string name="castflow_step_found_speaker">Enceinte trouvée sur le Wi-Fi</string>
     <string name="castflow_step_secure">Connexion sécurisée</string>
     <string name="castflow_step_image">Envoi de l’image</string>
     <string name="castflow_step_running">%1$s…</string>

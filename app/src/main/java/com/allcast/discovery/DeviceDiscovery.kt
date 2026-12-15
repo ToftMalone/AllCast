@@ -18,6 +18,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import java.net.Inet4Address
 import java.net.Proxy
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -135,7 +136,8 @@ class DeviceDiscovery(
     override fun start() {
         if (started) return
         started = true
-        val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // A failure in one of discovery's loops is logged, never the process's end.
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "discovery", e) })
         scope = s
         publishJob = s.launch {
             combine(platform, runner.devices, runner.live, runner.multicast, runner.lanRefused) { p, devices, live, multicast, refused ->
@@ -189,6 +191,8 @@ class DeviceDiscovery(
         if (searchKey() != searched || !runner.running) restartLan() else runner.refresh()
         scanWifiDirect("refresh")
     }
+
+    override fun onCastStatus(castId: String, status: CastReceiverStatus) = runner.onCastStatus(castId, status)
 
     override fun setCasting(casting: Boolean) {
         if (this.casting == casting) return

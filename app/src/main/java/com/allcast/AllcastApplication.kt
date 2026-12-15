@@ -65,7 +65,8 @@ open class AllcastApplication : Application() {
             com.allcast.cast.AndroidCastHost(this, settings) {
                 discovery.snapshot.map { it.devices }.distinctUntilChanged()
             },
-            com.allcast.cast.Protocols.registry(),
+            // What a Cast receiver says of itself when Allcast connects goes to discovery (its standby state).
+            com.allcast.cast.Protocols.registry(onCastStatus = { id, status -> discovery.onCastStatus(id, status) }),
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
         )
     }
