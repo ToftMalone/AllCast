@@ -18,6 +18,19 @@ val plainJvmTests = listOf(
     "com/allcast/stream/**",
 )
 
+/*
+ * Robolectric's Androids (android-all-instrumented, SDK 35 and 33) come through Gradle, which retries and caches it, into
+ * build/robolectric-jars; testDebugUnitTest runs Robolectric offline from there. Left to itself, Robolectric fetches them
+ * at test time with one plain HTTP request, and a dropped connection failed whole test classes on CI.
+ */
+// One configuration per SDK: in one, Gradle would keep only the newest version of the module.
+val robolectricSdk35: Configuration by configurations.creating { isTransitive = false }
+val robolectricSdk33: Configuration by configurations.creating { isTransitive = false }
+val robolectricJars = tasks.register<Sync>("robolectricJars") {
+    from(robolectricSdk35, robolectricSdk33)
+    into(layout.buildDirectory.dir("robolectric-jars"))
+}
+
 android {
     namespace = "com.allcast"
     compileSdk {
@@ -64,6 +77,9 @@ android {
                     // With the configuration cache Gradle runs a project's tasks in parallel: the Robolectric tests
                     // wait for the plain-JVM ones, so the loopback tests' timing never shares the CPU with them.
                     it.mustRunAfter("testDebugJvmTest")
+                    it.dependsOn(robolectricJars)
+                    it.systemProperty("robolectric.offline", "true")
+                    it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-jars").get().asFile.path)
                 }
                 it.systemProperty("screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.path)
                 // Plain JVM tests read the French texts (Robolectric ones get them from their locale qualifier).
@@ -139,6 +155,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
+    robolectricSdk35(libs.robolectric.android.all.sdk35)
+    robolectricSdk33(libs.robolectric.android.all.sdk33)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
 }

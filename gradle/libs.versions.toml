@@ -31,6 +31,10 @@ material-components = { module = "com.google.android.material:material", version
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+# The Androids that Robolectric 4.16.1 runs the tests on (the SDKs of the @Config: 35, and 33 for one Help screenshot),
+# resolved by Gradle, not at test time.
+robolectric-android-all-sdk35 = { module = "org.robolectric:android-all-instrumented", version = "15-robolectric-13954326-i7" }
+robolectric-android-all-sdk33 = { module = "org.robolectric:android-all-instrumented", version = "13-robolectric-9030017-i7" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
