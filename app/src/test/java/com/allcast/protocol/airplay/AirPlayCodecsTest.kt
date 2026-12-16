@@ -396,6 +396,7 @@ class AirPlayCodecsTest {
         assertTrue(AirPlayErrors.forIo(EOFException(), "x").retryable)
         assertTrue(AirPlayErrors.forPairing(PairingException.WrongPin()) is CastError.PairingFailed)
         assertTrue(AirPlayErrors.forPairing(PairingException.Status(453)) is CastError.Refused)
+        assertTrue(AirPlayErrors.forPairing(PairingException.IdentityChanged("x")) is CastError.ReceiverChanged)
     }
 
     @Test fun timingReply() {
@@ -409,5 +410,27 @@ class AirPlayCodecsTest {
         assertEquals("%08x".format(1000L + 2_208_988_800L), r.copyOfRange(16, 20).toHex())
         assertEquals("80000000", r.copyOfRange(20, 24).toHex())
         assertNull(TimingResponder.reply(ByteArray(10), 0))
+    }
+
+    /** LS-5: the timing port answers the session's receiver only, not another host or app that finds the port. */
+    @Test fun timingAnswersTheReceiverOnly() {
+        val receiver = java.net.InetAddress.getByName("127.0.0.1")
+        val stranger = java.net.InetAddress.getByName("127.0.0.2")
+        val t = TimingResponder(receiver, peer = receiver).start()
+        try {
+            val req = ByteArray(32)
+            req[0] = 0x80.toByte(); req[1] = 0xD2.toByte()
+            fun ask(from: java.net.InetAddress): Boolean = java.net.DatagramSocket(java.net.InetSocketAddress(from, 0)).use { s ->
+                s.soTimeout = 500
+                s.send(java.net.DatagramPacket(req, req.size, receiver, t.port))
+                runCatching { s.receive(java.net.DatagramPacket(ByteArray(64), 64)) }.isSuccess
+            }
+            val strangerBinds = runCatching { java.net.DatagramSocket(java.net.InetSocketAddress(stranger, 0)).close() }.isSuccess
+            if (strangerBinds) assertFalse(ask(stranger))
+            assertTrue(ask(receiver))
+            assertEquals(1, t.requests.get())
+        } finally {
+            t.close()
+        }
     }
 }

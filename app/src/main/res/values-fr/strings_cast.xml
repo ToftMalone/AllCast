@@ -15,6 +15,8 @@
     <string name="cast_error_no_wifi">Connectez le téléphone au Wi-Fi</string>
     <string name="cast_error_capture">La capture de l’écran n’a pas pu démarrer</string>
     <string name="cast_error_failed">La diffusion n’a pas fonctionné</string>
+    <string name="cast_error_receiver_changed">Un autre appareil a répondu à la place de la TV. Relancez la diffusion s’il s’agit bien de votre TV.</string>
+    <string name="cast_error_not_on_lan">L’adresse de la TV n’est pas sur le réseau local</string>
     <!-- Textes de la notification (avec settings_notif_* dans strings_settings.xml). -->
     <string name="cast_notif_connecting">Connexion…</string>
     <string name="cast_notif_lost">Connexion à %1$s perdue</string>

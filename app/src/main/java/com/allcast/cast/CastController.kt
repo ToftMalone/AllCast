@@ -169,6 +169,8 @@ class CastController(
         private val peer: String,
         /** The Wi-Fi network that reaches [peer]: the connection's sockets go through it. */
         override val network: CastNetwork?,
+        override val expectedPeer: String? = null,
+        override val reconnecting: Boolean = false,
     ) : CastContext {
         private val deviceId = device.id
         val leases = ArrayList<HttpLease>()
@@ -179,6 +181,13 @@ class CastController(
             if (!showProgress) return
             this@CastController.scope.launch {
                 _connect.update { c -> if (c != null && c.deviceId == deviceId) c.copy(step = maxOf(c.step, step.ordinal)) else c }
+            }
+        }
+
+        override fun cleartext() {
+            if (!showProgress) return
+            this@CastController.scope.launch {
+                _connect.update { c -> if (c != null && c.deviceId == deviceId) c.copy(cleartext = true) else c }
             }
         }
 
@@ -237,15 +246,30 @@ class CastController(
         lease.onClose { serve.flush() }
     }
 
-    /** Opens a connection to [device] through [impl]; its scope is a child of [parent]. */
-    private suspend fun open(device: Device, impl: CastProtocol, parent: CoroutineScope, showProgress: Boolean): CastResult<Link> {
+    /**
+     * Opens a connection to [device] through [impl]; its scope is a child of [parent]. [expectedPeer]: the receiver's
+     * identity a reconnection must find ([CastContext.expectedPeer]). The device's address is checked first
+     * ([LanExit]): every socket of a connection (TLS, UDP, HTTP, the live screen's) goes to that address only.
+     */
+    private suspend fun open(
+        device: Device,
+        impl: CastProtocol,
+        parent: CoroutineScope,
+        showProgress: Boolean,
+        expectedPeer: String? = null,
+        reconnecting: Boolean = false,
+    ): CastResult<Link> {
         val p = impl.protocol
         val endpoint = device.endpoint(p) ?: return CastResult.Err(CastError.NotSupported("no endpoint"))
             .also { log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Failed, it.error) }
         val network = host.network(endpoint.host)
+        LanExit.refusal(endpoint.host, network, host.localAddress)?.let { refused ->
+            log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Failed, refused)
+            return CastResult.Err(refused)
+        }
         log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}${network?.let { " via $it" }.orEmpty()}")
         val connScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host, network)
+        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host, network, expectedPeer, reconnecting)
         val r = try {
             impl.connect(device, endpoint, ctx)
         } catch (c: CancellationException) {
@@ -347,6 +371,11 @@ class CastController(
         var handover: CaptureHandle? = null
         /** Its capture went to the run that replaces it ([handover]): its teardown leaves the capture alone. */
         var handedOver = false
+        /**
+         * The receiver's identity its first connection met ([CastConnection.peerIdentity]): every reconnection must
+         * find it again ([reconnect]). Memory only, dropped with the run.
+         */
+        var peer: String? = null
     }
 
     private var pending: MirrorRun? = null
@@ -493,6 +522,7 @@ class CastController(
             is CastResult.Err -> return r.error
         }
         run.link = link
+        run.peer = link.connection.peerIdentity
         _connect.update { c -> c?.copy(step = maxOf(c.step, ConnectStep.Sending.ordinal)) }
         // The stream starts with the sound sync the user set (the picture's share of it is fixed for its life).
         link.connection.setSoundSync(run.syncMs)
@@ -1008,7 +1038,7 @@ class CastController(
             val immediate = retry
             retry = false
             if (!reconnect(run, capture, immediate)) {
-                setLost(run, true, 0)
+                if (mirror === run) setLost(run, true, 0)
                 return
             }
         }
@@ -1019,14 +1049,31 @@ class CastController(
      * TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait before
      * one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped while
      * it connects) closes the connection it opened. [immediate] (asked by the user): the first attempt waits for
-     * nothing.
+     * nothing. Each attempt requires the receiver the cast's first connection met ([MirrorRun.peer]): another one
+     * answering ends the cast ([CastError.ReceiverChanged]), the user starts a new one deliberately. Google Cast's
+     * identity is the TV's TLS certificate, which it may make anew when it restarts: once there are signs of a restart
+     * (discovery lost the TV and heard it again, or moved it to another address, or the link has been down for
+     * [REBOOT_HINT_MS]), that certificate is no longer required and the one met next is pinned instead.
      */
     private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle, immediate: Boolean = false): Boolean {
+        var waited = 0L
+        var listed = false
+        var vanished = false
+        var restarted = false
         for ((i, wait) in backoffMs.withIndex()) {
             setLost(run, true, i + 1)
-            if (!(i == 0 && immediate)) withTimeoutOrNull(wait) {
-                // A list that ends without the TV elsewhere (no discovery) leaves the wait to its full length.
-                if (host.devices.firstOrNull { moved(run, it) != null } == null) awaitCancellation()
+            if (!(i == 0 && immediate)) {
+                withTimeoutOrNull(wait) {
+                    // A list that ends without the TV elsewhere (no discovery) leaves the wait to its full length.
+                    val found = host.devices.firstOrNull { list ->
+                        val here = list.any { it.id == run.device.id }
+                        if (here && vanished) restarted = true
+                        if (here) listed = true else if (listed) vanished = true
+                        moved(run, list) != null
+                    }
+                    if (found == null) awaitCancellation()
+                }
+                waited += wait
             }
             run.link?.let { l ->
                 run.link = null
@@ -1036,8 +1083,23 @@ class CastController(
                     l.close()
                 }
             }
-            followAddress(run)
-            val link = (open(run.device, run.impl, run.scope, showProgress = false) as? CastResult.Ok)?.value ?: continue
+            if (followAddress(run) || waited >= REBOOT_HINT_MS) restarted = true
+            val expected = run.peer?.takeUnless { restarted && run.impl.protocol == Protocol.GoogleCast }
+            if (expected == null && run.peer != null) {
+                log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Started, detail = "the TV may have restarted: its new certificate is taken")
+            }
+            val link = when (val r = open(run.device, run.impl, run.scope, showProgress = false, expectedPeer = expected, reconnecting = true)) {
+                is CastResult.Ok -> r.value.also { l -> if (expected == null) l.connection.peerIdentity?.let { run.peer = it } }
+                is CastResult.Err -> {
+                    // Another device answers in the TV's place: the capture is not sent there, the cast ends and the
+                    // user starts a new one deliberately.
+                    if (r.error is CastError.ReceiverChanged) {
+                        end(run, R.string.cast_error_receiver_changed)
+                        return false
+                    }
+                    continue
+                }
+            }
             try {
                 link.connection.setSoundSync(run.syncMs)
                 // The receiver starts from a fresh picture: encoding resumes for it (unless a pause holds). The
@@ -1089,14 +1151,15 @@ class CastController(
         return now.takeIf { was == null || was.host != at.host || was.port != at.port }
     }
 
-    /** Moves [run] to the TV's new address when discovery lists it at another one (journalled). */
-    private suspend fun followAddress(run: MirrorRun) {
-        val now = moved(run, host.devices.firstOrNull().orEmpty()) ?: return
+    /** Moves [run] to the TV's new address when discovery lists it at another one (journalled); true when moved. */
+    private suspend fun followAddress(run: MirrorRun): Boolean {
+        val now = moved(run, host.devices.firstOrNull().orEmpty()) ?: return false
         val p = run.impl.protocol
         val was = run.device.endpoint(p)?.let { "${it.host}:${it.port}" } ?: "none"
         val at = now.endpoint(p)?.let { "${it.host}:${it.port}" }
         log(run.device, p, CastJournal.Step.Link, CastJournal.Outcome.Started, detail = "the TV is back at another address: $was → $at (discovery)")
         run.device = now
+        return true
     }
 
     private suspend fun end(run: MirrorRun, @StringRes notice: Int?) {
@@ -1249,6 +1312,11 @@ class CastController(
     }
 
     companion object {
+        /**
+         * A link down this long (the waits of [reconnect]) hints that the TV restarted: Google Cast's certificate, which
+         * a TV may make anew at boot, is then no longer required of the reconnection.
+         */
+        const val REBOOT_HINT_MS = 20_000L
         /** How long a new mirroring session waits for the previous one's teardown. */
         const val RELEASE_WAIT_MS = 5_000L
         /** A volume key after this long re-reads the TV's volume first. */
@@ -1277,7 +1345,7 @@ class CastController(
 val CastError.fallsBack: Boolean
     get() = when (this) {
         is CastError.Refused, is CastError.NotSupported, is CastError.StreamNotSupported, is CastError.Failed,
-        is CastError.Unreachable, is CastError.Timeout -> true
+        is CastError.Unreachable, is CastError.Timeout, is CastError.NotOnLan -> true
         else -> false
     }
 
@@ -1295,4 +1363,6 @@ val CastError.message: Int
         CastError.NoWifi -> R.string.cast_error_no_wifi
         is CastError.CaptureFailed -> R.string.cast_error_capture
         is CastError.Failed -> R.string.cast_error_failed
+        is CastError.ReceiverChanged -> R.string.cast_error_receiver_changed
+        is CastError.NotOnLan -> R.string.cast_error_not_on_lan
     }

@@ -61,6 +61,29 @@ class LanHttpTest {
         assertEquals(before + 1, hits.get())
     }
 
+    /** DISC-03: a redirect never leads to another device or another port, local as it may be. */
+    @Test fun redirectsStayOnTheSameHostAndPort() {
+        val other = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        val otherHits = AtomicInteger()
+        other.createContext("/") { ex -> otherHits.incrementAndGet(); ex.sendResponseHeaders(200, -1); ex.close() }
+        other.start()
+        try {
+            server.createContext("/port") { ex ->
+                ex.responseHeaders.add("Location", "http://127.0.0.1:${other.address.port}/api/v2/")
+                ex.sendResponseHeaders(302, -1); ex.close()
+            }
+            server.createContext("/host") { ex ->
+                ex.responseHeaders.add("Location", "http://192.168.1.1/admin?reboot=1")
+                ex.sendResponseHeaders(302, -1); ex.close()
+            }
+            assertNull(http.get("$base/port"))
+            assertNull(http.get("$base/host"))
+            assertEquals(0, otherHits.get())
+        } finally {
+            other.stop(0)
+        }
+    }
+
     @Test fun neverContactsAnAddressOutsideTheLan() {
         assertNull(http.get("http://93.184.216.34/dmr"))
         assertNull(http.get("http://example.com/dmr")) // a name is never resolved

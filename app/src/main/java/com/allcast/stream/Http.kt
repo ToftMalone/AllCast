@@ -1,7 +1,5 @@
 package com.allcast.stream
 
-import java.io.IOException
-import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.Socket
@@ -32,6 +30,10 @@ class HttpRequest(
         }
 
     val isHttp10: Boolean get() = version == "HTTP/1.0"
+
+    /** It announces a body (Content-Length above 0, or Transfer-Encoding): never read, its connection closes once answered. */
+    val hasBody: Boolean
+        get() = header("transfer-encoding") != null || (header("content-length")?.trim()?.let { it != "0" } ?: false)
 }
 
 /**
@@ -62,6 +64,15 @@ class HttpLog(
 )
 
 /**
+ * [s] fit for the technical journal: printable ASCII only (anything else, line breaks and escapes included, becomes
+ * `?`), at most [max] characters (`…` past it). A client's header (User-Agent, Range) is the client's own text.
+ */
+fun journalSafe(s: String, max: Int = 80): String {
+    val clean = buildString(minOf(s.length, max)) { for (c in s.take(max)) append(if (c in ' '..'~') c else '?') }
+    return if (s.length > max) "$clean…" else clean
+}
+
+/**
  * Something the server serves at a path of a lease ([HttpLease.publish]). [serve] answers the request through the
  * exchange: exactly one of its `send…` calls. It runs on the connection's own thread and
  * may block (a live stream writes until its reader leaves).
@@ -73,16 +84,22 @@ fun interface HttpResource {
 /** The response side of one request, on a connection the server owns. */
 class HttpExchange internal constructor(
     val request: HttpRequest,
-    private val input: InputStream,
     private val output: OutputStream,
     internal val socket: Socket,
 ) {
-    /** Whether the connection may carry another request once this one is answered. */
-    internal var keepAlive = request.keepAlive
+    /**
+     * Whether the connection may carry another request once this one is answered. Never after a request with a body:
+     * the server only serves GET and HEAD, and reading a body a client may never send would hold its place.
+     */
+    internal var keepAlive = request.keepAlive && !request.hasBody
         private set
+
+    /** The connection closes once this request is answered (call it before the response). */
+    internal fun closeAfterResponse() {
+        keepAlive = false
+    }
     internal var responded = false
         private set
-    private var bodyLeft: Long = request.header("content-length")?.toLongOrNull()?.coerceAtLeast(0) ?: 0
 
     /** The lease the request was for, and the path inside it (set by the server before the resource answers). */
     internal var lease: HttpLease? = null
@@ -107,14 +124,6 @@ class HttpExchange internal constructor(
         override fun write(b: Int) { out.write(b); bodyBytes++ }
         override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); bodyBytes += len }
         override fun flush() = out.flush()
-    }
-
-    /** Skips what is left of the request body, so the next request on the connection starts at its first byte. */
-    internal fun drainBody() {
-        if (bodyLeft <= 0) return
-        if (bodyLeft > 1 shl 20) { keepAlive = false; return }
-        input.skipNBytesCompat(bodyLeft)
-        bodyLeft = 0
     }
 
     /** A complete response: [body] (not written for HEAD), its length in Content-Length. */
@@ -262,16 +271,5 @@ sealed interface ByteRange {
             if (start >= size) return Unsatisfiable
             return Part(start, minOf(end ?: (size - 1), size - 1))
         }
-    }
-}
-
-/** InputStream.skipNBytes is API 33+ on Android: skip exactly [n] bytes or fail. */
-internal fun InputStream.skipNBytesCompat(n: Long) {
-    var left = n
-    val buf = ByteArray(8192)
-    while (left > 0) {
-        val r = read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-        if (r < 0) throw IOException("stream ended")
-        left -= r
     }
 }

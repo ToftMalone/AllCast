@@ -28,7 +28,9 @@ import kotlinx.coroutines.selects.select
  * device's next protocol (AirPlay on a Google TV that also does it).
  *
  * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
- * mirroring receiver needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too).
+ * mirroring receiver needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too). So the receiver is
+ * not authenticated: « Connexion en cours » says the connection is encrypted ([ConnectStep.Encrypted]), never secure,
+ * and a cast's reconnections require the certificate its first connection met ([CastContext.expectedPeer]).
  */
 class GoogleCastProtocol(
     /**
@@ -70,7 +72,7 @@ class GoogleCastProtocol(
         val port = endpoint.port.takeIf { it > 0 } ?: CastTxt.PORT
         val streams = try {
             val network = context.network
-            blocking { opener?.invoke(endpoint.host, port) ?: CastTls.open(endpoint.host, port, network) }
+            blocking { opener?.invoke(endpoint.host, port) ?: CastTls.open(endpoint.host, port, network, context.expectedPeer) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -95,13 +97,14 @@ class GoogleCastProtocol(
                 is CastResult.Err -> return fail(channel, l.error)
             }
             if (!channel.send(app.transportId!!, Ns.CONNECTION, connectMessage(CONN_STRONG))) return fail(channel, CastError.LinkLost("CONNECT app"))
-            context.progress(ConnectStep.Secured)
+            context.progress(ConnectStep.Encrypted)
             val connection = GoogleCastConnection(
                 channel = channel,
                 app = app,
                 context = context,
                 host = endpoint.host,
                 timing = timing,
+                peerIdentity = streams.peerCertificate,
             )
             connection.start()
             return CastResult.Ok(connection)

@@ -65,4 +65,20 @@ class PrivateWatchTest {
         w.reset()
         assertEquals(PrivateWatch.State(null, false), w.update(emptySet(), set, 100))
     }
+
+    /** A failed read of the usage events (access still granted) keeps the card: the guard fails closed. */
+    @Test fun anUnreadableTickKeepsTheLastState() {
+        val w = PrivateWatch("com.allcast")
+        assertEquals(PrivateWatch.State(null, false), w.unread())
+        w.update(setOf("org.bank"), set, 0)
+        assertEquals(PrivateWatch.State("org.bank", true), w.unread())
+        assertEquals(PrivateWatch.State("org.bank", true), w.unread())
+        // The next successful read decides.
+        assertEquals(PrivateWatch.State(null, true), w.update(setOf("org.launcher"), set, 1_000))
+        assertEquals(PrivateWatch.State(null, false), w.update(setOf("org.launcher"), set, 2_000))
+        assertEquals(PrivateWatch.State(null, false), w.unread())
+        w.update(setOf("org.bank"), set, 3_000)
+        w.reset()
+        assertEquals(PrivateWatch.State(null, false), w.unread())
+    }
 }

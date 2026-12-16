@@ -10,6 +10,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
@@ -20,25 +21,41 @@ import javax.net.ssl.X509TrustManager
 /**
  * TLS to a Cast receiver (port 8009). Receivers present a self-signed, per-device certificate that no CA vouches for
  * (the Cast way to authenticate a device is the deviceauth namespace, which the Default Media Receiver and the
- * mirroring receiver do not require of a sender, docs/research/google-cast.md §5.1). So the certificate is accepted,
- * and pinned for the life of this one connection only: a different certificate inside it is refused. Nothing is
- * kept: Allcast remembers no device.
+ * mirroring receiver do not require of a sender, docs/research/google-cast.md §5.1). So the first connection of a cast
+ * accepts the certificate: the link is encrypted, not authenticated. It is pinned for that connection, and the cast's
+ * reconnections are opened with it ([open]'s `expected`): a different certificate then is refused
+ * ([ReceiverChangedException]). Nothing is kept beyond the cast: Allcast remembers no device.
  */
 object CastTls {
     const val CONNECT_TIMEOUT_MS = 5_000
     const val HANDSHAKE_TIMEOUT_MS = 8_000
 
-    /** Accepts the receiver's first certificate and only that one afterwards. Never trusts a client. */
-    class PinnedForConnection : X509TrustManager {
+    /** Another certificate than the one the cast's first connection met: another device answers in the TV's place. */
+    class ReceiverChangedException(detail: String) : IOException(detail)
+
+    /**
+     * Accepts the receiver's first certificate and only that one afterwards. [expected]: the SHA-256 (hex) the
+     * certificate must have (a reconnection of the cast); null, any first one. Never trusts a client.
+     */
+    class PinnedForConnection(private val expected: String? = null) : X509TrustManager {
         @Volatile var pinned: X509Certificate? = null
+            private set
+
+        /** A certificate was refused because it is not the [expected] one. */
+        @Volatile var mismatch = false
             private set
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("the receiver sent no certificate")
             synchronized(this) {
                 val p = pinned
-                if (p == null) pinned = leaf
-                else if (!p.encoded.contentEquals(leaf.encoded)) throw CertificateException("the receiver's certificate changed")
+                if (p == null) {
+                    if (expected != null && !expected.equals(fingerprint(leaf), ignoreCase = true)) {
+                        mismatch = true
+                        throw CertificateException("not the certificate of the cast's first connection")
+                    }
+                    pinned = leaf
+                } else if (!p.encoded.contentEquals(leaf.encoded)) throw CertificateException("the receiver's certificate changed")
             }
         }
 
@@ -48,12 +65,17 @@ object CastTls {
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
+    /** The SHA-256 of [cert]'s DER encoding, lowercase hex. */
+    fun fingerprint(cert: X509Certificate): String =
+        MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+
     /**
      * Opens the TLS socket (blocking: call it off the main thread), through [network] when given (the Wi-Fi that
-     * reaches the receiver, even when the phone's default network is mobile data).
+     * reaches the receiver, even when the phone's default network is mobile data). [expected]: the certificate's
+     * SHA-256 the receiver must present (a reconnection), else [ReceiverChangedException].
      */
-    fun open(host: String, port: Int, network: CastNetwork? = null): CastStreams {
-        val tm = PinnedForConnection()
+    fun open(host: String, port: Int, network: CastNetwork? = null, expected: String? = null): CastStreams {
+        val tm = PinnedForConnection(expected)
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(null, arrayOf(tm), null)
         val plain = network?.tcp() ?: Socket()
@@ -68,16 +90,18 @@ object CastTls {
             tls.soTimeout = HANDSHAKE_TIMEOUT_MS
             tls.startHandshake()
             tls.soTimeout = 0 // The heartbeat watches the link from here.
-            return CastStreams(tls.inputStream, tls.outputStream, tls)
+            return CastStreams(tls.inputStream, tls.outputStream, tls, tm.pinned?.let(::fingerprint))
         } catch (e: Exception) {
             runCatching { socket?.close() }
             runCatching { plain.close() }
+            if (tm.mismatch) throw ReceiverChangedException("TLS: ${e.message}")
             throw e
         }
     }
 
     /** What a failure to open the connection means for the user. */
     fun error(e: Throwable): CastError = when {
+        e is ReceiverChangedException -> CastError.ReceiverChanged(e.message)
         e is SocketException && e.message.orEmpty().let { "EACCES" in it || "EPERM" in it || "ermission denied" in it } ->
             CastError.LocalNetworkDenied
         e is ConnectException || e is NoRouteToHostException || e is SocketTimeoutException || e is UnknownHostException ->

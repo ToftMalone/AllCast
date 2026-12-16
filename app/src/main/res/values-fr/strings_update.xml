@@ -8,6 +8,8 @@
     <string name="update_error_generic">erreur inattendue</string>
     <string name="update_check_failed">Vérification impossible : %1$s</string>
     <string name="update_wrong_sha256">Empreinte SHA-256 incorrecte : fichier corrompu ou altéré</string>
+    <string name="update_too_big">Le fichier est plus gros que la version annoncée par GitHub : il n’a pas été installé</string>
+    <string name="update_not_this_app">Ce fichier n’est pas une mise à jour d’Allcast : il n’a pas été installé</string>
     <string name="update_download_failed">Téléchargement impossible : %1$s</string>
     <string name="update_install_failed">Installation impossible : %1$s</string>
     <string name="update_install_cancelled">Installation annulée</string>

@@ -352,7 +352,7 @@ class HlsLiveStream(
                 runCatching {
                     report(
                         HlsFetch(
-                            name, r.method, r.remote.hostAddress ?: "?", r.header("user-agent"), r.header("range"),
+                            name, r.method, r.remote.hostAddress ?: "?", r.header("user-agent")?.let(::journalSafe), r.header("range")?.let(::journalSafe),
                             r.version, (System.nanoTime() - t0) / 1_000_000, error,
                         ),
                     )

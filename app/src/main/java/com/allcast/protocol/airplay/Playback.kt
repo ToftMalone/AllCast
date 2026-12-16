@@ -7,6 +7,7 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import kotlin.math.roundToLong
 
 /** Where a receiver's player is with the item it plays (the screen's HLS stream). */
@@ -173,6 +174,7 @@ object AirPlayErrors {
         is PairingException.WrongPin -> CastError.PairingFailed("wrong PIN")
         is PairingException.Refused -> CastError.PairingFailed("refused ${e.code}")
         is PairingException.NotPaired -> CastError.PairingFailed(e.message)
+        is PairingException.IdentityChanged -> CastError.ReceiverChanged(e.message)
         is PairingException.Protocol -> CastError.PairingFailed(e.message)
         is PairingException.Status -> forStatus(e.status, "pairing")
     }
@@ -202,16 +204,35 @@ object UnhandledUrl {
 
     /**
      * What tells one request from another, so that a request sent again is not taken for a new one: its
-     * `FCUP_Response_RequestID`, or else the whole message.
+     * `FCUP_Response_RequestID`, or else the whole message; as a SHA-256 (hex), so that a session keeps 64 hex
+     * characters per request whatever its size (a message may be megabytes).
      */
-    fun key(m: Map<String, Any?>): String =
-        request(m)?.get("FCUP_Response_RequestID")?.let { "id $it" } ?: "message ${canonical(m)}"
+    fun key(m: Map<String, Any?>): String {
+        val d = MessageDigest.getInstance("SHA-256")
+        val id = request(m)?.get("FCUP_Response_RequestID")
+        if (id != null) {
+            d.update("id ".toByteArray())
+            digest(d, id)
+        } else {
+            d.update("message ".toByteArray())
+            digest(d, m)
+        }
+        return d.digest().joinToString("") { "%02x".format(it) }
+    }
 
-    private fun canonical(v: Any?): String = when (v) {
-        is Map<*, *> -> v.entries.sortedBy { it.key.toString() }.joinToString(",", "{", "}") { "${it.key}=${canonical(it.value)}" }
-        is List<*> -> v.joinToString(",", "[", "]") { canonical(it) }
-        is ByteArray -> v.contentToString()
-        else -> v.toString()
+    /** A canonical form of [v] (maps by sorted key) fed to [d] piece by piece, never built whole. */
+    private fun digest(d: MessageDigest, v: Any?) {
+        fun text(s: String) = d.update(s.toByteArray(Charsets.UTF_8))
+        when (v) {
+            is Map<*, *> -> {
+                text("{")
+                v.entries.sortedBy { it.key.toString() }.forEach { (k, x) -> digest(d, k.toString()); text("="); digest(d, x); text(",") }
+                text("}")
+            }
+            is List<*> -> { text("["); v.forEach { digest(d, it); text(",") }; text("]") }
+            is ByteArray -> { text("b${v.size}:"); d.update(v) }
+            else -> { val s = v.toString(); text("s${s.length}:"); text(s) }
+        }
     }
 
     /**

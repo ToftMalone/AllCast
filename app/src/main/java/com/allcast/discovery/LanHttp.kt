@@ -11,7 +11,9 @@ import java.nio.charset.Charset
 /**
  * The small HTTP client of discovery: Samsung's REST answer. GET only, blocking (call it on an IO thread), short
  * timeouts, bodies capped at [maxBytes], no proxy, no cookies, no cache. It only talks to literal local addresses
- * ([LanAddress.isLocalUrl]); a redirect is followed only to another local address, at most [maxRedirects] times. Every failure (refused, timeout, not 2xx, too big, not local) is a null.
+ * ([LanAddress.isLocalUrl]); a redirect is followed only on the same host and port (never to another device or to a
+ * service of the phone: what a TV announces must not make Allcast send requests elsewhere), at most [maxRedirects]
+ * times. Every failure (refused, timeout, not 2xx, too big, not local, redirected elsewhere) is a null.
  *
  * [open] opens a connection to a URL: on Android, through the Wi-Fi network (`Network.openConnection(url, NO_PROXY)`),
  * so the request leaves by the Wi-Fi interface whatever the default network is.
@@ -24,11 +26,13 @@ class LanHttp(
     private val maxRedirects: Int = 2,
     private val userAgent: String = "Allcast/1.0",
 ) {
-    fun get(url: String): String? = request(url, 0)
+    fun get(url: String): String? = request(url, 0, null)
 
-    private fun request(url: String, hops: Int): String? {
+    /** [origin]: the URL first asked, whose host and port a redirect must keep (null for the first request). */
+    private fun request(url: String, hops: Int, origin: URL?): String? {
         if (!LanAddress.isLocalUrl(url)) return null
         val target = runCatching { URL(url) }.getOrNull() ?: return null
+        if (origin != null && !(target.host.equals(origin.host, ignoreCase = true) && portOf(target) == portOf(origin))) return null
         val c = runCatching { open(target) as? HttpURLConnection }.getOrNull() ?: return null
         try {
             c.instanceFollowRedirects = false
@@ -42,7 +46,7 @@ class LanHttp(
                 val next = c.getHeaderField("Location") ?: return null
                 if (hops >= maxRedirects) return null
                 val resolved = runCatching { URL(target, next).toString() }.getOrNull() ?: return null
-                return request(resolved, hops + 1)
+                return request(resolved, hops + 1, origin ?: target)
             }
             if (code !in 200..299) return null
             if (c.contentLengthLong > maxBytes) return null
@@ -54,6 +58,8 @@ class LanHttp(
             c.disconnect()
         }
     }
+
+    private fun portOf(u: URL) = if (u.port == -1) u.defaultPort else u.port
 
     private fun readCapped(input: InputStream): ByteArray? {
         val out = ByteArrayOutputStream()

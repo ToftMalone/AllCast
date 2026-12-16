@@ -193,11 +193,14 @@ class ScreenCapture(
             updateGuard(granted)
             // One read of the usage events serves the gallery and the private apps.
             val polled: Focus? = if (granted) f.poll() else { f?.tracker?.reset(); null }
-            val state = if (guard && polled != null) {
-                privateWatch.update(polled.visible, privateSet, System.currentTimeMillis(), polled.current)
-            } else {
-                privateWatch.reset()
-                PrivateWatch.State(null, false)
+            val state = when {
+                guard && polled != null -> privateWatch.update(polled.visible, privateSet, System.currentTimeMillis(), polled.current)
+                // Access granted but the events could not be read: a private app's card stays until a read succeeds.
+                guard && granted -> privateWatch.unread()
+                else -> {
+                    privateWatch.reset()
+                    PrivateWatch.State(null, false)
+                }
             }
             // A private gallery is hidden, not shown fullscreen (and never named in the journal).
             val galleryNow = if (photoMode && polled != null && !state.cardOn) {

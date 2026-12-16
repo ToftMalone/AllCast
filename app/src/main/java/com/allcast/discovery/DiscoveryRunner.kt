@@ -18,10 +18,12 @@ import kotlinx.coroutines.sync.withPermit
 /** Where incoming datagrams go. Called from the sockets' receive threads. */
 interface LanSink {
     /**
-     * An mDNS datagram; [from]: the sender's address, null when unknown or when it is the phone's own (its own mDNS
-     * responder never counts as another device for the network check).
+     * An mDNS datagram; [from]: the sender's address, null when unknown (the phone's own datagrams never get here: its
+     * own mDNS responder is no other device, for the cache as for the network check). Each instance's records stay
+     * bound to the sender that announced them ([MdnsCache.ingest]). [announced]: whether an address a record announces
+     * may be taken (on the Wi-Fi network's link, not the phone's own).
      */
-    fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String? = null)
+    fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String? = null, announced: (String) -> Boolean = { true })
 }
 
 /**
@@ -98,9 +100,9 @@ class DiscoveryRunner(
     private var carryUntil = 0L
 
     private val sink = object : LanSink {
-        override fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String?) {
+        override fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String?, announced: (String) -> Boolean) {
             if (from != null && DnsCodec.isResponse(data, length)) heard(from)
-            val events = synchronized(lock) { engine.onMdnsPacket(data, length, legacyUnicast) }
+            val events = synchronized(lock) { engine.onMdnsPacket(data, length, legacyUnicast, from, announced) }
             if (events.isNotEmpty()) answered.set(true)
         }
     }
@@ -315,6 +317,12 @@ class DiscoveryRunner(
             val missing = answered.getAndSet(false)
             val q = runCatching { synchronized(lock) { engine.mdnsFollowUps(unicastResponse = true, missing = missing) } }.getOrDefault(emptyList())
             q.forEach { runCatching { l.sendMdns(it) } }
+            // A name another sender claims: its holder is asked whether it still answers for it (MdnsCache).
+            val contested = runCatching { synchronized(lock) { engine.mdnsChallenges() } }.getOrDefault(emptyList())
+            for ((ip, packet) in contested) {
+                runCatching { l.sendMdnsTo(ip, packet) }
+                runCatching { l.sendMdns(packet) }
+            }
             val airplay = synchronized(lock) { engine.airplayProbes().map { it to engine.airplayProbeQueries(id = 0) } }
             for ((ip, packets) in airplay) {
                 if (!LanAddress.isLocalHost(ip)) continue

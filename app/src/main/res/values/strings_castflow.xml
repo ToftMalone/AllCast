@@ -33,7 +33,7 @@
     <string name="castflow_step_found_tv">TV found on the Wi-Fi</string>
     <string name="castflow_step_found_box">Box found on the Wi-Fi</string>
     <string name="castflow_step_found_speaker">Speaker found on the Wi-Fi</string>
-    <string name="castflow_step_secure">Secure connection</string>
+    <string name="castflow_step_encrypted">Encrypted connection</string>
     <string name="castflow_step_image">Sending the picture</string>
     <string name="castflow_step_running">%1$s…</string>
     <string name="castflow_step_done_state">Done</string>

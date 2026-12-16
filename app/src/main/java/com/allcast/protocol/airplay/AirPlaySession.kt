@@ -275,7 +275,7 @@ class AirPlaySession private constructor(
         this.local = local
         this.sockets = sockets
         if (mirror) return setUpMirror()
-        val t = withContext(Dispatchers.IO) { TimingResponder(sockets.datagram(control.localAddress)).also { timing = it }.start() }
+        val t = withContext(Dispatchers.IO) { TimingResponder(sockets.datagram(control.localAddress), peer = control.remoteAddress).also { timing = it }.start() }
         val setup = control.plist(
             "SETUP", null,
             mapOf(
@@ -346,7 +346,7 @@ class AirPlaySession private constructor(
      * after the data connection, as in the media-first order ([recordOnce]).
      */
     private suspend fun setUpMirror() {
-        val t = withContext(Dispatchers.IO) { TimingResponder(sockets.datagram(control.localAddress), MirrorClock::timingNow).also { timing = it }.start() }
+        val t = withContext(Dispatchers.IO) { TimingResponder(sockets.datagram(control.localAddress), MirrorClock::timingNow, control.remoteAddress).also { timing = it }.start() }
         val r = control.plist(
             "SETUP", null,
             mirrorKeys(t.port) + mapOf("updateSessionRequest" to false, "combinedGetInfoWithControlSetup" to true),
@@ -598,6 +598,7 @@ class AirPlaySession private constructor(
             onFound: () -> Unit = {},
             log: AirPlayLog = AirPlayLog.None,
             mirror: Boolean = false,
+            reconnecting: Boolean = false,
         ): AirPlaySession {
             if (target.homeOnly) throw AirPlayFailure(CastError.Refused("home only (acl=1)"))
             val mode = when {
@@ -608,6 +609,12 @@ class AirPlaySession private constructor(
                 else -> throw AirPlayFailure(CastError.NotSupported("no video by URL"))
             }
             if (target.passwordRequired && mode != AirPlayMode.PlayPlain) throw AirPlayFailure(CastError.NotSupported("password"))
+            // A TV that shows a code pairs with HAP: a receiver that says so but offers only AirPlay 1 in clear (no
+            // pairing at all) is not taken at its word. The mDNS record is unauthenticated, and going on would send the
+            // screen in clear, with no code, to whoever announced it.
+            if (mode == AirPlayMode.PlayPlain && target.needsPin) {
+                throw AirPlayFailure(CastError.PairingFailed("the TV asks for a code but offers no pairing (AirPlay 1 in clear)"))
+            }
             // The previous session with this receiver may still be closing (Stop, then a new cast right away).
             val t0 = System.nanoTime()
             if (Teardowns.await(target.memoryKey, TEARDOWN_WAIT_MS)) {
@@ -619,7 +626,7 @@ class AirPlaySession private constructor(
                 onFound()
                 return AirPlaySession(target, ch, mode, scope, log)
             }
-            val (ch, shared) = Pairer(target, connector, pins, onFound, log).pair()
+            val (ch, shared) = Pairer(target, connector, pins, onFound, log, reconnecting).pair()
             ch.encrypt(HapCipher.control(shared))
             val session = AirPlaySession(target, ch, mode, scope, log, mirror = mirror && target.liveScreen)
             try {
@@ -659,6 +666,8 @@ class AirPlaySession private constructor(
         val pins: PinSource,
         val onFound: () -> Unit,
         val log: AirPlayLog,
+        /** A cast's reconnection ([com.allcast.cast.CastContext.reconnecting]), not a cast the user starts. */
+        val reconnecting: Boolean = false,
     ) {
         private val identity = PairingMemory.identity
         private var found = false
@@ -672,10 +681,15 @@ class AirPlaySession private constructor(
             )
         }
 
-        /** A channel ready for encryption, and the shared secret its keys come from. */
+        /**
+         * A channel ready for encryption, and the shared secret its keys come from. A TV paired by code earlier in this
+         * run is never downgraded to a transient pairing (its fixed code authenticates nobody), even once its key is
+         * forgotten ([PairingMemory.pairedByCode]): when it forgot us, a new code is asked.
+         */
         suspend fun pair(): Pair<ControlChannel, ByteArray> {
-            PairingMemory[target.memoryKey]?.let { acc -> verifyKnown(acc)?.let { return it } }
-            if (!target.needsPin && target.transientPairing) {
+            val known = PairingMemory[target.memoryKey]
+            known?.let { acc -> verifyKnown(acc)?.let { return it } }
+            if (known == null && !PairingMemory.pairedByCode(target.memoryKey) && !target.needsPin && target.transientPairing) {
                 val ch = connect()
                 try {
                     return ch to PairSetup(identity, exchange(ch)).transient()
@@ -708,8 +722,12 @@ class AirPlaySession private constructor(
 
         /**
          * Pair-verify with the keys of this app run. A timeout or a reset is retried once on a fresh connection after
-         * [VERIFY_RETRY_DELAY_MS]: the receiver may still be busy closing the previous session. Null when the TV no
-         * longer knows us (then a new code is needed).
+         * [VERIFY_RETRY_DELAY_MS]: the receiver may still be busy closing the previous session. Null when the TV says
+         * it no longer knows us (a TLV error or an HTTP status of its own: then a new code is needed). A receiver whose
+         * answer does not verify against the key pinned for it (another accessory id, a bad signature) is not the TV
+         * paired: on a [reconnecting] cast, [CastError.ReceiverChanged], the pin kept, no new code and no transient
+         * pairing; on a cast the user starts (a TV reset or re-keyed since), null too: a new code is asked, which only
+         * the TV in front of the user shows. A malformed answer fails, the pin kept.
          */
         private suspend fun verifyKnown(acc: AccessoryKeys): Pair<ControlChannel, ByteArray>? {
             var attempt = 1
@@ -721,10 +739,24 @@ class AirPlaySession private constructor(
                     ch.readTimeoutMs = READ_TIMEOUT_MS
                     return ch to shared
                 } catch (e: PairingException) {
-                    // The TV forgot us (reset, too many controllers) or refuses: a new code is needed.
-                    PairingMemory.forget(target.memoryKey)
                     ch.close()
-                    return null
+                    when (e) {
+                        // The TV forgot us (reset, too many controllers) or refuses: a new code is needed.
+                        is PairingException.NotPaired, is PairingException.Refused, is PairingException.Status -> {
+                            PairingMemory.forget(target.memoryKey)
+                            return null
+                        }
+                        is PairingException.IdentityChanged -> {
+                            if (!reconnecting) {
+                                log.line(CastJournal.Step.Connect, CastJournal.Outcome.Failed, "pair-verify: ${e.message}: another key than in this run, a new code")
+                                PairingMemory.forget(target.memoryKey)
+                                return null
+                            }
+                            log.line(CastJournal.Step.Connect, CastJournal.Outcome.Failed, "pair-verify: ${e.message}: not the TV paired in this run")
+                            throw AirPlayFailure(AirPlayErrors.forPairing(e))
+                        }
+                        else -> throw AirPlayFailure(AirPlayErrors.forPairing(e))
+                    }
                 } catch (e: IOException) {
                     ch.close()
                     if (attempt >= VERIFY_ATTEMPTS) throw AirPlayFailure(AirPlayErrors.forIo(e, "pair-verify"))
@@ -749,15 +781,19 @@ class AirPlaySession private constructor(
                 try {
                     PairSetup(identity, exchange(ch)).pinStart()
                     val pin = pins.pin(attempt) ?: throw AirPlayFailure(CastError.PairingCancelled)
+                    val first = PairSetup(identity, exchange(ch))
                     val keys = try {
-                        PairSetup(identity, exchange(ch)).setup(pin)
+                        first.setup(pin)
                     } catch (e: IOException) {
-                        // The TV may drop an idle connection while the code is typed: once more, same code.
+                        // The TV may drop an idle connection while the code is typed: once more, same code, but only
+                        // when the code was not tried yet (no SRP proof sent): else a fake TV would get two guesses.
+                        if (first.proofSent) throw e
                         ch.close()
                         ch = connect()
                         PairSetup(identity, exchange(ch)).setup(pin)
                     }
                     PairingMemory[target.memoryKey] = keys
+                    PairingMemory.markPairedByCode(target.memoryKey)
                     return keys
                 } catch (e: PairingException.WrongPin) {
                     if (++attempt > MAX_PIN_ATTEMPTS) throw AirPlayFailure(CastError.PairingFailed("too many wrong codes"))

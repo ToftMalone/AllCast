@@ -238,7 +238,7 @@ class DiscoveryRunnerTest {
 
     @Test fun anUnknownSenderOrAQueryNeverCounts() {
         val lan = startCheck()
-        // The phone's own address comes as null; another querier's packet is no answer.
+        // An unknown sender comes as null (the phone's own packets never get here); another querier's packet is no answer.
         lan.sink.onMdns(anyResponse, anyResponse.size, true, from = null)
         val query = Mdns.probeQuery(id = 1)
         lan.sink.onMdns(query, query.size, false, from = "192.168.1.30")

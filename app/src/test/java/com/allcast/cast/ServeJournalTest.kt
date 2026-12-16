@@ -157,7 +157,8 @@ class ServeJournalTest {
         assertEquals(1, lines.size)
         assertEquals(CastJournal.Outcome.Failed, lines[0].first)
         assertEquals("127.0.0.1 GET (no path of this cast) · 403 · 0 B · ", lines[0].second.substringBefore(" ms").dropLastWhile { it.isDigit() })
-        assertTrue(lines[0].second, lines[0].second.endsWith(" · Philips") && other !in lines[0].second)
+        // A stranger's User-Agent is left out.
+        assertTrue(lines[0].second, lines[0].second.endsWith(" · HTTP/1.1") && other !in lines[0].second && "Philips" !in lines[0].second)
         // The same again is only counted.
         raw("GET /$other/x HTTP/1.1\r\nConnection: close\r\n\r\n")
         assertEquals(1, lines.size)
@@ -168,10 +169,37 @@ class ServeJournalTest {
         assertEquals(400, raw("NONSENSE\r\n\r\n"))
         assertEquals(3, lines.size)
         assertTrue(lines[1].second, lines[1].second.startsWith("127.0.0.1 OPTIONS airplay/index.m3u8 · 405"))
-        assertTrue(lines[2].second, lines[2].second.startsWith("127.0.0.1 ? (no path of this cast) · 400 · 0 B · 0 ms · no User-Agent"))
+        assertTrue(lines[2].second, lines[2].second.startsWith("127.0.0.1 ? (no path of this cast) · 400 · 0 B · 0 ms"))
         now = 10_000
         journal.flush()
-        assertTrue(lines[3].second, "127.0.0.1 GET (no path of this cast) 403 ×2" in lines[3].second)
+        assertTrue(lines[3].second, "127.0.0.1 (no path of this cast) 403 ×2" in lines[3].second)
+    }
+
+    private fun log(method: String, name: String, ua: String?, range: String? = null, stray: Boolean = false) = com.allcast.stream.HttpLog(
+        InetAddress.getLoopbackAddress(), method, name, range, 200, 10, 1, ua, "HTTP/1.1", open = false, stray = stray,
+    )
+
+    /** A client's User-Agent and Range: printable ASCII only, cut short; a stray request's never written. */
+    @Test fun aClientsTextIsSanitised() {
+        journal.offer(log("GET", "airplay/index.m3u8", "Evil\r2026-01-01 Fake line\u202E" + "x".repeat(200), range = "bytes=0-\u001b[2J"))
+        val l = lines.single().second
+        assertTrue(l, "Evil?2026-01-01 Fake line?" in l && "\r" !in l && "\u202E" !in l && "\u001b" !in l)
+        assertTrue(l, l.endsWith("…") && !l.contains("x".repeat(81)))
+        assertTrue(l, "Range bytes=0-?[2J" in l)
+        journal.offer(log("GET", "", "Stranger", range = "bytes=0-1", stray = true))
+        assertTrue(lines[1].second, "Stranger" !in lines[1].second && "Range" !in lines[1].second)
+    }
+
+    /** A host that varies its requests: past MAX_KINDS kinds, they are only counted, and memory stays bounded. */
+    @Test fun kindsAreCapped() {
+        // A stray request's method is not a kind of its own.
+        repeat(10) { journal.offer(log("M$it", "", null, stray = true)) }
+        assertEquals(1, lines.size)
+        repeat(1_000) { journal.offer(log("GET", "p${'a' + it % 26}${it}x/${'a' + it / 26 % 26}", null)) }
+        assertEquals(ServeJournal.MAX_KINDS, lines.size)
+        now = 10_000
+        journal.flush()
+        assertTrue(lines.last().second, "other requests ×" in lines.last().second)
     }
 
     @Test fun aBodyTheClientLeftEarlySaysHowMuchOfItWentOut() {

@@ -126,4 +126,41 @@ class UpdateDownloadTest {
             assertEquals(S(R.string.update_wrong_sha256), (updater.state.value as UpdateState.Failed).message)
         }
     }
+
+    /** The right fingerprint, but not an APK of this app: refused before the installer, the reason in the log. */
+    @Test fun aFileThatIsNotThisAppIsNotInstalled() = runBlocking {
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest("abc".toByteArray()).joinToString("") { "%02x".format(it) }
+        Server { it.write("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc") }.use { server ->
+            updater.downloadAndInstall(info(server.url, sha256 = sha))
+            assertEquals(S(R.string.update_not_this_app), (updater.state.value as UpdateState.Failed).message)
+            assertTrue(logs.joinToString(), logs.any { "APK refused" in it })
+            assertTrue(updates.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    /** UPD-4: GitHub's answer for a release [tag] with one APK whose digest is [digest] (null: none). */
+    private fun release(tag: String, digest: String?) = """
+        {"tag_name": "$tag", "body": "", "assets": [{"name": "Allcast.apk", "size": 3,
+         "browser_download_url": "https://github.com/ToftMalone/AllCast/releases/download/$tag/Allcast.apk"
+         ${digest?.let { ", \"digest\": \"$it\"" }.orEmpty()}}]}
+    """.trimIndent()
+
+    /** UPD-4: a tag that is no version number, or an APK GitHub gives no SHA-256 for, is never offered. */
+    @Test fun onlyAVersionTagWithItsDigestIsOffered() {
+        val sha = "sha256:" + "ab".repeat(32)
+        assertEquals("ab".repeat(32), updater.parse(release("v0.2", sha))?.sha256)
+        assertEquals(null, updater.parse(release("v0.2/../../x", sha)))
+        assertEquals(null, updater.parse(release("v0.2", null)))
+        assertEquals(null, updater.parse(release("v0.2", "md5:00")))
+        assertEquals(null, updater.parse(release("v0.2", "sha256:00")))
+    }
+
+    /** UPD-4: more bytes than GitHub announced stop the download, with a reason of its own (not a wrong fingerprint). */
+    @Test fun aFileLargerThanAnnouncedIsStopped() = runBlocking {
+        Server { it.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcdef") }.use { server ->
+            updater.downloadAndInstall(info(server.url).copy(sizeBytes = 3))
+            assertEquals(S(R.string.update_too_big), (updater.state.value as UpdateState.Failed).message)
+            assertTrue(logs.joinToString(), logs.any { "larger than announced" in it })
+        }
+    }
 }

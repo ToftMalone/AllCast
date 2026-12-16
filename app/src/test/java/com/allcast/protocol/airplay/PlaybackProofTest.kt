@@ -3,6 +3,7 @@ package com.allcast.protocol.airplay
 import com.allcast.stream.HlsFetch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -123,8 +124,16 @@ class PlaybackProofTest {
         assertEquals("no URL (keys: params{sessionID, token}, type)", UnhandledUrl.describe(bare, ours))
         assertEquals("no URL (keys: type)", UnhandledUrl.describe(mapOf("type" to "unhandledURL"), ours))
         // A request sent again is told by its ID, or by the whole message.
-        assertEquals("id 1", UnhandledUrl.key(m))
+        // As a SHA-256: the same ID gives the same key whatever else the message holds, another ID another key.
+        assertEquals(64, UnhandledUrl.key(m).length)
+        assertEquals(UnhandledUrl.key(m), UnhandledUrl.key(m + ("extra" to ByteArray(1_000_000))))
+        val other = mapOf("type" to "unhandledURLRequest", "request" to mapOf("FCUP_Response_URL" to ours, "FCUP_Response_RequestID" to 2L))
+        assertNotEquals(UnhandledUrl.key(m), UnhandledUrl.key(other))
         assertEquals(UnhandledUrl.key(bare), UnhandledUrl.key(mapOf("params" to mapOf("token" to "SECRET", "sessionID" to 1L), "type" to "unhandledURL")))
+        // Without an ID, a big body still gives 64 characters, and another body another key.
+        val big = mapOf("type" to "unhandledURL", "data" to ByteArray(1_000_000) { 1 })
+        assertEquals(64, UnhandledUrl.key(big).length)
+        assertNotEquals(UnhandledUrl.key(big), UnhandledUrl.key(mapOf("type" to "unhandledURL", "data" to ByteArray(1_000_000) { 2 })))
         val p = proof()
         p.queueMessage(m)
         assertNull(p.verdict.value)

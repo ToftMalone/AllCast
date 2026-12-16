@@ -19,12 +19,13 @@ class LocalServer(private val context: Context, private val preferredPort: Int =
 
     /**
      * A lease, or null off Wi-Fi or when no port could be bound. [peer]: the IPv4 literal of the device that will fetch
-     * from it, to pick the address on its subnet.
+     * from it, to pick the address on its subnet; the lease then answers that address only (HttpServer.lease).
      */
     @Synchronized
     fun lease(peer: String? = null): HttpLease? {
         val all = candidates(context)
-        val address = pick(all, peer?.let(::ipv4Literal)) ?: return null
+        val peerAddress = peer?.let(::ipv4Literal)
+        val address = pick(all, peerAddress) ?: return null
         var s = server
         // Another address: the phone moved to another network (the old server serves nobody any more), or this peer is
         // on another of its networks (moved there while no other session uses the server).
@@ -37,7 +38,7 @@ class LocalServer(private val context: Context, private val preferredPort: Int =
             if (!s.start()) return null
             server = s
         }
-        val lease = s.lease()
+        val lease = s.lease(peerAddress)
         val owner = s
         lease.onClose { release(owner) }
         return lease

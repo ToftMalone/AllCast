@@ -140,6 +140,9 @@ class CastControllerTest {
         var settings = AppSettings(soundOnTv = false)
         override suspend fun settings() = settings
         override val localAddress = "192.168.1.10"
+        /** The Wi-Fi network the connections go through (null: unknown, as in most tests). */
+        var net: CastNetwork? = null
+        override fun network(peer: String?): CastNetwork? = net
         override suspend fun lease(peer: String?): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
         /** Discovery's list. */
         override val devices = MutableStateFlow<List<Device>>(emptyList())
@@ -180,6 +183,8 @@ class CastControllerTest {
         val onMirror: (MirrorSource) -> Unit = {},
         /** startMirroring waits for it (a TV slow to take the stream). */
         val mirrorGate: CompletableDeferred<Unit>? = null,
+        /** The receiver's identity (its TLS certificate's hash for Google Cast). */
+        override val peerIdentity: String? = null,
     ) : CastConnection {
         override val capabilities = caps
         override val link = MutableStateFlow<LinkState>(LinkState.Connected)
@@ -232,7 +237,7 @@ class CastControllerTest {
     private class FakeProtocol(
         override val protocol: Protocol = Protocol.GoogleCast,
         var behaviour: suspend (CastContext) -> CastResult<CastConnection> = { ctx ->
-            ctx.progress(ConnectStep.Secured)
+            ctx.progress(ConnectStep.Encrypted)
             CastResult.Ok(FakeConnection())
         },
     ) : CastProtocol {
@@ -326,7 +331,7 @@ class CastControllerTest {
     @Test fun connectingShowsTheProtocolsSteps() = runTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val w = World(this, FakeProtocol(behaviour = { ctx ->
-            ctx.progress(ConnectStep.Secured)
+            ctx.progress(ConnectStep.Encrypted)
             gate.await()
             CastResult.Ok(FakeConnection())
         }))
@@ -528,6 +533,173 @@ class CastControllerTest {
         w.done()
     }
 
+    /**
+     * AND-1: a reconnection must meet the receiver the cast's first connection met. Another one answering at the TV's
+     * address ends the cast at once (no more attempts, no capture sent there), with a notice saying why.
+     */
+    @Test fun aReconnectionRequiresTheReceiverOfTheFirstConnection() = runTest {
+        val expected = ArrayList<String?>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer
+            if (ctx.expectedPeer == null) CastResult.Ok(FakeConnection(peerIdentity = "cert-tv"))
+            else CastResult.Err(CastError.ReceiverChanged("not the certificate of the cast's first connection"))
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceUntilIdle()
+        assertEquals(listOf(null, "cert-tv"), expected)
+        assertEquals(2, proto.connects)
+        assertNull(w.cast.session.value)
+        assertTrue(R.string.cast_error_receiver_changed in w.notices())
+        assertTrue(w.host.capture!!.closed)
+        w.done()
+    }
+
+    /**
+     * A Google Cast TV that restarted (discovery heard it at another address) may come back with a new certificate:
+     * the reconnection no longer requires the first one, pins the one it meets, and the cast goes on.
+     */
+    @Test fun aRestartedCastTvWithANewCertificateIsReconnected() = runTest {
+        val expected = ArrayList<String?>()
+        val reconnecting = ArrayList<Boolean>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer
+            reconnecting += ctx.reconnecting
+            when (ctx.expectedPeer) {
+                null -> CastResult.Ok(FakeConnection(peerIdentity = if (expected.size == 1) "cert-tv" else "cert-new"))
+                "cert-new" -> CastResult.Ok(FakeConnection(peerIdentity = "cert-new"))
+                else -> CastResult.Err(CastError.ReceiverChanged("not the certificate of the cast's first connection"))
+            }
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        advanceTimeBy(300)
+        w.host.devices.value = listOf(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "192.168.1.42", 8009, setOf(Capability.Mirror)))))
+        runCurrent()
+        assertEquals(listOf(null, null), expected)
+        assertEquals(listOf(false, true), reconnecting)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // Lost again, no sign of a restart this time: the new certificate is the one required.
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(listOf(null, null, "cert-new"), expected)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /** A link down for long (a TV that takes its time to restart): the certificate is no longer required either. */
+    @Test fun aLongLossNoLongerRequiresTheCertificate() = runTest {
+        val expected = ArrayList<String?>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer
+            when {
+                expected.size == 1 -> CastResult.Ok(FakeConnection(peerIdentity = "cert-tv"))
+                ctx.expectedPeer == null -> CastResult.Ok(FakeConnection(peerIdentity = "cert-new"))
+                else -> CastResult.Err(CastError.Unreachable("no answer"))
+            }
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceUntilIdle()
+        // Waits of 1, 2, 4 and 8 s: the certificate required; 30 s down at the fifth attempt: no longer.
+        assertEquals(listOf(null, "cert-tv", "cert-tv", "cert-tv", "cert-tv", null), expected)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /** The same receiver back: the reconnection passes its identity and the cast goes on. */
+    @Test fun aReconnectionToTheSameReceiverGoesOn() = runTest {
+        val expected = ArrayList<String?>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer
+            CastResult.Ok(FakeConnection(peerIdentity = "cert-tv"))
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceUntilIdle()
+        assertEquals(listOf(null, "cert-tv"), expected)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /** DISC-01 / CAST-02: an address off the Wi-Fi (Internet, loopback, the phone itself) is never connected to. */
+    @Test fun anAddressOffTheLanIsNeverConnected() = runTest {
+        for (address in listOf("8.8.8.8", "127.0.0.1", "192.168.1.10", "0.0.0.0", "tv.example.com")) {
+            val proto = FakeProtocol()
+            val w = World(this, proto)
+            val device = tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, address, 8009, setOf(Capability.Mirror))))
+            w.mirror(device)
+            advanceUntilIdle()
+            assertEquals(address, 0, proto.connects)
+            assertNull(w.cast.session.value)
+            assertTrue(address, R.string.cast_error_not_on_lan in w.notices())
+            w.done()
+        }
+    }
+
+    /**
+     * With the Wi-Fi's prefixes known, a public address is off the LAN even when it looks like a TV; the TV's own subnet
+     * is not, nor another local subnet (an IoT VLAN behind an mDNS gateway).
+     */
+    @Test fun theWifiPrefixesDecideWhatIsOnTheLan() = runTest {
+        val wifi = object : CastNetwork {
+            override fun tcp() = java.net.Socket()
+            override fun bind(socket: java.net.DatagramSocket) = Unit
+            override val linkAddresses = listOf(java.net.InetAddress.getByName("192.168.1.10") to 24)
+        }
+        val off = FakeProtocol()
+        val w = World(this, off)
+        w.host.net = wifi
+        w.mirror(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "203.0.113.5", 8009, setOf(Capability.Mirror)))))
+        advanceUntilIdle()
+        assertEquals(0, off.connects)
+        assertTrue(R.string.cast_error_not_on_lan in w.notices())
+        w.done()
+        val on = FakeProtocol()
+        val w2 = World(this, on)
+        w2.host.net = wifi
+        w2.mirror()
+        advanceUntilIdle()
+        assertEquals(1, on.connects)
+        assertEquals(SessionStatus.Live, w2.cast.session.value?.status)
+        w2.done()
+        val vlan = FakeProtocol()
+        val w3 = World(this, vlan)
+        w3.host.net = wifi
+        w3.mirror(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "10.0.0.5", 8009, setOf(Capability.Mirror)))))
+        advanceUntilIdle()
+        assertEquals(1, vlan.connects)
+        w3.done()
+    }
+
+    /** A session in clear (AirPlay 1) says so: « Connexion en cours » leaves out its encryption step. */
+    @Test fun aCleartextSessionHasNoEncryptionStep() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val w = World(this, FakeProtocol(behaviour = { ctx ->
+            ctx.cleartext()
+            ctx.progress(ConnectStep.Found)
+            gate.await()
+            CastResult.Ok(FakeConnection())
+        }))
+        w.mirror()
+        runCurrent()
+        assertEquals(true, w.cast.connect.value?.cleartext)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        w.done()
+    }
+
     @Test fun retriesGiveUpThenRetryByHand() = runTest {
         val proto = FakeProtocol()
         val w = World(this, proto)
@@ -660,7 +832,7 @@ class CastControllerTest {
         FakeProtocol(protocol = p, behaviour = { CastResult.Err(error) })
 
     private fun working(p: Protocol) = FakeProtocol(protocol = p, behaviour = { ctx ->
-        ctx.progress(ConnectStep.Secured)
+        ctx.progress(ConnectStep.Encrypted)
         CastResult.Ok(FakeConnection(protocol = p))
     })
 

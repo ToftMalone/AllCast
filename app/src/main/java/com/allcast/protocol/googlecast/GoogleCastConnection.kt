@@ -45,6 +45,8 @@ class GoogleCastConnection internal constructor(
     private val context: CastContext,
     private val host: String,
     private val timing: GoogleCastProtocol.Timing,
+    /** The SHA-256 of the receiver's TLS certificate ([CastStreams.peerCertificate]). */
+    override val peerIdentity: String? = null,
 ) : CastConnection {
     private val transportId = app.transportId!!
     private val sessionId = app.sessionId!!

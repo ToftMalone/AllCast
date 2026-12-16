@@ -40,6 +40,12 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var transientStatus = 200
     /** The next this many pair-verify M1 are answered by closing the connection (a TV still busy with a session). */
     @Volatile var resetVerifies = 0
+    /**
+     * The next this many pair-setup messages in state [resetSetupState] (1: M1, before the code is tried; 3: M3, the
+     * SRP proof made with the code) are answered by closing the connection.
+     */
+    @Volatile var resetSetups = 0
+    @Volatile var resetSetupState = 3
     /** TEARDOWN gets no answer (a receiver that hangs). */
     @Volatile var silentTeardown = false
     /** On `/play`, fetch its Content-Location as a TV's player does. */
@@ -160,6 +166,12 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                 headers += "${req.method} ${req.uri}" to req.headers
                 if (req.uri == "/pair-verify" && Tlv8.decode(req.body)[Tlv8.STATE]?.firstOrNull()?.toInt() == 1 && resetVerifies > 0) {
                     resetVerifies--
+                    s.setSoLinger(true, 0)
+                    s.close()
+                    return
+                }
+                if (req.uri == "/pair-setup" && Tlv8.decode(req.body)[Tlv8.STATE]?.firstOrNull()?.toInt() == resetSetupState && resetSetups > 0) {
+                    resetSetups--
                     s.setSoLinger(true, 0)
                     s.close()
                     return

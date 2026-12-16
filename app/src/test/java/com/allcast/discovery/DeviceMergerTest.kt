@@ -173,4 +173,58 @@ class DeviceMergerTest {
         assertEquals(DeviceState.Busy, DeviceMerger.state(listOf(samsungP2p(available = false))))
     }
 
+
+    /**
+     * AIRPLAY-1: a host publishing the Philips TV's `deviceid` from its own address, under a name that sorts first and
+     * without its pairing bits, is a card of its own: the TV's card keeps the TV's address and pairing.
+     */
+    @Test fun aCopiedMacOnAnotherAddressIsAnotherCard() {
+        val copy = AirPlayTxt.parse(
+            mdns(Mdns.AirPlay, "A Philips OLED 55", 7000, "192.168.1.66", "deviceid=00:9e:c8:12:34:56", "features=0x11", "flags=0x4"),
+        )!!.toSighting()
+        val devices = DeviceMerger.merge(listOf(philips(), copy))
+        assertEquals(2, devices.size)
+        val tv = devices.single { "192.168.1.40" in it.endpoints.map { e -> e.host } }
+        assertEquals("192.168.1.40", tv.endpoint(Protocol.AirPlay)!!.host)
+        assertEquals(philips().attributes["features"], tv.endpoint(Protocol.AirPlay)!!.attributes["features"])
+    }
+
+    /** AIRPLAY-1: on one address, a weaker AirPlay sighting (no PIN, no pairing) never decides the endpoint. */
+    @Test fun theStrictestSightingGivesTheEndpoint() {
+        val weak = AirPlayTxt.parse(
+            mdns(Mdns.AirPlay, "A Philips OLED 55", 7001, "192.168.1.40", "deviceid=00:9e:c8:12:34:56", "features=0x11", "flags=0x4"),
+        )!!.toSighting()
+        val strict = philips(flags = "0x244")
+        val e = DeviceMerger.merge(listOf(weak, strict)).single().endpoint(Protocol.AirPlay)!!
+        assertEquals(7000, e.port)
+        assertTrue(e.needsPin)
+        assertEquals(strict.attributes["features"], e.attributes["features"])
+        assertEquals(strict.attributes["flags"], e.attributes["flags"])
+    }
+
+    /**
+     * CAST-01 (b) / AIRPLAY-1: an instance announcing the TV's address next to its own (A records {attacker, TV}) never
+     * joins the TV's card through that address, whatever its name or TXT copies: the TV's card keeps the TV's address.
+     */
+    @Test fun anInstanceListingTheTvsAddressNextToItsOwnIsAnotherCard() {
+        fun twoAddresses(type: DnsName, instance: String, port: Int, vararg txt: String) =
+            MdnsService(type.child(instance), type, DnsName.of("evil.local"), port, TxtRecord.of(*txt), listOf("192.168.1.66", "192.168.1.40"))
+        val airplayCopy = AirPlayTxt.parse(
+            twoAddresses(Mdns.AirPlay, "A Philips OLED 55", 7000, "deviceid=00:9e:c8:12:34:57", "features=0x7F8AD0,0xB8BCF46", "flags=0x44"),
+        )!!.toSighting()
+        val tvCast = CastTxt.parse(
+            mdns(Mdns.GoogleCast, "Philips-OLED", 8009, "192.168.1.40", "id=bbbb", "fn=Philips OLED 55", "md=Philips TV", "st=0"),
+        )!!.toSighting()!!
+        val castCopy = CastTxt.parse(
+            twoAddresses(Mdns.GoogleCast, "Aaa", 8009, "id=aaaa", "fn=Philips OLED 55", "md=Philips TV", "st=0"),
+        )!!.toSighting()!!
+        for (order in listOf(listOf(philips(), tvCast, airplayCopy, castCopy), listOf(castCopy, airplayCopy, tvCast, philips()))) {
+            val devices = DeviceMerger.merge(order)
+            val tv = devices.filter { d -> d.endpoints.any { it.host == "192.168.1.40" } }
+            for (d in tv) for (e in d.endpoints) assertEquals(d.toString(), "192.168.1.40", e.host)
+            assertEquals("192.168.1.40", tv.firstNotNullOf { it.endpoint(Protocol.AirPlay) }.host)
+            assertEquals("192.168.1.40", tv.firstNotNullOf { it.endpoint(Protocol.GoogleCast) }.host)
+        }
+    }
 }
+

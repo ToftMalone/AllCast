@@ -44,6 +44,8 @@ class StreamSender(
     ) {
         /** Monotonic µs each packet was last sent, 0 never. */
         val sentUs = LongArray(count)
+        /** How many times each packet was sent again ([MAX_RESENDS_PER_PACKET] at most). */
+        val resends = ByteArray(count)
     }
 
     private val history = HashMap<Long, Pending>()
@@ -109,6 +111,13 @@ class StreamSender(
 
     var retransmitted = 0L
         private set
+
+    /** Retransmissions refused by their budget (per packet, per second): a receiver asking far more than loss explains. */
+    var retransmitsRefused = 0L
+        private set
+    /** The current second of retransmissions ([MAX_RESENDS_PER_SECOND]): its start (µs) and what went in it. */
+    private var resendWindowUs = Long.MIN_VALUE / 2
+    private var resendsInWindow = 0
 
     /** The id of the last frame sent, -1 before the first. */
     val lastFrameId: Long get() = lastEnqueuedFrameId
@@ -251,8 +260,18 @@ class StreamSender(
         return Outcome(pictureLost)
     }
 
+    /**
+     * Sends the NACKed packets again, within a budget the receiver does not set: not before a round trip since the
+     * packet was last sent, and never less than [MIN_RESEND_INTERVAL_US] (the round trip is the receiver's own figure,
+     * 0 before it is measured); [MAX_RESENDS_PER_PACKET] times per packet; [MAX_RESENDS_PER_SECOND] packets a second
+     * in all. A real receiver's losses stay far below; a forged NACK storm cannot replay the history without end.
+     */
     private fun retransmit(nacks: List<Pair<Long, Int>>, nowUs: Long) {
-        val tooRecent = nowUs - roundTripUs
+        val tooRecent = nowUs - maxOf(roundTripUs, MIN_RESEND_INTERVAL_US)
+        if (nowUs - resendWindowUs >= 1_000_000L) {
+            resendWindowUs = nowUs
+            resendsInWindow = 0
+        }
         for ((frameId, packetId) in nacks) {
             val p = history[frameId] ?: continue
             latestExpectedFrameId = maxOf(latestExpectedFrameId, frameId)
@@ -260,6 +279,12 @@ class StreamSender(
             for (i in ids) {
                 if (i >= p.count) continue
                 if (p.sentUs[i] <= tooRecent) {
+                    if (p.resends[i] >= MAX_RESENDS_PER_PACKET || resendsInWindow >= MAX_RESENDS_PER_SECOND) {
+                        retransmitsRefused++
+                        continue
+                    }
+                    p.resends[i]++
+                    resendsInWindow++
                     send(p, i, nowUs)
                     retransmitted++
                 }
@@ -294,6 +319,15 @@ class StreamSender(
         const val MIN_IN_FLIGHT_US = 250_000L
         /** A lost packet's turn on top of the round trip: the receiver's NACK, then its retransmission (µs). */
         const val NACK_TURN_US = 100_000L
+        /** A packet is sent again no sooner than this after it was last sent, whatever round trip the receiver reports. */
+        const val MIN_RESEND_INTERVAL_US = 5_000L
+        /** A packet is sent again this many times at most. */
+        const val MAX_RESENDS_PER_PACKET = 10
+        /**
+         * Packets sent again per second at most, all frames together: about 2.8 MB/s of 1 400-byte packets, past
+         * any real loss of a mirroring stream.
+         */
+        const val MAX_RESENDS_PER_SECOND = 2_000
         /** While the round trip is unknown, a Sender Report goes in front of a frame at most this often. */
         const val EARLY_REPORT_INTERVAL_US = 50_000L
     }

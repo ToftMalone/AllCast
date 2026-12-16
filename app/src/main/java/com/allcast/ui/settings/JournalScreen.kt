@@ -4,6 +4,7 @@ import com.allcast.ui.components.rise
 import androidx.compose.runtime.key
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.PersistableBundle
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -93,7 +94,7 @@ fun JournalScreen(vm: MainViewModel) {
                 onClick = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     if (clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText(S(R.string.settings_journal), vm.journalText()))
+                        clipboard.setPrimaryClip(journalClip(S(R.string.settings_journal), vm.journalText()))
                         haptics.confirm()
                         toaster.show(copied)
                     }
@@ -144,4 +145,13 @@ private fun JournalRow(index: Int, count: Int, e: CastJournal.Entry, modifier: M
             }
         }
     }
+}
+
+/**
+ * The journal as a clip marked sensitive (TV names, local addresses): Android 13+ then hides it from the clipboard's
+ * preview (which a whole-screen cast would show on the TV) and keyboards keep it out of their clipboard history.
+ */
+internal fun journalClip(label: String, text: String): ClipData = ClipData.newPlainText(label, text).apply {
+    // ClipDescription.EXTRA_IS_SENSITIVE (API 33), spelled out for the older Androids that ignore it harmlessly.
+    description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
 }

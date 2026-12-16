@@ -73,4 +73,16 @@ class CastNotificationsTest {
         assertEquals("Diffusion en cours", channel.name.toString())
         assertEquals(app.getString(com.allcast.R.string.settings_notif_channel_desc), channel.description)
     }
+
+    /** Only Allcast's own intents choose the page: another app's com.allcast.extra.OPEN, without the token, is ignored. */
+    @Test fun onlyOwnIntentsChooseThePage() {
+        val own = CastNotifications.withPage(android.content.Intent(), CastNotifications.OPEN_HOME)
+        assertEquals(
+            CastNotifications.OPEN_HOME,
+            CastNotifications.pageToOpen(own.getStringExtra(CastNotifications.EXTRA_OPEN), own.getStringExtra(CastNotifications.EXTRA_OPEN_TOKEN)),
+        )
+        assertEquals(null, CastNotifications.pageToOpen(CastNotifications.OPEN_HOME, null))
+        assertEquals(null, CastNotifications.pageToOpen(CastNotifications.OPEN_SESSION, "0123456789abcdef0123456789abcdef"))
+        assertEquals(null, CastNotifications.pageToOpen(null, CastNotifications.openToken))
+    }
 }

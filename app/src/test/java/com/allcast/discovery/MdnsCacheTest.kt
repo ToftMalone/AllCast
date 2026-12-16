@@ -171,4 +171,129 @@ class MdnsCacheTest {
         val s = (ingest(listOf(ptr, srv, a)).single() as ServiceEvent.Found).service
         assertEquals(TxtRecord.Empty, s.txt)
     }
+
+    private fun ingestFrom(source: String?, records: List<DnsRecord>, announced: (String) -> Boolean = { true }) =
+        cache.ingest(DnsCodec.parse(response(records))!!, false, source, announced)
+
+    /** CAST-01: another sender can neither point a TV's instance at itself nor flush or say goodbye to its records. */
+    @Test fun anInstanceStaysBoundToTheSenderThatAnnouncedIt() {
+        val tv = "192.168.1.31"
+        ingestFrom(tv, salon())
+        val inst = Mdns.GoogleCast.child("Salon")
+        val evil = DnsName.of("evil.local")
+        clock.advance(5_000)
+        // A new SRV for the TV's instance, its host's address flushed, a goodbye for its PTR: all from 192.168.1.66.
+        val hijack = listOf(
+            DnsRecord.Srv(inst, 120, true, 0, 0, 8009, evil),
+            DnsRecord.A(evil, 120, true, "192.168.1.66"),
+            DnsRecord.A(DnsName.of("abc.local"), 120, true, "192.168.1.66"),
+            DnsRecord.Txt(inst, 4500, true, TxtRecord.of("id=abc", "fn=Salon", "st=1")),
+            DnsRecord.Ptr(Mdns.GoogleCast, 0, false, inst),
+        )
+        assertTrue(ingestFrom("192.168.1.66", hijack).isEmpty())
+        // The TV is asked whether it still answers for its names, and it does.
+        val asked = cache.challengeQueries()
+        assertTrue(asked.isNotEmpty())
+        assertTrue(asked.all { it.first == tv })
+        ingestFrom(tv, salon().drop(1))
+        clock.advance(2_000)
+        assertTrue(cache.tick().isEmpty())
+        // Claimed again right after: still refused, and the TV is not asked again at once.
+        assertTrue(ingestFrom("192.168.1.66", hijack).isEmpty())
+        assertTrue(cache.challengeQueries().isEmpty())
+        val s = cache.services().single()
+        assertEquals(DnsName.of("abc.local"), s.host)
+        assertEquals(listOf(tv), s.addresses)
+        assertEquals("0", s.txt.string("st"))
+        // The TV itself still updates its own records.
+        val updated = ingestFrom(tv, salon(TxtRecord.of("id=abc", "fn=Salon", "st=1")))
+        assertEquals("1", (updated.single() as ServiceEvent.Updated).service.txt.string("st"))
+    }
+
+    /** Once the first sender's records are gone, another may announce the name (a TV that changed address). */
+    @Test fun aNameIsFreeAgainOnceItsRecordsExpire() {
+        ingestFrom("192.168.1.31", salon(ttl = 120))
+        clock.advance(121_000)
+        cache.tick()
+        val s = (ingestFrom("192.168.1.32", salon(address = "192.168.1.32")).single() as ServiceEvent.Found).service
+        assertEquals(listOf("192.168.1.32"), s.addresses)
+    }
+
+    /** CAST-02, DISC-01: loopback and unspecified addresses never, and only what the caller's filter accepts. */
+    @Test fun unusableOrRefusedAddressesAreIgnored() {
+        assertTrue(ingestFrom("192.168.1.31", salon(address = "127.0.0.1")).isEmpty())
+        assertTrue(ingestFrom("192.168.1.31", salon(address = "0.0.0.0")).isEmpty())
+        val target = DnsName.of("abc.local")
+        assertTrue(ingestFrom("192.168.1.31", listOf(DnsRecord.Aaaa(target, 120, false, "::1"))).isEmpty())
+        assertTrue(ingestFrom("192.168.1.31", salon(address = "93.184.216.34")) { it.startsWith("192.168.1.") }.isEmpty())
+        assertTrue(cache.services().isEmpty())
+        val found = ingestFrom("192.168.1.31", salon()) { it.startsWith("192.168.1.") }
+        assertEquals(listOf("192.168.1.31"), (found.single() as ServiceEvent.Found).service.addresses)
+    }
+
+    /** DISC-02: TTLs are capped at 75 minutes. */
+    @Test fun ttlsAreCapped() {
+        ingest(salon(ttl = 4_000_000_000, hostTtl = 4_000_000_000))
+        clock.advance(MdnsCache.MAX_TTL_SECONDS * 1000 - 1)
+        assertTrue(cache.tick().isEmpty())
+        clock.advance(1)
+        assertTrue(cache.tick().single() is ServiceEvent.Lost)
+    }
+
+    /** DISC-02: a flood of records keeps the cache bounded; what came last is kept. */
+    @Test fun theCacheIsBounded() {
+        val flood = DnsName.of("flood.local")
+        repeat(10) { p ->
+            val records = (0 until 500).map { i -> DnsRecord.A(flood, 4500, false, "10.${p}.${i / 256}.${i % 256}") }
+            ingestFrom("192.168.1.66", records)
+        }
+        ingestFrom("192.168.1.31", salon())
+        assertEquals(1, cache.services().size)
+        assertTrue(cache.size <= MdnsCache.MAX_ENTRIES)
+    }
+
+    /**
+     * CAST-01 (b): a flood never pushes another sender's live records out, so it cannot free a TV's names for the
+     * flooder to take: from one sender or from many, the TV's records stay bound to it.
+     */
+    @Test fun aFloodCannotEvictAnotherSendersRecords() {
+        val tv = "192.168.1.31"
+        ingestFrom(tv, salon())
+        val inst = Mdns.GoogleCast.child("Salon")
+        for (sender in 0 until 20) {
+            val junk = (0 until 400).map { i -> DnsRecord.A(DnsName.of("f$sender-$i.local"), 4500, false, "192.168.1.${100 + sender}") }
+            ingestFrom("192.168.1.${100 + sender}", junk)
+        }
+        assertTrue(cache.size <= MdnsCache.MAX_ENTRIES)
+        val evil = DnsName.of("evil.local")
+        ingestFrom("192.168.1.66", listOf(DnsRecord.Srv(inst, 120, false, 0, 0, 8009, evil), DnsRecord.A(evil, 120, false, "192.168.1.66")))
+        val s = cache.services().single()
+        assertEquals(listOf(tv), s.addresses)
+        assertEquals(DnsName.of("abc.local"), s.host)
+    }
+
+    /**
+     * A TV back at another address (rebooted, new DHCP lease) is followed within seconds: its records with the
+     * cache-flush bit from the new address challenge the old one, which is asked and stays silent.
+     */
+    @Test fun aTvBackAtAnotherAddressIsFollowedWhenTheOldOneIsSilent() {
+        ingestFrom("192.168.1.31", salon())
+        clock.advance(10_000)
+        val moved = salon(address = "192.168.1.32")
+        assertTrue(ingestFrom("192.168.1.32", moved).isEmpty())
+        assertEquals(setOf("192.168.1.31"), cache.challengeQueries().map { it.first }.toSet())
+        clock.advance(1_000)
+        assertTrue(cache.tick().isEmpty())
+        clock.advance(1_000)
+        val s = (cache.tick().single() as ServiceEvent.Updated).service
+        assertEquals(listOf("192.168.1.32"), s.addresses)
+        // From then on the name is the new address's: its own refreshes are taken, the old one is gone.
+        clock.advance(5_000)
+        ingestFrom("192.168.1.32", salon(TxtRecord.of("id=abc", "fn=Salon", "st=1"), address = "192.168.1.32"))
+        assertEquals("1", cache.services().single().txt.string("st"))
+        clock.advance(200_000)
+        ingestFrom("192.168.1.32", salon(address = "192.168.1.32"))
+        assertEquals(listOf("192.168.1.32"), cache.services().single().addresses)
+    }
 }
+

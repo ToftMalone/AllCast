@@ -91,7 +91,7 @@
     </plurals>
     <string name="settings_private_sub_access">Demande l’accès aux données d’utilisation, pour savoir quelle appli est au premier plan</string>
     <string name="settings_private_intro_title">Masquées sur la TV</string>
-    <string name="settings_private_intro_body">Pendant la diffusion de l’écran entier, la TV affiche « Appli privée masquée » à la place de ces applis, et leur son est coupé. Le tout premier instant après leur ouverture peut encore atteindre la TV, et l’écran des applis récentes d’Android peut montrer leur dernière image. Allcast ne garde que cette liste, sur ce téléphone.</string>
+    <string name="settings_private_intro_body">Pendant la diffusion de l’écran entier, la TV affiche « Appli privée masquée » à la place de ces applis, et leur son est coupé. Le tout premier instant après leur ouverture peut encore atteindre la TV, et l’écran des applis récentes d’Android peut montrer leur dernière image. Les applis d’un profil professionnel ou de l’Espace privé ne sont pas vues. Allcast ne garde que cette liste, sur ce téléphone.</string>
     <string name="settings_private_single_app">Inutile quand vous partagez une seule appli : seule celle-ci va sur la TV.</string>
     <string name="settings_private_access_title">Accès aux données d’utilisation nécessaire</string>
     <string name="settings_private_access_body">Sans lui, Allcast ne sait pas quelle appli est au premier plan et ne masque rien. Il ne lit rien d’autre et ne garde rien.</string>

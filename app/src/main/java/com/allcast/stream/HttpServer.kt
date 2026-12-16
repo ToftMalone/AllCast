@@ -25,9 +25,14 @@ import java.util.concurrent.atomic.AtomicInteger
  *   or, when taken, on a port the system picks.
  * - Everything lives under a lease's random token (`/<token>/<name>`, [HttpLease]): an unknown token is 403, an
  *   unknown name 404.
- * - Clients outside the local network are refused ([clientFilter], LanAddress.isLocal by default).
- * - GET and HEAD (other methods: 405; no CORS, the TVs' own players fetch, never a web page); keep-alive; one
- *   thread per connection, at most [maxConnections].
+ * - Clients outside the local network are refused ([clientFilter], LanAddress.isLocal by default); a lease made for a
+ *   peer answers that address only.
+ * - GET and HEAD (other methods: 405; no CORS, the TVs' own players fetch, never a web page); a request with a body is
+ *   answered then its connection closed, its body never read, and so is a stray request (403). Keep-alive otherwise; one thread per connection, at most
+ *   [maxConnections], [maxPerClient] of them from one address; a request's head must come whole within
+ *   [headerTimeoutMs].
+ * - A new connection over a limit first takes the place of an idle one (waiting for its next request), the oldest of
+ *   its address (or of all, for [maxConnections]): connections a host leaves open cannot keep the TV out.
  */
 class HttpServer(
     val bindAddress: InetAddress,
@@ -35,11 +40,18 @@ class HttpServer(
     private val clientFilter: (InetAddress) -> Boolean = LanAddress::isLocal,
     private val maxConnections: Int = 32,
     private val idleTimeoutMs: Int = 20_000,
+    private val maxPerClient: Int = 8,
+    private val headerTimeoutMs: Int = 10_000,
 ) : Closeable {
+    /** A connection, idle while it waits for (or reads) a request's head, busy while one is answered. */
+    private class Conn(val socket: Socket, val since: Long) {
+        val address: InetAddress get() = socket.inetAddress
+        val state = AtomicInteger(IDLE)
+    }
+
     private var socket: ServerSocket? = null
     private val leases = ConcurrentHashMap<String, HttpLease>()
-    private val connections = ConcurrentHashMap.newKeySet<Socket>()
-    private val active = AtomicInteger()
+    private val connections = ConcurrentHashMap.newKeySet<Conn>()
     @Volatile private var running = false
 
     /** The port it listens on, once started. */
@@ -66,9 +78,12 @@ class HttpServer(
         }
     }.getOrNull()
 
-    /** A new namespace with its own random token. */
-    fun lease(): HttpLease {
-        val l = HttpLease(this, newToken())
+    /**
+     * A new namespace with its own random token. With a [peer] (the TV it is for), only that address is answered:
+     * another host that learnt the token (the delayed stream's URL goes in clear on the Wi-Fi) gets a 403.
+     */
+    fun lease(peer: InetAddress? = null): HttpLease {
+        val l = HttpLease(this, newToken(), peer)
         leases[l.token] = l
         return l
     }
@@ -82,7 +97,7 @@ class HttpServer(
     override fun close() {
         running = false
         runCatching { socket?.close() }
-        connections.forEach { runCatching { it.close() } }
+        connections.forEach { runCatching { it.socket.close() } }
         connections.clear()
         leases.clear()
     }
@@ -99,25 +114,35 @@ class HttpServer(
                 refuse(client, 403)
                 continue
             }
-            if (active.incrementAndGet() > maxConnections) {
-                active.decrementAndGet()
-                // Every connection is held (a TV that keeps stalled ones open?): the journal says so.
-                val from = client.inetAddress
+            val from = client.inetAddress
+            val ok = (connections.count { sameHost(it.address, from) } < maxPerClient || evictIdle { sameHost(it.address, from) }) &&
+                (connections.size < maxConnections || evictIdle { true })
+            if (!ok) {
+                // Every connection is held and busy (a TV that keeps stalled ones open?): the journal says so.
                 refuse(client, 503)
                 reportUnreadable(from, 503)
                 continue
             }
-            connections.add(client)
+            val conn = Conn(client, System.nanoTime())
+            connections.add(conn)
             Thread({
                 try {
-                    serveConnection(client)
+                    serveConnection(conn)
                 } finally {
-                    connections.remove(client)
-                    active.decrementAndGet()
+                    connections.remove(conn)
                     runCatching { client.close() }
                 }
             }, "allcast-http").apply { isDaemon = true }.start()
         }
+    }
+
+    /** Closes the oldest idle connection that [which] picks, to make room; false when there is none. */
+    private fun evictIdle(which: (Conn) -> Boolean): Boolean {
+        val victim = connections.filter { which(it) && it.state.get() == IDLE }.sortedBy { it.since }
+            .firstOrNull { it.state.compareAndSet(IDLE, EVICTED) } ?: return false
+        connections.remove(victim)
+        runCatching { victim.socket.close() }
+        return true
     }
 
     private fun refuse(client: Socket, status: Int) {
@@ -130,14 +155,15 @@ class HttpServer(
         runCatching { client.close() }
     }
 
-    private fun serveConnection(client: Socket) {
+    private fun serveConnection(conn: Conn) {
+        val client = conn.socket
         client.tcpNoDelay = true
         client.soTimeout = idleTimeoutMs
         val input = BufferedInputStream(client.getInputStream(), 16 * 1024)
         val output = BufferedOutputStream(client.getOutputStream(), 64 * 1024)
         while (running && !client.isClosed) {
             val request = try {
-                readRequest(input, client.inetAddress) ?: return
+                readRequest(input, client) ?: return
             } catch (e: HeaderTooLarge) {
                 runCatching { simple(output, 431) }
                 reportUnreadable(client.inetAddress, 431)
@@ -151,14 +177,16 @@ class HttpServer(
             } catch (e: IOException) {
                 return
             }
-            val exchange = HttpExchange(request, input, output, client)
+            // Taken for a new connection while the head came: this one is closed.
+            if (!conn.state.compareAndSet(IDLE, BUSY)) return
+            val exchange = HttpExchange(request, output, client)
             val started = System.nanoTime()
             try {
                 // A live body can last as long as the reader stays: no read timeout once a request is being answered.
+                // (A request body is never read: its connection closes once answered, HttpExchange.keepAlive.)
                 client.soTimeout = 0
                 dispatch(exchange)
                 if (!exchange.responded) exchange.send(500)
-                exchange.drainBody()
                 output.flush()
             } catch (e: SocketException) {
                 return
@@ -172,6 +200,7 @@ class HttpServer(
             }
             if (!exchange.keepAlive) return
             client.soTimeout = idleTimeoutMs
+            conn.state.set(IDLE)
         }
     }
 
@@ -184,12 +213,17 @@ class HttpServer(
         val r = x.request
         val path = r.path
         val rest = path.removePrefix("/")
-        val lease = if (rest.isEmpty()) null else leases[rest.substringBefore('/')]
+        // A lease made for a peer answers that address only: another one is a stray request (403, in the journal).
+        val lease = (if (rest.isEmpty()) null else leases[rest.substringBefore('/')])
+            ?.takeIf { l -> l.peer == null || sameHost(l.peer, r.remote) }
         if (lease != null) {
             x.lease = lease
             x.leaseName = if ('/' in rest) rest.substringAfter('/') else ""
         }
+        // A stray request gets one small answer and its connection closes: a host that pipelines requests and never
+        // reads the answers cannot leave a connection blocked in write() (no write timeout) and keep its place.
         if (lease == null) {
+            x.closeAfterResponse()
             x.send(403)
             return
         }
@@ -240,14 +274,25 @@ class HttpServer(
     private class HeaderTooLarge : IOException()
     private class BadRequest : IOException()
 
-    /** Reads a request line and its headers; null when the connection closed before a request. */
-    private fun readRequest(input: InputStream, remote: InetAddress): HttpRequest? {
+    /**
+     * Reads a request line and its headers; null when the connection closed before a request. From its first byte the
+     * head must come whole within [headerTimeoutMs] (a host sending it a byte at a time keeps no place for long).
+     */
+    private fun readRequest(input: InputStream, client: Socket): HttpRequest? {
+        val remote = client.inetAddress
         var total = 0
+        var deadline = 0L
         fun line(): String? {
             val sb = StringBuilder()
             while (true) {
                 val c = input.read()
                 if (c < 0) return if (sb.isEmpty()) null else throw BadRequest()
+                if (total == 0) {
+                    deadline = System.nanoTime() + headerTimeoutMs * 1_000_000L
+                    client.soTimeout = headerTimeoutMs
+                } else if (System.nanoTime() > deadline) {
+                    throw SocketTimeoutException("request head too slow")
+                }
                 total++
                 if (total > MAX_HEADER_BYTES) throw HeaderTooLarge()
                 if (c == '\n'.code) return sb.toString().removeSuffix("\r")
@@ -259,6 +304,8 @@ class HttpServer(
         while (first.isEmpty()) first = line() ?: return null
         val parts = first.split(' ')
         if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) throw BadRequest()
+        // A method is a short word (it goes to the journal): anything else is not HTTP.
+        if (parts[0].length !in 1..MAX_METHOD || !parts[0].all { it in 'A'..'Z' || it in 'a'..'z' }) throw BadRequest()
         val headers = HashMap<String, String>()
         while (true) {
             val l = line() ?: throw BadRequest()
@@ -278,6 +325,19 @@ class HttpServer(
 
     companion object {
         private const val MAX_HEADER_BYTES = 16 * 1024
+        private const val MAX_METHOD = 16
+        private const val IDLE = 0
+        private const val BUSY = 1
+        private const val EVICTED = 2
+
+        /** The same host: IPv4 compared by its 4 bytes, an IPv4-mapped IPv6 address as the IPv4 it maps. */
+        fun sameHost(a: InetAddress, b: InetAddress): Boolean = v4Bytes(a).contentEquals(v4Bytes(b))
+
+        private fun v4Bytes(a: InetAddress): ByteArray {
+            val b = a.address
+            val mapped = b.size == 16 && (0 until 10).all { b[it] == 0.toByte() } && b[10] == 0xff.toByte() && b[11] == 0xff.toByte()
+            return if (mapped) b.copyOfRange(12, 16) else b
+        }
         private val random = SecureRandom()
 
         /** 128 random bits, hex. */
@@ -296,7 +356,12 @@ class HttpServer(
  * random and unguessable, so another host of the LAN cannot list or fetch what a session serves. [close] removes
  * everything it published.
  */
-class HttpLease internal constructor(private val server: HttpServer, val token: String) : Closeable {
+class HttpLease internal constructor(
+    private val server: HttpServer,
+    val token: String,
+    /** The only address answered, when the lease was made for one (HttpServer.lease). */
+    val peer: InetAddress? = null,
+) : Closeable {
     private val resources = ConcurrentHashMap<String, HttpResource>()
     private val closeListeners = mutableListOf<() -> Unit>()
 

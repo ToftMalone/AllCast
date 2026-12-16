@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import com.allcast.stream.LocalServer
 import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.Socket
 
 /**
@@ -14,7 +15,11 @@ import java.net.Socket
  * app's traffic through mobile data (its default network then): a socket bound to the Wi-Fi network still reaches the
  * TV. A socket the system refuses to bind (the network just went away) is left unbound rather than failing the cast.
  */
-class AndroidCastNetwork(val network: Network, private val label: String) : CastNetwork {
+class AndroidCastNetwork(
+    val network: Network,
+    private val label: String,
+    override val linkAddresses: List<Pair<InetAddress, Int>> = emptyList(),
+) : CastNetwork {
     override fun tcp(): Socket = Socket().also { s -> runCatching { network.bindSocket(s) } }
 
     override fun bind(socket: DatagramSocket) {
@@ -54,7 +59,9 @@ class AndroidCastNetwork(val network: Network, private val label: String) : Cast
                 if (n != active) append(", not the default network")
                 if (!internet) append(", no internet")
             }
-            AndroidCastNetwork(n, label)
+            // Every address of the network (IPv4 and IPv6) with its prefix: what is on-link (LanExit).
+            val onLink = cm.getLinkProperties(n)?.linkAddresses.orEmpty().map { it.address to it.prefixLength }
+            AndroidCastNetwork(n, label, onLink)
         }.getOrNull()
     }
 }

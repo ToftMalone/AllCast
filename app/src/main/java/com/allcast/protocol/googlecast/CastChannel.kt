@@ -33,7 +33,13 @@ class Inbound(val message: CastMessage, val json: JsonObject?) {
 }
 
 /** The byte streams of one connection to a receiver (TLS in the app, plain sockets in tests). */
-class CastStreams(val input: InputStream, val output: OutputStream, private val closer: Closeable) : Closeable {
+class CastStreams(
+    val input: InputStream,
+    val output: OutputStream,
+    private val closer: Closeable,
+    /** The SHA-256 of the receiver's TLS certificate (hex), null without TLS (tests). */
+    val peerCertificate: String? = null,
+) : Closeable {
     override fun close() { runCatching { closer.close() } }
 }
 

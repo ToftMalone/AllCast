@@ -38,7 +38,15 @@ object PairingMemory {
 
     operator fun get(receiver: String): AccessoryKeys? = accessories[receiver]
     operator fun set(receiver: String, keys: AccessoryKeys) { accessories[receiver] = keys }
+
+    /** Forgets the receiver's key; not that it was paired by code ([pairedByCode]). */
     fun forget(receiver: String) { accessories.remove(receiver) }
+
+    /** Receivers paired by code in this run: never paired transiently again, even once [forget] dropped their key. */
+    private val byCode: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun markPairedByCode(receiver: String) { byCode += receiver }
+    fun pairedByCode(receiver: String): Boolean = receiver in byCode
 }
 
 /** Why pairing stopped. */
@@ -47,8 +55,13 @@ sealed class PairingException(message: String) : Exception(message) {
     class WrongPin : PairingException("wrong PIN")
     /** The receiver refuses for now (too many attempts, back-off, busy pairing someone else, no room left). */
     class Refused(val code: Int) : PairingException("pairing refused, error $code")
-    /** Pair-verify failed: the receiver no longer knows this controller (or never did). */
+    /** Pair-verify failed: the receiver no longer knows this controller (or never did), as it says itself. */
     class NotPaired(detail: String) : PairingException(detail)
+    /**
+     * Pair-verify found another receiver than the one paired: another accessory id, or a signature its pinned key
+     * does not verify. Not « the TV forgot us »: something else answers in its place.
+     */
+    class IdentityChanged(detail: String) : PairingException(detail)
     /** Not HAP, or not what HAP says (bad signature, missing item). */
     class Protocol(detail: String) : PairingException(detail)
     /** The receiver answered the HTTP request itself with an error status (470: pairing needed, 404…). */
@@ -69,6 +82,13 @@ fun interface PairExchange {
  *   some TVs); the SRP session key is then the shared secret of the session.
  */
 class PairSetup(private val identity: ControllerIdentity, private val exchange: PairExchange) {
+    /**
+     * M3 (the SRP proof made with the code) went out: from then on the receiver could test the code, so a failure is
+     * not retried with the same code (a fake receiver would get a second guess).
+     */
+    @Volatile var proofSent = false
+        private set
+
     suspend fun pinStart() {
         // Some receivers answer an error yet show the code, others need nothing more: the outcome is in M4.
         runCatching { exchange.post("/pair-pin-start", ByteArray(0), HKP_NORMAL) }
@@ -130,6 +150,7 @@ class PairSetup(private val identity: ControllerIdentity, private val exchange: 
             Tlv8.PUBLIC_KEY to srp.publicKeyBytes,
             Tlv8.PROOF to proof,
         )
+        proofSent = true
         val m4 = step(m3, hkp, expectState = 4)
         val m2Proof = m4[Tlv8.PROOF] ?: throw PairingException.Protocol("M4 without proof")
         if (!srp.verifyServer(m2Proof)) throw PairingException.Protocol("M4 proof")
@@ -173,8 +194,8 @@ class PairVerify(private val identity: ControllerIdentity, private val exchange:
             ?: throw PairingException.Protocol("verify M2 does not decrypt")
         val accId = inner[Tlv8.IDENTIFIER] ?: throw PairingException.Protocol("verify M2 without identifier")
         val accSig = inner[Tlv8.SIGNATURE] ?: throw PairingException.Protocol("verify M2 without signature")
-        if (!MessageDigest.isEqual(accId, accessory.id)) throw PairingException.NotPaired("another accessory id")
-        if (!Ed25519.verify(accessory.publicKey, accPub + accId + pub, accSig)) throw PairingException.NotPaired("verify M2 signature")
+        if (!MessageDigest.isEqual(accId, accessory.id)) throw PairingException.IdentityChanged("another accessory id")
+        if (!Ed25519.verify(accessory.publicKey, accPub + accId + pub, accSig)) throw PairingException.IdentityChanged("verify M2 signature")
         val signature = identity.sign(pub + identity.idBytes + accPub)
         val m3Inner = Tlv8.encode(Tlv8.IDENTIFIER to identity.idBytes, Tlv8.SIGNATURE to signature)
         val m3 = Tlv8.encode(

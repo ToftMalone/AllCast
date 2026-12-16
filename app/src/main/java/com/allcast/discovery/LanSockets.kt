@@ -23,9 +23,14 @@ import kotlin.concurrent.thread
  * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. The
  * listener needs the multicast lock (held by DeviceDiscovery while this runs); one that cannot open is left out, the
  * others still work. Each socket has its own receive thread, which ends when [close] closes the socket.
+ *
+ * Only datagrams from the Wi-Fi network's own link are read (RFC 6762 §11: [link], its on-link prefixes), never one
+ * from the phone itself (its own responder, another app's advertisement, a loopback sender), and an address of that
+ * link a record announces must be its sender's own ([announces]).
  */
 class LanSockets private constructor(
     private val iface: NetworkInterface?,
+    private val link: LinkPrefixes,
     private val http: LanHttp,
     private val sink: LanSink,
     private val tcp: () -> Socket,
@@ -62,13 +67,28 @@ class LanSockets private constructor(
 
     /**
      * RFC 6762 §6 and §6.7: an mDNS response comes from port 5353, legacy-unicast replies included; anything else
-     * (another querier's packet, a stray datagram) is ignored.
+     * (another querier's packet, a stray datagram) is ignored. So is a datagram from the phone itself: its own mDNS
+     * responder, or another app on the phone posing as a TV (it would receive the screen Allcast was allowed to
+     * capture); it never counts for the network check either.
      */
     private fun mdns(p: DatagramPacket, legacyUnicast: Boolean) {
         if (p.port != Mdns.PORT) return
-        val from = p.address?.let { a -> a.hostAddress?.takeIf { it !in own && !isOwn(a, it) } }
-        sink.onMdns(p.data, p.length, legacyUnicast, from)
+        val a = p.address ?: return
+        val from = a.hostAddress ?: return
+        if (from in own || isOwn(a, from)) return
+        sink.onMdns(p.data, p.length, legacyUnicast, from) { ip -> announces(ip, a) }
     }
+
+    /**
+     * Whether an address a record announces ([ip], a literal) may be taken from a datagram sent by [from]: never the
+     * phone's own, nor loopback, unspecified or multicast; then
+     * - an IPv4 address of the Wi-Fi's own link only when it is the sender's: a host speaks for itself, so a record
+     *   cannot put another device's address (a TV's) next to its sender's own;
+     * - an IPv4 address outside the Wi-Fi's link when it is a local one (private, CGNAT, link-local): a TV on another
+     *   subnet (an IoT VLAN), as an mDNS gateway or reflector on the link relays it;
+     * - an IPv6 address when it is link-local, on the link, or a local one (ULA).
+     */
+    private fun announces(ip: String, from: InetAddress): Boolean = announcedBy(ip, from, link) { a, key -> key in own || isOwn(a, key) }
 
     /** Whether [a] is one of the phone's own addresses on any interface (cached per address, capped). */
     private fun isOwn(a: InetAddress, key: String): Boolean {
@@ -137,24 +157,27 @@ class LanSockets private constructor(
                 } catch (_: Exception) {
                     break
                 }
-                // Only what comes from the local network (a TV, a box): anything else is dropped.
-                if (!LanAddress.isLocal(p.address)) continue
+                // Only what comes from the Wi-Fi network's link (a TV, a box): anything else, another routed private
+                // network included, is dropped.
+                if (!fromLink(p.address)) continue
                 runCatching { onPacket(p) }.onFailure { Log.w(TAG, "$name packet: $it") }
             }
         }
     }
+
+    private fun fromLink(a: InetAddress?): Boolean = a != null && LanAddress.isLocal(a) && a in link
 
     override fun sendMdns(packet: ByteArray) {
         mdnsQuery?.send(DatagramPacket(packet, packet.size, mdnsGroup))
     }
 
     override fun sendMdnsTo(ip: String, packet: ByteArray) {
-        val address = LanAddress.parseIpv4(ip)?.takeIf { LanAddress.isLocal(it) } ?: return
+        val address = LanAddress.parseIpv4(ip)?.takeIf { fromLink(it) } ?: return
         mdnsQuery?.send(DatagramPacket(packet, packet.size, InetSocketAddress(address, Mdns.PORT)))
     }
 
     override fun airplayInfo(ip: String, port: Int): ByteArray? {
-        val address = LanAddress.parseIpv4(ip)?.takeIf { LanAddress.isLocal(it) } ?: return null
+        val address = LanAddress.parseIpv4(ip)?.takeIf { fromLink(it) } ?: return null
         return runCatching { tcp().use { s -> AirPlayInfoFetch.get(s, InetSocketAddress(address, port)) } }
             .onFailure { Log.d(TAG, "airplay info $ip: $it") }.getOrNull()
     }
@@ -178,6 +201,19 @@ class LanSockets private constructor(
             runCatching { Log.w(TAG, message) }
         }
 
+        /** [announces], for any [link] and test of the phone's own addresses ([mine]). */
+        internal fun announcedBy(ip: String, from: InetAddress, link: LinkPrefixes, mine: (InetAddress, String) -> Boolean): Boolean {
+            val a = LanAddress.parseLiteral(ip) ?: return false
+            if (a.isLoopbackAddress || a.isAnyLocalAddress || a.isMulticastAddress) return false
+            val key = a.hostAddress ?: return false
+            if (mine(a, key)) return false
+            return when {
+                a is java.net.Inet4Address && a in link -> a == from
+                a is java.net.Inet4Address -> LanAddress.isLocal(a)
+                else -> a.isLinkLocalAddress || a in link || LanAddress.isLocal(a)
+            }
+        }
+
         /**
          * Whether [a] belongs to one of the phone's interfaces: the phone's own mDNS responder (Android's, or another
          * app's advertisement) must never count as another device for the network check, even when [iface] is unknown.
@@ -188,7 +224,9 @@ class LanSockets private constructor(
 
         /**
          * Opens the sockets on the interface [ifaceName] (the Wi-Fi network's), each bound with [bind]; incoming
-         * datagrams go to [sink]. Blocking: call it on an IO thread.
+         * datagrams go to [sink]. [linkAddresses]: the network's addresses and prefix lengths (its LinkProperties);
+         * with none, the interface's own are used, and with none either, nothing is read. Blocking: call it on an IO
+         * thread.
          */
         fun open(
             ifaceName: String?,
@@ -196,9 +234,14 @@ class LanSockets private constructor(
             http: LanHttp,
             sink: LanSink,
             tcp: () -> Socket = { Socket() },
+            linkAddresses: List<Pair<InetAddress, Int>> = emptyList(),
         ): LanSockets {
             val iface = ifaceName?.let { runCatching { NetworkInterface.getByName(it) }.getOrNull() }
-            return LanSockets(iface, http, sink, tcp).also { it.open(bind) }
+            val prefixes = linkAddresses.ifEmpty {
+                runCatching { iface?.interfaceAddresses?.mapNotNull { ia -> ia.address?.let { it to ia.networkPrefixLength.toInt() } } }
+                    .getOrNull().orEmpty()
+            }
+            return LanSockets(iface, LinkPrefixes(prefixes), http, sink, tcp).also { it.open(bind) }
         }
     }
 }

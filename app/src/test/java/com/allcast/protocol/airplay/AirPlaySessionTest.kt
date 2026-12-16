@@ -61,6 +61,10 @@ class AirPlaySessionTest {
         val steps = CopyOnWriteArrayList<ConnectStep>()
         val journal = CopyOnWriteArrayList<String>()
         var server: HttpServer? = null
+        @Volatile var clear = false
+        @Volatile var reconnect = false
+        override val reconnecting: Boolean get() = reconnect
+        override fun cleartext() { clear = true }
         override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) {
             journal += "${step.name} ${outcome.name} $detail"
         }
@@ -143,7 +147,7 @@ class AirPlaySessionTest {
         // Wrong code first, then the right one; the TV showed a code for each attempt.
         assertEquals(listOf(1, 2), c.asked)
         assertEquals(2, r.acc.pinStarts)
-        assertEquals(listOf(ConnectStep.Found, ConnectStep.Secured), c.steps)
+        assertEquals(listOf(ConnectStep.Found, ConnectStep.Encrypted), c.steps)
         for (m in listOf("POST /pair-verify", "RECORD ")) assertTrue(m, r.requests.any { it.startsWith(m) })
         assertEquals(2, r.requests.count { it.startsWith("SETUP ") })
 
@@ -156,6 +160,150 @@ class AirPlaySessionTest {
         assertTrue(again is CastResult.Ok)
         assertTrue(c2.asked.isEmpty())
         (again as CastResult.Ok).value.close()
+    }
+
+    /** The same device as [d], at [r] now, announcing [flags] (its TXT changed: say, no code and transient pairing). */
+    private fun reannounced(d: Pair<Device, Endpoint>, r: FakeReceiver, flags: String): Pair<Device, Endpoint> {
+        val e = d.second.copy(port = r.port, attributes = d.second.attributes + mapOf("flags" to flags, "airplayPort" to r.port.toString()))
+        return d.first.copy(endpoints = listOf(e)) to e
+    }
+
+    /** M1 of pair-setup with the transient flag, as [r] received them. */
+    private fun transientTries(r: FakeReceiver) =
+        r.bodies.count { (k, b) -> k == "POST /pair-setup" && Tlv8.decode(b)[Tlv8.FLAGS] != null }
+
+    /** M3 of pair-setup (the SRP proof made with the code), as [r] received them. */
+    private fun proofs(r: FakeReceiver) =
+        r.bodies.count { (k, b) -> k == "POST /pair-setup" && Tlv8.decode(b)[Tlv8.STATE]?.firstOrNull()?.toInt() == 3 }
+
+    /** Pairs [d] at [r] with the code 1234 and closes the session. */
+    private suspend fun pairedByCode(r: FakeReceiver, d: Pair<Device, Endpoint>) {
+        (connect(d, ctx("1234")) as CastResult.Ok).value.close()
+        eventually("teardown") { r.requests.firstOrNull { it.startsWith("TEARDOWN") } }
+    }
+
+    /**
+     * AIRPLAY-2: a TV paired by code in this run that says it forgot us gets a new code, never a transient pairing,
+     * even when its TXT now offers one.
+     */
+    @Test fun aTvPairedByCodeThatForgotUsAsksForACodeAgain() = runBlocking {
+        val r = receiver(FakeAccessory(pin = "1234"))
+        val d = device(r, lg, "0x8")
+        pairedByCode(r, d)
+        r.acc.controllers.clear() // The TV was reset: it answers pair-verify with an authentication error.
+        val c = ctx("1234")
+        val result = connect(reannounced(d, r, "0x4"), c)
+        assertTrue(result.toString(), result is CastResult.Ok)
+        assertEquals(listOf(1), c.asked)
+        assertEquals(0, transientTries(r))
+        (result as CastResult.Ok).value.close()
+    }
+
+    /**
+     * AIRPLAY-2: another receiver answering for a TV paired by code in this run (same accessory id, another key; or
+     * another id) while the cast reconnects is refused: ReceiverChanged, the pinned key kept, no code asked and no
+     * transient pairing tried.
+     */
+    @Test fun anImpostorOfATvPairedByCodeIsRefused() = runBlocking {
+        for (sameId in listOf(true, false)) {
+            val r = receiver(FakeAccessory(pin = "1234"))
+            val d = device(r, lg, "0x8")
+            pairedByCode(r, d)
+            val key = d.second.attributes.getValue("deviceId")
+            val pinned = PairingMemory[key]!!
+            val impostor = receiver(if (sameId) FakeAccessory(pin = "1234", id = r.acc.id) else FakeAccessory(pin = "1234", id = "EE:EE:EE:00:00:01".toByteArray()))
+            val c = ctx("1234").apply { reconnect = true }
+            val result = connect(reannounced(d, impostor, "0x4"), c)
+            assertTrue("$sameId $result", (result as? CastResult.Err)?.error is CastError.ReceiverChanged)
+            assertTrue(c.asked.isEmpty())
+            assertEquals(0, impostor.acc.pinStarts)
+            assertEquals(0, transientTries(impostor))
+            assertTrue(PairingMemory[key] === pinned)
+        }
+    }
+
+    /**
+     * A TV paired by code, then reset (another key) before the user starts a new cast: a new code is asked (only the TV
+     * in front of the user shows it), never a transient pairing, rather than a refusal on every cast until the app
+     * is killed.
+     */
+    @Test fun aTvReKeyedBetweenTwoCastsAsksForACode() = runBlocking {
+        val r = receiver(FakeAccessory(pin = "1234"))
+        val d = device(r, lg, "0x8")
+        pairedByCode(r, d)
+        val reset = receiver(FakeAccessory(pin = "1234", id = r.acc.id))
+        val c = ctx("1234")
+        val result = connect(reannounced(d, reset, "0x4"), c)
+        assertTrue(result.toString(), result is CastResult.Ok)
+        assertEquals(listOf(1), c.asked)
+        assertEquals(1, reset.acc.pinStarts)
+        assertEquals(0, transientTries(reset))
+        (result as CastResult.Ok).value.close()
+    }
+
+    /**
+     * AIRPLAY-2: a receiver that made us forget a TV paired by code (pair-verify refused, no code typed) gets no
+     * transient pairing on the next attempt either: a TV paired by code in this run always asks for a code.
+     */
+    @Test fun aForgottenTvPairedByCodeIsNeverPairedTransiently() = runBlocking {
+        val r = receiver(FakeAccessory(pin = "1234"))
+        val d = device(r, lg, "0x8")
+        pairedByCode(r, d)
+        val impostor = receiver(FakeAccessory(pin = "9999", id = r.acc.id))
+        impostor.acc.controllers.clear()
+        // Pair-verify refused (it does not know us): the key is forgotten, a code asked, the user leaves.
+        val first = connect(reannounced(d, impostor, "0x4"), ctx(null))
+        assertTrue(first.toString(), (first as? CastResult.Err)?.error is CastError.PairingCancelled)
+        assertTrue(PairingMemory[d.second.attributes.getValue("deviceId")] == null)
+        // Again (a reconnection, the user trying again): still a code, never the transient pairing.
+        val second = connect(reannounced(d, impostor, "0x4"), ctx(null))
+        assertTrue(second.toString(), (second as? CastResult.Err)?.error is CastError.PairingCancelled)
+        assertEquals(0, transientTries(impostor))
+    }
+
+    /** AIRPLAY-3: a connection dropped after the code's proof went out is not tried again with the same code. */
+    @Test fun aCodeIsNotTriedTwiceOnOneEntry() = runBlocking {
+        val r = receiver(FakeAccessory(pin = "1234"))
+        r.resetSetupState = 3
+        r.resetSetups = 1
+        val c = ctx("1234")
+        val result = connect(device(r, appleTv, "0x244"), c)
+        assertTrue(result.toString(), result is CastResult.Err)
+        assertEquals(1, proofs(r))
+        assertEquals(listOf(1), c.asked)
+    }
+
+    /** A connection dropped before the code was tried (the TV closed it while the code was typed): same code again. */
+    @Test fun aCodeIsTriedAgainWhenTheTvDroppedTheConnectionBeforeIt() = runBlocking {
+        val r = receiver(FakeAccessory(pin = "1234"))
+        r.resetSetupState = 1
+        r.resetSetups = 1
+        val c = ctx("1234")
+        val result = connect(device(r, appleTv, "0x244"), c)
+        assertTrue(result.toString(), result is CastResult.Ok)
+        assertEquals(1, proofs(r))
+        assertEquals(listOf(1), c.asked)
+        (result as CastResult.Ok).value.close()
+    }
+
+    /**
+     * AIRPLAY-1: a receiver that says the TV shows a code but offers only AirPlay 1 in clear is refused before any
+     * byte goes to it; one that asks for no code plays in clear, with no « Connexion chiffrée » step.
+     */
+    @Test fun plainPlayIsRefusedWhenTheTvAsksForACode() = runBlocking {
+        val r = receiver()
+        val c = ctx()
+        val result = connect(device(r, "0x11", "0x8"), c)
+        assertTrue(result.toString(), (result as? CastResult.Err)?.error is CastError.PairingFailed)
+        assertTrue(r.requests.isEmpty())
+        assertTrue(c.steps.isEmpty())
+
+        val plain = ctx()
+        val ok = connect(device(r, "0x11", "0x4"), plain)
+        assertTrue(ok.toString(), ok is CastResult.Ok)
+        assertTrue(plain.clear)
+        assertEquals(listOf(ConnectStep.Found), plain.steps)
+        (ok as CastResult.Ok).value.close()
     }
 
     @Test fun transientWhenNoCodeIsAsked() = runBlocking {

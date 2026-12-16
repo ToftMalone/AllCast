@@ -69,10 +69,19 @@ class DiscoveryEngine(
 
     // mDNS.
 
-    /** A datagram received from an mDNS responder. Returns what changed for the services (empty for junk). */
-    fun onMdnsPacket(data: ByteArray, length: Int = data.size, legacyUnicast: Boolean = false): List<ServiceEvent> {
+    /**
+     * A datagram received from an mDNS responder at [source] (null: unknown); [announced] says which announced
+     * addresses may be taken ([MdnsCache.ingest]). Returns what changed for the services (empty for junk).
+     */
+    fun onMdnsPacket(
+        data: ByteArray,
+        length: Int = data.size,
+        legacyUnicast: Boolean = false,
+        source: String? = null,
+        announced: (String) -> Boolean = { true },
+    ): List<ServiceEvent> {
         val m = DnsCodec.parse(data, length) ?: return emptyList()
-        return mdns.ingest(m, legacyUnicast)
+        return mdns.ingest(m, legacyUnicast, source, announced)
     }
 
     /** The datagrams of a browse query for Cast, AirPlay and RAOP, with the known answers. */
@@ -85,6 +94,13 @@ class DiscoveryEngine(
      */
     fun mdnsFollowUps(unicastResponse: Boolean = true, id: Int = 0, missing: Boolean = true): List<ByteArray> =
         mdns.followUps(unicastResponse, missing).takeIf { it.isNotEmpty() }?.let { Mdns.questions(it, id = id) } ?: emptyList()
+
+    /**
+     * The questions settling contested names ([MdnsCache.challengeQueries]): the holder's address and the datagram to
+     * ask it, straight and to the group.
+     */
+    fun mdnsChallenges(id: Int = 0): List<Pair<String, ByteArray>> =
+        mdns.challengeQueries().flatMap { (ip, q) -> Mdns.questions(listOf(q), id = id).map { ip to it } }
 
     // Samsung.
 

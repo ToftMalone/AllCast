@@ -50,6 +50,20 @@ object CastNotifications {
     const val OPEN_HOME = "home"
 
     /**
+     * Goes with [EXTRA_OPEN] in Allcast's own intents (the notification, the tile): another app that starts MainActivity
+     * cannot know it, so its [EXTRA_OPEN] is ignored. Random for each process, in memory only.
+     */
+    const val EXTRA_OPEN_TOKEN = "com.allcast.extra.OPEN_TOKEN"
+    val openToken: String = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    /** Adds the page to open, with this process's [openToken]. */
+    fun withPage(intent: Intent, page: String): Intent = intent.putExtra(EXTRA_OPEN, page).putExtra(EXTRA_OPEN_TOKEN, openToken)
+
+    /** The page [page] asks for when [token] is this process's own, else null (another app's intent, an old one). */
+    fun pageToOpen(page: String?, token: String?): String? =
+        page?.takeIf { token != null && java.security.MessageDigest.isEqual(token.toByteArray(), openToken.toByteArray()) }
+
+    /**
      * Creates the channel, or renames it in the current language (the phone's language may have changed since): on an
      * existing channel, Android updates only its name and description and keeps the user's settings.
      */
@@ -67,7 +81,7 @@ object CastNotifications {
         context, page.hashCode(),
         Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .apply { if (page != null) putExtra(EXTRA_OPEN, page) },
+            .apply { if (page != null) withPage(this, page) },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

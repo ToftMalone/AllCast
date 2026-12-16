@@ -339,6 +339,8 @@ class DeviceDiscovery(
             LanSockets.open(
                 lp?.interfaceName, bind = { socket -> n.bindSocket(socket) }, http = http, sink = sink,
                 tcp = { n.socketFactory.createSocket() },
+                // The Wi-Fi network's on-link prefixes: mDNS is read only from its own link (RFC 6762 §11).
+                linkAddresses = lp?.linkAddresses.orEmpty().map { it.address to it.prefixLength },
             )
         }
         runner.start(s, gateway, carry, open)

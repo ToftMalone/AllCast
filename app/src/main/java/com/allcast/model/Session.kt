@@ -82,8 +82,10 @@ sealed interface ProtocolOrigin {
 data class ConnectState(
     val deviceId: String,
     val protocol: Protocol,
-    /** 0 TV trouvée, 1 connexion sécurisée, 2 envoi de l’image, 3 done. */
+    /** 0 TV trouvée, 1 connexion chiffrée, 2 envoi de l’image, 3 done. */
     val step: Int,
+    /** The session is not encrypted (AirPlay 1): no « Connexion chiffrée » step is shown. */
+    val cleartext: Boolean = false,
 )
 
 /** A screen-mirroring session. */

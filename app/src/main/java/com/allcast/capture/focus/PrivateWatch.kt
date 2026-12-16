@@ -13,12 +13,22 @@ class PrivateWatch(private val ownPackage: String, private val releaseMs: Long =
 
     private var leftAt = Long.MIN_VALUE
     private var wasIn = false
+    private var last = State(null, false)
 
     /**
      * The state now, [visible] being the packages in sight (the one in front first when [front] is given) and
      * [privateSet] the private apps.
      */
-    fun update(visible: Set<String>, privateSet: Set<String>, nowMs: Long, front: String? = null): State {
+    fun update(visible: Set<String>, privateSet: Set<String>, nowMs: Long, front: String? = null): State =
+        compute(visible, privateSet, nowMs, front).also { last = it }
+
+    /**
+     * The apps in sight could not be read (usage access granted, the events not readable): the last state stands, so a
+     * private app's card stays on (fails closed) until a read says otherwise.
+     */
+    fun unread(): State = last
+
+    private fun compute(visible: Set<String>, privateSet: Set<String>, nowMs: Long, front: String?): State {
         val candidates = visible.filter { it != ownPackage && it in privateSet }
         val inFront = if (front != null && front in candidates) front else candidates.minOrNull()
         if (inFront != null) {
@@ -37,5 +47,6 @@ class PrivateWatch(private val ownPackage: String, private val releaseMs: Long =
     fun reset() {
         wasIn = false
         leftAt = Long.MIN_VALUE
+        last = State(null, false)
     }
 }

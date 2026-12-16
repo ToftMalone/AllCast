@@ -112,6 +112,8 @@ class ControlChannel(private val socket: Socket, readTimeoutMs: Int = 10_000) : 
     /** The RTSP session URI: `rtsp://<our address>/<session number>` (pyatv, OwnTone). */
     val sessionUri: String = "rtsp://${socket.localAddress.hostAddress}/${random.nextInt(Int.MAX_VALUE)}"
     val localAddress: InetAddress get() = socket.localAddress
+    /** The receiver's address (the session's other sockets take traffic from it only). */
+    val remoteAddress: InetAddress get() = socket.inetAddress
 
     init {
         socket.soTimeout = readTimeoutMs
@@ -271,15 +273,17 @@ class EventChannel(
  * answer some receivers never start. [clock] is our time as a 64-bit NTP timestamp: the wall clock by default; the
  * live screen answers with the monotonic clock its frames are stamped with ([MirrorClock]). [probe] sends requests
  * of our own, for receivers that wait for the sender to start the exchange (doubletake `mirror.go`
- * `sendNTPTimingProbes`, three requests 100 ms apart); their answers are ignored.
+ * `sendNTPTimingProbes`, three requests 100 ms apart); their answers are ignored. [peer]: the session's receiver,
+ * the only address answered (anything else on the network, or another app of the phone, gets nothing); null, any.
  */
 class TimingResponder(
     private val socket: DatagramSocket,
     private val clock: () -> Long = { ntp(System.currentTimeMillis()) },
+    private val peer: InetAddress? = null,
 ) : Closeable {
     /** A responder on [bind] (any address when null), any port. */
-    constructor(bind: InetAddress?, clock: () -> Long = { ntp(System.currentTimeMillis()) }) :
-        this(DatagramSocket(InetSocketAddress(bind, 0)), clock)
+    constructor(bind: InetAddress?, clock: () -> Long = { ntp(System.currentTimeMillis()) }, peer: InetAddress? = null) :
+        this(DatagramSocket(InetSocketAddress(bind, 0)), clock, peer)
 
     val port: Int get() = socket.localPort
     @Volatile private var closed = false
@@ -295,6 +299,7 @@ class TimingResponder(
                 try {
                     val p = DatagramPacket(buf, buf.size)
                     socket.receive(p)
+                    if (peer != null && p.address != peer) continue
                     val req = buf.copyOf(p.length)
                     if (req.size >= 2 && (req[1].toInt() and 0x7F) == 0x53) answers.incrementAndGet()
                     replyNtp(req, clock())?.let {

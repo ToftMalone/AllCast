@@ -1,15 +1,14 @@
 name: Release
 
-# Construit l'APK signé et publie une release GitHub avec l'APK en pièce jointe, quand :
-#  - un tag « vX.Y » est poussé, ou
-#  - le fichier .github/release-version change (son contenu est le tag à créer, ex. « v0.1 »).
+# Construit l'APK signé et publie une release GitHub avec l'APK en pièce jointe, quand le fichier
+# .github/release-version change sur main (son contenu est le tag à créer, ex. « v0.1 » ; la publication crée le tag).
+# Seule la branche main publie : un push ou un lancement manuel depuis une autre branche ne fait rien.
 #
 # Secrets requis (Settings > Secrets and variables > Actions) :
 #  KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
 on:
   push:
-    tags: ['v*']
-    branches: ['**']
+    branches: ['main']
     paths: ['.github/release-version']
   workflow_dispatch:
 
@@ -18,6 +17,7 @@ permissions:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -36,15 +36,19 @@ jobs:
       - name: Déterminer le tag
         id: tag
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then t="${{ github.ref_name }}"; else t="$(tr -d ' \n\r' < .github/release-version)"; fi
+          # Le tag n’est jamais collé tel quel dans le script par une expression : il est lu ici et doit être de la forme vX.Y (ou vX.Y.Z).
+          t="$(tr -d ' \n\r' < .github/release-version)"
+          [[ "$t" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::Tag invalide dans .github/release-version (attendu vX.Y)."; exit 1; }
           test -f ".github/release-notes/$t.md" || { echo "::error::Notes manquantes : .github/release-notes/$t.md"; exit 1; }
           echo "name=$t" >> "$GITHUB_OUTPUT"
 
       - name: Vérifier la version de l'app
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
         run: |
           # Le versionName de app/build.gradle.kts doit être le tag sans son « v » (v0.2 -> 0.2) : sinon l'APK publié
           # se croirait toujours en retard (ou en avance) sur la release, et la mise à jour intégrée tournerait en rond.
-          t="${{ steps.tag.outputs.name }}"
+          t="$TAG"
           v="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
           if [ -z "$v" ]; then echo "::error::versionName introuvable dans app/build.gradle.kts."; exit 1; fi
           if [ "$v" != "${t#v}" ]; then
@@ -72,6 +76,8 @@ jobs:
         run: ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest --no-daemon --refresh-dependencies
 
       - name: Construire l'APK signé
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
         run: |
           # Tout caractère qui n'est pas du base64 (espaces, retours à la ligne, guillemets, ``` collés avec le secret) est ignoré.
           # Diagnostic sans rien révéler de la clé : longueur, caractères écartés, début attendu « MII ».
@@ -87,7 +93,7 @@ jobs:
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          cp app/build/outputs/apk/release/app-release.apk "Allcast-${{ steps.tag.outputs.name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "Allcast-$TAG.apk"
           rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Publier la release

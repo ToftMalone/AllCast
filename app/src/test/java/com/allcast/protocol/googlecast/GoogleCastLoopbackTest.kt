@@ -105,7 +105,7 @@ class GoogleCastLoopbackTest {
         receiver.otherApp = "233637DE" to "YouTube"
         val ctx = Ctx()
         val c = connect(ctx)
-        assertEquals(listOf(ConnectStep.Found, ConnectStep.Secured), ctx.steps)
+        assertEquals(listOf(ConnectStep.Found, ConnectStep.Encrypted), ctx.steps)
         assertEquals(LinkState.Connected, c.link.value)
         // Discovery heard what ran before Allcast launched its app.
         assertEquals("abc", statuses.single().first)

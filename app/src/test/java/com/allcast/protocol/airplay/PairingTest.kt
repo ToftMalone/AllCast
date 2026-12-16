@@ -107,7 +107,8 @@ class PairingTest {
         try {
             PairVerify(me, Wire(impostor)).verify(keys)
             fail("impostor verified")
-        } catch (e: PairingException.NotPaired) {
+        } catch (e: PairingException.IdentityChanged) {
+            // Not « the TV forgot us » (NotPaired): another receiver answers with the paired TV's id.
             assertNotNull(e.message)
         }
     }

@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.ConnectState
 import com.allcast.MainViewModel
 import com.allcast.R
+import com.allcast.cast.ConnectStep
 import com.allcast.model.Protocol
 import com.allcast.ui.components.CircularSpinner
 import com.allcast.ui.components.CloseBar
@@ -102,7 +103,12 @@ fun ConnectingScreen(vm: MainViewModel, id: String) {
                 )
             }
             StepChecklist(
-                listOf(foundStepLabel(device?.kind), R.string.castflow_step_secure, R.string.castflow_step_image).mapIndexed { i, label ->
+                // Each label with the step it stands for (ConnectStep): a session in clear has no encryption step.
+                listOfNotNull(
+                    foundStepLabel(device?.kind) to ConnectStep.Found.ordinal,
+                    (R.string.castflow_step_encrypted to ConnectStep.Encrypted.ordinal).takeIf { state?.cleartext != true },
+                    R.string.castflow_step_image to ConnectStep.Sending.ordinal,
+                ).map { (label, i) ->
                     S(label) to when {
                         i < step -> StepState.Done
                         i == step -> StepState.Running

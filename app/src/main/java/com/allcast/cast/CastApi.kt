@@ -56,6 +56,16 @@ sealed class CastError(val retryable: Boolean, open val detail: String? = null) 
     data class Timeout(override val detail: String? = null) : CastError(true, detail)
     /** The connection dropped. */
     data class LinkLost(override val detail: String? = null) : CastError(true, detail)
+    /**
+     * Another device answers in the TV's place: its certificate or its pairing key is not the one the TV showed
+     * earlier in this cast. Never retried: the user starts a new cast deliberately.
+     */
+    data class ReceiverChanged(override val detail: String? = null) : CastError(false, detail)
+    /**
+     * The device's address is not on the phone's Wi-Fi (loopback, the phone itself, another network): nothing is sent
+     * there, so that nothing leaves the local network.
+     */
+    data class NotOnLan(override val detail: String? = null) : CastError(false, detail)
     /** Android 17's local network access is not granted. */
     data object LocalNetworkDenied : CastError(false)
     /** The phone is not on Wi-Fi (no address to serve from). */
@@ -70,8 +80,12 @@ sealed class CastError(val retryable: Boolean, open val detail: String? = null) 
 enum class ConnectStep {
     /** 0 « TV trouvée »: the device answered. */
     Found,
-    /** 1 « Connexion sécurisée »: the session is set up (TLS, pairing, the receiver app launched). */
-    Secured,
+    /**
+     * 1 « Connexion chiffrée »: the session is set up and encrypted (TLS, HAP pairing, the receiver app launched).
+     * Encrypted, not authenticated: a receiver's self-signed certificate proves no identity. A session in clear
+     * ([CastContext.cleartext]) has no such step.
+     */
+    Encrypted,
     /** 2 « Envoi de l’image »: the stream is starting. */
     Sending,
 }
@@ -124,6 +138,25 @@ interface CastContext {
     fun progress(step: ConnectStep)
 
     /**
+     * The session will not be encrypted (AirPlay 1's plain HTTP): « Connexion en cours » leaves out its
+     * « Connexion chiffrée » step ([ConnectStep.Encrypted]). Call it before reporting a step past [ConnectStep.Found].
+     */
+    fun cleartext() {}
+
+    /**
+     * The receiver's identity this connection must find ([CastConnection.peerIdentity]), null when any will do: a
+     * reconnection of a cast passes the one its first connection met, so a different device answering at the TV's
+     * address (or at the address discovery moved it to) ends in [CastError.ReceiverChanged]. Memory only.
+     */
+    val expectedPeer: String? get() = null
+
+    /**
+     * This connection reconnects a cast that ran (the link was lost), not a cast the user starts: a receiver that is
+     * not the one paired earlier in this run is then refused, never paired anew (AirPlay's code).
+     */
+    val reconnecting: Boolean get() = false
+
+    /**
      * Shows the code screen and suspends until the user types the 4 digits shown on the TV; null when they leave it.
      * [attempt] is 1 at first, 2+ after a wrong code (the screen says so).
      */
@@ -153,6 +186,12 @@ interface CastNetwork {
 
     /** Puts [socket] (not connected yet) on the network. */
     fun bind(socket: java.net.DatagramSocket)
+
+    /**
+     * The network's own addresses and their prefix lengths (LinkProperties.linkAddresses): what is on-link. Empty
+     * when unknown.
+     */
+    val linkAddresses: List<Pair<java.net.InetAddress, Int>> get() = emptyList()
 }
 
 /** Whether the link to the device is up. */
@@ -199,6 +238,12 @@ interface CastConnection {
     val protocol: Protocol
     val capabilities: ConnectionCapabilities
     val link: StateFlow<LinkState>
+
+    /**
+     * What identifies the receiver this connection reached (the SHA-256 of its TLS certificate, in hex), null when the
+     * protocol has nothing of the kind. Kept for the life of the cast only ([CastContext.expectedPeer]).
+     */
+    val peerIdentity: String? get() = null
 
     /**
      * Starts mirroring [source]: call [MirrorSource.open] with what the receiver takes, then subscribe to

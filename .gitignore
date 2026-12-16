@@ -6,7 +6,15 @@ local.properties
 .DS_Store
 .kotlin/
 captures/
+# Clés de signature et leurs exports (ex. allcast.jks.base64) : jamais dans le dépôt.
 *.jks
+*.jks.*
 *.keystore
+*.keystore.*
+*.base64
+*.p12
+*.pfx
+keystore.properties
+secrets.txt
 /screenshots/
 /.claude/worktrees/

@@ -15,6 +15,8 @@
     <string name="cast_error_no_wifi">Connect the phone to Wi-Fi</string>
     <string name="cast_error_capture">The screen capture could not start</string>
     <string name="cast_error_failed">The cast did not work</string>
+    <string name="cast_error_receiver_changed">Another device answered in the TV’s place. Start a new cast if this is your TV.</string>
+    <string name="cast_error_not_on_lan">The TV’s address is not on the local network</string>
     <!-- Notification texts (with settings_notif_* in strings_settings.xml). -->
     <string name="cast_notif_connecting">Connecting…</string>
     <string name="cast_notif_lost">Connection to %1$s lost</string>

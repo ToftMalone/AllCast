@@ -8,6 +8,8 @@
     <string name="update_error_generic">unexpected error</string>
     <string name="update_check_failed">Check failed: %1$s</string>
     <string name="update_wrong_sha256">Wrong SHA-256 fingerprint: file corrupt or tampered with</string>
+    <string name="update_too_big">The file is larger than the release GitHub announced: it was not installed</string>
+    <string name="update_not_this_app">This file is not an Allcast update: it was not installed</string>
     <string name="update_download_failed">Download failed: %1$s</string>
     <string name="update_install_failed">Installation failed: %1$s</string>
     <string name="update_install_cancelled">Installation canceled</string>

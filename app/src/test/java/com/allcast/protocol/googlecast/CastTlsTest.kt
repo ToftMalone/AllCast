@@ -94,4 +94,56 @@ class CastTlsTest {
         // A fresh connection pins afresh: nothing is remembered.
         CastTls.PinnedForConnection().checkServerTrusted(arrayOf(certB), "EC")
     }
+
+    /** AND-1: a reconnection of the cast expects the certificate its first connection met, and only that one. */
+    @Test fun aReconnectionRefusesAnotherCertificate() {
+        val a = keystore("a")
+        val b = keystore("b")
+        assumeTrue("keytool unavailable", a != null && b != null)
+        val certA = a!!.getCertificate("cast") as X509Certificate
+        val certB = b!!.getCertificate("cast") as X509Certificate
+        val tm = CastTls.PinnedForConnection(expected = CastTls.fingerprint(certA))
+        tm.checkServerTrusted(arrayOf(certA), "EC")
+        val other = CastTls.PinnedForConnection(expected = CastTls.fingerprint(certA))
+        try {
+            other.checkServerTrusted(arrayOf(certB), "EC")
+            throw AssertionError("another certificate was accepted")
+        } catch (_: CertificateException) {
+        }
+        assertTrue(other.mismatch)
+        assertEquals(64, CastTls.fingerprint(certA).length)
+        assertTrue(CastTls.fingerprint(certA) != CastTls.fingerprint(certB))
+    }
+
+    /** Over real TLS: the first connection reports the certificate's hash, a reconnection with another fails as such. */
+    @Test fun openReportsTheCertificateAndRefusesAnotherOnReconnection() {
+        val ks = keystore("receiver")
+        assumeTrue("keytool unavailable", ks != null)
+        assumeTrue("Conscrypt installed by Robolectric", SSLContext.getDefault().provider.name == "SunJSSE")
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, "changeit".toCharArray()) }
+        val ctx = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
+        val server = ctx.serverSocketFactory.createServerSocket(0, 4, InetAddress.getLoopbackAddress()) as SSLServerSocket
+        Thread({
+            while (true) {
+                val s = runCatching { server.accept() }.getOrNull() ?: return@Thread
+                Thread({ runCatching { (s as javax.net.ssl.SSLSocket).startHandshake(); s.getInputStream().read() }; runCatching { s.close() } }).apply { isDaemon = true; start() }
+            }
+        }, "tls-receiver").apply { isDaemon = true; start() }
+        try {
+            val cert = CastTls.fingerprint(ks!!.getCertificate("cast") as X509Certificate)
+            val first = CastTls.open("127.0.0.1", server.localPort)
+            assertEquals(cert, first.peerCertificate)
+            first.close()
+            CastTls.open("127.0.0.1", server.localPort, expected = cert).close()
+            val wrong = "00".repeat(32)
+            try {
+                CastTls.open("127.0.0.1", server.localPort, expected = wrong).close()
+                throw AssertionError("another certificate was accepted on a reconnection")
+            } catch (e: CastTls.ReceiverChangedException) {
+                assertTrue(CastTls.error(e) is com.allcast.cast.CastError.ReceiverChanged)
+            }
+        } finally {
+            server.close()
+        }
+    }
 }

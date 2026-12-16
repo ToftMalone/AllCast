@@ -100,6 +100,7 @@ class AirPlayConnection internal constructor(
     /**
      * The `unhandledURLRequest`s already acted on in this session ([UnhandledUrl.key]): the receiver gets no
      * `unhandledURLResponse` and may send one again, and a repeat of the queue's request must not judge `/play`.
+     * Hashes ([UnhandledUrl.key]), [UNHANDLED_SEEN_MAX] at most.
      */
     private val unhandledSeen: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /**
@@ -156,7 +157,9 @@ class AirPlayConnection internal constructor(
         fun ignore(why: String) = log.line(CastJournal.Step.Status, CastJournal.Outcome.Ok, "unhandledURL for $what ignored: $why")
         // Sent before /play was answered, or sent again: it answers the queue's item, not /play.
         if (switching) return ignore("/play not answered yet")
-        if (!unhandledSeen.add(UnhandledUrl.key(command))) return ignore("a repeat")
+        // At most UNHANDLED_SEEN_MAX remembered: past that, every further one counts as a repeat (a receiver
+        // that sends them without end must not grow the session's memory).
+        if (unhandledSeen.size >= UNHANDLED_SEEN_MAX || !unhandledSeen.add(UnhandledUrl.key(command))) return ignore("a repeat")
         proof?.let { it.unhandled(what); return }
         ignore("nothing of Allcast's waits for it")
     }
@@ -655,6 +658,8 @@ class AirPlayConnection internal constructor(
 
     companion object {
         const val POLL_MS = 1000L
+        /** The most `unhandledURLRequest`s a session remembers ([UnhandledUrl.key]). */
+        const val UNHANDLED_SEEN_MAX = 64
 
         /**
          * HLS segment length on TVs built on a third-party AirPlay receiver (Philips, Sony, TCL, LG…): 4 s. Their

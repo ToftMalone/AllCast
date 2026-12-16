@@ -47,7 +47,7 @@
     <string name="help_airplay_code_2">A wrong code is refused: type the one shown on the TV again. No code on the TV? Check that its AirPlay setting lets this phone in, then start again.</string>
     <string name="help_delay_title">Live or “15 to 20 s behind”</string>
     <string name="help_delay_1">Live protocols follow the phone closely: about a tenth of a second with Google Cast (as seen on a Freebox Player Pop), and AirPlay’s own screen mirroring is live too.</string>
-    <string name="help_delay_2">Some AirPlay TVs only take a video stream: the TV then shows the screen 15 to 20 s late. It suits photos and slides, not games or typing. Allcast uses it only when no live protocol works.</string>
+    <string name="help_delay_2">Some AirPlay TVs only take a video stream: the TV then shows the screen 15 to 20 s late. It suits photos and slides, not games or typing. Allcast uses it only when no live protocol works. Unlike the live screen, this stream is not encrypted on the Wi-Fi: on a shared or open network, prefer the live screen.</string>
     <string name="help_locked_title">When the phone locks</string>
     <string name="help_locked_1">While the phone is locked or its screen is off, the TV gets no new picture.</string>
     <string name="help_locked_2_new">On Android 15 and later, Android may end the screen capture as soon as the phone locks: the cast then stops, and Allcast says so. Start it again once unlocked. During a cast, the “Screen always on” setting, on by default, keeps the screen from going off.</string>
@@ -68,7 +68,7 @@
     <string name="help_single_app_3_old">This phone runs an Android version older than 14: only the whole screen can be shared.</string>
     <string name="help_private_apps_title">Private apps</string>
     <string name="help_private_apps_1">In Settings, choose apps you never want on the TV: messages, bank, photos… While one of them is in front during a whole-screen cast, the TV shows “Private app hidden” and says that an app marked private is open, without naming it; only your phone names it. Its sound stays off.</string>
-    <string name="help_private_apps_2">Allcast needs usage access to know which app is in front. The very first moment of an app may still reach the TV before it is hidden, and so can its notifications while you are in another app; Android’s recent apps screen can show its last picture.</string>
+    <string name="help_private_apps_2">Allcast needs usage access to know which app is in front. The very first moment of an app may still reach the TV before it is hidden, and so can its notifications while you are in another app; Android’s recent apps screen can show its last picture. Apps of a work profile or of the Private Space are not seen.</string>
     <string name="help_private_apps_3">With “A single app”, nothing else is captured, so this setting does not apply.</string>
     <string name="help_keeps_title">What Allcast keeps</string>
     <string name="help_keeps_1">No device: no saved TV, no favorite, no history. The list is made anew each time, and the protocol you pick is forgotten once the TV is deselected. Only the app’s own settings are kept (theme, quality, private apps…).</string>

@@ -41,17 +41,78 @@ data class UpdateInfo(
     val sha256: String?,
 )
 
-private val NotesBlock = Regex("""<!--\s*([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)?)[ \t]*\r?\n(.*?)-->""", RegexOption.DOT_MATCHES_ALL)
+/** The opening line of a translation block: `<!-- fr` and its line break. */
+private val NotesOpener = Regex("""<!--\s*([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)?)[ \t]*\r?\n""")
+
+/** A translation block of a release body: [range] from `<!--` to `-->` included, [text] between its lines. */
+private class NotesBlock(val range: IntRange, val language: String, val text: String)
+
+/**
+ * The translation blocks of [body], in one pass: each opener looks for its `-->` once, from where it is, and the
+ * search goes on after it; an opener with none closes nothing, nor can any after it (no rescan to the end per opener).
+ */
+private fun notesBlocks(body: String): List<NotesBlock> {
+    val blocks = ArrayList<NotesBlock>()
+    var from = 0
+    while (from < body.length) {
+        val m = NotesOpener.find(body, from) ?: break
+        val start = m.range.last + 1
+        val end = body.indexOf("-->", start)
+        if (end < 0) break
+        blocks += NotesBlock(m.range.first..end + 2, m.groupValues[1], body.substring(start, end))
+        from = end + 3
+    }
+    return blocks
+}
 
 /**
  * Release notes in the phone's language. A release body is written in English, with each translation hidden in an
  * HTML comment that GitHub does not show: `<!-- fr` on its own line, the French notes, then `-->`.
  */
 fun localizedNotes(body: String, language: String = java.util.Locale.getDefault().language): String {
-    NotesBlock.findAll(body).firstOrNull { it.groupValues[1].substringBefore('-').equals(language, true) }
-        ?.let { return it.groupValues[2].trim() }
-    return body.replace(NotesBlock, "").trim()
+    val blocks = notesBlocks(body)
+    blocks.firstOrNull { it.language.substringBefore('-').equals(language, true) }?.let { return it.text.trim() }
+    if (blocks.isEmpty()) return body.trim()
+    return buildString {
+        var at = 0
+        blocks.forEach { append(body, at, it.range.first); at = it.range.last + 1 }
+        append(body, at, body.length)
+    }.trim()
 }
+
+/** [this] whole as UTF-8 text, refused (IOException) past [maxBytes]: GitHub's answers are read with a cap. */
+internal fun java.io.InputStream.readTextCapped(maxBytes: Int): String {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        if (out.size() + n > maxBytes) throw IOException("answer over $maxBytes bytes")
+        out.write(buf, 0, n)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
+/**
+ * Whether a downloaded APK may update this app (before it is handed to the installer, which checks the same again):
+ * the same [ourPackage], a [versionCode] above [ourVersionCode], and signed by the installed app's certificates
+ * ([ourSigners], SHA-256 hex): its own signers the same set, or one signer whose rotation history holds ours.
+ * [signers] null: Android gave no certificates for the file; the installer decides (it refuses another signer).
+ */
+fun apkMayUpdate(
+    packageName: String?, versionCode: Long, signers: Set<String>?, history: Set<String>?,
+    ourPackage: String, ourVersionCode: Long, ourSigners: Set<String>,
+): ApkVerdict = when {
+    packageName != ourPackage -> ApkVerdict.OtherApp
+    versionCode <= ourVersionCode -> ApkVerdict.NotNewer
+    signers == null -> ApkVerdict.Ok
+    ourSigners.isEmpty() -> ApkVerdict.OtherSigner
+    signers == ourSigners -> ApkVerdict.Ok
+    signers.size == 1 && ourSigners.size == 1 && history.orEmpty().containsAll(ourSigners) -> ApkVerdict.Ok
+    else -> ApkVerdict.OtherSigner
+}
+
+enum class ApkVerdict { Ok, OtherApp, NotNewer, OtherSigner }
 
 /** One published release, for the changelog. */
 data class ReleaseNote(val tag: String, val publishedAt: String, val notes: String)
@@ -87,7 +148,7 @@ fun isNewerVersion(remote: String, local: String): Boolean {
 class GitHubAnswer(val code: Int) : IOException("GitHub answered HTTP $code")
 
 /** The downloaded file is not the release (its fingerprint, its size): [message] says so in the phone's language. */
-class RejectedApk(message: String) : IOException(message)
+class RejectedApk(message: String, val detail: String? = null) : IOException(message)
 
 /**
  * Why a request to GitHub failed, in a few words in the phone's language: no network, GitHub silent, its rate limit,
@@ -124,7 +185,7 @@ open class AppUpdater(
 
     /** What failed ([what]: "check", "download"…) in a few words for the screen; the exception goes to the log. */
     fun failure(what: String, e: Throwable): String {
-        log("$what: ${e.javaClass.simpleName}: ${e.message}")
+        log("$what: ${e.javaClass.simpleName}: ${(e as? RejectedApk)?.detail ?: e.message}")
         return updateFailureReason(e)
     }
 
@@ -133,14 +194,19 @@ open class AppUpdater(
         val o = JSONObject(json)
         if (o.optBoolean("draft") || o.optBoolean("prerelease")) return null
         val tag = o.getString("tag_name")
+        // A version number only: the tag goes into the journal and the UI, never into a path.
+        if (!ReleaseTag.matches(tag)) return null
         val assets = o.optJSONArray("assets") ?: return null
         val apk = (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.getString("name").endsWith(".apk", true) } ?: return null
         val url = apk.getString("browser_download_url")
         // Only ever download from this repository's releases.
         if (!url.startsWith("https://github.com/$repo/releases/download/")) return null
+        // GitHub announces each asset's SHA-256: without it the download could not be checked, so it is not offered.
+        val sha256 = apk.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
+            ?.takeIf { Sha256Hex.matches(it) } ?: return null
         return UpdateInfo(
             version = tag.removePrefix("v"), tag = tag, notes = localizedNotes(o.optString("body")), apkUrl = url, sizeBytes = apk.optLong("size"),
-            sha256 = apk.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:"),
+            sha256 = sha256,
         ).takeIf { isNewerVersion(tag, currentVersion) }
     }
 
@@ -161,7 +227,7 @@ open class AppUpdater(
         c.setRequestProperty("User-Agent", "Allcast/$currentVersion")
         try {
             if (c.responseCode != 200) throw GitHubAnswer(c.responseCode)
-            parseReleases(c.inputStream.bufferedReader().readText())
+            parseReleases(c.inputStream.use { it.readTextCapped(MaxListBytes) })
         } finally {
             c.disconnect()
         }
@@ -182,7 +248,7 @@ open class AppUpdater(
                 try {
                     when (c.responseCode) {
                         404 -> null // no release published yet
-                        200 -> parse(c.inputStream.bufferedReader().readText())
+                        200 -> parse(c.inputStream.use { it.readTextCapped(MaxAnswerBytes) })
                         else -> throw GitHubAnswer(c.responseCode)
                     }
                 } finally {
@@ -224,7 +290,7 @@ open class AppUpdater(
         val file = try {
             withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
-                val out = File(dir, "Allcast-${info.tag}.apk")
+                val out = File(dir, "update.apk")
                 val c = URL(info.apkUrl).openConnection() as HttpURLConnection
                 c.connectTimeout = 10_000; c.readTimeout = 20_000
                 c.setRequestProperty("User-Agent", "Allcast/$currentVersion")
@@ -242,8 +308,10 @@ open class AppUpdater(
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 o.write(buf, 0, n); digest.update(buf, 0, n); done += n
-                                // An APK far bigger than announced is not the release: stop before it fills the storage.
-                                if (done > MaxApkBytes) throw RejectedApk(S(R.string.update_wrong_sha256))
+                                // An APK bigger than GitHub announced is not the release: stop before it fills the storage.
+                                if (info.sizeBytes > 0 && done > info.sizeBytes || done > MaxApkBytes) {
+                                    throw RejectedApk(S(R.string.update_too_big), "APK larger than announced: over $done bytes")
+                                }
                                 val now = System.nanoTime()
                                 if (total > 0 && now - lastEmit > 100_000_000L) {
                                     lastEmit = now; _state.value = UpdateState.Downloading(info, (done.toFloat() / total).coerceIn(0f, 1f))
@@ -257,6 +325,10 @@ open class AppUpdater(
                 val hex = digest.digest().joinToString("") { "%02x".format(it) }
                 if (info.sha256 != null && !info.sha256.equals(hex, true)) {
                     out.delete(); throw RejectedApk(S(R.string.update_wrong_sha256))
+                }
+                val verdict = verify(out)
+                if (verdict != ApkVerdict.Ok) {
+                    out.delete(); throw RejectedApk(S(R.string.update_not_this_app), "APK refused: $verdict")
                 }
                 out
             }
@@ -294,6 +366,27 @@ open class AppUpdater(
     }
 
     private var pending: Pair<File, UpdateInfo>? = null
+
+    /** What the downloaded [apk] is ([apkMayUpdate]): this app, newer, from the same signer. */
+    @Suppress("DEPRECATION")
+    internal open fun verify(apk: File): ApkVerdict {
+        val pm = context.packageManager
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val theirs = pm.getPackageArchiveInfo(apk.path, flags) ?: return ApkVerdict.OtherApp
+        val ours = pm.getPackageInfo(context.packageName, flags)
+        fun sha(sigs: Array<android.content.pm.Signature>?): Set<String>? = sigs?.mapTo(HashSet()) { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+        val info = theirs.signingInfo
+        if (info == null) log("verify: no certificates read from the APK, the installer checks its signer")
+        return apkMayUpdate(
+            packageName = theirs.packageName, versionCode = theirs.longVersionCode,
+            signers = info?.let { sha(it.apkContentsSigners) },
+            history = info?.takeUnless { it.hasMultipleSigners() }?.let { sha(it.signingCertificateHistory) },
+            ourPackage = context.packageName, ourVersionCode = ours.longVersionCode,
+            ourSigners = sha(ours.signingInfo?.apkContentsSigners).orEmpty(),
+        )
+    }
 
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
@@ -381,6 +474,14 @@ open class AppUpdater(
     companion object {
         const val CheckEveryMs = 6 * 3_600_000L
         const val MaxApkBytes = 400L * 1024 * 1024
+
+        /** A release tag: a version number (`v1.2`, `1.2.3`), nothing that could reach a path or a URL. */
+        val ReleaseTag = Regex("^v?[0-9]+(\\.[0-9]+)*$")
+        private val Sha256Hex = Regex("^[0-9a-fA-F]{64}$")
+
+        /** Caps on GitHub's JSON answers: the latest release, and the list of 50 for the changelog. */
+        const val MaxAnswerBytes = 1 shl 20
+        const val MaxListBytes = 4 shl 20
     }
 }
 

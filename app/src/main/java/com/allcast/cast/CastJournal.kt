@@ -151,4 +151,6 @@ val CastError.code: String
         CastError.NoWifi -> "NoWifi"
         is CastError.CaptureFailed -> "CaptureFailed"
         is CastError.Failed -> "Failed"
+        is CastError.ReceiverChanged -> "ReceiverChanged"
+        is CastError.NotOnLan -> "NotOnLan"
     }

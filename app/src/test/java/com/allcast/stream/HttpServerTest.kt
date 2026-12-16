@@ -225,4 +225,94 @@ class HttpServerTest {
         assertEquals(MimeTypes.HLS_PLAYLIST, r.header("Content-Type"))
         assertEquals("no-cache", r.header("Cache-Control"))
     }
+
+    /** A request with a body is answered then its connection closed, the body never waited for (it may never come). */
+    @Test fun aRequestBodyIsNeverWaitedFor() {
+        connect().use { s ->
+            s.getOutputStream().write(raw("/0123456789abcdef/x", "POST", mapOf("Content-Length" to "1000000")))
+            val input = BufferedInputStream(s.getInputStream())
+            val r = read(input)
+            assertEquals(403, r.status)
+            assertEquals("close", r.header("Connection"))
+            assertEquals(-1, input.read())
+        }
+        connect().use { s ->
+            s.getOutputStream().write(raw(url("video.mp4"), "GET", mapOf("Transfer-Encoding" to "chunked", "Range" to "bytes=0-3")))
+            val input = BufferedInputStream(s.getInputStream())
+            assertEquals(206, read(input).status)
+            assertEquals(-1, input.read())
+        }
+    }
+
+    /** A head sent a byte at a time keeps its place no longer than the head's deadline. */
+    @Test fun aSlowHeadIsCutAtItsDeadline() {
+        val slow = HttpServer(InetAddress.getLoopbackAddress(), headerTimeoutMs = 300)
+        assertTrue(slow.start())
+        try {
+            Socket(InetAddress.getLoopbackAddress(), slow.port).use { s ->
+                s.soTimeout = 5000
+                val t0 = System.nanoTime()
+                val out = s.getOutputStream()
+                // A byte every 100 ms (well within the per-read timeout), the head never ending: closed at its deadline.
+                runCatching { repeat(6) { out.write('G'.code); out.flush(); Thread.sleep(100) } }
+                assertTrue(runCatching { s.getInputStream().read() < 0 }.getOrDefault(true))
+                assertTrue((System.nanoTime() - t0) / 1_000_000 < 3_000)
+            }
+        } finally {
+            slow.close()
+        }
+    }
+
+    /**
+     * One host cannot hold every place: past maxPerClient, its oldest idle connection is closed for the new one, and a
+     * request still gets answered.
+     */
+    @Test fun oneHostCannotHoldEveryPlace() {
+        val idle = (1..20).map { connect() }
+        try {
+            Thread.sleep(200)
+            // The newest connection is served.
+            assertEquals(200, request(url("video.mp4")).status)
+            // The oldest idle ones were closed to make room (8 per address at most).
+            val closed = idle.count { s ->
+                s.soTimeout = 300
+                try { s.getInputStream().read() < 0 } catch (e: java.net.SocketTimeoutException) { false } catch (e: java.io.IOException) { true }
+            }
+            assertTrue("$closed closed", closed in 12..13)
+        } finally {
+            idle.forEach { it.close() }
+        }
+    }
+
+    /**
+     * LS-1: a stray request (no lease, or a lease for another peer) gets one 403 and its connection closes, so a host
+     * that pipelines requests without reading the answers cannot keep a connection stuck in write().
+     */
+    @Test fun aStrayRequestClosesItsConnection() {
+        connect().use { s ->
+            val input = BufferedInputStream(s.getInputStream())
+            s.getOutputStream().write(raw("/", "GET", emptyMap()) + raw("/", "GET", emptyMap()))
+            val r = read(input)
+            assertEquals(403, r.status)
+            assertEquals("close", r.header("Connection"))
+            assertEquals(-1, input.read())
+        }
+    }
+
+    /** A lease made for a peer answers that address only: another host that knows the token gets a 403. */
+    @Test fun aLeaseForAPeerAnswersItOnly() {
+        val forOther = server.lease(InetAddress.getByName("192.0.2.7"))
+        forOther.publish("x", BytesResource(byteArrayOf(1), "application/octet-stream"))
+        assertEquals(403, request("/${forOther.token}/x").status)
+        val forUs = server.lease(InetAddress.getLoopbackAddress())
+        forUs.publish("x", BytesResource(byteArrayOf(1), "application/octet-stream"))
+        assertEquals(200, request("/${forUs.token}/x").status)
+        assertTrue(HttpServer.sameHost(InetAddress.getByName("::ffff:192.0.2.7"), InetAddress.getByName("192.0.2.7")))
+    }
+
+    /** A method is a short word: anything else is a bad request. */
+    @Test fun aLongMethodIsABadRequest() {
+        assertEquals(400, request(url("video.mp4"), "X".repeat(200)).status)
+        assertEquals(400, request(url("video.mp4"), "G\u0001T").status)
+    }
 }

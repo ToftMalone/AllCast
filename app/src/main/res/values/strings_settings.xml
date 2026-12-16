@@ -96,7 +96,7 @@
     </plurals>
     <string name="settings_private_sub_access">Needs usage access, to know which app is in front</string>
     <string name="settings_private_intro_title">Hidden on the TV</string>
-    <string name="settings_private_intro_body">While you cast the whole screen, the TV shows “Private app hidden” instead of these apps, and their sound stays off. The very first moment after one opens may still reach the TV, and Android’s recent apps screen can show its last picture. Allcast keeps only this list, on this phone.</string>
+    <string name="settings_private_intro_body">While you cast the whole screen, the TV shows “Private app hidden” instead of these apps, and their sound stays off. The very first moment after one opens may still reach the TV, and Android’s recent apps screen can show its last picture. Apps of a work profile or of the Private Space are not seen. Allcast keeps only this list, on this phone.</string>
     <string name="settings_private_single_app">Not needed when you cast a single app: only that app goes to the TV.</string>
     <string name="settings_private_access_title">Usage access needed</string>
     <string name="settings_private_access_body">Without it, Allcast cannot tell which app is in front and hides nothing. It reads nothing else and keeps nothing.</string>

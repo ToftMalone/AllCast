@@ -11,8 +11,11 @@ import com.allcast.model.Protocol
  * Deterministic: the same sightings give the same devices, whatever their order.
  *
  * Merge keys, strongest first:
- * 1. a MAC address a protocol publishes (Samsung `wifiMac`, AirPlay `deviceid`, the hex of a `_raop` name);
+ * 1. a MAC address a protocol publishes (Samsung `wifiMac`, AirPlay `deviceid`, the hex of a `_raop` name), unless the
+ *    two sightings' IPv4 addresses are known and have none in common: a MAC is only what a TXT record says, and anyone
+ *    on the network can publish another device's (two cards then, never one card pointing at the copy);
  * 2. an IPv4 address, except the gateway's ([gatewayIp]: the box that routes the network is never merged by address);
+ * neither key joins two groups in which one source sees the device at two different addresses;
  * 3. for a Wi-Fi Direct peer (which has no IP address), only a confident link to one device: its P2P address equal to
  *    a MAC of the device, or that MAC with the locally-administered bit (0x02 of the first octet) flipped; or, when the
  *    names also match ([Names.normalize]), the same address but for the last octet 1 or 2 apart. A peer that
@@ -37,13 +40,36 @@ object DeviceMerger {
     fun merge(sightings: List<Sighting>, gatewayIp: String? = null): List<Device> {
         val s = sightings.sortedWith(compareBy({ it.source }, { it.key }))
         val uf = UnionFind(s.size)
+        // Per group (by its root): the address each source sees it at. One source never sees one screen at two
+        // addresses: two groups that disagree on one are two devices, whatever MAC or address joins them (an instance
+        // announcing a TV's address next to its own, a MAC copied from a TXT record).
+        val hosts = Array(s.size) { mapOf(s[it].source to s[it].host) }
+        fun join(a: Int, b: Int) {
+            val ra = uf.find(a)
+            val rb = uf.find(b)
+            if (ra == rb) return
+            val ha = hosts[ra]
+            val hb = hosts[rb]
+            if (ha.any { (source, host) -> hb[source].let { it != null && it != host } }) return
+            uf.union(ra, rb)
+            hosts[uf.find(ra)] = ha + hb
+        }
 
-        val byMac = HashMap<String, Int>()
-        val byIp = HashMap<String, Int>()
+        val byMac = HashMap<String, MutableList<Int>>()
+        val byIp = HashMap<String, MutableList<Int>>()
         s.forEachIndexed { i, x ->
             if (x.source == Source.Miracast) return@forEachIndexed
-            for (m in x.macs) byMac.putIfAbsent(m, i)?.let { uf.union(it, i) }
-            for (ip in x.ipv4) if (ip != gatewayIp) byIp.putIfAbsent(ip, i)?.let { uf.union(it, i) }
+            for (m in x.macs) {
+                val same = byMac.getOrPut(m) { ArrayList() }
+                for (j in same) if (!disjoint(s[j].ipv4, x.ipv4)) join(j, i)
+                same += i
+            }
+            for (ip in x.ipv4) {
+                if (ip == gatewayIp) continue
+                val same = byIp.getOrPut(ip) { ArrayList() }
+                for (j in same) join(j, i)
+                same += i
+            }
         }
 
         // Wi-Fi Direct peers: against the groups formed so far by the LAN sightings.
@@ -106,17 +132,34 @@ object DeviceMerger {
         )
     }
 
-    /** One endpoint from the sightings of one protocol, the first (in [Source] order) giving the address. */
+    /** Both sets known and nothing in common. */
+    private fun disjoint(a: Set<String>, b: Set<String>) = a.isNotEmpty() && b.isNotEmpty() && a.none { it in b }
+
+    /**
+     * One endpoint from the sightings of one protocol, the first source (in [Source] order) giving the address: of its
+     * sightings (all at one address, see [merge]), the strictest ([strictness]), so that a weaker copy (no PIN, no
+     * pairing) never decides how Allcast connects. Its attributes win over the others'.
+     */
     private fun endpoint(protocol: Protocol, xs: List<Sighting>): Endpoint {
-        val main = xs.first()
+        val first = xs.first().source
+        val main = xs.filter { it.source == first }.sortedByDescending(::strictness).first()
+        val ordered = listOf(main) + (xs - main)
         return Endpoint(
             protocol = protocol,
             host = main.host,
             port = main.port,
             capabilities = xs.flatMap { it.capabilities }.toSet(),
             needsPin = xs.any { it.needsPin },
-            attributes = xs.reversed().fold(emptyMap()) { acc, x -> acc + x.attributes },
+            attributes = ordered.reversed().fold(emptyMap()) { acc, x -> acc + x.attributes },
         )
+    }
+
+    /** How much a sighting asks of Allcast: a PIN, then AirPlay's HAP pairing (features bit 38, 43, 46 or 48). */
+    private fun strictness(x: Sighting): Int {
+        val features = x.attributes["features"]?.removePrefix("0x")
+            ?.let { runCatching { java.lang.Long.parseUnsignedLong(it, 16) }.getOrNull() } ?: 0L
+        val hap = listOf(38, 43, 46, 48).any { features and (1L shl it) != 0L }
+        return (if (x.needsPin) 2 else 0) + (if (hap) 1 else 0)
     }
 
     /**

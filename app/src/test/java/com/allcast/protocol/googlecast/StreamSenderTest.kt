@@ -68,6 +68,49 @@ class StreamSenderTest {
         assertTrue(sent.isEmpty())
     }
 
+    /**
+     * CAST-03: NACKs that ask for everything again and again (before any round trip is measured, so the receiver's
+     * own figure is 0) are bounded: not within [StreamSender.MIN_RESEND_INTERVAL_US] of the last send, at most
+     * [StreamSender.MAX_RESENDS_PER_PACKET] times a packet, at most [StreamSender.MAX_RESENDS_PER_SECOND] a second.
+     */
+    @Test fun aNackStormIsBounded() {
+        val s = sender()
+        // 10 frames of 100 packets each (about 140 KB).
+        repeat(10) { i -> assertTrue(s.enqueue(ByteArray(140_000), i * 3000L, i * 33_000L, i == 0, 0)) }
+        val packets = sent.size
+        sent.clear()
+        val all = (0 until 10).map { Triple(it, 0xFFFF, 0) }
+        // At once: nothing is sent again (sent less than the floor ago).
+        s.onRtcp(feedback(0xFF, all), 1_000)
+        assertTrue(sent.isEmpty())
+        // A storm, every 6 ms for 2 s: each packet goes again 10 times at most, 2000 a second at most.
+        var t = 10_000L
+        while (t < 2_010_000L) {
+            s.onRtcp(feedback(0xFF, all), t)
+            t += 6_000
+        }
+        assertTrue("${sent.size}", sent.size <= 2 * StreamSender.MAX_RESENDS_PER_SECOND + StreamSender.MAX_RESENDS_PER_SECOND)
+        assertTrue("${sent.size}", sent.size <= packets * StreamSender.MAX_RESENDS_PER_PACKET)
+        assertTrue(s.retransmitsRefused > 0)
+        // After 20 s more the per-packet budget alone stops it: no more than 10 resends a packet in all.
+        while (t < 22_000_000L) {
+            s.onRtcp(feedback(0xFF, all), t)
+            t += 6_000
+        }
+        assertEquals(packets.toLong() * StreamSender.MAX_RESENDS_PER_PACKET, s.retransmitted)
+    }
+
+    /** A real loss: a NACK a round trip after the send gets its packet again at once, and again on the next NACK. */
+    @Test fun aRealLossIsStillRetransmitted() {
+        val s = sender()
+        s.enqueue(ByteArray(4000), 0, 0, true, 0)
+        sent.clear()
+        s.onRtcp(feedback(0xFF, listOf(Triple(0, 2, 0))), 20_000)
+        s.onRtcp(feedback(0xFF, listOf(Triple(0, 2, 0))), 40_000)
+        assertEquals(2L, s.retransmitted)
+        assertEquals(listOf(2, 2), sent.map { CastRtp.parse(it)!!.packetId })
+    }
+
     @Test fun kickstartsTheNewestFrameWhenTheReceiverIsSilent() {
         val s = sender()
         s.enqueue(ByteArray(3000), 0, 0, true, 0)
