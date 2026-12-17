@@ -218,7 +218,7 @@ private fun MetricGrid(session: ScreenSession) {
 /**
  * « Connexion »: the protocol in use, the device's other protocols, its address and the video codec sent (H.264, or
  * HEVC when the phone and the TV both took it), then why that protocol: recommended
- * by Allcast, picked by the user on the selected card, or used because the one tried first failed.
+ * by Allcast, picked by the user on the device's page, or used because the one tried first failed.
  */
 @Composable
 private fun ConnectionCard(session: ScreenSession, device: Device) {

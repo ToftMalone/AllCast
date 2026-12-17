@@ -97,8 +97,9 @@ import com.allcast.util.S
 private val singleAppSupported get() = Build.VERSION.SDK_INT >= 34
 
 /**
- * Écran tab of a device (design/spec/02-cast-flow.md §2): what to mirror (whole screen or one app), the « Ne pas
- * déranger » tip, then « Dupliquer l’écran » ([CastingScreenTab] for the device being cast). The dock below is the
+ * Écran tab of a device (design/spec/02-cast-flow.md §2), opened by a tap on its home card: what to mirror (whole
+ * screen or one app), the protocol to cast with when the device has more than one ([DeviceProtocolChoice]), the « Ne
+ * pas déranger » tip, then « Dupliquer l’écran » ([CastingScreenTab] for the device being cast). The dock below is the
  * shell's.
  */
 @Composable
@@ -111,7 +112,7 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
     val notReceivable = S(R.string.mirror_not_receivable)
     val chosen by vm.source.collectAsStateWithLifecycle()
     val source = if (chosen == ScreenSource.SingleApp && !singleAppSupported) ScreenSource.WholeScreen else chosen
-    // The protocol picked on the home screen (else the recommended one): the one this page starts with.
+    // The protocol picked below (else the recommended one): the one this page starts with.
     vm.pick.collectAsStateWithLifecycle().value
     val choice = vm.chosen(d)
     val protocol = choice?.protocol ?: d.primary
@@ -195,6 +196,10 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 ) { SingleAppIllustration(it) }
             }
+
+            // « Diffuser avec »: Allcast's recommended protocol preselected, another of the device's for the asking
+            // (Miracast picked: the page becomes the phone's cast panel's, PageContent).
+            DeviceProtocolChoice(vm, d)
 
             // Only the whole screen shows the notifications, and only while « Ne pas déranger » is off.
             AnimatedVisibility(

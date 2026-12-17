@@ -73,7 +73,7 @@ sealed interface ProtocolOrigin {
     /** The protocol Allcast recommends for the device (the first of its ranking). */
     data object Recommended : ProtocolOrigin
 
-    /** The user picked it on the selected card, over the recommended one. */
+    /** The user picked it on the device's page, over the recommended one. */
     data object Picked : ProtocolOrigin
 
     /** Used because [failed], the protocol tried first, did not mirror to the device. */

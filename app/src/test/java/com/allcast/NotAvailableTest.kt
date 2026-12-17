@@ -68,12 +68,6 @@ class NotAvailableTest {
         compose.onNodeWithText("Recherche sur le Wi-Fi…").assertExists()
     }
 
-    @Test fun expressMirroring() {
-        val vm = start(NavState(selected = "tv-salon"))
-        tapSays(vm, "Dupliquer l’écran", "Aucun protocole de cet appareil ne peut recevoir l’écran", Page.Home)
-        assertNull(vm.connect.value)
-    }
-
     @Test fun screenTabMirroring() {
         val vm = start(NavState(selected = "tv-salon", page = Page.Device("tv-salon")))
         tapSays(vm, "Dupliquer l’écran", "Aucun protocole de cet appareil ne peut recevoir l’écran", Page.Device("tv-salon"))

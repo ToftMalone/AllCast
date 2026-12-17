@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 
 /** The screens of the app (design/spec/00-index.md §1). */
 sealed interface Page {
-    /** Accueil, with or without a selected device (NavState.selected). */
+    /** Accueil: the devices found; a tap on one opens its page. */
     data object Home : Page
     data object Search : Page
     /** A device's page: its Écran tab (the Miracast page for a Miracast-only device). */
@@ -54,7 +54,10 @@ sealed interface Page {
 }
 
 data class NavState(
-    /** Device picked on the home screen (its card lifted, the dock shown). */
+    /**
+     * The device whose pages are open (its page, the connection steps, its session): the dock's and the container
+     * transform's. Never set on the home screen: a tap on a card opens the device's page at once.
+     */
     val selected: String? = null,
     val page: Page = Page.Home,
 )
@@ -138,7 +141,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigate(block: (NavState) -> NavState) {
         val old = _nav.value
-        val new = block(old)
+        // Back on the home screen, no device stays picked (nor its protocol).
+        val new = block(old).let { if (it.page == Page.Home) it.copy(selected = null) else it }
         if (new.page == Page.Home) trail.clear()
         else if (new.page != old.page) {
             val i = trail.indexOf(new.page)
@@ -162,16 +166,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** One page back, nothing else. */
     private fun pop(): Boolean {
         val s = _nav.value
-        if (s.page == Page.Home) {
-            if (s.selected == null) return false
-            navigate { it.copy(selected = null) }
-            // A selection whose device has left the list shows nothing (no lifted card, no dock): Back goes on.
-            return device(s.selected) != null
-        }
+        if (s.page == Page.Home) return false
         val prev = trail.removeLastOrNull() ?: Page.Home
-        _nav.value = s.copy(page = prev)
+        // Back to the home screen: the device is no longer picked, its protocol forgotten (navigate).
+        if (prev == Page.Home) navigate { NavState() }
+        // Back out of the device's pages (to Recherche or Réglages, opened before it): the same, as Help says.
+        else if (s.selected != null && !prev.isDeviceFlow() && trail.none { it.isDeviceFlow() }) {
+            _pick.value = null
+            _nav.value = NavState(selected = null, page = prev)
+        } else _nav.value = s.copy(page = prev)
         return true
     }
+
+    /** A page of the selected device: its page, the connection steps, its session. */
+    private fun Page.isDeviceFlow() = this is Page.Device || this is Page.Connecting || this is Page.Pin || this == Page.Session
 
     /** The page "back" returns to. */
     fun previousPage(): Page = trail.lastOrNull() ?: Page.Home
@@ -181,11 +189,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(page: Page) = navigate { it.copy(page = page) }
 
-    fun select(id: String?) = navigate { it.copy(selected = id) }
-
-    /** Back to Home with [id] selected (from Recherche): its card opens there, the dock with nothing chosen. */
-    fun selectOnHome(id: String) = navigate { NavState(selected = id, page = Page.Home) }
-
+    /** The device [id]'s page (a home card or a search result tapped): its Écran tab, the protocol to cast with on it. */
     fun openDevice(id: String) = navigate { NavState(selected = id, page = Page.Device(id)) }
 
     fun home() = navigate { NavState(selected = null, page = Page.Home) }
@@ -237,8 +241,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun recommended(devices: List<Device>): Device? =
         DeviceRanker.recommended(devices, getApplication<Application>().resources.configuration.locales[0])
 
-    // The protocol of the selected device: Allcast recommends one and preselects it; the user may pick another of the
-    // device's. Kept in memory for the selected device only (amnesic): another selection, or none, forgets it.
+    // The protocol of the device whose page is open: Allcast recommends one and preselects it; the user may pick another
+    // of the device's on its Écran tab. Kept in memory for that device only (amnesic): another device, or the home
+    // screen, forgets it.
 
     private val _pick = MutableStateFlow<Pair<String, Protocol>?>(null)
 
@@ -265,7 +270,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return choices.firstOrNull { it.protocol == picked } ?: choices.firstOrNull()
     }
 
-    /** The user picks [protocol] for the device [id] (selected on the home screen). */
+    /** The user picks [protocol] for the device [id] (on its Écran tab). */
     fun choose(id: String, protocol: Protocol) {
         _pick.value = id to protocol
     }
@@ -337,7 +342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * « Dupliquer l’écran »: the system's capture consent, then « Connexion en cours » (and the code screen if the TV
      * asks for one). False when Allcast cannot mirror to [id] yet (no implemented protocol of the device mirrors): the
-     * caller says so. The protocol picked on the home screen goes first ([chosen]); when it fails, the core falls back
+     * caller says so. The protocol picked on the device's Écran tab goes first ([chosen]); when it fails, the core falls back
      * to the rest of the ranking. Not for a device mirrored through the system's panel ([MirrorChoice.throughSystem]):
      * its page offers that panel. For the device already being cast, the session's page opens instead.
      */

@@ -168,24 +168,18 @@ fun PulseDot(color: Color, size: Dp = 12.dp, live: Boolean = true, periodMs: Int
     }
 }
 
-/** What the dock's leading button does. */
-enum class DockLeading { Deselect, AllDevices }
-
 /**
  * Per-device floating dock, ported from All Radio Tools: h64, padding 8, gap 6, r32 on the accent container, 14 dp
  * elevation shadow. It squashes when it appears and each time [key] (the device) changes. Leading 48 dp circle
- * (`close` « Désélectionner » or `grid_view` « Tous les appareils »), its glyph popping when it switches, then the
- * Écran tab (Allcast casts only the screen; a photo goes to the TV by mirroring). On the home screen with a device
- * picked, the tab is not selected ([screenSelected] false): the user then picks what to do. Colours come from
- * LocalAccent, which cross-fades with the device's protocol.
+ * (`grid_view` « Tous les appareils »), then the Écran tab, selected (Allcast casts only the screen; a photo goes to the
+ * TV by mirroring). Shown on a device's page only. Colours come from LocalAccent, which cross-fades with the device's
+ * protocol.
  */
 @Composable
 fun FloatingDock(
     key: Any,
-    screenSelected: Boolean,
     onScreen: () -> Unit,
-    leading: DockLeading,
-    onLeading: () -> Unit,
+    onAllDevices: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val acc = AllcastTheme.accent
@@ -212,17 +206,13 @@ fun FloatingDock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val deselect = leading == DockLeading.Deselect
-        val leadingLabel = S(if (deselect) R.string.dock_deselect else R.string.dock_all_devices)
         Box(
-            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onLeading),
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onAllDevices),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.pop(key = deselect)) {
-                Symbol(if (deselect) Sym.Close else Sym.GridView, size = 24.dp, tint = acc.onContainer, description = leadingLabel)
-            }
+            Symbol(Sym.GridView, size = 24.dp, tint = acc.onContainer, description = S(R.string.dock_all_devices))
         }
-        DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), screenSelected, onScreen)
+        DockTabButton(Sym.ScreenShare, S(R.string.dock_tab_screen), true, onScreen)
     }
 }
 

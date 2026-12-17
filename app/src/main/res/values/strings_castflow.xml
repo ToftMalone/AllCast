@@ -59,4 +59,12 @@
     </plurals>
     <string name="castflow_chip_live">Live</string>
     <string name="castflow_chip_delayed">15 to 20 s behind</string>
+    <!-- Écran tab: the device's protocols, the recommended one preselected; the user may pick another. -->
+    <string name="castflow_protocol_title">Cast with</string>
+    <string name="castflow_protocol_recommended">Recommended</string>
+    <string name="castflow_protocol_separator" translatable="false">" · "</string>
+    <!-- The way the picked protocol mirrors, after « Recommended · » when it is the recommended one. -->
+    <string name="castflow_protocol_live">live</string>
+    <string name="castflow_protocol_delayed">15 to 20 s behind</string>
+    <string name="castflow_protocol_system">through the phone’s cast panel</string>
 </resources>

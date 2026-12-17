@@ -201,9 +201,9 @@ class HelpBehaviourTest {
         assertEquals(Page.Help(null), page(vm))
     }
 
-    @Test fun helpKeepsTheSelectionAndThePickedProtocol() {
+    @Test fun helpKeepsTheDevicePageAndThePickedProtocol() {
         val vm = start { vm ->
-            vm.select("tv-salon")
+            vm.openDevice("tv-salon")
             vm.choose("tv-salon", Protocol.AirPlay)
         }
         vm.openHelp(HelpTopic.Protocol)

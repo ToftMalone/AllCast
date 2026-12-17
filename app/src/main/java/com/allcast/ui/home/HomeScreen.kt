@@ -6,7 +6,6 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -34,9 +33,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,15 +43,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.DiscoveryState
 import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
-import com.allcast.ui.LocalToaster
 import com.allcast.model.Device
-import com.allcast.model.SessionStatus
 import com.allcast.discovery.WifiDirectAccess
 import com.allcast.ui.components.DiscoveryStatusRow
 import com.allcast.ui.components.EmptyState
@@ -85,14 +78,13 @@ import com.allcast.util.S
 private enum class HomeMode { Devices, NoDevice, NoAccess, WifiOff, NotConnected }
 
 /**
- * Accueil: the live discovery with the recommended device and the others as tiles (Main), one of them picked
- * (Accueil-selection: the shell draws the dock), nothing found (Aucun appareil trouvé, with what the network check
+ * Accueil: the live discovery with the recommended device and the others as tiles (Main; a tap opens the device's
+ * page), nothing found (Aucun appareil trouvé, with what the network check
  * found), no local network access (Android 17, instead of « Aucun appareil trouvé »), Wi-Fi off, or Wi-Fi on but
  * connected to no network.
  */
 @Composable
 fun HomeScreen(vm: MainViewModel) {
-    val nav by vm.nav.collectAsStateWithLifecycle()
     val devices by vm.devices.collectAsStateWithLifecycle()
     val discovery by vm.discovery.collectAsStateWithLifecycle()
     val mode = when {
@@ -114,7 +106,7 @@ fun HomeScreen(vm: MainViewModel) {
         label = "home",
     ) { m ->
         when (m) {
-            HomeMode.Devices -> DevicesHome(vm, nav.selected, devices, discovery, onSearch, onSettings, requestAccess)
+            HomeMode.Devices -> DevicesHome(vm, devices, discovery, onSearch, onSettings, requestAccess)
             HomeMode.NoDevice -> NoDeviceHome(
                 discovery, onSearch, onSettings,
                 onRescan = { vm.refreshDiscovery() },
@@ -131,67 +123,32 @@ fun HomeScreen(vm: MainViewModel) {
 @Composable
 private fun DevicesHome(
     vm: MainViewModel,
-    selectedId: String?,
     devices: List<Device>,
     discovery: DiscoveryState,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onAllowNearby: () -> Unit,
 ) {
-    val selected = selectedId?.takeIf { id -> devices.any { it.id == id } }
     // The recommended device (MainViewModel.recommended: the top-ranked one); the others are tiles, two per row, in
     // the ranking's order.
     val hero = vm.recommended(devices)
-    val toaster = LocalToaster.current
-    val deviceGone = S(R.string.mirror_device_gone)
-    val notReceivable = S(R.string.mirror_not_receivable)
     val tiles = devices.filter { it !== hero }
-    // Room for the dock (All Radio Tools' 128 dp dock space) once a device is picked.
-    val bottom by animateDpAsState(if (selected != null) 128.dp else 16.dp, tween(300, easing = Motion.Emphasized), label = "homeBottom")
-
-    fun stateOf(d: Device) = when (selected) {
-        null -> CardState.Normal
-        d.id -> CardState.Selected
-        else -> CardState.Dimmed
-    }
-
-    // The protocol picked for the selected device (recomposes the card when it changes).
-    vm.pick.collectAsStateWithLifecycle().value
-    // The device being cast: its card says so, and its button opens the session.
+    // The device being cast: its card says so.
     val session = vm.session.collectAsStateWithLifecycle().value
 
     @Composable
     fun Card(d: Device, isHero: Boolean, modifier: Modifier) {
-        val state = stateOf(d)
         val castingSession = session?.takeIf { vm.isCasting(d.id) }
-        val casting = castingSession != null
-        // Shown once the card is selected; computed always, so that they leave with the card's closing animation.
-        val choices = vm.mirrorChoices(d)
-        val chosen = vm.chosen(d)
-        // The selected card is brought into view (a device picked in Recherche may be below the fold).
-        val reveal = remember { BringIntoViewRequester() }
-        LaunchedEffect(state == CardState.Selected) { if (state == CardState.Selected) reveal.bringIntoView() }
         DeviceCard(
             device = d,
             protocol = d.primary,
             hero = isHero,
             subtitle = deviceLine(d, castingSession),
-            state = state,
-            choices = choices,
-            chosen = chosen,
-            onChoose = { vm.choose(d.id, it.protocol) },
-            onSelect = { vm.select(d.id) },
+            // Its page: the Écran tab (what to mirror, the protocol, « Dupliquer l’écran »), the Miracast page for a
+            // Miracast-only device, or « Voir la diffusion » for the device being cast.
             onOpen = { vm.openDevice(d.id) },
-            onExpress = {
-                // Being cast: its session's page.
-                if (casting) vm.openSession()
-                // Miracast (picked, or the only way) goes through the phone's own cast panel: its page explains how.
-                else if (chosen?.throughSystem == true || d.mirrorsThroughSystem) vm.openDevice(d.id)
-                // Refused when the device has just left the list, or when none of its protocols receives a screen.
-                else if (!vm.startMirroring(d.id)) toaster.show(if (vm.device(d.id) == null) deviceGone else notReceivable)
-            },
-            castingProtocol = castingSession?.protocol,
-            modifier = modifier.bringIntoViewRequester(reveal),
+            casting = castingSession != null,
+            modifier = modifier,
         )
     }
 
@@ -204,7 +161,7 @@ private fun DevicesHome(
                 Modifier
                     .padding(start = 16.dp, top = 20.dp, end = 16.dp)
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                    .padding(bottom = bottom),
+                    .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val ssid = discovery.ssid
@@ -221,10 +178,7 @@ private fun DevicesHome(
                 if (hero != null) Card(hero, true, Modifier.fillMaxWidth())
                 tiles.chunked(2).forEach { row ->
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .zIndex(if (row.any { it.id == selected }) 1f else 0f),
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         row.forEach { d -> Card(d, false, Modifier.weight(1f).fillMaxHeight()) }

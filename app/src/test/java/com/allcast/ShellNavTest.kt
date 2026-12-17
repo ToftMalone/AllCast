@@ -41,8 +41,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * The shell's navigation: the way back to a running cast (home card, device page), the dock of a device that left the
- * list, the state a page or the home screen keeps while another page covers it, the code screen's wrong code, and the
+ * The shell's navigation: the way back to a running cast (home card, device page), Back from the page of a device
+ * that left the list, the state a page or the home screen keeps while another page covers it, the code screen's wrong code, and the
  * Wi-Fi link read only while the app is seen.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -100,9 +100,12 @@ class ShellNavTest {
         compose.onNodeWithText("Voir la diffusion").assertDoesNotExist()
     }
 
-    @Test fun theHomeCardOfTheCastSaysSoAndOpensItsSession() {
-        val vm = start(casting(NavState(selected = "tv-salon")))
+    @Test fun theHomeCardOfTheCastSaysSoAndOpensItsPage() {
+        val vm = start(casting(NavState()))
         compose.onNodeWithText("duplication en cours").assertIsDisplayed()
+        compose.onNodeWithText("Voir la diffusion").assertDoesNotExist()
+        click("TV du salon – Philips")
+        assertEquals(NavState(selected = "tv-salon", page = Page.Device("tv-salon")), vm.nav.value)
         click("Voir la diffusion")
         assertEquals(Page.Session, vm.nav.value.page)
     }
@@ -115,20 +118,16 @@ class ShellNavTest {
 
     // dock-for-vanished-device
 
-    @Test fun theDockLeavesWithItsDeviceAndBackGoesOn() {
-        val vm = start { it.navigate { NavState(selected = "tv-salon") } }
-        compose.onNodeWithContentDescription("Désélectionner").assertExists()
+    @Test fun aDevicePageWhoseDeviceLeftGoesBackToANeutralHome() {
+        val vm = start { it.openDevice("tv-salon") }
+        compose.onNodeWithContentDescription("Tous les appareils").assertExists()
         vm.seedDevices(MockupData.devices().filter { it.id != "tv-salon" }, MockupData.discovery)
         advance(1000)
-        compose.onNodeWithContentDescription("Désélectionner").assertDoesNotExist()
-        // The selection is kept: the dock comes back with the device.
-        assertEquals("tv-salon", vm.nav.value.selected)
-        vm.seedDevices(MockupData.devices(), MockupData.discovery)
+        assertTrue(vm.back())
         advance(1000)
-        compose.onNodeWithContentDescription("Désélectionner").assertExists()
-        // Gone again: Back clears the hidden selection and goes on (nothing on screen to undo).
-        vm.seedDevices(MockupData.devices().filter { it.id != "tv-salon" }, MockupData.discovery)
-        advance(1000)
+        // Back on the home screen: nothing picked, no dock, and Back leaves the app.
+        assertEquals(NavState(), vm.nav.value)
+        compose.onNodeWithContentDescription("Tous les appareils").assertDoesNotExist()
         assertFalse(vm.back())
         assertNull(vm.nav.value.selected)
     }

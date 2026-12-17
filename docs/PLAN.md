@@ -34,9 +34,9 @@ com.allcast
 ├─ ui/theme        Color (Rose, Neutre, dynamique, couleurs par protocole), Type (Txt), Theme, Symbols (Sym)
 ├─ ui/components   un composable par composant de la spec : barres, boutons, cartes, puces, contrôles,
 │                  animations (identiques à All Radio Tools), formes, états, symboles
-├─ ui/home         accueil (cartes, sélection, choix du protocole sur la carte sélectionnée), recherche,
+├─ ui/home         accueil (cartes : un appui ouvre la page de l’appareil, rien n’y est sélectionné), recherche,
 │                  accès au réseau local
-├─ ui/device       page Écran, connexion, code AirPlay
+├─ ui/device       page Écran (écran entier ou une seule appli, choix du protocole, « Dupliquer l’écran »), connexion, code AirPlay
 ├─ ui/session      session en cours, infos, aperçu en direct
 ├─ ui/miracast     relais vers le panneau de diffusion du système (Smart View sur un Samsung), autres états
 ├─ ui/onboarding · ui/settings (+ journal technique) · ui/update

@@ -38,6 +38,7 @@ import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.ProtocolShape
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.TintedBanner
+import com.allcast.ui.device.DeviceProtocolChoice
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
@@ -102,8 +103,11 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                 .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Miracast picked on the Écran tab of a device that has other protocols: the choice stays, so another can
+            // be picked back (nothing for a Miracast-only device).
+            val protocols: @Composable () -> Unit = { DeviceProtocolChoice(vm, device) }
             if (phone == PhoneMiracast.None) {
-                NoMiracastOnPhone(action = S(R.string.other_miracast_open_anyway), onOpen = handOff)
+                NoMiracastOnPhone(action = S(R.string.other_miracast_open_anyway), onOpen = handOff, protocols = protocols)
             } else {
                 HeroCard {
                     ProtocolShape(protocol, size = 56.dp, color = accent.accent, glyphColor = accent.onAccent)
@@ -124,6 +128,7 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                         style = Txt.body.css,
                     )
                 }
+                protocols()
                 val steps = listOfNotNull(
                     tvStep?.let { S(it) },
                     S(R.string.other_miracast_step_open, action),
@@ -167,13 +172,14 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
  * instead, and the system's cast settings all the same, in case the phone's maker put a sender there anyway.
  */
 @Composable
-private fun NoMiracastOnPhone(action: String, onOpen: () -> Unit) {
+private fun NoMiracastOnPhone(action: String, onOpen: () -> Unit, protocols: @Composable () -> Unit) {
     val accent = AllcastTheme.accent
     HeroCard {
         ProtocolShape(Protocol.Miracast, size = 56.dp, color = accent.accent, glyphColor = accent.onAccent)
         Text(S(R.string.other_miracast_no_phone_title), Modifier.padding(top = 14.dp), style = Txt.heroTitleSmall.css)
         Text(S(R.string.other_miracast_no_phone_body), Modifier.padding(top = 4.dp).alpha(0.85f), style = Txt.body.css)
     }
+    protocols()
     // Two separate ways out, either one: no step numbers.
     OptionsCard(
         S(R.string.other_miracast_no_phone_options),

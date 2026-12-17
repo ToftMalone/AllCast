@@ -8,21 +8,8 @@
     <string name="home_discovery_done_unnamed">Search finished</string>
 
     <string name="home_badge_recommended">Recommended</string>
-    <string name="home_action_mirror">Mirror the screen</string>
-    <!-- The same action in a half-width tile. -->
-    <string name="home_action_mirror_short">Mirror</string>
-    <!-- The selected card of the device being cast: opens the session's page. -->
-    <string name="home_action_view_cast">View the cast</string>
-    <string name="home_a11y_select">Select</string>
     <string name="home_a11y_open">Open</string>
-    <string name="home_separator" translatable="false">" · "</string>
 
-    <!-- The selected card: the device's protocols, the recommended one preselected; the user may pick another. -->
-    <string name="home_protocol_title">Cast with</string>
-    <!-- The way the picked protocol mirrors, after « Recommended · » when it is the recommended one. -->
-    <string name="home_protocol_live">live</string>
-    <string name="home_protocol_delayed">15 to 20 s behind</string>
-    <string name="home_protocol_system">through the phone’s cast panel</string>
     <!-- A device's state, under its name on its card, in the search results and on its page: _f for a feminine device name in French (a TV, a box, a speaker), _m otherwise. -->
     <string name="home_state_ready_f">ready</string>
     <string name="home_state_ready_m">ready</string>

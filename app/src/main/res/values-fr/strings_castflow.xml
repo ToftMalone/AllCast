@@ -58,4 +58,9 @@
     </plurals>
     <string name="castflow_chip_live">En direct</string>
     <string name="castflow_chip_delayed">Avec 15 à 20 s de retard</string>
+    <string name="castflow_protocol_title">Diffuser avec</string>
+    <string name="castflow_protocol_recommended">Recommandé</string>
+    <string name="castflow_protocol_live">en direct</string>
+    <string name="castflow_protocol_delayed">avec 15 à 20 s de retard</string>
+    <string name="castflow_protocol_system">par le panneau de diffusion du téléphone</string>
 </resources>

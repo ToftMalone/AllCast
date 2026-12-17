@@ -41,7 +41,7 @@ class ProtocolsTest {
         assertEquals(Protocol.AirPlay, registry.best(d, Capability.Mirror)?.protocol)
     }
 
-    /** What the selected card offers: the recommended protocol first, live before delayed, refusals of this run included. */
+    /** What the device page offers (« Diffuser avec »): the recommended protocol first, live before delayed, refusals of this run included. */
     @Test fun mirrorOptionsRankLiveFirstAndRememberRefusalsThisRun() {
         val salon = devices.getValue("tv-salon")
         fun options() = registry.mirrorOptions(salon).map { it.protocol to it.live }

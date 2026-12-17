@@ -77,7 +77,7 @@
     <string name="session_video_codec">Video codec</string>
     <string name="session_codec_h264" translatable="false">H.264</string>
     <string name="session_codec_hevc" translatable="false">HEVC (H.265)</string>
-    <!-- Why the protocol in use is that one: recommended, picked on the selected card, or the next after a failure. -->
+    <!-- Why the protocol in use is that one: recommended, picked on the device's page, or the next after a failure. -->
     <string name="session_protocol_note">Recommended by Allcast: it is the smoothest for this device.</string>
     <string name="session_protocol_note_picked">Picked by you on the device’s card.</string>
     <!-- %1$s: the protocol tried first (« Google Cast »). -->

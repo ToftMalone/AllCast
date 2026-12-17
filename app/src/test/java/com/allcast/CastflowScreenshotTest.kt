@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import java.io.File
 import java.util.concurrent.TimeUnit
+import com.allcast.model.Protocol
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +31,16 @@ class CastflowScreenshotTest {
 
     @Test fun ecran() = compose.shot("Ecran", nav = screenTab)
     @Test fun ecranDark() = compose.shot("Ecran-sombre", dark = true, nav = screenTab)
+
+    // No mockup: « Diffuser avec » between the mode cards and « Dupliquer l’écran », AirPlay
+    // picked over the recommended Google Cast. A taller frame shows the whole page above the dock.
+    private val airPlayPicked: (MainViewModel) -> Unit = { it.choose("tv-salon", Protocol.AirPlay) }
+    @Test @Config(qualifiers = "+h1100dp")
+    fun ecranProtocol() = compose.shot("Ecran-protocole", nav = screenTab, setup = airPlayPicked)
+    @Test @Config(qualifiers = "+h1100dp-night")
+    fun ecranProtocolDark() = compose.shot("Ecran-protocole-sombre", dark = true, nav = screenTab, setup = airPlayPicked)
+    @Test @Config(qualifiers = "+h1100dp")
+    fun ecranProtocolRecommended() = compose.shot("Ecran-protocole-recommande", nav = screenTab)
 
     // No mockup: the page of a Samsung TV on standby.
     private val standbyTab = NavState(selected = MockupData.standbyTv.id, page = Page.Device(MockupData.standbyTv.id))

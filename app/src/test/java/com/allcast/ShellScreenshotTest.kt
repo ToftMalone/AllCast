@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The shell alone: the home screen with a device selected, so the dock is drawn. */
+/** The shell's dock, on a device's page (the only place it shows). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = MOCKUP_FRAME, application = FakeApp::class)
@@ -16,6 +16,7 @@ class ShellScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
-    @Test fun dock() = compose.shot("shell_dock", nav = NavState(selected = "tv-salon"))
-    @Test fun dockDark() = compose.shot("shell_dock_dark", dark = true, nav = NavState(selected = "tv-salon"))
+    private val page = NavState(selected = "tv-salon", page = Page.Device("tv-salon"))
+    @Test fun dock() = compose.shot("shell_dock", nav = page)
+    @Test fun dockDark() = compose.shot("shell_dock_dark", dark = true, nav = page)
 }

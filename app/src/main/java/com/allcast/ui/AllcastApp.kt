@@ -86,7 +86,6 @@ import com.allcast.ui.components.EmptyState
 import com.allcast.ui.components.PillButton
 import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
-import com.allcast.ui.components.DockLeading
 import com.allcast.ui.components.FloatingDock
 import com.allcast.ui.device.ConnectingScreen
 import com.allcast.ui.device.nameInSentence
@@ -164,7 +163,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater)
                 val nav = vm.nav.collectAsStateWithLifecycle().value
                 vm.devices.collectAsStateWithLifecycle().value
-                val dock = settings.onboardingDone && dockVisible(nav, vm.device(nav.selected) != null)
+                val dock = settings.onboardingDone && dockVisible(nav)
                 // Above the dock, or above the bottom action of a page without it.
                 val lift = when {
                     dock -> 108.dp
@@ -240,7 +239,8 @@ private fun MainShell(vm: MainViewModel) {
             throw e
         }
     }
-    ShellBackHandler(vm, enabled = !closesToHome, pageOpen = pageOpen, selected = nav.selected)
+    // Plain back: a page that does not close onto the home screen.
+    BackHandler(enabled = !closesToHome && pageOpen) { vm.back() }
 
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     // The home screen leaves the composition while a page covers it: its scroll and the notices dismissed come back
@@ -296,18 +296,6 @@ private fun MainShell(vm: MainViewModel) {
             DockLayer(vm, nav, Modifier.align(Alignment.BottomCenter))
         }
     }
-}
-
-/**
- * Plain back: a page that does not close onto the home screen, or the selection on the home screen while its device
- * is listed (a selection whose device left the list shows nothing: Back goes on). Follows discovery's list on its own,
- * so the shell's pages are not recomposed with it.
- */
-@Composable
-private fun ShellBackHandler(vm: MainViewModel, enabled: Boolean, pageOpen: Boolean, selected: String?) {
-    vm.devices.collectAsStateWithLifecycle().value
-    val selectionShown = selected != null && vm.device(selected) != null
-    BackHandler(enabled = enabled && (pageOpen || selectionShown)) { vm.back() }
 }
 
 /** True when going back from the current page lands on the home screen. */
@@ -381,7 +369,7 @@ private fun PageContent(vm: MainViewModel, p: Page) {
             if (d != null) name = d.name
             when {
                 d == null -> DeviceGonePage(vm, name)
-                // Miracast picked on the home screen, or no other protocol mirrors: the phone's own cast panel.
+                // Miracast picked on the Écran tab, or no other protocol mirrors: the phone's own cast panel.
                 d.mirrorsThroughSystem || vm.chosen(d)?.throughSystem == true -> MiracastScreen(vm, d)
                 else -> DeviceScreenTab(vm, d)
             }
@@ -431,15 +419,14 @@ private fun DeviceGonePage(vm: MainViewModel, name: String?) {
 }
 
 /**
- * The selected device's dock: on the home screen once a device is picked (leading « Désélectionner ») and on its
- * pages (leading « Tous les appareils »). It springs in from below over a fading scrim.
+ * The device's dock, on its page (leading « Tous les appareils », the Écran tab selected). It springs in from below
+ * over a fading scrim. None on the home screen: a tap on a card opens the device's page.
  */
 @Composable
 private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     val page = nav.page
-    val onDevicePage = page is Page.Device
     vm.devices.collectAsStateWithLifecycle().value
-    val visible = dockVisible(nav, vm.device(nav.selected) != null)
+    val visible = dockVisible(nav)
     // The last device shown is kept, so the dock still leaves with its animation when the device drops off the list.
     val current = vm.device((page as? Page.Device)?.id ?: nav.selected)
     var last by remember { mutableStateOf(current) }
@@ -459,11 +446,8 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     ProvideAccent(device.primary) {
         FloatingDock(
             key = device.id,
-            // On the home screen nothing is selected yet: the user picks what to do (« Écran »).
-            screenSelected = onDevicePage,
             onScreen = { vm.openDevice(device.id) },
-            leading = if (onDevicePage) DockLeading.AllDevices else DockLeading.Deselect,
-            onLeading = { haptics.tick(); if (onDevicePage) vm.home() else vm.select(null) },
+            onAllDevices = { haptics.tick(); vm.home() },
             modifier = modifier
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = 28.dp)
@@ -472,12 +456,8 @@ private fun DockLayer(vm: MainViewModel, nav: NavState, modifier: Modifier) {
     }
 }
 
-/**
- * Whether the dock shows: on the home screen once a device is picked and while it is still listed ([present]; the
- * selection is kept, so the dock comes back with the device), and on its pages.
- */
-private fun dockVisible(nav: NavState, present: Boolean) =
-    (nav.page == Page.Home && nav.selected != null && present) || nav.page is Page.Device
+/** Whether the dock shows: on a device's page only. */
+private fun dockVisible(nav: NavState) = nav.page is Page.Device
 
 /**
  * How far above the navigation bar the snackbar sits on a page without the dock: above the page's own bottom action

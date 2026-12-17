@@ -38,9 +38,9 @@ import com.allcast.util.S
 import java.text.Normalizer
 
 /**
- * Recherche: one field over the discovered devices (name or protocol), filtered as the user types (locally). A device
- * is selected on Home, as a tap there does: its card opens with the protocols to cast with (the recommended one
- * preselected) and the dock comes up with nothing chosen. No protocol shows on the result row.
+ * Recherche: one field over the discovered devices (name or protocol), filtered as the user types (locally). A result
+ * opens the device's page, as a tap on its home card does: the protocol to cast with is picked there (the recommended
+ * one preselected). No protocol shows on the result row.
  */
 @Composable
 fun SearchScreen(vm: MainViewModel) {
@@ -105,7 +105,7 @@ private val RowPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
 @Composable
 private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, modifier: Modifier) {
     val protocol = d.primary
-    SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.selectOnHome(d.id) }) {
+    SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.openDevice(d.id) }) {
         ProtocolIconTile(protocol, deviceGlyph(d, protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
         // The same line as on its home card (lower case, the cast first); a result row always has a second line.
         val session = vm.session.collectAsStateWithLifecycle().value?.takeIf { vm.isCasting(d.id) }

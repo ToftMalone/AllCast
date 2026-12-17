@@ -25,7 +25,6 @@
     <string name="a11y_backspace">Effacer le chiffre</string>
 
     <string name="dock_semantics">Appareil sélectionné</string>
-    <string name="dock_deselect">Désélectionner</string>
     <string name="dock_all_devices">Tous les appareils</string>
     <string name="dock_tab_screen">Écran</string>
 

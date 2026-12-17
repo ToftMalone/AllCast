@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
@@ -27,13 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.allcast.ui.theme.AllcastTheme
-import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 
@@ -144,34 +141,6 @@ fun SmallTextButton(
     ) {
         if (icon != null) Symbol(icon, size = 18.dp, tint = color, description = null)
         Text(text, style = Txt.chipLabel, color = color, maxLines = 1)
-    }
-}
-
-/**
- * « Dupliquer l’écran » in the selected card: full width, h40 (48 dp to the touch), r20, accent, `cast` 18 + RF 14/20
- * 600. With a large font it grows over two lines rather than cutting its label.
- */
-@Composable
-fun ExpressButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: String = Sym.Cast) {
-    val accent = AllcastTheme.accent
-    val haptics = AllcastTheme.haptics
-    val source = remember { MutableInteractionSource() }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .touchArea(vertical = 4.dp)
-            .clickable(source, indication = null, role = Role.Button) { haptics.confirm(); onClick() }
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(accent.accent)
-            .indication(source, ripple())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-    ) {
-        Symbol(icon, size = 18.dp, filled = true, tint = accent.onAccent, description = null)
-        Text(text, style = Txt.sectionHeader, color = accent.onAccent, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

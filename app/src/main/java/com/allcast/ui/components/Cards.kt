@@ -63,7 +63,7 @@ fun groupShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 8.dp): Sha
     else -> RoundedCornerShape(inner)
 }
 
-/** 3 dp ring drawn [gap] outside the bounds, following [radius] (selected cards). */
+/** 3 dp ring drawn [gap] outside the bounds, following [radius] (the selected mode card of the Écran tab). */
 fun Modifier.selectionRing(color: Color, radius: Dp, width: Dp = 3.dp, gap: Dp = 3.dp): Modifier = drawBehind {
     val o = (gap + width / 2).toPx()
     drawRoundRect(

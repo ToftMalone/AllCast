@@ -20,16 +20,15 @@ class HomeScreenshotTest {
     @Test fun main() = compose.shot("Main")
     @Test fun mainDark() = compose.shot("Main-sombre", dark = true)
 
-    @Test fun selection() = compose.shot("Accueil-selection", nav = NavState(selected = "tv-salon"))
-    @Test fun selectionDark() = compose.shot("Accueil-selection-sombre", dark = true, nav = NavState(selected = "tv-salon"))
-
-    // No mockup: the living-room TV being cast, its card selected (« duplication en cours », « Voir la diffusion »).
+    // No mockup: the living-room TV being cast (« duplication en cours »); a tap opens its page (« Voir la diffusion »).
+    // The mockup's Accueil-selection (a card that opens on its protocols and « Dupliquer ») is gone: the owner wants a
+    // tap to open the device's page.
     private val casting: (MainViewModel) -> Unit = { vm ->
         vm.seedMockupSession("tv-salon", elapsedMs = 60_000)
-        vm.navigate { NavState(selected = "tv-salon") }
+        vm.home()
     }
-    @Test fun selectionCasting() = compose.shot("Accueil-selection-diffusion", setup = casting)
-    @Test fun selectionCastingDark() = compose.shot("Accueil-selection-diffusion-sombre", dark = true, setup = casting)
+    @Test fun casting() = compose.shot("Accueil-diffusion", setup = casting)
+    @Test fun castingDark() = compose.shot("Accueil-diffusion-sombre", dark = true, setup = casting)
 
     @Test fun search() = compose.shot("Recherche", nav = NavState(page = Page.Search), setup = searching)
     @Test fun searchDark() = compose.shot("Recherche-sombre", dark = true, nav = NavState(page = Page.Search), setup = searching)
