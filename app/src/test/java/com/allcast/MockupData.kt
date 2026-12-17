@@ -166,6 +166,7 @@ fun MainViewModel.seedMockupSession(
     preview: Bitmap = MockupData.screenPicture,
     reach: com.allcast.model.QualityReach? = null,
     stats: SessionStats = MockupData.stats,
+    auto: com.allcast.model.AutoLevel? = null,
 ) {
     val d = device(id) ?: error("No device $id")
     val now = SystemClock.elapsedRealtime()
@@ -181,6 +182,7 @@ fun MainViewModel.seedMockupSession(
             privateGuard = privateGuard,
             privateApp = privateApp,
             reach = reach,
+            auto = auto,
         ),
         preview,
     )

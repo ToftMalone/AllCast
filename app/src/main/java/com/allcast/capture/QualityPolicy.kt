@@ -52,8 +52,12 @@ fun interface EncoderCaps {
  * - « Fluide » ([Quality.Smooth]): 720 lines at 60 fps when the receiver allows it (else the receiver's rate, 30 on
  *   most), for motion.
  * - « Haute qualité » ([Quality.High]): up to the « Résolution maximale » setting (and the receiver), 30 fps, more bits.
- * - « Auto »: 1080 lines (or less if the setting or the receiver says so) at 30 fps; the protocol may lower the
- *   bitrate as the Wi-Fi allows (MirrorSource.setBitrate).
+ * - « Auto »: adaptive. It climbs a ladder of rungs ([autoLadder]: the lines first, 720p30, 1080p30, 1440p30, 2160p30,
+ *   then the frame rate, 60 fps at the top when the receiver takes it), as far as the phone, the screen, the receiver and the
+ *   « Résolution maximale » setting allow, starting at 1080p30; [AutoQuality] moves it up while the link stays healthy
+ *   and down when the latency grows ([config]'s `autoRung`). Without a rung (a path that does not adapt, as AirPlay's
+ *   HLS stream), 1080 lines (or less if the setting or the receiver says so) at 30 fps. The protocol may lower the
+ *   bitrate as the Wi-Fi allows (MirrorSource.setBitrateShare), in every quality.
  * - « Max » ([Quality.Max], [max]): the most lines and frames per second the encoder, the screen and the receiver allow
  *   together, up to [MAX_LINES] at [MAX_FPS], whatever « Résolution maximale » says.
  * Above 1080 lines, a frame is never taller than the screen's long side (the portrait picture's height in a landscape
@@ -93,7 +97,12 @@ object QualityPolicy {
         maxLines: Int,
         caps: EncoderCaps = EncoderCaps.Any,
         heat: Int = 0,
+        /** « Auto »'s rung now ([autoLadder], [AutoQuality]); null: « Auto » at its fixed 1080p30. */
+        autoRung: Rung? = null,
     ): EncoderConfig {
+        if (quality == Quality.Auto && autoRung != null) {
+            return finish(screenWidth, screenHeight, request, autoRung.lines, autoRung.fps, autoBpp(autoRung.fps), heat)
+        }
         val (qualityLines, qualityFps, bitsPerPixel) = when (quality) {
             Quality.Smooth -> Triple(720, SMOOTH_FPS, 0.08)
             Quality.High -> Triple(maxLines, BASE_FPS, 0.16)
@@ -144,6 +153,54 @@ object QualityPolicy {
         if (hi > BASE_FPS) ladder.firstOrNull { it >= HD_LINES && fits(it, hi) }?.let { return it to hi }
         return (ladder.firstOrNull { fits(it, lo) } ?: top) to lo
     }
+
+    /** One step of « Auto »'s ladder: the frame's lines (its short side, as the receiver gets it) and its rate. */
+    data class Rung(val lines: Int, val fps: Int) {
+        override fun toString() = "${lines}p$fps"
+    }
+
+    /**
+     * « Auto »'s ladder for [request], from the lightest rung up: what [AutoQuality] climbs while the link allows it.
+     * The top is « Max »'s own choice ([max]: the encoder, the screen, the receiver) with its lines capped by the
+     * « Résolution maximale » setting ([maxLines]: the user's own cap, which « Max » alone ignores). The lines first,
+     * then the frame rate (as the owner put it: more quality, then more frames a second on top of it):
+     * - 720p30, 1080p30, 1440p30, 2160p30, up to the top's lines;
+     * - then the top's lines at its rate (60 fps when the receiver, the encoder and the screen allow it).
+     * Stepping down from the top, its first step is the same frame paced to 30 fps ([AutoQuality]), then fewer lines.
+     * Every rung fits the encoder and the receiver's pixel rate, and rungs that make the same frame (a receiver smaller
+     * than the rung) are one. Its lines are the frame's real ones, so that [config] makes that frame again.
+     */
+    fun autoLadder(screenWidth: Int, screenHeight: Int, request: StreamRequest, maxLines: Int, caps: EncoderCaps = EncoderCaps.Any): List<Rung> {
+        val (maxL, topFps) = max(screenWidth, screenHeight, request, caps)
+        val topLines = minOf(maxL, maxLines, usefulLines(screenWidth, screenHeight))
+        val slow = minOf(BASE_FPS, topFps)
+        val wanted = ArrayList<Rung>()
+        for (l in intArrayOf(720, HD_LINES)) wanted += Rung(minOf(l, topLines), slow)
+        for (l in intArrayOf(1440, MAX_LINES)) if (l <= topLines) wanted += Rung(l, slow)
+        wanted += Rung(topLines, slow)
+        wanted += Rung(topLines, topFps)
+        val out = ArrayList<Rung>()
+        for (r in wanted) {
+            if (!fits(screenWidth, screenHeight, request, caps, r.lines, r.fps)) continue
+            val real = frame(screenWidth, screenHeight, request, r.lines).let { (w, h) -> Rung(minOf(w, h), r.fps) }
+            val last = out.lastOrNull()
+            // Only rungs that weigh more than the last one (more lines, or the same lines faster).
+            if (last == null || (real.lines >= last.lines && real.fps >= last.fps && real != last)) out += real
+        }
+        if (out.isEmpty()) {
+            // Nothing fits on paper: « Auto »'s fixed rung, the encoder's own refusal deciding (VideoEncoder.create).
+            val l = minOf(HD_LINES, topLines)
+            out += frame(screenWidth, screenHeight, request, l).let { (w, h) -> Rung(minOf(w, h), slow) }
+        }
+        return out
+    }
+
+    /** Where « Auto » starts on [ladder]: the most it can make up to 1080p30 (« Auto »'s fixed rung before it adapted). */
+    fun autoStart(ladder: List<Rung>): Int =
+        ladder.indexOfLast { it.lines <= HD_LINES && it.fps <= BASE_FPS }.coerceAtLeast(0)
+
+    /** « Auto »'s bits per pixel: as before it adapted at 30 fps; less at 60, where consecutive frames differ less. */
+    private fun autoBpp(fps: Int): Double = if (fps > BASE_FPS) AUTO_BPP_FAST else AUTO_BPP
 
     /**
      * Whether « Max » at [lines] and [fps] meets the phone's first heat step with fewer lines (2160 to 1440, 1440 to
@@ -213,13 +270,16 @@ object QualityPolicy {
 
     /**
      * The landscape frame and rate the capture could reach for a receiver with no limit, whatever the quality among
-     * « Auto », « Fluide » and « Haute qualité » becomes: what a protocol offers ([com.allcast.cast.MirrorSource.ceiling]).
+     * « Auto » (the top of its ladder), « Fluide » and « Haute qualité » becomes: what a protocol offers ([com.allcast.cast.MirrorSource.ceiling]).
      * « Max » is in it only [withMax] (the quality at the start is « Max »): its 4K60 at 20 Mbit/s is offered to no
      * receiver that was not asked for it. A switch to « Max » later in the session gets what was offered then.
      */
     fun ceiling(screenWidth: Int, screenHeight: Int, maxLines: Int, caps: EncoderCaps = EncoderCaps.Any, withMax: Boolean = false): VideoMode {
         val open = StreamRequest(maxWidth = 7680, maxHeight = 4320, maxFps = MAX_FPS)
-        val modes = Quality.entries.filter { withMax || it != Quality.Max }.map { config(screenWidth, screenHeight, open, it, maxLines, caps) }
+        // « Auto » counts with the top of its ladder: what it may climb to during the session.
+        val autoTop = autoLadder(screenWidth, screenHeight, open, maxLines, caps).last()
+        val modes = Quality.entries.filter { withMax || it != Quality.Max }
+            .map { config(screenWidth, screenHeight, open, it, maxLines, caps, autoRung = autoTop.takeIf { _ -> it == Quality.Auto }) }
         val biggest = modes.maxBy { it.height }
         return VideoMode(biggest.width, biggest.height, modes.maxOf { it.fps })
     }
@@ -234,6 +294,8 @@ object QualityPolicy {
     /** « Max »'s bits per pixel: as « Haute qualité » at 30 fps; less at 60, where consecutive frames differ less. */
     private const val MAX_BPP = 0.16
     private const val MAX_BPP_FAST = 0.10
+    private const val AUTO_BPP = 0.10
+    private const val AUTO_BPP_FAST = 0.07
 
     private fun frame(screenWidth: Int, screenHeight: Int, request: StreamRequest, lines: Int): Pair<Int, Int> =
         when (request.canvas) {

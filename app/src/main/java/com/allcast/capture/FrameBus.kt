@@ -252,6 +252,14 @@ class FrameSubscription internal constructor(
     /** Frames waiting now. */
     val queued: Int get() = lock.withLock { queue.size }
 
+    /** The video waiting now, from its oldest picture to its newest (µs of media); 0 with one picture or none. */
+    val queuedUs: Long
+        get() = lock.withLock {
+            val first = queue.firstOrNull { it.track == Track.Video } ?: return@withLock 0L
+            val last = queue.lastOrNull { it.track == Track.Video } ?: return@withLock 0L
+            (last.ptsUs - first.ptsUs).coerceAtLeast(0)
+        }
+
     /** The next frame, suspending until there is one; null once closed. */
     suspend fun receive(): EncodedFrame? {
         while (true) {

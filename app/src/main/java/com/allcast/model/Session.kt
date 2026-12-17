@@ -49,6 +49,16 @@ data class SessionStats(
 data class QualityReach(val lines: Int, val fps: Int, val by: ReachLimit)
 
 /**
+ * Where adaptive « Auto » stands (capture/AutoQuality.kt): the lines and rate it sends now, and the most its ladder may
+ * climb to with this TV and phone (QualityPolicy.autoLadder). Now's figures with the heat's step applied, the top's
+ * without it. [adaptive] false: this path does not adapt (AirPlay's delayed stream), « Auto » stays at its fixed rung.
+ */
+data class AutoLevel(val lines: Int, val fps: Int, val topLines: Int, val topFps: Int, val adaptive: Boolean = true) {
+    /** At the top of its ladder now. */
+    val atTop: Boolean get() = lines == topLines && fps == topFps
+}
+
+/**
  * What keeps « Max » from more: the TV (what it stated), the phone (its encoder, its screen), both, what the cast
  * offered the TV when it started in another quality ([Offer]: a new cast in « Max » gets more), or nothing.
  */
@@ -117,6 +127,8 @@ data class ScreenSession(
     val pauseReason: PauseReason? = null,
     /** What « Max » reaches with this TV and phone, and what bounds it; null until the capture runs. */
     val reach: QualityReach? = null,
+    /** Where adaptive « Auto » stands now; null in another quality, on a path that does not adapt, or before it runs. */
+    val auto: AutoLevel? = null,
     /** How far the quality was stepped down for the phone's heat: 0 not, 1 fewer frames, 2 fewer lines too. */
     val heatStep: Int = 0,
     /** Why [protocol] is the one in use: recommended, picked by the user, or the next one after a failure. */

@@ -638,6 +638,9 @@ class CastController(
         capture.reach?.let { reach ->
             run.scope.launch { reach.collect { r -> _session.update { it?.copy(reach = r) } } }
         }
+        capture.autoLevel?.let { level ->
+            run.scope.launch { level.collect { a -> _session.update { it?.copy(auto = a) } } }
+        }
         run.scope.launch {
             capture.protectedContent.collect { prot ->
                 _session.update { s ->

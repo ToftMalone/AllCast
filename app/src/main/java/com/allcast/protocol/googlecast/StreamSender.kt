@@ -133,6 +133,20 @@ class StreamSender(
     fun isAcked(frameId: Long): Boolean =
         frameId in 0..lastEnqueuedFrameId && (frameId <= checkpointFrameId || frameId !in history)
 
+    /** Packets sent, retransmissions included. */
+    val packetsSent: Long get() = packetCount
+
+    /**
+     * The media in flight now (µs): from the first frame the receiver has not checked in (its checkpoint's next) to the
+     * last one sent, as [enqueue] measures it against its budget; 0 when the receiver has every frame.
+     */
+    val inFlightMediaUs: Long
+        get() {
+            val oldest = checkpointFrameId + 1
+            if (!hasFrames || oldest > lastEnqueuedFrameId) return 0L
+            return mediaUs[(lastEnqueuedFrameId and 0xFF).toInt()] - mediaUs[(oldest and 0xFF).toInt()]
+        }
+
     /** Frames in flight: sent and not acknowledged. */
     val inFlight: Int get() = history.size
 

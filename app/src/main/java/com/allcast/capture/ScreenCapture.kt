@@ -21,8 +21,10 @@ import com.allcast.cast.StreamFormat
 import com.allcast.capture.focus.Focus
 import com.allcast.capture.focus.GalleryFocus
 import com.allcast.capture.focus.PrivateWatch
+import com.allcast.cast.LinkHealth
 import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
+import com.allcast.model.AutoLevel
 import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
 import com.allcast.model.PrivateGuard
@@ -105,6 +107,8 @@ class ScreenCapture(
     override val soundCarried: StateFlow<Boolean> = _soundCarried.asStateFlow()
     private val _reach = MutableStateFlow<QualityReach?>(null)
     override val reach: StateFlow<QualityReach?> = _reach.asStateFlow()
+    private val _autoLevel = MutableStateFlow<AutoLevel?>(null)
+    override val autoLevel: StateFlow<AutoLevel?> = _autoLevel.asStateFlow()
     private val _hidden = MutableStateFlow(false)
     override val contentHidden: StateFlow<Boolean> = _hidden.asStateFlow()
     private val _privateApp = MutableStateFlow<String?>(null)
@@ -329,6 +333,7 @@ class ScreenCapture(
             if (closed || _ended.value != null) return@onControl -1
             val same = this.request == request && encoder != null
             this.request = request
+            if (!same) setupAuto(request)
             if (!same && !startEncoder()) return@onControl -2
             // One sound capture, in the form the protocol asks for: another form (AirPlay's live screen takes PCM at
             // 44.1 kHz, its HLS stream and Google Cast AAC at 48 kHz) restarts it, its old format gone from the bus.
@@ -375,14 +380,174 @@ class ScreenCapture(
     private fun hasAudioPermission() =
         context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
+    // Adaptive « Auto » (AutoQuality): the capture's thread.
+    /** Its controller, null in another quality or on a stream that does not adapt ([StreamRequest.adaptive]). */
+    private var auto: AutoQuality? = null
+    /** The rung the encoder is set for (paced included), null when « Auto » does not adapt. */
+    private var autoRung: QualityPolicy.Rung? = null
+    /** The bitrate the running quality wants now (the encoder's own, or a paced rung's): congestion control's share is of it. */
+    private var ownBitrate = 0
+    /** The bitrate a climb's probe sends, null when none runs. */
+    private var probeBitrate: Int? = null
+    /** The rate the GL relay paces the encoder's frames to (« Auto »'s paced step), null: the encoder's own. */
+    private var pacedFps: Int? = null
+
+    private fun nowMs() = System.nanoTime() / 1_000_000
+
+    /** The encoder's settings for [req] now: the quality, the screen, the heat, and « Auto »'s rung. */
+    private fun encoderConfig(req: StreamRequest, rung: QualityPolicy.Rung? = autoRung, heatStep: Int = heat) =
+        QualityPolicy.config(screenW, screenH, req, quality, maxLines, capsFor(req), heatStep, autoRung = rung)
+
+    /** « Auto » adapts on [req] (a new ladder, from its start), or not in another quality or on a fixed path. */
+    private fun setupAuto(req: StreamRequest) {
+        probeBitrate = null
+        if (quality != Quality.Auto || !req.adaptive) {
+            auto = null
+            autoRung = null
+            // « Auto » on a path that does not adapt (AirPlay's delayed stream): the page says it stays fixed.
+            _autoLevel.value = if (quality == Quality.Auto) encoderConfig(req, null).let {
+                val l = minOf(it.width, it.height)
+                AutoLevel(l, it.fps, l, it.fps, adaptive = false)
+            } else null
+            return
+        }
+        val ladder = QualityPolicy.autoLadder(screenW, screenH, req, maxLines, capsFor(req))
+        val a = AutoQuality(ladder, QualityPolicy.autoStart(ladder), nowMs())
+        auto = a
+        autoRung = a.rung()
+        note(
+            "Auto ladder: ${ladder.joinToString(", ")} (top: receiver allows ${req.maxWidth}×${req.maxHeight}@${req.maxFps}, " +
+                "max $maxLines lines, ${req.videoCodec.label}); starts at ${a.rung()}",
+        )
+    }
+
+    /** What the session page says of « Auto » now. */
+    private fun publishAuto(req: StreamRequest) {
+        val a = auto
+        // No ladder: what setupAuto said (null, or « Auto » fixed on this path) holds.
+        if (a == null) return
+        val now = encoderConfig(req)
+        val top = encoderConfig(req, a.ladder.last(), 0)
+        _autoLevel.value = AutoLevel(minOf(now.width, now.height), now.fps, minOf(top.width, top.height), top.fps)
+    }
+
+    /**
+     * How the link fares (the protocol, once a second): « Auto » reads it unless the cast is paused, idle, shows a
+     * card or hides a private app, and climbs, probes or steps down.
+     */
+    override fun reportLinkHealth(health: LinkHealth) {
+        control.post {
+            val a = auto ?: return@post
+            val req = request ?: return@post
+            if (closed) return@post
+            val now = nowMs()
+            if (paused || idle || shownCard != null || privateCardOn || _hidden.value) {
+                a.hold(now)
+                endProbe()
+                return@post
+            }
+            // No encoder (between two): nothing to read, and « Auto » is not moved to a rung nothing would make.
+            val enc = encoder ?: return@post
+            when (val d = a.onSample(health, bitrateShare, now, sentBy(enc, req))) {
+                null -> Unit
+                is AutoQuality.Decision.Probe -> {
+                    val want = encoderConfig(req, a.rung(d.to), 0).bitrate
+                    probeBitrate = maxOf(want, effectiveBitrate(enc, req)).coerceAtMost(maxOf(QualityPolicy.MIN_BITRATE, req.maxBitrate))
+                    // From the paced step, the probe is the full rate itself (the same encoder): what the climb sends.
+                    if (pacedFps != null && a.rung(d.to).fps > pacedFps!!) relay?.setRate(enc.config.fps)
+                    enc.setBitrate(probeBitrate!!)
+                }
+                is AutoQuality.Decision.ProbeFailed -> {
+                    endProbe()
+                    note("Auto: ${a.rung()} → ${a.rung(d.to)} not made: ${d.why} while probing; not tried again before ${d.retryInMs / 1000} s")
+                }
+                is AutoQuality.Decision.ProbeUnused -> {
+                    endProbe()
+                    note("Auto: ${a.rung()} → ${a.rung(d.to)} not tried: ${d.why}; little to send, the probe proved nothing")
+                }
+                is AutoQuality.Decision.Move -> move(req, a, d)
+            }
+        }
+    }
+
+    /** The bitrate the encoder's frames carry now: its own, or a probe's, through the paced step when it runs. */
+    private fun effectiveBitrate(enc: VideoEncoder, req: StreamRequest): Int {
+        val set = probeBitrate ?: QualityPolicy.sharedBitrate(bitrateShare, ownBitrate.takeIf { it > 0 } ?: enc.config.bitrate, req.maxBitrate)
+        val fps = if (probeBitrate != null) enc.config.fps else pacedFps ?: enc.config.fps
+        return (set.toLong() * fps / enc.config.fps.coerceAtLeast(1)).toInt()
+    }
+
+    /** What [enc] really sent ([VideoEncoder.stats]) against what it was set to: « Auto » climbs on busy samples only. */
+    private fun sentBy(enc: VideoEncoder, req: StreamRequest): AutoQuality.Sent {
+        val s = enc.stats()
+        val fps = if (probeBitrate != null) enc.config.fps else pacedFps ?: enc.config.fps
+        return AutoQuality.Sent(s.bitrate, effectiveBitrate(enc, req), s.fps, fps)
+    }
+
+    /** A probe ends: the encoder back to the running quality's bitrate, and to the paced step if it ran from there. */
+    private fun endProbe() {
+        if (probeBitrate == null) return
+        probeBitrate = null
+        pacedFps?.let { relay?.setRate(it) }
+        encoder?.let(::applyShare)
+    }
+
+    /**
+     * Goes to [d]'s rung: the same frame at a lower or equal rate as the encoder's own is paced by the GL relay (no new
+     * encoder); anything else starts a new encoder, as a quality change does. A rung the encoder refuses leaves the
+     * running one as it was.
+     */
+    private fun move(req: StreamRequest, a: AutoQuality, d: AutoQuality.Decision.Move) {
+        val from = a.rung(d.from)
+        val to = a.rung(d.to)
+        val enc = encoder ?: run {
+            // Nothing to move (checked before the sample; kept for safety): « Auto » stays where the encoder is.
+            a.revert(d.from)
+            return
+        }
+        probeBitrate = null
+        autoRung = to
+        val cfg = encoderConfig(req)
+        val r = relay
+        val paced = r != null && cfg.width == enc.config.width && cfg.height == enc.config.height && cfg.fps <= enc.config.fps
+        val how = if (paced) {
+            r!!.setRate(cfg.fps)
+            pacedFps = cfg.fps.takeIf { it < enc.config.fps }
+            // The codec's rate control still budgets per frame at its configured rate: the bitrate is scaled so that
+            // each paced frame gets what the rung's own encoder would give it.
+            ownBitrate = (cfg.bitrate.toLong() * enc.config.fps / cfg.fps.coerceAtLeast(1)).toInt()
+                .coerceAtMost(maxOf(QualityPolicy.MIN_BITRATE, req.maxBitrate))
+            applyShare(enc)
+            "frame rate paced, encoder kept"
+        } else {
+            // A climb is « Auto »'s own try: the encoder refusing it says nothing of HEVC for the next casts.
+            if (!startEncoder(recordHevcFailure = false)) {
+                autoRung = from
+                a.refused(d.to.index, d.from)
+                pacedFps?.let { r?.setRate(it) }
+                applyShare(enc)
+                note("Auto: the phone's encoder refused $to (${cfg.width}×${cfg.height}@${cfg.fps}); stays at $from, $to not tried again in this cast")
+                publishAuto(req)
+                return
+            }
+            "new encoder"
+        }
+        val sent = encoder?.config ?: cfg
+        val mbps = String.format(java.util.Locale.ROOT, "%.1f", (encoder?.let { effectiveBitrate(it, req) } ?: ownBitrate) / 1e6)
+        note("Auto: $from → $to (${req.videoCodec.label} ${sent.width}×${sent.height}@${cfg.fps}, $mbps Mbit/s, $how): ${d.why}")
+        publishAuto(req)
+    }
+
     /** (Re)starts the encoder for the current request, size and quality: a new generation. */
-    private fun startEncoder(): Boolean {
+    private fun startEncoder(recordHevcFailure: Boolean = true): Boolean {
         val req = request ?: return false
-        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, capsFor(req), heat)
+        val config = encoderConfig(req)
         _reach.value = reachFor(req)
         val old = encoder
         generation++
-        val enc = VideoEncoder.create(config, bus, generation, screenW, screenH, onNote = ::note, codec = req.videoCodec) ?: run {
+        val enc = VideoEncoder.create(
+            config, bus, generation, screenW, screenH, onNote = ::note, codec = req.videoCodec, recordHevcFailure = recordHevcFailure,
+        ) ?: run {
             Log.w(TAG, "no encoder for $config")
             return false
         }
@@ -390,8 +555,15 @@ class ScreenCapture(
         // A new encoder (the quality or the screen changed) while idle encodes nothing either.
         if (idle) enc.suspend(true)
         encoder = enc
+        ownBitrate = enc.config.bitrate
+        probeBitrate = null
+        // A new encoder runs at its own rate (GlRelay.setOutput).
+        pacedFps = null
         // Congestion control's share holds for the new encoder's own bitrate.
         if (bitrateShare < 1.0) applyShare(enc)
+        // Its key frame and the receiver's first reports are not « Auto »'s to read.
+        auto?.onRestart(nowMs())
+        publishAuto(req)
         if (relay == null && display == null) relay = GlRelay.create(screenW, screenH)?.also { r ->
             r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
             r.onCropSettled = { bus.requestKeyFrame() }
@@ -686,7 +858,7 @@ class ScreenCapture(
         val req = request ?: return
         val r = relay
         val enc = encoder ?: return
-        val config = QualityPolicy.config(w, h, req, quality, maxLines, capsFor(req), heat)
+        val config = encoderConfig(req)
         if (r != null) {
             display?.resize(w, h, dpi)
             if (config.width == enc.config.width && config.height == enc.config.height) {
@@ -735,7 +907,7 @@ class ScreenCapture(
     }
 
     private fun applyShare(enc: VideoEncoder) =
-        enc.setBitrate(QualityPolicy.sharedBitrate(bitrateShare, enc.config.bitrate, request?.maxBitrate))
+        enc.setBitrate(QualityPolicy.sharedBitrate(bitrateShare, ownBitrate.takeIf { it > 0 } ?: enc.config.bitrate, request?.maxBitrate))
 
     override fun setPaused(paused: Boolean) {
         control.post {
@@ -771,6 +943,7 @@ class ScreenCapture(
         control.post {
             if (quality == this.quality) return@post
             this.quality = quality
+            request?.let(::setupAuto)
             if (request != null && !closed) startEncoder()
         }
     }
@@ -780,6 +953,10 @@ class ScreenCapture(
             if (step == heat) return@post
             heat = step
             Log.i(TAG, "encoder: heat step $step")
+            auto?.let { a ->
+                a.onHeat(step, nowMs())
+                if (step > 0) note("Auto: no climb while the phone is hot (heat step $step); at ${a.rung()}")
+            }
             // The same path as a Qualité change: a new encoder, a new generation.
             if (request != null && !closed) startEncoder()
         }

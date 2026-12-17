@@ -2,12 +2,14 @@ package com.allcast.protocol.googlecast
 
 import com.allcast.model.SyncApply
 import com.allcast.capture.AudioCodec
+import com.allcast.capture.VideoFormat
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
 import com.allcast.cast.Canvas
 import com.allcast.cast.ConnectionCapabilities
+import com.allcast.cast.LinkHealth
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorLinkStats
 import com.allcast.cast.MirrorSource
@@ -110,13 +112,19 @@ class GoogleCastConnection internal constructor(
      */
     private val receiverKey: String get() = deviceIdentity ?: peerIdentity ?: host
 
-    /** The running stream when it is HEVC, and when it started ([System.nanoTime]): [noteHevcDrop]. */
+    /**
+     * The running stream when it is HEVC, and when it or its latest encoder started ([System.nanoTime]): [noteHevcDrop].
+     * [hevcAckedFrom]: the receiver's checkpoint then, a frame acknowledged past it is one of that encoder's.
+     */
     @Volatile private var hevcStream: MirrorSession? = null
     @Volatile private var hevcSinceNs = 0L
+    @Volatile private var hevcAckedFrom = -1L
+    private var hevcFormatJob: Job? = null
 
     /**
      * The link lost ([e]: no RTCP from the receiver, the channel down) while an HEVC stream runs, within
-     * [HEVC_DROP_WINDOW_MS] of its start or before the receiver acknowledged any of its frames: maybe the receiver's
+     * [HEVC_DROP_WINDOW_MS] of its start or of a new encoder's (« Auto » climbing to a new size and level, a rotation,
+     * the heat), or before the receiver acknowledged any of that encoder's frames: maybe the receiver's
      * HEVC decoder stalled or crashed. The reconnection then offers H.264 only, for the rest of this run ([HevcMemory]),
      * rather than HEVC again on every reconnection. A Wi-Fi drop looks the same from here: it costs only HEVC.
      */
@@ -125,7 +133,7 @@ class GoogleCastConnection internal constructor(
         hevcStream = null
         if (m !== mirror || closing.get()) return
         val ranMs = (System.nanoTime() - hevcSinceNs) / 1_000_000
-        val acked = m.videoCheckpoint() >= 0
+        val acked = m.videoCheckpoint() > hevcAckedFrom
         if (ranMs >= HEVC_DROP_WINDOW_MS && acked) return
         val why = "receiver dropped the stream after ${ranMs / 1000} s (${e.detail ?: e})" + if (acked) "" else ", no frame acknowledged"
         HevcMemory.receiverFailed(receiverKey, why)
@@ -377,7 +385,22 @@ class GoogleCastConnection internal constructor(
         mirror = session
         if (codec == VideoCodec.Hevc) {
             hevcSinceNs = System.nanoTime()
+            hevcAckedFrom = -1L
             hevcStream = session
+            // Each new encoder (another size or level, as « Auto » climbs on its own) starts the window again: a
+            // receiver whose decoder cannot take the new level drops it then, maybe long after the stream started.
+            hevcFormatJob?.cancel()
+            hevcFormatJob = context.scope.launch(Dispatchers.Default) {
+                var last: VideoFormat? = null
+                source.bus.video.collect { f ->
+                    if (f == null || hevcStream !== session) return@collect
+                    val before = last
+                    last = f
+                    if (before == null || (f.generation == before.generation && f.width == before.width && f.height == before.height)) return@collect
+                    hevcSinceNs = System.nanoTime()
+                    hevcAckedFrom = session.videoCheckpoint()
+                }
+            }
         }
         if (syncOffsetMs != 0) {
             context.journal(
@@ -390,6 +413,8 @@ class GoogleCastConnection internal constructor(
         mirrorStatsJob = context.scope.launch(Dispatchers.Default) {
             session.stats.collect { s ->
                 _mirrorStats.value = MirrorLinkStats(latencyMs = s.playoutDelayMs)
+                // Adaptive « Auto » reads the link once a second (the session's figures come at that pace).
+                if (s.videoFramesSent > 0) source.reportLinkHealth(linkHealth(s))
                 for (l in notes.next(s, System.nanoTime() / 1_000_000 - statsFromMs)) {
                     context.journal(CastJournal.Step.Status, if (l.ok) CastJournal.Outcome.Ok else CastJournal.Outcome.Failed, l.text)
                 }
@@ -430,6 +455,8 @@ class GoogleCastConnection internal constructor(
 
     override suspend fun stopMirroring() {
         hevcStream = null
+        hevcFormatJob?.cancel()
+        hevcFormatJob = null
         mirrorStatsJob?.cancel()
         mirrorStatsJob = null
         mirror?.let { m -> withContext(Dispatchers.IO) { m.close() } }
@@ -485,6 +512,21 @@ class GoogleCastConnection internal constructor(
     }
 
     internal companion object {
+        /** The session's figures as adaptive « Auto » reads them ([MirrorSource.reportLinkHealth]). */
+        fun linkHealth(s: MirrorSession.Stats) = LinkHealth(
+            lossFraction = s.lossFraction,
+            rttMs = s.roundTripMs,
+            inFlightMs = s.inFlightMs,
+            playoutDelayMs = s.playoutDelayMs,
+            refused = s.videoRefused,
+            busResets = s.busResets,
+            pictureLossRequests = s.pictureLossRequests,
+            retransmitted = s.videoRetransmitted,
+            packetsSent = s.videoPackets,
+            sendDelayAvgMs = s.sendDelayAvgMs,
+            sendDelayMaxMs = s.sendDelayMaxMs,
+        )
+
         /**
          * An error ANSWER (Open Screen ReceiverSession: the OFFER did not parse, no stream could be selected,
          * remoting is off, the UDP socket failed, or a newer OFFER interrupted this one), with its code and

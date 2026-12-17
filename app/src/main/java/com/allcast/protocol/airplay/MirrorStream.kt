@@ -1,5 +1,6 @@
 package com.allcast.protocol.airplay
 
+import com.allcast.cast.LinkHealth
 import com.allcast.capture.EncodedFrame
 import com.allcast.capture.FrameBus
 import com.allcast.capture.FrameSubscription
@@ -169,6 +170,8 @@ class MirrorStream(
     private val leadNs: Long,
     /** The capture's codec: H.264, or HEVC for a receiver with features bit 42. */
     private val codec: VideoCodec = VideoCodec.H264,
+    /** How the link fares, once a second while pictures flow (adaptive « Auto »: MirrorSource.reportLinkHealth). */
+    private val onHealth: ((LinkHealth) -> Unit)? = null,
     private val onClosed: (IOException?) -> Unit,
 ) : Closeable {
     private val out = socket.getOutputStream()
@@ -192,12 +195,32 @@ class MirrorStream(
     /** System.nanoTime of the first picture written, 0 until then. */
     @Volatile var firstPictureAtNs = 0L
         private set
+    /**
+     * System.nanoTime of the last codec packet with new parameter sets (a new encoder: its first, or another size or
+     * level as « Auto » climbs), 0 until then.
+     */
+    @Volatile var codecAtNs = 0L
+        private set
     /** The picture size of the last codec packet. */
     @Volatile var size: Pair<Int, Int>? = null
         private set
     /** Capture-to-send age of the first [AGE_PICTURES] pictures, in ms: the largest and the sum. */
     @Volatile private var ageMax = 0L
     @Volatile private var ageSum = 0L
+    /**
+     * Time spent writing to the receiver since the last [health] (ns): TCP's back-pressure. With [writingSinceNs]
+     * (when the write under way started, 0 when none: a write that hangs counts as it hangs) and [lastHealthNs], under
+     * [healthLock]: a write ending while [health] reads is counted in one sample only.
+     */
+    private val healthLock = Any()
+    private var blockedNs = 0L
+    private var writingSinceNs = 0L
+    private var lastHealthNs = System.nanoTime()
+    /** Capture-to-send ages since the last [health] (ms): sum, most, count. Under [ageLock]. */
+    private val ageLock = Any()
+    private var windowAgeSum = 0L
+    private var windowAgeMax = 0L
+    private var windowAgeCount = 0
     /** Bytes the receiver sent back on the data connection (none expected). */
     val received = AtomicLong()
 
@@ -207,6 +230,8 @@ class MirrorStream(
         thread(name = "allcast-airplay-live", isDaemon = true) { pump(s) }
         thread(name = "allcast-airplay-live-heartbeat", isDaemon = true) { heartbeat() }
         thread(name = "allcast-airplay-live-read", isDaemon = true) { watch() }
+        // Its own thread: a receiver that stops reading holds the pump and the heartbeat in their writes.
+        if (onHealth != null) thread(name = "allcast-airplay-live-health", isDaemon = true) { reportHealth(onHealth) }
         return this
     }
 
@@ -256,6 +281,7 @@ class MirrorStream(
             sentSps = sps
             sentPps = pps
             size = w to h
+            codecAtNs = System.nanoTime()
             codecPackets.incrementAndGet()
         }
         // Nothing decodable before the first codec packet.
@@ -263,10 +289,15 @@ class MirrorStream(
         val avccSize = H264.avccSize(data, H264.SKIP_PARAMETERS)
         if (avccSize == 0) return
         write(MirrorFraming.picture(cipher, counter++, data, avccSize, f.key, ntp))
+        val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
         if (pictures.get() < AGE_PICTURES) {
-            val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
             ageMax = maxOf(ageMax, ageMs)
             ageSum += ageMs
+        }
+        synchronized(ageLock) {
+            windowAgeSum += ageMs
+            windowAgeMax = maxOf(windowAgeMax, ageMs)
+            windowAgeCount++
         }
         pictures.incrementAndGet()
         if (f.key) keyFrames.incrementAndGet()
@@ -295,16 +326,22 @@ class MirrorStream(
             sentSps = sps
             sentPps = pps
             size = w to h
+            codecAtNs = System.nanoTime()
             codecPackets.incrementAndGet()
         }
         if (sentSps == null) return
         val units = H265.lengthPrefixedSize(data)
         if (units == 0) return
         write(MirrorFraming.picture(cipher, counter++, data, units, f.key, ntp, VideoCodec.Hevc))
+        val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
         if (pictures.get() < AGE_PICTURES) {
-            val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
             ageMax = maxOf(ageMax, ageMs)
             ageSum += ageMs
+        }
+        synchronized(ageLock) {
+            windowAgeSum += ageMs
+            windowAgeMax = maxOf(windowAgeMax, ageMs)
+            windowAgeCount++
         }
         pictures.incrementAndGet()
         if (f.key) keyFrames.incrementAndGet()
@@ -322,8 +359,18 @@ class MirrorStream(
     private fun write(buf: ByteArray) {
         synchronized(writeLock) {
             if (closed) throw IOException("closed")
-            out.write(buf)
-            out.flush()
+            val t0 = System.nanoTime()
+            synchronized(healthLock) { writingSinceNs = t0 }
+            try {
+                out.write(buf)
+                out.flush()
+            } finally {
+                synchronized(healthLock) {
+                    writingSinceNs = 0L
+                    // Only what [health] has not counted yet: since its last read, at the latest.
+                    blockedNs += (System.nanoTime() - maxOf(t0, lastHealthNs)).coerceAtLeast(0)
+                }
+            }
         }
         bytes.addAndGet(buf.size.toLong())
     }
@@ -339,6 +386,18 @@ class MirrorStream(
             }
         } catch (e: IOException) {
             fail(e)
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun reportHealth(report: (LinkHealth) -> Unit) {
+        try {
+            while (!closed) {
+                Thread.sleep(HEALTH_MS)
+                if (closed) break
+                if (firstPictureAtNs == 0L) { health(); continue }
+                runCatching { report(health()) }
+            }
         } catch (_: InterruptedException) {
         }
     }
@@ -384,6 +443,36 @@ class MirrorStream(
             if (received.get() > 0) ", ${received.get()} B back" else ""
     }
 
+    /**
+     * How the link fared since the last call: the time the phone waited on the receiver's connection, the pictures'
+     * capture-to-send age, what waits on the bus, and the bus's resets ([MAX_LAG_MS] queued). TCP says nothing of loss
+     * or round trip.
+     */
+    fun health(): LinkHealth {
+        val blocked = synchronized(healthLock) {
+            val now = System.nanoTime()
+            var b = blockedNs
+            blockedNs = 0L
+            val since = writingSinceNs
+            if (since != 0L) b += (now - maxOf(since, lastHealthNs)).coerceAtLeast(0)
+            lastHealthNs = now
+            b
+        }
+        val (avg, max) = synchronized(ageLock) {
+            val r = if (windowAgeCount > 0) (windowAgeSum / windowAgeCount).toInt() to windowAgeMax.toInt() else null to null
+            windowAgeSum = 0; windowAgeMax = 0; windowAgeCount = 0
+            r
+        }
+        val s = sub
+        return LinkHealth(
+            busResets = s?.resets ?: 0,
+            sendDelayAvgMs = avg,
+            sendDelayMaxMs = max,
+            writeBlockedMs = (blocked / 1_000_000).toInt(),
+            queuedMs = s?.let { (it.queuedUs / 1000).toInt() },
+        )
+    }
+
     val isClosed: Boolean get() = closed
 
     override fun close() {
@@ -398,6 +487,8 @@ class MirrorStream(
 
     companion object {
         const val HEARTBEAT_MS = 1000L
+        /** How often the link's figures go to the capture (adaptive « Auto »). */
+        const val HEALTH_MS = 1000L
         /** More than this much video queued for the receiver: drop it and start again at a key frame. */
         const val MAX_LAG_MS = 500L
         /** Pictures whose capture-to-send age the journal gives. */

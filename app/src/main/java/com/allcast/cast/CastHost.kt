@@ -84,6 +84,9 @@ interface CaptureHandle : MirrorSource {
      */
     val reach: StateFlow<com.allcast.model.QualityReach?>? get() = null
 
+    /** Where adaptive « Auto » stands (capture/AutoQuality.kt); null in another quality or on a path that does not adapt. */
+    val autoLevel: StateFlow<com.allcast.model.AutoLevel?>? get() = null
+
     fun setSoundOnTv(on: Boolean)
     fun setQuality(quality: Quality)
 

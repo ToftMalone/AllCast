@@ -14,6 +14,7 @@ import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
 import com.allcast.cast.PauseCard
 import com.allcast.cast.ConnectStep
+import com.allcast.cast.LinkHealth
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamFormat
@@ -410,6 +411,8 @@ class GoogleCastLoopbackTest {
 
         override fun requestKeyFrame() { keyRequests.incrementAndGet(); wantKey = true }
         override fun setBitrateShare(share: Double) { shares += share }
+        val healths = CopyOnWriteArrayList<LinkHealth>()
+        override fun reportLinkHealth(health: LinkHealth) { healths += health }
         fun stop() { running.set(false) }
     }
 
@@ -660,6 +663,51 @@ class GoogleCastLoopbackTest {
             c.stopMirroring()
             c.close()
             assertNotNull(receiver.next { it.namespace == Ns.RECEIVER && parseJsonObject(it.payloadUtf8)?.str("type") == "STOP" })
+        } finally {
+            source.stop()
+            udp.close()
+        }
+    }
+
+    /**
+     * Adaptive « Auto » reads the link from the session's figures once a second: the receiver's loss (its Receiver
+     * Report), its playout delay and checkpoint (Cast feedback), the packets sent. Fed to AutoQuality, a lossy link
+     * steps « Auto » down, as ScreenCapture then does with a new encoder (not runnable on the JVM: MediaCodec).
+     */
+    @Test fun theLinkHealthReachesTheCaptureAndALossyLinkStepsAutoDown() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        val source = FakeSource()
+        try {
+            val c = connect()
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            val videoSsrc = receiver.offer!!.obj("offer")!!.objects("supportedStreams").first { it.str("type") == "video_source" }.long("ssrc")!!
+            waitFor(what = "video frames") { (udp.frames[videoSsrc]?.size ?: 0) >= 5 }
+            // A Receiver Report that lost 80/256 (31 %) of the pictures, and the receiver's checkpoint (120 ms playout).
+            val rr = ArrayList<Int>().apply {
+                addAll(listOf(0x81, 201, 0, 7))
+                for (x in listOf(videoSsrc + 1, videoSsrc)) for (sh in listOf(24, 16, 8, 0)) add(((x ushr sh) and 0xFF).toInt())
+                addAll(listOf(80, 0, 0, 9, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+            }
+            fun lossy() {
+                udp.reply(ByteArray(rr.size) { rr[it].toByte() })
+                udp.reply(castFeedback(videoSsrc + 1, videoSsrc, udp.packets.last { it.ssrc == videoSsrc }.frameIdLow8))
+            }
+            lossy()
+            waitFor(4_000, "a lossy sample") { source.healths.any { it.lossFraction == 80 && it.playoutDelayMs == 120 } }
+            val h = source.healths.last { it.lossFraction == 80 }
+            assertTrue("packets counted: $h", (h.packetsSent ?: 0) > 0)
+            assertNotNull("in flight measured: $h", h.inFlightMs)
+
+            // The same samples, as the capture's AutoQuality reads them: 1080p60 steps down (paced first). This receiver
+            // acknowledges nothing after its one checkpoint, so its media in flight also grows past the playout delay.
+            val ladder = listOf(com.allcast.capture.QualityPolicy.Rung(720, 30), com.allcast.capture.QualityPolicy.Rung(1080, 30), com.allcast.capture.QualityPolicy.Rung(1080, 60))
+            val auto = com.allcast.capture.AutoQuality(ladder, 2, 0)
+            val d = listOf(4_000L, 5_000L).firstNotNullOf { auto.onSample(h, 1.0, it, com.allcast.capture.AutoQuality.Sent(8_000_000, 8_709_120, 60, 60)) } as com.allcast.capture.AutoQuality.Decision.Move
+            assertEquals(com.allcast.capture.QualityPolicy.Rung(1080, 30), auto.rung(d.to))
+            assertTrue(d.why, d.why.contains("loss 31 %"))
+            c.stopMirroring()
+            c.close()
         } finally {
             source.stop()
             udp.close()

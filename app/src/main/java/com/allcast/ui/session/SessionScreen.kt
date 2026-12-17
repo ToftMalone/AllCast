@@ -65,6 +65,7 @@ import com.allcast.model.HelpTopic
 import com.allcast.model.PrivateGuard
 import com.allcast.capture.QualityPolicy
 import com.allcast.capture.VideoEncoder
+import com.allcast.model.AutoLevel
 import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
 import com.allcast.ui.help.HelpLink
@@ -255,6 +256,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 syncApplied = session.soundSync,
                 onSync = vm::setSoundSync,
                 reach = session.reach,
+                auto = session.auto,
             )
         }
         val wifiLink by vm.wifiLink.collectAsStateWithLifecycle()
@@ -451,6 +453,7 @@ private fun CastSettingsCard(
     syncApplied: SyncApply? = null,
     onSync: (Int) -> Unit = {},
     reach: QualityReach? = null,
+    auto: AutoLevel? = null,
 ) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
@@ -473,6 +476,14 @@ private fun CastSettingsCard(
                         },
                         reach.lines, reach.fps,
                     )
+                } else if (quality == Quality.Auto && auto != null) {
+                    // Adaptive « Auto » says where it stands now, and how far it may climb; on a path that does not
+                    // adapt, its fixed rung.
+                    when {
+                        !auto.adaptive -> S(R.string.session_quality_hint_fixed)
+                        auto.atTop -> S(R.string.session_quality_auto_top, auto.lines, auto.fps)
+                        else -> S(R.string.session_quality_auto_now, auto.lines, auto.fps, auto.topLines, auto.topFps)
+                    }
                 } else S(
                     when (quality) {
                         Quality.Auto -> R.string.session_quality_hint

@@ -31,7 +31,10 @@
     <string name="session_heat_body_lines">Allcast envoie moins d’images par seconde et une image plus petite pour refroidir le téléphone. La qualité remonte dès qu’il a refroidi.</string>
 
     <string name="session_quality">Qualité</string>
-    <string name="session_quality_hint">Jusqu’à 1080p à 30 i⁠/⁠s</string>
+    <string name="session_quality_hint">S’adapte au Wi-Fi, jusqu’au maximum que permettent le téléphone, la TV et la résolution maximale</string>
+    <string name="session_quality_auto_now">S’adapte au Wi-Fi : %1$dp à %2$d i⁠/⁠s en ce moment, jusqu’à %3$dp à %4$d i⁠/⁠s</string>
+    <string name="session_quality_auto_top">S’adapte au Wi-Fi : %1$dp à %2$d i⁠/⁠s, le maximum ici</string>
+    <string name="session_quality_hint_fixed">Jusqu’à 1080p à 30 i⁠/⁠s</string>
     <string name="session_quality_hint_smooth">720p à 60 i⁠/⁠s si la TV l’accepte, sinon 30 i⁠/⁠s</string>
     <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i⁠/⁠s</string>
     <string name="session_quality_hint_max">Le maximum que permettent le téléphone et la TV, jusqu’à la 4K à 60 i⁠/⁠s</string>

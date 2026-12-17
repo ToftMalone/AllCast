@@ -32,7 +32,10 @@
     <string name="session_heat_body_lines">Allcast sends fewer frames per second and a smaller picture to cool the phone. The quality goes back up once it has cooled down.</string>
 
     <string name="session_quality">Quality</string>
-    <string name="session_quality_hint">Up to 1080p at 30 fps</string>
+    <string name="session_quality_hint">Adapts to the Wi-Fi, up to the most the phone, the TV and the maximum resolution allow</string>
+    <string name="session_quality_auto_now">Adapts to the Wi-Fi: %1$dp at %2$d fps now, up to %3$dp at %4$d fps</string>
+    <string name="session_quality_auto_top">Adapts to the Wi-Fi: %1$dp at %2$d fps, the most here</string>
+    <string name="session_quality_hint_fixed">Up to 1080p at 30 fps</string>
     <string name="session_quality_hint_smooth">720p at 60 fps when the TV takes it, else 30 fps</string>
     <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
     <string name="session_quality_hint_max">The most the phone and the TV allow, up to 4K at 60 fps</string>

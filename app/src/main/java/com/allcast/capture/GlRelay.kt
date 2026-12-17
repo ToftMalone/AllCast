@@ -273,6 +273,12 @@ class GlRelay private constructor(
     }
 
     /**
+     * At most [fps] frames a second from now on, into the same encoder (adaptive « Auto »'s paced step: fewer frames
+     * with no new encoder). Never above the encoder's own rate ([setOutput]).
+     */
+    fun setRate(fps: Int) = post { pacer.intervalNs = 1_000_000_000L / fps.coerceIn(1, 240) }
+
+    /**
      * Draws [bitmap] full frame instead of the screen from now on, at once (as a key frame), paused or not, and returns
      * its presentation time (ns, the encoder's output time × 1000); -1 when there is no encoder surface (or the GL
      * thread did not answer). Null: the screen again (drawn at once unless [paused]); returns 0.

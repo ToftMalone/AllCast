@@ -595,6 +595,8 @@ class VideoEncoder private constructor(
             config: EncoderConfig, bus: FrameBus, generation: Int, screenWidth: Int, screenHeight: Int,
             onNote: ((String) -> Unit)? = null,
             codec: VideoCodec = VideoCodec.H264,
+            /** Whether a refusal at every setting and size marks HEVC as failed for the run ([HevcMemory]); not for « Auto »'s own climbs. */
+            recordHevcFailure: Boolean = true,
         ): VideoEncoder? {
             val name = encoderName(codec) ?: run {
                 if (codec == VideoCodec.Hevc) onNote?.invoke("encoder: no HEVC hardware encoder")
@@ -634,7 +636,9 @@ class VideoEncoder private constructor(
                 }
                 c = c.scaled(0.75, screenWidth, screenHeight)
             }
-            if (videoCodec == VideoCodec.Hevc) {
+            if (videoCodec == VideoCodec.Hevc && !recordHevcFailure) {
+                onNote?.invoke("encoder: HEVC refused ${config.width}×${config.height}@${config.fps} and smaller sizes (« Auto »'s try): HEVC kept for the next casts")
+            } else if (videoCodec == VideoCodec.Hevc) {
                 // Not tried again in this run: the next casts offer H.264 only.
                 HevcMemory.encoderFailed("the HEVC encoder $name refused ${config.width}×${config.height}@${config.fps} and smaller sizes at every setting")
                 onNote?.invoke("encoder: HEVC refused at every setting and size: H.264 only in this run")

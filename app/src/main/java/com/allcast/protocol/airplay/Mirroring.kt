@@ -304,12 +304,12 @@ internal class LiveScreen(
         // 4. The pictures.
         val end = AtomicReference<Any?>(null)
         lateinit var s: MirrorStream
-        s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L, v.codec) { e ->
+        s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L, v.codec, source::reportLinkHealth) { e ->
             end.compareAndSet(null, e ?: Unit)
             // The sound goes with the pictures.
             mirrorAudio?.close()
             if (!stopped) {
-                noteHevcDrop(e, s.firstPictureAtNs)
+                noteHevcDrop(e, s.firstPictureAtNs, s.codecAtNs)
                 onLost(e)
             }
         }
@@ -369,16 +369,17 @@ internal class LiveScreen(
 
     /**
      * The receiver ended an HEVC live screen that had started ([started]; before, [start] itself remembers it), within
-     * [HEVC_DROP_WINDOW_MS] of its first picture: maybe its HEVC decoder stalled or crashed. H.264 only with this
+     * [HEVC_DROP_WINDOW_MS] of its first picture or of a new encoder's parameter sets ([codecAtNs]: « Auto » climbing to
+     * another size and level on its own, a rotation, the heat): maybe its HEVC decoder stalled or crashed. H.264 only with this
      * receiver for the rest of this run ([HevcMemory]), so that the reconnection does not send HEVC again. Not when the
      * phone ended it ([MirrorStream.LocalEnd]). A Wi-Fi drop looks the same from here: it costs only HEVC.
      */
-    private fun noteHevcDrop(e: IOException?, firstPictureAtNs: Long) {
+    private fun noteHevcDrop(e: IOException?, firstPictureAtNs: Long, codecAtNs: Long) {
         if (!hevcSent || !started || stopped || e is MirrorStream.LocalEnd || firstPictureAtNs == 0L) return
-        val ranMs = (System.nanoTime() - firstPictureAtNs) / 1_000_000
+        val ranMs = (System.nanoTime() - maxOf(firstPictureAtNs, codecAtNs)) / 1_000_000
         if (ranMs >= HEVC_DROP_WINDOW_MS) return
         val how = if (e == null) "closed the data connection" else "broke the data connection (${e.javaClass.simpleName})"
-        val why = "receiver $how after ${ranMs / 1000} s"
+        val why = "receiver $how ${ranMs / 1000} s after " + if (codecAtNs > firstPictureAtNs) "a new encoder's first picture" else "the first picture"
         HevcMemory.receiverFailed(session.target.memoryKey, why)
         log.line(CastJournal.Step.Link, CastJournal.Outcome.Failed, "live screen: HEVC: $why: H.264 only with this receiver in this run")
     }

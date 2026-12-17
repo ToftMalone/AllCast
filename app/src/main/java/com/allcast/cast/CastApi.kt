@@ -338,6 +338,42 @@ data class StreamRequest(
      * the encoder in the same codec, as the receiver expects it.
      */
     val videoCodec: VideoCodec = VideoCodec.H264,
+    /**
+     * « Auto » adapts its lines and rate to the link on this stream (capture/AutoQuality.kt). False for a path with no
+     * feedback where a change costs a discontinuity (AirPlay's HLS stream): « Auto » stays at its fixed 1080p30 there.
+     */
+    val adaptive: Boolean = true,
+)
+
+/**
+ * How the link to the receiver fares, as the protocol sees it, once a second ([MirrorSource.reportLinkHealth]): what
+ * adaptive « Auto » reads. Null: not measured by this protocol. Counters are cumulative since the stream started.
+ */
+data class LinkHealth(
+    /** Loss over the last receiver report, in 256ths (RTCP's fraction lost). */
+    val lossFraction: Int? = null,
+    /** Smoothed round trip (ms). */
+    val rttMs: Int? = null,
+    /** Media sent and not acknowledged yet (ms of pictures). */
+    val inFlightMs: Int? = null,
+    /** The receiver's playout delay (ms): a picture later than this misses its time on the TV. */
+    val playoutDelayMs: Int? = null,
+    /** Pictures not sent because the receiver was far behind. */
+    val refused: Long = 0,
+    /** Times the protocol's queue on the frame bus overflowed and restarted at a key frame. */
+    val busResets: Int = 0,
+    /** Key frames the receiver asked for (PLI). */
+    val pictureLossRequests: Long = 0,
+    /** Picture packets sent again, and picture packets sent in all (with the retransmissions). */
+    val retransmitted: Long = 0,
+    val packetsSent: Long? = null,
+    /** Capture to send over the last second (ms): average and most. */
+    val sendDelayAvgMs: Int? = null,
+    val sendDelayMaxMs: Int? = null,
+    /** Time the phone waited on the receiver's connection over the last second (ms): TCP's back-pressure. */
+    val writeBlockedMs: Int? = null,
+    /** Pictures waiting on the phone for the protocol (ms of media). */
+    val queuedMs: Int? = null,
 )
 
 /** A frame size and rate: what a receiver allows, what the capture can make, what is sent. */
@@ -386,6 +422,12 @@ interface MirrorSource {
      * maximum, at once and after any restart of the encoder (a quality or heat change) until told otherwise.
      */
     fun setBitrateShare(share: Double)
+
+    /**
+     * How the link fares now ([LinkHealth]), once a second while the stream runs: adaptive « Auto » climbs or steps down
+     * on it. A protocol that measures nothing never calls it.
+     */
+    fun reportLinkHealth(health: LinkHealth) {}
 
     /**
      * The largest landscape frame and the highest rate this capture could make for a receiver that took anything,

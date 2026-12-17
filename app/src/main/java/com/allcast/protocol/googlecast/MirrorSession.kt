@@ -80,6 +80,13 @@ class MirrorSession(
         val videoCheckpoint: Long = -1,
         /** Key frames the receiver asked for on the picture stream (PLI). */
         val pictureLossRequests: Long = 0,
+        /** Picture media sent and not acknowledged yet (ms; [StreamSender.inFlightMediaUs]). */
+        val inFlightMs: Int? = null,
+        /** The picture stream's loss over the receiver's last report, in 256ths; null before one. */
+        val lossFraction: Int? = null,
+        /** Picture packets sent (retransmissions included), and those sent again. */
+        val videoPackets: Long = 0,
+        val videoRetransmitted: Long = 0,
     )
 
     private val lock = Any()
@@ -427,6 +434,10 @@ class MirrorSession(
                 firstRefusal = video.firstRefusal,
                 videoCheckpoint = video.checkpoint,
                 pictureLossRequests = video.pictureLossRequests,
+                inFlightMs = if (videoFrames > 0) (video.inFlightMediaUs / 1000).toInt() else null,
+                lossFraction = video.fractionLost,
+                videoPackets = video.packetsSent,
+                videoRetransmitted = video.retransmitted,
             ).also {
                 delaySumUs = 0
                 delayMaxUs = 0

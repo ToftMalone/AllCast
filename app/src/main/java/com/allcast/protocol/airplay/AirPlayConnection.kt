@@ -611,6 +611,8 @@ class AirPlayConnection internal constructor(
             StreamRequest(
                 maxWidth = 1920, maxHeight = 1080, maxFps = 30, maxBitrate = 8_000_000,
                 keyFrameIntervalS = segS, canvas = Canvas.Landscape, audio = AudioCodec.Aac,
+                // No feedback, and a change of size costs the HLS stream a discontinuity: « Auto » stays at 1080p30.
+                adaptive = false,
             ),
         )
         if (opened is CastResult.Err) return@guard opened

@@ -7,6 +7,7 @@ import com.allcast.capture.TvCardArt
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
 import com.allcast.model.PauseReason
+import com.allcast.model.AutoLevel
 import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
 import com.allcast.model.PrivateGuard
@@ -50,6 +51,7 @@ class SessionScreenshotTest {
         quality: Quality = AppSettings().quality,
         reach: QualityReach? = null,
         stats: SessionStats = MockupData.stats,
+        auto: AutoLevel? = null,
     ) =
         compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
             // The store outlives a test in the same JVM: the quality is set every time.
@@ -58,7 +60,7 @@ class SessionScreenshotTest {
             vm.seedMockupSession(
                 "tv-salon", elapsedMs = shown - ADVANCE - FIRST_FRAME + 500, status = status,
                 pauseReason = reason, tvCard = tvCard, privateGuard = guard, privateApp = app,
-                preview = preview?.invoke() ?: MockupData.screenPicture, reach = reach, stats = stats,
+                preview = preview?.invoke() ?: MockupData.screenPicture, reach = reach, stats = stats, auto = auto,
             )
         }
 
@@ -83,6 +85,24 @@ class SessionScreenshotTest {
     @Config(qualifiers = "fr-w390dp-h1200dp-night-xhdpi")
     fun sessionMaxDark() = session("Session-max-sombre", dark = true, quality = Quality.Max, reach = QualityReach(2160, 60, ReachLimit.Top))
     @Test fun sessionDark() = session("Session-sombre", dark = true)
+
+    /** Adaptive « Auto » (the owner's request, not in the mockup): where it stands now and how far it may climb. */
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1200dp-xhdpi")
+    fun sessionAuto() = session("Session-auto", dark = false, auto = AutoLevel(1080, 30, 1080, 60))
+
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1200dp-night-xhdpi")
+    fun sessionAutoDark() = session("Session-auto-sombre", dark = true, auto = AutoLevel(720, 30, 2160, 60))
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h1200dp-xhdpi")
+    fun sessionAutoEnglish() = session("Session-auto-en", dark = false, auto = AutoLevel(1080, 60, 1080, 60))
+
+    /** « Auto » on a path that does not adapt (AirPlay's delayed stream): its fixed figure, no adaptation claimed. */
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1200dp-xhdpi")
+    fun sessionAutoFixed() = session("Session-auto-fixe", dark = false, auto = AutoLevel(1080, 30, 1080, 30, adaptive = false))
 
     @Test @Config(qualifiers = "+h1216dp")
     fun sessionInfos() = session("Session-infos", dark = false, expanded = true)

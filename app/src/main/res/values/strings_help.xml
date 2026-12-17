@@ -59,7 +59,7 @@
     <string name="help_lost_1">The TV stopped answering: it may have gone to standby, or the phone or the TV left the Wi-Fi. Allcast tries again by itself; “Reconnect” tries at once.</string>
     <string name="help_lost_2">A TV that restarts with another address is found again there. If it keeps failing, move closer to the box, then copy the technical log for the developer.</string>
     <string name="help_slow_title">Choppy picture or long delay</string>
-    <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. If you picked “Smooth”, “High quality” or “Max” on the cast’s page or in Settings, go back to “Auto”, or close what uses the network heavily.</string>
+    <string name="help_slow_1">The picture travels over your Wi-Fi: a weak link makes it choppy. “Auto” lowers the frames per second or the resolution by itself when the link weakens, and raises them again once it is steady. “Smooth”, “High quality” and “Max” keep their resolution and frame rate: if you picked one on the cast’s page or in Settings, go back to “Auto”, or close what uses the network heavily.</string>
     <string name="help_slow_2">Technical info shows the phone’s Wi-Fi link: band, signal, speed and standard. If it is weak, move closer to the box or use its 5 GHz network.</string>
     <string name="help_slow_3">A hot phone sends fewer frames per second or a smaller picture on purpose, and the cast’s page says so.</string>
     <string name="help_single_app_title">A single app or the whole screen</string>
