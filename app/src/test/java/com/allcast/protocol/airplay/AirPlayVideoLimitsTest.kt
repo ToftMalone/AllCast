@@ -54,27 +54,42 @@ class AirPlayVideoLimitsTest {
         assertEquals("no display advertised", r.why)
     }
 
-    /** HEVC only for bit 42 (ScreenMultiCodec) with a display above 1080 lines, in « Max », with the phone's HEVC encoder. */
-    @Test fun hevcOnlyWhenTheReceiverAdvertisesItAndNeedsIt() {
+    /** HEVC for every bit-42 (ScreenMultiCodec) receiver with the phone's HEVC encoder, whatever its display's size. */
+    @Test fun hevcWheneverTheReceiverAdvertisesIt() {
         val uhd = ScreenDisplay.of(info(3840, 2160, 60))
         val hd = ScreenDisplay.of(info(1920, 1080, 60))
+        val sd = ScreenDisplay(1280, 720, 30, null)
         val bit42 = 1L shl 42
         val enc = VideoMode(3840, 2160, 60)
-        assertTrue(AirPlayVideoLimits.hevc(uhd, bit42, true, enc, "enc", null, enabled = true).first)
-        assertTrue(AirPlayVideoLimits.hevc(uhd, bit42, true, enc, "enc", null, enabled = true).second.startsWith("features bit 42 (ScreenMultiCodec): yes; HEVC"))
-        assertEquals("features bit 42 (ScreenMultiCodec): no; H.264 (the receiver does not advertise HEVC)", AirPlayVideoLimits.hevc(uhd, 0L, true, enc, "enc", null).second)
-        assertTrue(!AirPlayVideoLimits.hevc(hd, bit42, true, enc, "enc", null).first)
-        assertTrue(!AirPlayVideoLimits.hevc(null, bit42, true, enc, "enc", null).first)
-        assertTrue(!AirPlayVideoLimits.hevc(uhd, bit42, false, enc, "enc", null).first)
-        assertTrue(!AirPlayVideoLimits.hevc(uhd, bit42, true, null, "no HEVC hardware encoder", null).first)
-        assertTrue(!AirPlayVideoLimits.hevc(uhd, bit42, true, VideoMode(1920, 1080, 60), "enc", null).first)
-        assertTrue(!AirPlayVideoLimits.hevc(uhd, bit42, true, enc, "enc", "closed", enabled = true).first)
-        // Switched off in this build (HevcMemory.ENABLE): H.264, and the journal says HEVC would have been sent.
-        val off = AirPlayVideoLimits.hevc(uhd, bit42, true, enc, "enc", null, enabled = false)
+        val hdEnc = VideoMode(1920, 1080, 60)
+        assertTrue(AirPlayVideoLimits.hevc(uhd, bit42, enc, "enc", null).first)
+        assertTrue(AirPlayVideoLimits.hevc(uhd, bit42, enc, "enc", null).second.startsWith("features bit 42 (ScreenMultiCodec): yes; HEVC, display 2160 lines"))
+        // A 1080p display, or none given: HEVC too, with an encoder that reaches 1080 lines.
+        assertTrue(AirPlayVideoLimits.hevc(hd, bit42, hdEnc, "enc", null).first)
+        assertEquals("features bit 42 (ScreenMultiCodec): yes; HEVC, display 1080 lines; enc", AirPlayVideoLimits.hevc(hd, bit42, hdEnc, "enc", null).second)
+        assertTrue(AirPlayVideoLimits.hevc(null, bit42, hdEnc, "enc", null).first)
+        assertTrue(AirPlayVideoLimits.hevc(sd, bit42, VideoMode(1280, 720, 60), "enc", null).first)
+        // No bit 42: H.264.
+        assertEquals("features bit 42 (ScreenMultiCodec): no; H.264 (the receiver does not advertise HEVC)", AirPlayVideoLimits.hevc(uhd, 0L, enc, "enc", null).second)
+        assertTrue(!AirPlayVideoLimits.hevc(hd, 0L, enc, "enc", null).first)
+        // No HEVC encoder, or one that reaches fewer lines than H.264 would send: H.264.
+        assertEquals("features bit 42 (ScreenMultiCodec): yes; H.264 (no HEVC hardware encoder)", AirPlayVideoLimits.hevc(uhd, bit42, null, "no HEVC hardware encoder", null).second)
+        assertTrue(!AirPlayVideoLimits.hevc(hd, bit42, VideoMode(1280, 720, 60), "enc", null).first)
+        assertTrue(AirPlayVideoLimits.hevc(sd, bit42, VideoMode(1280, 720, 60), "enc", null).first)
+        // « Résolution maximale » 720p: H.264 would send 720 lines too, so a 720-line HEVC ceiling is enough.
+        val hd720 = VideoMode(1280, 720, 30)
+        assertTrue(AirPlayVideoLimits.hevc(hd, bit42, hd720, "enc", null, h264Ceiling = hd720).first)
+        assertTrue(AirPlayVideoLimits.hevc(uhd, bit42, hd720, "enc", null, h264Ceiling = hd720).first)
+        assertTrue(!AirPlayVideoLimits.hevc(hd, bit42, hd720, "enc", null, h264Ceiling = hdEnc).first)
+        // HEVC failed with this receiver earlier in this run: H.264.
+        assertTrue(!AirPlayVideoLimits.hevc(uhd, bit42, enc, "enc", "closed").first)
+        // Turned off (HevcMemory.ENABLE false): H.264, and the journal says HEVC would have been sent.
+        val off = AirPlayVideoLimits.hevc(uhd, bit42, enc, "enc", null, enabled = false)
         assertTrue(!off.first)
-        assertEquals("features bit 42 (ScreenMultiCodec): yes; H.264 (HEVC switched off in this build until tried on a real TV; it would be sent: display 2160 lines; enc)", off.second)
+        assertEquals("features bit 42 (ScreenMultiCodec): yes; H.264 (HEVC turned off in Allcast, HevcMemory.ENABLE; it would be sent: enc)", off.second)
         // HEVC: up to the display, 2160 lines at most; H.264 stays at 1080.
         assertEquals(VideoMode(3840, 2160, 60), AirPlayVideoLimits.of(uhd, bit42, hevc = true).mode)
+        assertEquals(VideoMode(1920, 1080, 60), AirPlayVideoLimits.of(hd, bit42, hevc = true).mode)
         assertEquals(VideoMode(1920, 1080, 60), AirPlayVideoLimits.of(uhd, bit42).mode)
         assertEquals(VideoMode(3840, 2160, 60), AirPlayVideoLimits.of(ScreenDisplay.of(info(7680, 4320, 60)), bit42, hevc = true).mode)
     }

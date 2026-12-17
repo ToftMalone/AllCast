@@ -76,6 +76,10 @@ class MirrorSession(
         val sendDelayMaxMs: Int? = null,
         /** What the first picture frame refused in flight found ([StreamSender.firstRefusal]), null before one. */
         val firstRefusal: String? = null,
+        /** The receiver's checkpoint on the picture stream ([StreamSender.checkpoint]): received, not shown; -1 before. */
+        val videoCheckpoint: Long = -1,
+        /** Key frames the receiver asked for on the picture stream (PLI). */
+        val pictureLossRequests: Long = 0,
     )
 
     private val lock = Any()
@@ -130,8 +134,14 @@ class MirrorSession(
         threads.forEach { it.isDaemon = true; it.start() }
     }
 
-    /** Waits until the first video frame left (true), or [timeoutMs] passed. */
+    /**
+     * Waits until the first video frame left the phone (true), or [timeoutMs] passed. Sent, not shown: nothing here says
+     * the receiver decoded it (its acknowledgements say it received it, [videoCheckpoint]).
+     */
     fun awaitFirstFrame(timeoutMs: Long): Boolean = firstVideo.await(timeoutMs, TimeUnit.MILLISECONDS)
+
+    /** The receiver's checkpoint on the picture stream now ([StreamSender.checkpoint]): -1 while it acknowledged none. */
+    fun videoCheckpoint(): Long = synchronized(lock) { video.checkpoint }
 
     /**
      * Stamps the sound [us] after its capture from the next frame on: the receiver plays it that much later. Moving
@@ -415,6 +425,8 @@ class MirrorSession(
                 sendDelayAvgMs = if (delayCount > 0) (delaySumUs / delayCount / 1000).toInt() else null,
                 sendDelayMaxMs = if (delayCount > 0) (delayMaxUs / 1000).toInt() else null,
                 firstRefusal = video.firstRefusal,
+                videoCheckpoint = video.checkpoint,
+                pictureLossRequests = video.pictureLossRequests,
             ).also {
                 delaySumUs = 0
                 delayMaxUs = 0

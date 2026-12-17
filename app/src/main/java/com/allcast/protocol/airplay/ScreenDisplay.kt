@@ -31,12 +31,12 @@ data class ScreenDisplay(val widthPixels: Int?, val heightPixels: Int?, val maxF
 }
 
 /**
- * What the live screen (type 110) sends to a receiver: its display's size and `maxFPS`, within what an H.264 stream can
- * carry to an AirPlay receiver.
- * - At most 1080 lines in H.264: Apple's senders send more only as HEVC, to receivers with ScreenMultiCodec (features
- *   bit 42; UxPlay's `-h265`: « h265 (4K/HEVC) video in addition to h264 video (1080p) »). Allcast does the same: HEVC,
- *   up to the display's lines (2160 at most), only for a receiver with bit 42 whose display is above 1080 lines, in
- *   « Max », with the phone's hardware HEVC encoder ([hevc]); H.264 and 1080 lines for every other receiver.
+ * What the live screen (type 110) sends to a receiver: its display's size and `maxFPS`, within what the codec can carry
+ * to an AirPlay receiver.
+ * - HEVC for every receiver with ScreenMultiCodec (features bit 42; UxPlay's `-h265`: « h265 (4K/HEVC) video in addition
+ *   to h264 video (1080p) »), in every quality and size, with the phone's hardware HEVC encoder ([hevc]): up to the
+ *   display's lines (2160 at most). H.264 for every other receiver, at most 1080 lines, as Apple's senders do (they send
+ *   more only as HEVC, to receivers with bit 42).
  * - The rate: `maxFPS` (an advisory limit: UxPlay's `-fps`), never above the screen's refresh rate, at most 60; 30 when
  *   the receiver does not say (UxPlay's default, and what Allcast always sent before).
  */
@@ -50,34 +50,36 @@ object AirPlayVideoLimits {
 
     /**
      * Whether the live screen goes as HEVC, and why (for the journal): the receiver advertises bit 42 (never without:
-     * UxPlay stops decoding non-H.264 then), its display is above 1080 lines (else H.264 carries it, as Apple's senders
-     * do), the quality is « Max » ([max]), the phone has a hardware HEVC encoder reaching above 1080 lines
-     * ([hevcCeiling], [hevcNote]), and HEVC did not fail with this receiver earlier in this run ([receiverFailure]).
-     * While HEVC is switched off in this build ([enabled], [com.allcast.cast.HevcMemory.ENABLE]): H.264 at 1080 lines, but
-     * the journal says whether HEVC would have been sent.
+     * UxPlay stops decoding non-H.264 then), the phone has a hardware HEVC encoder ([hevcCeiling], [hevcNote]) that
+     * reaches at least the lines H.264 would send (the display's, 1080 at most, and no more than the H.264 capture's own
+     * ceiling under the same quality and « Résolution maximale », [h264Ceiling]), and HEVC did not fail with this receiver
+     * earlier in this run ([receiverFailure]). Any quality, any display size. With HEVC turned off ([enabled],
+     * [com.allcast.cast.HevcMemory.ENABLE]): H.264 at 1080 lines, but the journal says whether HEVC would have been sent.
      */
     fun hevc(
-        display: ScreenDisplay?, features: Long, max: Boolean, hevcCeiling: VideoMode?, hevcNote: String, receiverFailure: String?,
-        enabled: Boolean = com.allcast.cast.HevcMemory.enabled,
+        display: ScreenDisplay?, features: Long, hevcCeiling: VideoMode?, hevcNote: String, receiverFailure: String?,
+        enabled: Boolean = com.allcast.cast.HevcMemory.enabled, h264Ceiling: VideoMode? = null,
     ): Pair<Boolean, String> {
-        val (want, why) = hevcIfEnabled(display, features, max, hevcCeiling, hevcNote, receiverFailure)
+        val (want, why) = hevcIfEnabled(display, features, hevcCeiling, hevcNote, receiverFailure, h264Ceiling)
         return if (!want || enabled) want to why
-        else false to "${why.substringBefore("; HEVC")}; H.264 (HEVC switched off in this build until tried on a real TV; it would be sent: display ${display?.heightPixels ?: 0} lines; $hevcNote)"
+        else false to "${why.substringBefore("; HEVC")}; H.264 (HEVC turned off in Allcast, HevcMemory.ENABLE; it would be sent: $hevcNote)"
     }
 
     private fun hevcIfEnabled(
-        display: ScreenDisplay?, features: Long, max: Boolean, hevcCeiling: VideoMode?, hevcNote: String, receiverFailure: String?,
+        display: ScreenDisplay?, features: Long, hevcCeiling: VideoMode?, hevcNote: String, receiverFailure: String?,
+        h264Ceiling: VideoMode?,
     ): Pair<Boolean, String> {
         val bit = "features bit 42 (ScreenMultiCodec): ${if (multiCodec(features)) "yes" else "no"}"
         val lines = display?.heightPixels ?: 0
+        // What H.264 would send: the display's lines, 1080 at most (1080 when it does not say), and no more than the
+        // capture's H.264 ceiling (a « Résolution maximale » of 720p sends 720 lines in either codec).
+        val h264Lines = minOf(if (lines > 0) minOf(lines, H264_MAX_LINES) else H264_MAX_LINES, h264Ceiling?.lines ?: Int.MAX_VALUE)
         val why = when {
             !multiCodec(features) -> "H.264 (the receiver does not advertise HEVC)"
-            lines <= H264_MAX_LINES -> "H.264 (display ${if (lines > 0) "$lines lines" else "size not given"}: no more than 1080 lines)"
-            !max -> "H.264 (the quality is not Max)"
             hevcCeiling == null -> "H.264 ($hevcNote)"
-            hevcCeiling.lines <= H264_MAX_LINES -> "H.264 (the phone's HEVC reaches $hevcCeiling only)"
+            hevcCeiling.lines < h264Lines -> "H.264 (the phone's HEVC reaches $hevcCeiling only, H.264 $h264Lines lines)"
             receiverFailure != null -> "H.264 (HEVC failed with this receiver earlier in this run: $receiverFailure)"
-            else -> return true to "$bit; HEVC, display $lines lines; $hevcNote"
+            else -> return true to "$bit; HEVC, display ${if (lines > 0) "$lines lines" else "size not given"}; $hevcNote"
         }
         return false to "$bit; $why"
     }

@@ -341,6 +341,32 @@ class QualityPolicyTest {
         assertTrue(tiny.bitrate >= QualityPolicy.MIN_BITRATE)
     }
 
+    /**
+     * HEVC gets 0.75 × H.264's bits per pixel in every quality, at every heat step, below the receiver's cap: the same
+     * frame and rate, a quarter fewer bits; congestion control's share applies to that figure, never H.264's.
+     */
+    @Test fun hevcIsThreeQuartersOfH264sBitsInEveryQuality() {
+        val caps = EncoderCaps { _, _, _ -> true }
+        val r = StreamRequest(maxWidth = 1920, maxHeight = 1080, maxFps = 60, maxBitrate = 40_000_000)
+        for (q in Quality.entries) for (heat in 0..2) {
+            val h264 = QualityPolicy.config(1080, 2400, r, q, 1080, caps, heat)
+            val hevc = QualityPolicy.config(1080, 2400, r.copy(videoCodec = VideoCodec.Hevc), q, 1080, caps, heat)
+            val what = "$q heat $heat"
+            assertEquals(what, Triple(h264.width, h264.height, h264.fps), Triple(hevc.width, hevc.height, hevc.fps))
+            if (h264.bitrate > QualityPolicy.MIN_BITRATE * 2) {
+                assertEquals(what, h264.bitrate * QualityPolicy.HEVC_BPP_FACTOR, hevc.bitrate.toDouble(), 2.0)
+            }
+            for (share in listOf(1.0, 0.5, 0.2)) {
+                assertEquals(
+                    what,
+                    QualityPolicy.sharedBitrate(share, hevc.bitrate, r.maxBitrate),
+                    maxOf(QualityPolicy.MIN_BITRATE, Math.round(hevc.bitrate * share).toInt()),
+                )
+            }
+        }
+        assertEquals(0.75, QualityPolicy.HEVC_BPP_FACTOR, 0.0)
+    }
+
     @Test fun hevcLevelFitsTheFrameAndItsRate() {
         assertEquals(CodecProfileLevel.HEVCMainTierLevel4, VideoEncoder.hevcLevelFor(1920, 1080, 30))
         assertEquals(CodecProfileLevel.HEVCMainTierLevel41, VideoEncoder.hevcLevelFor(1920, 1080, 60))

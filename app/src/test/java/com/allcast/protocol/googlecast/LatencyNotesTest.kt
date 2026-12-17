@@ -54,4 +54,25 @@ class LatencyNotesTest {
         assertTrue(lines[0].text, lines[0].text == "first picture frame refused: 520 ms of media in flight")
         assertTrue(n.next(MirrorSession.Stats(videoRefused = 1, firstRefusal = "520 ms of media in flight"), 3_000).isEmpty())
     }
+
+    /** HEVC: what the receiver reported of the stream, at 5 and 30 s; H.264 says nothing of it. */
+    @Test fun anHevcStreamSaysWhatTheReceiverReported() {
+        val s = MirrorSession.Stats(playoutDelayMs = 100, videoFramesSent = 150, videoCheckpoint = 147, pictureLossRequests = 1)
+        assertTrue(LatencyNotes(100).next(s, 5_000).none { it.text.startsWith("HEVC") })
+        val n = LatencyNotes(100, hevc = true)
+        assertTrue(n.next(s, 4_000).none { it.text.startsWith("HEVC") })
+        val at5 = n.next(s, 5_000).single { it.text.startsWith("HEVC") }
+        assertTrue(at5.ok)
+        assertEquals(
+            "HEVC after 5 s: 150 frames sent, 148 acknowledged by the receiver (received, not necessarily decoded), 1 key frames asked (PLI), " +
+                "playout delay 100 ms; the phone cannot see a black or garbled picture",
+            at5.text,
+        )
+        assertTrue(n.next(s, 6_000).none { it.text.startsWith("HEVC") })
+        val at30 = n.next(s.copy(pictureLossRequests = 9), 30_000).single { it.text.startsWith("HEVC after 30 s") }
+        assertFalse(at30.ok)
+        assertTrue(n.next(s, 60_000).none { it.text.startsWith("HEVC") })
+        // Nothing acknowledged: a problem.
+        assertFalse(LatencyNotes(100, hevc = true).next(MirrorSession.Stats(videoFramesSent = 150), 5_000).single { it.text.startsWith("HEVC") }.ok)
+    }
 }

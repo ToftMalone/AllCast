@@ -291,9 +291,9 @@ class ScreenCapture(
     override val ceiling: VideoMode
         get() = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps, withMax = quality == Quality.Max).also { offered = it }
 
-    // « Max »'s reach with the hardware HEVC encoder, whatever the quality now: the protocol offers HEVC only for « Max ».
+    // The same ceiling with the hardware HEVC encoder's limits (HEVC goes in every quality): « Max » in it as in [ceiling].
     override val hevcCeiling: VideoMode?
-        get() = VideoEncoder.hevcCaps?.let { QualityPolicy.ceiling(screenW, screenH, maxLines, it, withMax = true) }
+        get() = VideoEncoder.hevcCaps?.let { QualityPolicy.ceiling(screenW, screenH, maxLines, it, withMax = quality == Quality.Max) }
 
     override val hevcNote: String get() = VideoEncoder.hevcNote
 

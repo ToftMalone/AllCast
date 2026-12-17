@@ -33,8 +33,8 @@ import kotlinx.coroutines.selects.select
  * Device authentication ([DeviceAuth]): right after TLS, before any other message, Allcast sends Chrome's deviceauth
  * challenge on every connection (first and reconnections) and checks the answer: a chain to a Google Cast root, a
  * signature over its nonce and the TLS certificate of this very connection. [DeviceAuth.policy] decides what the verdict
- * does; while [DeviceAuth.ENFORCE] is off, a receiver that fails is only written to the journal (« deviceauth WOULD
- * REFUSE »). It proves a genuine Google Cast device, not the user's TV: « Connexion en cours » still says the
+ * does: with [DeviceAuth.ENFORCE] on, a definite failure refuses the receiver, while no answer or an AuthError goes on
+ * and is written to the journal (off, every refusal is only written: « deviceauth WOULD REFUSE »). It proves a genuine Google Cast device, not the user's TV: « Connexion en cours » still says the
  * connection is encrypted ([ConnectStep.Encrypted]), never secure. A cast's reconnections require the certificate its
  * first connection met ([CastContext.expectedPeer]), or, after signs that the TV restarted, the device key it proved
  * ([CastContext.expectedDevice]).

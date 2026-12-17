@@ -640,3 +640,22 @@ Sources:
 - Google, Chromecast built-in setup essentials: https://support.google.com/chromecastbuiltin/answer/7020323
 - Google Cast, Android TV receiver troubleshooting: https://developers.google.com/cast/docs/android_tv_receiver/troubleshooting
 - 9to5Google, « Google TV basic TV mode » (2021): https://9to5google.com/2021/02/24/google-tv-basic-tv-mode/
+
+## 9. HEVC next to H.264 in the mirroring OFFER (checked 2026-12-17)
+
+- **Chrome's order (VERIFIED, Chromium `components/mirroring/service/openscreen_session_host.cc`, `main`):**
+  `kSupportedVideoCodecs` is « listed in order of priority »: HEVC, AV1, VP9, H.264, VP8. `NegotiateMirroring` offers
+  first every codec with a hardware encoder for the resolution, in that order, then (unless
+  `kCastStreamingOfferHardwareFirst` holds them back) the software ones. So a Chrome with hardware HEVC puts HEVC first.
+  Allcast does the same: HEVC first, then H.264.
+- **Open Screen's receiver choice (VERIFIED, `cast/streaming/impl/receiver_session.cc`, `SelectStream`):** for each codec
+  of the receiver's own `video_codecs`, in its order, the first offered stream of that codec whose `codecParameter` it
+  supports. One video stream is named in the ANSWER. The OFFER's order does not matter to it. Its default
+  `video_codecs` (`receiver_constraints.h`) is VP8, H.264: HEVC is chosen only by an embedder that lists it, and only
+  ahead of H.264 if it lists it first.
+- **Not known (to check in the journal):** what the Google Cast receiver of an Android TV box such as the Freebox Player
+  Pop lists, and whether it chooses by its own order or by position. The journal line « video: offered HEVC up to … and
+  H.264 up to …; receiver took HEVC (stream 1) » or « … took H.264 (stream 2) » says which stream it took.
+- **Not detected:** a receiver that takes HEVC and acknowledges its frames but shows a black or garbled picture. Cast
+  feedback acknowledges frames received, not decoded. The journal gives, for an HEVC stream, at 5 s and 30 s, the frames
+  sent and acknowledged, the key frames asked (PLI) and the playout delay, to compare with an H.264 cast.

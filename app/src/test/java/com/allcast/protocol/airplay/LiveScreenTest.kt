@@ -66,7 +66,6 @@ class LiveScreenTest {
 
     @org.junit.Before fun forgetHevc() {
         HevcMemory.clear()
-        HevcMemory.enabledForTests = true // The HEVC paths, switched off in this build (HevcMemory.ENABLE).
     }
 
     @After fun tearDown() {
@@ -101,6 +100,8 @@ class LiveScreenTest {
         override val hevcCeiling: com.allcast.cast.VideoMode? = null,
         /** Whether an HEVC encoder starts when asked for. */
         val hevcStarts: Boolean = true,
+        /** The H.264 capture's ceiling (« Résolution maximale »); null: not said. */
+        override val ceiling: com.allcast.cast.VideoMode? = null,
     ) : MirrorSource {
         override val hevcNote = if (hevcCeiling != null) "HEVC encoder c2.fake.hevc.encoder (hardware)" else "no HEVC hardware encoder: H.264 only"
         override val bus = FrameBus()
@@ -727,9 +728,10 @@ class LiveScreenTest {
 
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
-    // HEVC on the live screen: only for a receiver that advertises it (features bit 42) with a display above 1080 lines.
+    // HEVC on the live screen: for every receiver that advertises it (features bit 42), in every quality and size.
 
     private val fourK = mapOf("displays" to listOf(mapOf("widthPixels" to 3840L, "heightPixels" to 2160L, "maxFPS" to 60L, "refreshRate" to 1.0 / 60)))
+    private val fullHd = mapOf("displays" to listOf(mapOf("widthPixels" to 1920L, "heightPixels" to 1080L, "maxFPS" to 60L, "refreshRate" to 1.0 / 60)))
 
     private fun hevcSource(starts: Boolean = true) =
         LiveSource(hevcCeiling = com.allcast.cast.VideoMode(3840, 2160, 60), hevcStarts = starts).also { sources += it }
@@ -764,24 +766,7 @@ class LiveScreenTest {
         conn.close()
     }
 
-    /** HEVC switched off in this build (HevcMemory.ENABLE): a bit-42 4K receiver in « Max » gets H.264 at 1080 lines. */
-    @Test fun hevcSwitchedOffIsH264() = runBlocking {
-        HevcMemory.enabledForTests = false
-        val r = receiver()
-        r.controlInfo = fourK
-        val c = ctx(Quality.Max)
-        val conn = (connect(device(r, features = bit42Mask), c) as CastResult.Ok).value as AirPlayConnection
-        conn.liveProofMs = 500
-        val src = hevcSource()
-        assertTrue(conn.startMirroring(src) is CastResult.Ok)
-        assertEquals(listOf(VideoCodec.H264), src.requests.map { it.videoCodec })
-        assertEquals(1080, src.request!!.maxHeight)
-        assertFalse(eventually("codec packet") { r.screenCodecs.firstOrNull() }.hevc)
-        assertTrue(c.journal.toString(), c.journal.any { it.contains("features bit 42 (ScreenMultiCodec): yes; H.264 (HEVC switched off in this build") })
-        conn.close()
-    }
-
-    /** The same receiver without bit 42 (or the Philips at « Auto »): H.264 at 1080 lines, as before HEVC. */
+    /** The same receiver without bit 42: H.264 at 1080 lines, as before HEVC. */
     @Test fun noBit42IsH264() = runBlocking {
         val r = receiver()
         r.controlInfo = fourK
@@ -797,17 +782,60 @@ class LiveScreenTest {
         conn.close()
     }
 
-    /** A bit-42 receiver, but not in « Max »: H.264. */
-    @Test fun notMaxIsH264() = runBlocking {
+    /** A bit-42 receiver with a 1080p display (the Philips' kind), in [quality]: HEVC, whatever the quality. */
+    private fun hevcAt1080p(quality: Quality) = runBlocking {
         val r = receiver()
-        r.controlInfo = fourK
-        val c = ctx()
+        r.controlInfo = fullHd
+        val c = ctx(quality)
         val conn = (connect(device(r, features = bit42Mask), c) as CastResult.Ok).value as AirPlayConnection
         conn.liveProofMs = 500
         val src = hevcSource()
+        assertTrue(c.journal.toString(), conn.startMirroring(src) is CastResult.Ok)
+        assertEquals(listOf(VideoCodec.Hevc), src.requests.map { it.videoCodec })
+        assertEquals(listOf(1920, 1080, 60), listOf(src.request!!.maxWidth, src.request!!.maxHeight, src.request!!.maxFps))
+        assertTrue(eventually("codec packet") { r.screenCodecs.firstOrNull() }.hevc)
+        eventually("pictures") { r.screenPictures.takeIf { it.size >= 3 } }
+        assertTrue(r.screenErrors.toString(), r.screenErrors.isEmpty())
+        assertTrue(c.journal.toString(), c.journal.any { it.contains("capture sends HEVC ") && it.contains("features bit 42 (ScreenMultiCodec): yes; HEVC, display 1080 lines") })
+        assertTrue(c.journal.toString(), c.journal.none { it.contains("not Max") || it.contains("switched off") })
+        conn.close()
+    }
+
+    /**
+     * « Résolution maximale » 720p on a bit-42 receiver with a 1080p display: both codecs are held to 720 lines, so HEVC
+     * goes (its 720-line ceiling is H.264's own under the same setting, not less).
+     */
+    @Test fun hevcWithAMaxResolutionOf720p() = runBlocking {
+        val r = receiver()
+        r.controlInfo = fullHd
+        val c = ctx(Quality.High)
+        val conn = (connect(device(r, features = bit42Mask), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        val src = LiveSource(hevcCeiling = com.allcast.cast.VideoMode(1280, 720, 30), ceiling = com.allcast.cast.VideoMode(1280, 720, 30)).also { sources += it }
+        assertTrue(c.journal.toString(), conn.startMirroring(src) is CastResult.Ok)
+        assertEquals(listOf(VideoCodec.Hevc), src.requests.map { it.videoCodec })
+        assertTrue(c.journal.toString(), c.journal.none { it.contains("the phone's HEVC reaches") })
+        conn.close()
+    }
+
+    @Test fun hevcInAuto() = hevcAt1080p(Quality.Auto)
+    @Test fun hevcInSmooth() = hevcAt1080p(Quality.Smooth)
+    @Test fun hevcInHighQuality() = hevcAt1080p(Quality.High)
+    @Test fun hevcInMaxAt1080p() = hevcAt1080p(Quality.Max)
+
+    /** A bit-42 receiver, but the phone has no hardware HEVC encoder: H.264, as before HEVC. */
+    @Test fun noHevcEncoderIsH264() = runBlocking {
+        val r = receiver()
+        r.controlInfo = fourK
+        val c = ctx(Quality.Max)
+        val conn = (connect(device(r, features = bit42Mask), c) as CastResult.Ok).value as AirPlayConnection
+        conn.liveProofMs = 500
+        val src = source()
         assertTrue(conn.startMirroring(src) is CastResult.Ok)
         assertEquals(VideoCodec.H264, src.request!!.videoCodec)
-        assertTrue(c.journal.toString(), c.journal.any { it.contains("features bit 42 (ScreenMultiCodec): yes; H.264 (the quality is not Max)") })
+        assertEquals(1080, src.request!!.maxHeight)
+        assertFalse(eventually("codec packet") { r.screenCodecs.firstOrNull() }.hevc)
+        assertTrue(c.journal.toString(), c.journal.any { it.contains("features bit 42 (ScreenMultiCodec): yes; H.264 (no HEVC hardware encoder: H.264 only)") })
         conn.close()
     }
 

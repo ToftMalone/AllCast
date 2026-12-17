@@ -217,14 +217,19 @@ class DeviceAuthTest {
         assertNull(DeviceAuth.policy(ok, true, "key-a").error)
         assertTrue(DeviceAuth.policy(ok, true, "key-b").error is CastError.ReceiverChanged)
         assertTrue(DeviceAuth.policy(forged, true, "key-a").error is CastError.ReceiverChanged)
-        assertTrue(DeviceAuth.policy(unverified, true, "key-a").error is CastError.ReceiverChanged)
+        // Unverified after a restart: no definite failure, the attempt is retried (a timeout), never ReceiverChanged.
+        for (u in listOf(unverified, Verdict.Unverified("expired", clock = true), Verdict.Unverified("closed", closed = true))) {
+            val d = DeviceAuth.policy(u, true, "key-a")
+            assertTrue("$u", d.error is CastError.Timeout && d.error!!.retryable)
+            assertNull(d.deviceKey)
+        }
         assertTrue(DeviceAuth.policy(ok.copy(audioOnly = true), true, null).error is CastError.NotSupported)
 
         // Not enforced: nothing is refused, everything is written.
         for (v in listOf(ok, forged, unverified, ok.copy(audioOnly = true))) {
             for (expected in listOf(null, "key-b")) assertNull(DeviceAuth.policy(v, false, expected).error)
         }
-        assertEquals("deviceauth WOULD REFUSE (not enforced in this build): bad signature", DeviceAuth.policy(forged, false, null).line)
+        assertEquals("deviceauth WOULD REFUSE (not enforced): bad signature", DeviceAuth.policy(forged, false, null).line)
         // Another device than before the restart: written, but its key never becomes the cast's reference.
         assertNull(DeviceAuth.policy(ok, false, "key-b").deviceKey)
         assertEquals("key-a", DeviceAuth.policy(ok, false, "key-a").deviceKey)

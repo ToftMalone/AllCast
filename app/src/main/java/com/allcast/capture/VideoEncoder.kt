@@ -32,9 +32,11 @@ import java.nio.ByteBuffer
  * frame included); a key frame is told by its flag, or by its first units, read in place.
  * [create] tries the configuration, then simpler ones, then smaller sizes, as encoders refuse some combinations.
  *
- * HEVC ([VideoCodec.Hevc], only when a receiver took it): the phone's hardware HEVC encoder, Main profile, the same
- * low-latency settings; VPS, SPS and PPS go in front of every key frame (IDR or CRA). Its SPS is sent as the encoder
- * made it (the journal says how many frames it may reorder: sps_max_num_reorder_pics, 0 with no B-frames).
+ * HEVC ([VideoCodec.Hevc], when a receiver took it, in any quality): the phone's hardware HEVC encoder, Main profile,
+ * the same low-latency settings (KEY_LATENCY 1, operating rate, realtime priority, no B-frames, CBR, the vendor's
+ * low-latency mode); VPS, SPS and PPS go in front of every key frame (IDR or CRA). Its SPS states that no picture is
+ * reordered (`sps_max_num_reorder_pics` 0, [H265.lowLatencySps]: HEVC says it in the SPS itself, not in the VUI), on the
+ * same terms as H.264's.
  */
 class VideoEncoder private constructor(
     private val codec: MediaCodec,
@@ -53,11 +55,15 @@ class VideoEncoder private constructor(
     private var vps: ByteArray? = null
     private var sps: ByteArray? = null
     private var pps: ByteArray? = null
-    /** The encoder's own SPS and the one sent for it ([H264.lowLatencySps]), so each is rewritten once. */
+    /** The encoder's own SPS and the one sent for it ([H264.lowLatencySps], [H265.lowLatencySps]), so each is rewritten once. */
     private var rawSps: ByteArray? = null
     private var sentSps: ByteArray? = null
-    /** Whether the SPS is rewritten: only while frames come in order (no B-frames), and only H.264's. The encoder's thread. */
-    private var rewriteSps = noBFrames && !hevc
+    /** HEVC: the encoder's own VPS and the one sent for it ([H265.lowLatencyVps]), and the journal's words on it. */
+    private var rawVps: ByteArray? = null
+    private var sentVps: ByteArray? = null
+    private var vpsNote: String? = null
+    /** Whether the SPS is rewritten: only while frames come in order (no B-frames). The encoder's thread. */
+    private var rewriteSps = noBFrames
     private var lastPtsUs = Long.MIN_VALUE
     private val rate = OutputRate()
     @Volatile var bitrate = config.bitrate
@@ -109,12 +115,17 @@ class VideoEncoder private constructor(
 
     /** The SPS sent for the encoder's [raw] one: stating no reordering while [rewriteSps]. */
     private fun outgoingSps(raw: ByteArray): ByteArray {
-        if (!rewriteSps) return raw
+        if (!rewriteSps) {
+            if (hevc) noteHevcSps(raw, raw)
+            return raw
+        }
         if (raw.contentEquals(rawSps)) return sentSps ?: raw
-        val out = H264.lowLatencySps(raw)
+        val out = if (hevc) H265.lowLatencySps(raw) else H264.lowLatencySps(raw)
         rawSps = raw
         sentSps = out
-        if (!spsNoted) {
+        if (hevc) {
+            noteHevcSps(raw, out)
+        } else if (!spsNoted) {
             spsNoted = true
             val r = H264.restriction(out)
             onNote?.invoke(
@@ -128,21 +139,65 @@ class VideoEncoder private constructor(
         return out
     }
 
+    /**
+     * The VPS sent for the encoder's [raw] one: stating no reordering (`vps_max_num_reorder_pics` 0) while
+     * [rewriteSps], as the SPS does, so that a decoder that reads its output delay from the VPS holds nothing back.
+     */
+    private fun outgoingVps(raw: ByteArray): ByteArray {
+        if (!rewriteSps) {
+            if (vpsNote == null) vpsNote = vpsWords(raw, raw)
+            return raw
+        }
+        if (raw.contentEquals(rawVps)) return sentVps ?: raw
+        val out = H265.lowLatencyVps(raw)
+        rawVps = raw
+        sentVps = out
+        if (vpsNote == null) vpsNote = vpsWords(raw, out)
+        return out
+    }
+
+    private fun vpsWords(raw: ByteArray, sent: ByteArray): String {
+        val was = H265.vpsReordering(raw) ?: return "VPS could not be read, kept as it is"
+        val now = H265.vpsReordering(sent) ?: was
+        val buffering = "vps_max_dec_pic_buffering_minus1 ${now.maxDecPicBufferingMinus1}"
+        return when {
+            sent !== raw -> "VPS now states vps_max_num_reorder_pics 0 (was ${was.maxNumReorderPics}; $buffering)"
+            !rewriteSps -> "VPS vps_max_num_reorder_pics ${now.maxNumReorderPics}, $buffering: sent as the encoder made it"
+            now.maxNumReorderPics == 0 -> "VPS already states vps_max_num_reorder_pics 0 ($buffering): kept"
+            else -> "VPS vps_max_num_reorder_pics ${now.maxNumReorderPics} could not be rewritten ($buffering): kept"
+        }
+    }
+
+    /** The journal's line on the HEVC SPS: what it states of reordering, and whether it was rewritten ([sent]). Once. */
+    private fun noteHevcSps(raw: ByteArray, sent: ByteArray) {
+        if (spsNoted) return
+        spsNoted = true
+        val p = H265.parseSps(sent)
+        val head = "encoder: HEVC SPS " + (p?.let { "${it.width}×${it.height}, level ${it.levelIdc / 30.0}" } ?: "?")
+        val was = H265.reordering(raw)
+        val now = H265.reordering(sent)
+        // The encoder's own parameter sets, so that the owner's journal can give a real one to the tests.
+        val tail = "; ${vpsNote ?: "no VPS seen yet"}; encoder's VPS ${rawVps?.let(::hexOf) ?: vps?.let(::hexOf) ?: "?"}, SPS ${hexOf(raw)}"
+        onNote?.invoke(
+            when {
+                now == null -> "$head: could not be read, kept as it is"
+                sent !== raw -> "$head: now states no reordering (sps_max_num_reorder_pics 0, was ${was?.maxNumReorderPics}; sps_max_dec_pic_buffering_minus1 ${now.maxDecPicBufferingMinus1}): the TV's decoder shows each picture at once"
+                !rewriteSps -> "$head: sps_max_num_reorder_pics ${now.maxNumReorderPics}, sps_max_dec_pic_buffering_minus1 ${now.maxDecPicBufferingMinus1}: sent as the encoder made it (B-frames possible)" +
+                    if (now.maxNumReorderPics > 0) ", the TV's decoder may hold pictures back" else ""
+                now.maxNumReorderPics == 0 -> "$head: its SPS already states sps_max_num_reorder_pics 0, sps_max_dec_pic_buffering_minus1 ${now.maxDecPicBufferingMinus1}: kept"
+                else -> "$head: sps_max_num_reorder_pics ${now.maxNumReorderPics} could not be rewritten: kept, the TV's decoder may hold pictures back"
+            } + tail,
+        )
+    }
+
+    private fun hexOf(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
     /** The SPS and PPS found in [annexB] (the codec's config, a key frame's first units) become the bus's format. */
     private fun parameterSets(annexB: ByteArray) {
         if (hevc) {
             val ps = H265.leadingParameterSets(annexB)
-            ps.vps?.let { vps = it }
-            ps.sps?.let { s1 ->
-                if (!spsNoted) {
-                    spsNoted = true
-                    val parsed = H265.parseSps(s1)
-                    onNote?.invoke(
-                        "encoder: HEVC SPS " + (parsed?.let { "${it.width}×${it.height}, level ${it.levelIdc / 30.0}, sps_max_num_reorder_pics ${it.maxNumReorderPics ?: "?"}" + if ((it.maxNumReorderPics ?: 0) > 0) " (the TV's decoder may hold frames back)" else "" } ?: "could not be read") + ": sent as the encoder made it",
-                    )
-                }
-                sps = s1
-            }
+            ps.vps?.let { vps = outgoingVps(it) }
+            ps.sps?.let { sps = outgoingSps(it) }
             ps.pps?.let { pps = it }
             val v = vps ?: return
             val s = sps ?: return
@@ -173,16 +228,24 @@ class VideoEncoder private constructor(
         val size = info.size
         val head = H265.head(buf, info.offset, size)
         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || head and H265.HEAD_KEY != 0
+        checkOrder(info)
         val v = vps
         val s = sps
         val p = pps
-        val au: ByteArray
+        var au: ByteArray
         if (key && head and H265.HEAD_PARAMETERS == 0 && v != null && s != null && p != null) {
             au = ByteArray(12 + v.size + s.size + p.size + size)
             buf.get(au, H265.putParameterSets(v, s, p, au), size)
         } else {
             au = ByteArray(size).also { buf.get(it) }
-            if (key && head and H265.HEAD_PARAMETERS != 0) parameterSets(au)
+            // Parameter sets in the key frame itself (PREPEND_HEADER_TO_SYNC_FRAMES): kept current, the SPS rewritten in it.
+            if (key && head and H265.HEAD_PARAMETERS != 0) {
+                parameterSets(au)
+                if (rewriteSps) {
+                    au = H265.replaceLeadingVps(au) { raw -> outgoingVps(raw) }
+                    au = H265.replaceLeadingSps(au) { raw -> outgoingSps(raw) }
+                }
+            }
         }
         bus.publish(EncodedFrame(Track.Video, au, info.presentationTimeUs, key, generation))
         rate.add(System.nanoTime() / 1_000_000, size)
@@ -200,18 +263,7 @@ class VideoEncoder private constructor(
         if (hevc) return onHevcOutput(buf, info)
         val head = H264.head(buf, info.offset, size)
         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || head and H264.HEAD_IDR != 0
-        if (rewriteSps && lastPtsUs != Long.MIN_VALUE && info.presentationTimeUs < lastPtsUs) {
-            // A frame back in time: the encoder reorders (B-frames) despite KEY_MAX_B_FRAMES 0. The SPS must not
-            // say otherwise: its own goes back out, from a key frame asked for now.
-            rewriteSps = false
-            onNote?.invoke("encoder: frames come out of order (B-frames): its own SPS is sent again, from the next key frame")
-            sps = rawSps ?: sps
-            rawSps = null
-            sentSps = null
-            sps?.let { s -> pps?.let { p -> bus.setVideoFormat(format(s, p)) } }
-            requestKeyFrame()
-        }
-        lastPtsUs = maxOf(lastPtsUs, info.presentationTimeUs)
+        checkOrder(info)
         val s = sps
         val p = pps
         var au: ByteArray
@@ -230,6 +282,32 @@ class VideoEncoder private constructor(
         }
         bus.publish(EncodedFrame(Track.Video, au, info.presentationTimeUs, key, generation))
         rate.add(System.nanoTime() / 1_000_000, size)
+    }
+
+    /**
+     * A frame back in time: the encoder reorders (B-frames) despite KEY_MAX_B_FRAMES 0. The SPS must not say otherwise:
+     * its own goes back out, from a key frame asked for now.
+     */
+    private fun checkOrder(info: MediaCodec.BufferInfo) {
+        if (rewriteSps && lastPtsUs != Long.MIN_VALUE && info.presentationTimeUs < lastPtsUs) {
+            rewriteSps = false
+            onNote?.invoke("encoder: frames come out of order (B-frames): its own SPS is sent again, from the next key frame")
+            sps = rawSps ?: sps
+            rawSps = null
+            sentSps = null
+            if (hevc) {
+                vps = rawVps ?: vps
+                rawVps = null
+                sentVps = null
+            }
+            val s = sps
+            val p = pps
+            if (s != null && p != null) {
+                if (!hevc) bus.setVideoFormat(format(s, p)) else vps?.let { v -> bus.setVideoFormat(hevcFormat(v, s, p)) }
+            }
+            requestKeyFrame()
+        }
+        lastPtsUs = maxOf(lastPtsUs, info.presentationTimeUs)
     }
 
     /** Which try of [create] the codec took (3: every low-latency setting). */

@@ -13,13 +13,20 @@ import java.security.SecureRandom
  * access units) and, when wanted, one AAC-LC audio stream (ADTS-framed, as receivers expect). No VP8 nor Opus: the
  * phone has no encoder for them in this pipeline, and an offer is a promise.
  *
- * HEVC: a second video stream after the H.264 one, only when the phone's hardware HEVC encoder can make it
- * (GoogleCastConnection decides when). As Chrome's multi-codec OFFER (components/mirroring openscreen_session_host.cc):
- * codec name `hevc`, the same payload type as H.264 (Open Screen rtp_defines.cc: « H264 and HEVC/H265 share the same
- * payload type »), its own SSRC and keys, a `codecParameter` `hev1.…` (never `hvc1`, which Open Screen refuses for the
- * whole OFFER). An Open Screen receiver that does not know HEVC drops that stream and keeps the rest (offer_messages.cc
- * « Dropping stream due to unknown codec »); the receiver picks by its own preference, and its ANSWER's `sendIndexes`
- * say which. H.264 comes first, so a receiver that would take the first video stream it reads takes H.264.
+ * HEVC: a second video stream next to the H.264 one, when the phone's hardware HEVC encoder can make it
+ * (GoogleCastConnection decides when). As Chrome's multi-codec OFFER (components/mirroring/service
+ * openscreen_session_host.cc `NegotiateMirroring`, checked 2026-12-17): codec name `hevc`, the same payload type as
+ * H.264 (Open Screen rtp_defines.cc: « H264 and HEVC/H265 share the same payload type »), its own SSRC and keys, a
+ * `codecParameter` `hev1.…` (never `hvc1`, which Open Screen refuses for the whole OFFER). HEVC comes first, as in
+ * Chrome: its `kSupportedVideoCodecs` is « listed in order of priority » (HEVC, AV1, VP9, H.264, VP8), hardware encoders
+ * first. An Open Screen receiver picks by its own codec preference (cast/streaming/impl/receiver_session.cc
+ * `SelectStream`: for each codec of its `video_codecs` in turn, the first offered stream of that codec whose
+ * `codecParameter` it supports; Open Screen's default list is VP8, H.264, so HEVC only where the embedder lists it), and
+ * names one video stream: the order changes nothing for it. A receiver that takes the first video stream it reads takes
+ * HEVC: that it decodes it is not checked (HevcMemory). One that does not know HEVC drops that stream and keeps the
+ * rest (offer_messages.cc « Dropping stream due to unknown codec »), so it takes H.264; one that answers an error,
+ * nothing or no video gets an H.264-only OFFER next (GoogleCastConnection). The ANSWER's `sendIndexes` say which
+ * stream the receiver took; when they name both, HEVC ([Offer.selectedVideo]).
  */
 object CastStreaming {
     /** The stream a sender offers. */
@@ -80,19 +87,20 @@ object CastStreaming {
     }
 
     data class Offer(val seqNum: Int, val streams: List<StreamOffer>) {
-        /** The H.264 video stream (the first one). */
-        val video: StreamOffer? get() = streams.firstOrNull { !it.audio }
+        /** The H.264 video stream (every OFFER has one). */
+        val video: StreamOffer? get() = streams.firstOrNull { it.videoCodec == VideoCodec.H264 }
         val audio: StreamOffer? get() = streams.firstOrNull { it.audio }
         /** The HEVC video stream, null when none was offered. */
         val hevc: StreamOffer? get() = streams.firstOrNull { it.videoCodec == VideoCodec.Hevc }
 
         /**
          * The video stream [answer] chose: the one of its `sendIndexes` among the offered video streams. A receiver that
-         * names both (Open Screen sends one per type) gets H.264, the one every receiver decodes. Null when it took none.
+         * names both (Open Screen sends one per type) gets HEVC: it said it takes it, and HEVC carries the same picture in
+         * fewer bits (if it fails, the H.264-only OFFER follows). Null when it took none.
          */
         fun selectedVideo(answer: Answer): StreamOffer? {
             val chosen = streams.filter { !it.audio && answer.selected.containsKey(it.index) }
-            return chosen.firstOrNull { it.videoCodec == VideoCodec.H264 } ?: chosen.firstOrNull()
+            return chosen.firstOrNull { it.videoCodec == VideoCodec.Hevc } ?: chosen.firstOrNull()
         }
 
         fun toJson(): JsonObject = linkedMapOf(
@@ -159,7 +167,7 @@ object CastStreaming {
         audioBitRate: Int = 128_000,
         targetDelayMs: Int = DEFAULT_TARGET_DELAY_MS,
         androidTvPayloadTypes: Boolean = true,
-        /** An HEVC stream up to this size and rate, after the H.264 one; null: H.264 only, the OFFER as before HEVC. */
+        /** An HEVC stream up to this size and rate, before the H.264 one; null: H.264 only, the OFFER as before HEVC. */
         hevc: VideoMode? = null,
         hevcBitRate: Int = videoBitRate,
     ): Offer {
@@ -172,26 +180,26 @@ object CastStreaming {
                 aesKey = randomKey(), aesIvMask = randomKey(), bitRate = audioBitRate,
             )
         }
-        streams += StreamOffer(
-            index = streams.size, audio = false, codecName = "h264",
-            payloadType = if (androidTvPayloadTypes) CastRtp.PT_VIDEO_ANDROID_TV else CastRtp.PT_VIDEO_H264,
-            ssrc = ssrc(false), timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
-            aesKey = randomKey(), aesIvMask = randomKey(), bitRate = videoBitRate, maxFps = maxFps,
-            resolutions = resolutions(width, height),
-        )
         if (hevc != null) {
-            var s = ssrc(false)
-            while (streams.any { it.ssrc == s }) s = ssrc(false)
             streams += StreamOffer(
                 index = streams.size, audio = false, codecName = "hevc",
                 // HEVC shares H.264's payload type (Open Screen rtp_defines.cc `GetPayloadType`).
                 payloadType = if (androidTvPayloadTypes) CastRtp.PT_VIDEO_ANDROID_TV else CastRtp.PT_VIDEO_H264,
-                ssrc = s, timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
+                ssrc = ssrc(false), timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
                 aesKey = randomKey(), aesIvMask = randomKey(), bitRate = hevcBitRate, maxFps = hevc.fps,
                 resolutions = resolutions(hevc.width, hevc.height),
                 codecParameter = H265.offerCodecParameter(hevc.width, hevc.height, hevc.fps),
             )
         }
+        var s = ssrc(false)
+        while (streams.any { it.ssrc == s }) s = ssrc(false)
+        streams += StreamOffer(
+            index = streams.size, audio = false, codecName = "h264",
+            payloadType = if (androidTvPayloadTypes) CastRtp.PT_VIDEO_ANDROID_TV else CastRtp.PT_VIDEO_H264,
+            ssrc = s, timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
+            aesKey = randomKey(), aesIvMask = randomKey(), bitRate = videoBitRate, maxFps = maxFps,
+            resolutions = resolutions(width, height),
+        )
         return Offer(seqNum, streams)
     }
 

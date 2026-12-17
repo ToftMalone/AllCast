@@ -90,8 +90,6 @@ internal class LiveScreen(
     private val videoDelayMs: Int = 0,
     /** The receiver's volume (dB) once the sound is sent: what was set after RECORD. */
     private val onVolume: (Double) -> Unit = {},
-    /** The quality is « Max » as the screen starts: the only one that may send HEVC ([AirPlayVideoLimits.hevc]). */
-    private val maxQuality: () -> Boolean = { false },
 ) {
     /** The pictures' lead: [LEAD_MS] and the sync's share. */
     private val leadMs: Long = LEAD_MS + videoDelayMs
@@ -128,6 +126,9 @@ internal class LiveScreen(
     /** The pictures are HEVC: a failure is then HEVC's ([HevcMemory]), never remembered as a refusal of the live screen. */
     @Volatile private var hevcSent = false
 
+    /** [start] returned Ok: a later end is the link's ([onLost]), not [start]'s failure. */
+    @Volatile private var started = false
+
     /** [start] failed while it sent HEVC: the receiver gets H.264 from now on ([HevcMemory]). */
     @Volatile var hevcFailed = false
         private set
@@ -150,7 +151,7 @@ internal class LiveScreen(
         val t0 = System.nanoTime()
         return try {
             when (val f = run(source, proofMs, t0, onLost)) {
-                null -> CastResult.Done
+                null -> CastResult.Done.also { started = true }
                 else -> {
                     withContext(NonCancellable) { undo() }
                     if (hevcSent && !stopped) {
@@ -181,12 +182,13 @@ internal class LiveScreen(
 
     private suspend fun run(source: MirrorSource, proofMs: Long, t0: Long, onLost: (IOException?) -> Unit): LiveScreenFailure? {
         val shared = session.shared ?: return LiveScreenFailure(CastError.NotSupported("live screen: no pair-verify secret"), false)
-        // The receiver's display, from the control SETUP's info (none yet in the media-first order: 1080p30). HEVC only
-        // for a receiver that advertises it (bit 42) with a display above 1080 lines, in « Max »; nothing else changes
-        // (the pairing, the SETUPs, the key): the codec packet and the pictures' units only.
+        // The receiver's display, from the control SETUP's info (none yet in the media-first order: 1080p30). HEVC for a
+        // receiver that advertises it (bit 42), in every quality; nothing else changes (the pairing, the SETUPs, the
+        // key): the codec packet and the pictures' units only.
         val features = session.target.features
         val (wantHevc, codecWhy) = AirPlayVideoLimits.hevc(
-            session.display, features, maxQuality(), source.hevcCeiling, source.hevcNote, HevcMemory.receiverFailure(session.target.memoryKey),
+            session.display, features, source.hevcCeiling, source.hevcNote, HevcMemory.receiverFailure(session.target.memoryKey),
+            h264Ceiling = source.ceiling,
         )
         fun request(a: AirPlayVideoLimits.Result, codec: VideoCodec) = StreamRequest(
             maxWidth = a.mode.width, maxHeight = a.mode.height, maxFps = a.mode.fps,
@@ -301,11 +303,15 @@ internal class LiveScreen(
 
         // 4. The pictures.
         val end = AtomicReference<Any?>(null)
-        val s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L, v.codec) { e ->
+        lateinit var s: MirrorStream
+        s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L, v.codec) { e ->
             end.compareAndSet(null, e ?: Unit)
             // The sound goes with the pictures.
             mirrorAudio?.close()
-            if (!stopped) onLost(e)
+            if (!stopped) {
+                noteHevcDrop(e, s.firstPictureAtNs)
+                onLost(e)
+            }
         }
         fun closed() = end.get() != null
         fun closedBy() = end.get() as? IOException
@@ -359,6 +365,22 @@ internal class LiveScreen(
                 "(data connection open, no error; it does not report what it shows): $seen",
         )
         return null
+    }
+
+    /**
+     * The receiver ended an HEVC live screen that had started ([started]; before, [start] itself remembers it), within
+     * [HEVC_DROP_WINDOW_MS] of its first picture: maybe its HEVC decoder stalled or crashed. H.264 only with this
+     * receiver for the rest of this run ([HevcMemory]), so that the reconnection does not send HEVC again. Not when the
+     * phone ended it ([MirrorStream.LocalEnd]). A Wi-Fi drop looks the same from here: it costs only HEVC.
+     */
+    private fun noteHevcDrop(e: IOException?, firstPictureAtNs: Long) {
+        if (!hevcSent || !started || stopped || e is MirrorStream.LocalEnd || firstPictureAtNs == 0L) return
+        val ranMs = (System.nanoTime() - firstPictureAtNs) / 1_000_000
+        if (ranMs >= HEVC_DROP_WINDOW_MS) return
+        val how = if (e == null) "closed the data connection" else "broke the data connection (${e.javaClass.simpleName})"
+        val why = "receiver $how after ${ranMs / 1000} s"
+        HevcMemory.receiverFailed(session.target.memoryKey, why)
+        log.line(CastJournal.Step.Link, CastJournal.Outcome.Failed, "live screen: HEVC: $why: H.264 only with this receiver in this run")
     }
 
     /** « Synchro du son »: the sound [ms] later (never sooner than captured), now if it is sent, else when it starts. */
@@ -600,6 +622,8 @@ internal class LiveScreen(
         const val FIRST_PICTURE_MS = 5000L
         /** How long the receiver must keep the stream before the screen counts as sent. */
         const val PROOF_MS = 3000L
+        /** An HEVC live screen the receiver ends sooner than this after its first picture: H.264 in this run. */
+        const val HEVC_DROP_WINDOW_MS = 60_000L
         const val MAX_EVENT_LINES = 3
         private val STOPPED get() = LiveScreenFailure(CastError.Failed("stopped before the live screen started"), false)
 

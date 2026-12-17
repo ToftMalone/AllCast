@@ -486,7 +486,7 @@ object H264 {
         return out.toByteArray()
     }
 
-    private class BitWriter {
+    internal class BitWriter {
         private val out = ByteArrayOutputStream()
         private var cur = 0
         private var n = 0
@@ -733,6 +733,201 @@ object H265 {
         val bytes = p.constraints.map { it.toInt() and 0xFF }.dropLastWhile { it == 0 }
         val tail = bytes.joinToString("") { ".%X".format(it) }
         return "hev1.$space${p.profileIdc}.$compat.${if (p.highTier) "H" else "L"}${p.levelIdc}$tail"
+    }
+
+    /**
+     * Where an SPS's sub-layer ordering info sits in its RBSP (emulation prevention bytes removed): for each sub-layer
+     * it states, the bits of `sps_max_num_reorder_pics` ([reorderAt], until [reorderEnd]) and its value, with
+     * `sps_max_dec_pic_buffering_minus1`; and the bit of `rbsp_stop_one_bit` ([stopBit]).
+     */
+    internal class ReorderLayout(
+        val rbsp: ByteArray,
+        val reorderAt: IntArray,
+        val reorderEnd: IntArray,
+        val reorder: IntArray,
+        val decPicBufferingMinus1: IntArray,
+        val stopBit: Int,
+    )
+
+    /** profile_tier_level(1, [maxSub]) (H.265 7.3.3), read past. */
+    private fun skipProfileTierLevel(r: H264.BitReader, maxSub: Int) {
+        r.bits(8); r.bits(32); r.bits(32); r.bits(16); r.bits(8) // general profile, compatibility, constraints, level
+        val profilePresent = BooleanArray(maxSub)
+        val levelPresent = BooleanArray(maxSub)
+        for (i in 0 until maxSub) { profilePresent[i] = r.bits(1) == 1; levelPresent[i] = r.bits(1) == 1 }
+        if (maxSub > 0) for (i in maxSub until 8) r.bits(2)
+        for (i in 0 until maxSub) {
+            if (profilePresent[i]) { r.bits(32); r.bits(32); r.bits(24) }
+            if (levelPresent[i]) r.bits(8)
+        }
+    }
+
+    /** [ReorderLayout] of an SPS NAL (without start code); null when it is not one or cannot be read that far. */
+    internal fun reorderLayout(sps: ByteArray): ReorderLayout? = runCatching {
+        if (sps.size < 15 || type(sps) != NAL_SPS) return null
+        val rbsp = H264.unescape(sps.copyOfRange(2, sps.size))
+        val r = H264.BitReader(rbsp)
+        r.bits(4) // sps_video_parameter_set_id
+        val maxSub = r.bits(3)
+        r.bits(1) // sps_temporal_id_nesting_flag
+        skipProfileTierLevel(r, maxSub)
+        r.ue() // sps_seq_parameter_set_id
+        val chroma = r.ue()
+        if (chroma > 3) return null
+        if (chroma == 3) r.bits(1)
+        r.ue(); r.ue() // pic_width/height_in_luma_samples
+        if (r.bits(1) == 1) repeat(4) { r.ue() } // conformance window
+        r.ue(); r.ue() // bit depths
+        r.ue() // log2_max_pic_order_cnt_lsb_minus4
+        orderingInfo(rbsp, r, maxSub)
+    }.getOrNull()
+
+    /**
+     * [ReorderLayout] of a VPS NAL (without start code: H.265 7.3.2.1, `vps_max_num_reorder_pics` and
+     * `vps_max_dec_pic_buffering_minus1`); null when it is not one or cannot be read that far.
+     */
+    internal fun vpsReorderLayout(vps: ByteArray): ReorderLayout? = runCatching {
+        if (vps.size < 15 || type(vps) != NAL_VPS) return null
+        val rbsp = H264.unescape(vps.copyOfRange(2, vps.size))
+        val r = H264.BitReader(rbsp)
+        r.bits(4) // vps_video_parameter_set_id
+        r.bits(2) // vps_base_layer_internal_flag, vps_base_layer_available_flag
+        r.bits(6) // vps_max_layers_minus1
+        val maxSub = r.bits(3)
+        r.bits(1) // vps_temporal_id_nesting_flag
+        if (r.bits(16) != 0xFFFF) return null // vps_reserved_0xffff_16bits
+        skipProfileTierLevel(r, maxSub)
+        orderingInfo(rbsp, r, maxSub)
+    }.getOrNull()
+
+    /** The sub-layer ordering info at [r] (its present flag first), the same in an SPS and a VPS, and the stop bit. */
+    private fun orderingInfo(rbsp: ByteArray, r: H264.BitReader, maxSub: Int): ReorderLayout? {
+        val all = r.bits(1) == 1
+        val layers = if (all) maxSub + 1 else 1
+        val at = IntArray(layers)
+        val end = IntArray(layers)
+        val value = IntArray(layers)
+        val dec = IntArray(layers)
+        for (i in 0 until layers) {
+            dec[i] = r.ue()
+            at[i] = r.pos
+            value[i] = r.ue()
+            end[i] = r.pos
+            r.ue() // max_latency_increase_plus1
+        }
+        // The stop bit: the last bit set (trailing_zero bytes are not in the NAL).
+        val last = rbsp.indexOfLast { it.toInt() != 0 }
+        if (last < 0) return null
+        val stop = last * 8 + 7 - Integer.numberOfTrailingZeros(rbsp[last].toInt() and 0xFF)
+        if (stop < r.pos) return null
+        return ReorderLayout(rbsp, at, end, value, dec, stop)
+    }
+
+    /** What an SPS states of frame reordering (the highest sub-layer's), for the journal; null when unreadable. */
+    data class Reordering(val maxNumReorderPics: Int, val maxDecPicBufferingMinus1: Int)
+
+    fun reordering(sps: ByteArray): Reordering? =
+        reorderLayout(sps)?.let { Reordering(it.reorder.last(), it.decPicBufferingMinus1.last()) }
+
+    /** What a VPS states of frame reordering (the highest sub-layer's), for the journal; null when unreadable. */
+    fun vpsReordering(vps: ByteArray): Reordering? =
+        vpsReorderLayout(vps)?.let { Reordering(it.reorder.last(), it.decPicBufferingMinus1.last()) }
+
+    /**
+     * [vps] stating no reordering (`vps_max_num_reorder_pics` 0 for every sub-layer), every other bit kept: with
+     * [lowLatencySps], so that a decoder that sizes its output delay from the VPS does not hold pictures back either.
+     * `vps_max_dec_pic_buffering_minus1` and `vps_max_latency_increase_plus1` are kept (the buffer the encoder needs is
+     * its own). [vps] itself when it already states 0, cannot be read, or would not read back the same.
+     */
+    fun lowLatencyVps(vps: ByteArray): ByteArray {
+        val l = vpsReorderLayout(vps) ?: return vps
+        if (l.reorder.all { it == 0 }) return vps
+        return withVpsReorder(vps, 0) ?: vps
+    }
+
+    /** [vps] with `vps_max_num_reorder_pics` [value] for every sub-layer, every other bit kept; null as [withReorder]. */
+    internal fun withVpsReorder(vps: ByteArray, value: Int): ByteArray? {
+        val l = vpsReorderLayout(vps) ?: return null
+        val (out, shift) = rewriteReorder(vps, l, value)
+        val back = vpsReorderLayout(out)
+        val same = back != null && back.reorder.all { it == value } &&
+            back.decPicBufferingMinus1.contentEquals(l.decPicBufferingMinus1) && back.stopBit == l.stopBit + shift &&
+            back.reorderAt[0] == l.reorderAt[0] && back.reorderAt.size == l.reorderAt.size
+        return if (same) out else null
+    }
+
+    /** [nal] with the reorder field of [l] set to [value] in every sub-layer; and how many bits it moved what follows. */
+    private fun rewriteReorder(nal: ByteArray, l: ReorderLayout, value: Int): Pair<ByteArray, Int> {
+        val w = H264.BitWriter()
+        var from = 0
+        var shift = 0
+        for (i in l.reorderAt.indices) {
+            w.copy(l.rbsp, from, l.reorderAt[i])
+            w.ue(value)
+            from = l.reorderEnd[i]
+            shift += ueBits(value) - (l.reorderEnd[i] - l.reorderAt[i])
+        }
+        w.copy(l.rbsp, from, l.stopBit)
+        w.bits(1, 1) // rbsp_stop_one_bit, then zeros to the byte
+        return nal.copyOfRange(0, 2) + H264.escape(w.toByteArray()) to shift
+    }
+
+    /**
+     * [sps] stating that no picture is ever reordered (`sps_max_num_reorder_pics` 0 for every sub-layer), its other
+     * fields kept bit for bit: HEVC's counterpart of [H264.lowLatencySps] (HEVC states it in the SPS itself, not in the
+     * VUI). A decoder then outputs each picture as soon as it is decoded instead of holding up to the level's buffer.
+     * Only for a stream without B-frames (the encoder's KEY_MAX_B_FRAMES 0). [sps] itself when it already states 0, cannot
+     * be read, or the rewritten one would not read back the same.
+     */
+    fun lowLatencySps(sps: ByteArray): ByteArray {
+        val l = reorderLayout(sps) ?: return sps
+        if (l.reorder.all { it == 0 }) return sps
+        return withReorder(sps, 0) ?: sps
+    }
+
+    /**
+     * [sps] with `sps_max_num_reorder_pics` [value] for every sub-layer, every other bit kept; null when it cannot be read
+     * or the result would not read back the same (its size, level, profile, buffering, and the bits after the field).
+     */
+    internal fun withReorder(sps: ByteArray, value: Int): ByteArray? {
+        val l = reorderLayout(sps) ?: return null
+        val (out, shift) = rewriteReorder(sps, l, value)
+        val before = parseSps(sps)
+        val after = parseSps(out)
+        val back = reorderLayout(out)
+        val same = before != null && after != null && back != null &&
+            before.width == after.width && before.height == after.height && before.levelIdc == after.levelIdc &&
+            before.profileIdc == after.profileIdc && before.chromaFormatIdc == after.chromaFormatIdc &&
+            before.constraints.contentEquals(after.constraints) && back.reorder.all { it == value } &&
+            back.decPicBufferingMinus1.contentEquals(l.decPicBufferingMinus1) && back.stopBit == l.stopBit + shift
+        return if (same) out else null
+    }
+
+    /** The bits of [v] as ue(v). */
+    private fun ueBits(v: Int): Int = 2 * (31 - Integer.numberOfLeadingZeros(v + 1)) + 1
+
+    /**
+     * [annexB] with the first SPS before its first slice replaced by [replace] of it (the SPS without start code);
+     * [annexB] itself when there is none or [replace] gives it back unchanged.
+     */
+    fun replaceLeadingSps(annexB: ByteArray, replace: (ByteArray) -> ByteArray): ByteArray = replaceLeading(annexB, NAL_SPS, replace)
+
+    /** As [replaceLeadingSps], for the VPS. */
+    fun replaceLeadingVps(annexB: ByteArray, replace: (ByteArray) -> ByteArray): ByteArray = replaceLeading(annexB, NAL_VPS, replace)
+
+    private fun replaceLeading(annexB: ByteArray, nalType: Int, replace: (ByteArray) -> ByteArray): ByteArray {
+        H264.forEachNal(annexB) { s, e ->
+            when (type(annexB[s])) {
+                nalType -> {
+                    val old = annexB.copyOfRange(s, e)
+                    val new = replace(old)
+                    if (new.contentEquals(old)) return annexB
+                    return annexB.copyOfRange(0, s) + new + annexB.copyOfRange(e, annexB.size)
+                }
+                in 0..31 -> return annexB
+            }
+        }
+        return annexB
     }
 
     /**

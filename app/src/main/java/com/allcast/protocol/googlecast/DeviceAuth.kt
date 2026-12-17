@@ -27,7 +27,8 @@ import javax.security.auth.x500.X500Principal
  * wrongly ([Verdict.Forged]) can be refused. One that never answers (5 s), answers an `AuthError`, or closes the
  * connection after the challenge is [Verdict.Unverified]: on a first connection the cast goes on (after a close, on a
  * connection reopened with no challenge at all), so an impostor passes by simply not answering. Only a reconnection
- * after signs of a restart (a device key expected) refuses Unverified. Hence the UI says « encrypted », never
+ * after signs of a restart (a device key expected) holds back on Unverified: that attempt fails and the next one
+ * challenges again (see [policy]). Hence the UI says « encrypted », never
  * « authenticated », and release notes must never call this authentication or protection (docs/research/google-cast.md
  * §5.1).
  */
@@ -36,12 +37,13 @@ object DeviceAuth {
 
     /**
      * Whether a definite failure refuses the receiver ([CastError.NotAuthentic], or [CastError.ReceiverChanged] on a
-     * reconnection after a restart whose device key differs). False in this build: the check runs on every
-     * connection and only writes what it would refuse to the technical journal (« deviceauth WOULD REFUSE »), because it
-     * has not yet met a real receiver (none of the owner's TVs could be reached when it was written). Turn it on once
-     * the journal of a cast to the Freebox Player Pop (and the Philips, if it lists Google Cast) says « deviceauth ok ».
+     * reconnection after a restart whose device key differs). On: the Freebox Player Pop (Shenzhen SEI Robotics, Amlogic
+     * S905X2) answered « deviceauth ok » on every connection with v0.8, chained up to Cast Root CA. Only a definite
+     * failure refuses ([policy]): no answer or an AuthError still goes on, and says so in the journal (on a reconnection
+     * after a restart, it is retried instead). Off, every refusal
+     * would only be written (« deviceauth WOULD REFUSE »).
      */
-    const val ENFORCE = false
+    const val ENFORCE = true
 
     const val NONCE_SIZE = 16
     /** Chromium/Open Screen `kMaxSelfSignedCertLifetimeInDays`. */
@@ -319,19 +321,23 @@ object DeviceAuth {
      * The policy: [expectedDevice] is the device key a reconnection after signs of a restart must find again (null
      * otherwise). With [enforce]:
      * - Forged: refused ([CastError.NotAuthentic]; [CastError.ReceiverChanged] when a device key is expected).
-     * - Unverified: goes on, encrypted but not authenticated, as before this check existed; refused only when a
-     *   device key is expected (the TLS certificate is not required then, so nothing else proves it is the same TV).
+     * - Unverified: goes on, encrypted but not authenticated, as before this check existed. When a device key is
+     *   expected (the TLS certificate is not required then, so nothing else proves it is the same TV), this attempt
+     *   fails with a retryable [CastError.Timeout], not [CastError.ReceiverChanged]: a timeout, an AuthError, a closed
+     *   connection or a clock problem is no definite failure (a TV that just restarted may be slow to answer, or have no
+     *   clock yet), so the reconnection goes on with its backoff and challenges again; when every attempt stays
+     *   unverified, the cast stays lost and nothing is sent ([com.allcast.cast.CastController] journals why).
      * - Ok: goes on with its device key; refused when it is another than [expectedDevice]; an audio-only device is
      *   NotSupported (the core falls back to the device's next protocol).
      *
-     * Without [enforce] (this build, [ENFORCE]), every refusal is only written: « deviceauth WOULD REFUSE ».
+     * Without [enforce] ([ENFORCE] off), every refusal is only written: « deviceauth WOULD REFUSE ».
      */
     fun policy(verdict: Verdict, enforce: Boolean, expectedDevice: String?): Decision {
         // [key]: the device key a « WOULD REFUSE » still carries. Never another device's than [expectedDevice]: a
         // reconnection must not make it the cast's reference (CastController.reconnect keeps the key it first proved).
         fun refuse(error: CastError, why: String, key: String? = null): Decision =
             if (enforce) Decision(error, null, "deviceauth refused: $why", true)
-            else Decision(null, key, "deviceauth WOULD REFUSE (not enforced in this build): $why", true)
+            else Decision(null, key, "deviceauth WOULD REFUSE (not enforced): $why", true)
         return when (verdict) {
             Verdict.Skipped -> Decision(null, null, "deviceauth skipped: no TLS certificate", false)
             is Verdict.Ok -> {
@@ -348,8 +354,17 @@ object DeviceAuth {
                 else refuse(CastError.NotAuthentic(verdict.reason), verdict.reason)
             is Verdict.Unverified -> {
                 val why = verdict.reason + if (verdict.clock) " (check the phone's date and time)" else ""
-                if (expectedDevice != null) refuse(CastError.ReceiverChanged("deviceauth unverified: ${verdict.reason}"), "unverified after a restart: $why")
-                else Decision(null, null, "deviceauth unverified: $why; encrypted, not authenticated", true)
+                when {
+                    expectedDevice == null -> Decision(null, null, "deviceauth unverified: $why; encrypted, not authenticated", true)
+                    // No answer, an AuthError, a closed connection or a date check proves nothing either way (a TV
+                    // that just restarted may answer slowly, or before its clock is set): this attempt fails as a
+                    // timeout, which the reconnection retries with a fresh challenge; only a definite answer ends it.
+                    enforce -> Decision(
+                        CastError.Timeout("deviceauth unverified after a restart: ${verdict.reason}"), null,
+                        "deviceauth unverified after a restart: $why; nothing sent, the next attempt challenges again", true,
+                    )
+                    else -> refuse(CastError.Timeout("deviceauth unverified after a restart: ${verdict.reason}"), "unverified after a restart: $why")
+                }
             }
         }
     }

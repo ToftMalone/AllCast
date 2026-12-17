@@ -53,8 +53,6 @@ class AirPlayConnection internal constructor(
     private val log: AirPlayLog = AirPlayLog.None,
     /** When the live screen fails, the HLS stream on a new session; else the failure goes back to the core. */
     private val hlsAfterLive: Boolean = true,
-    /** The quality is « Max » now: the live screen may then go as HEVC ([AirPlayVideoLimits.hevc]). */
-    private val maxQuality: () -> Boolean = { false },
     /**
      * A new mirroring session on the same receiver, as a reconnection opens it (pairing kept in memory: no code, never a
      * new pairing): the live screen once more in H.264 after its HEVC failed. Null: no second try.
@@ -388,7 +386,7 @@ class AirPlayConnection internal constructor(
         videoDelayMs = SoundSync.videoDelayMs(syncOffsetMs)
         val live = LiveScreen(s, log, videoDelayMs, onVolume = { db ->
             if (session === s && liveScreen != null) _tvVolume.value = RemoteVolume.airPlayVolume(db)
-        }, maxQuality = maxQuality)
+        })
         live.setAudioDelayMs(SoundSync.plan(syncOffsetMs, videoDelayMs).audioDelayMs)
         liveStopped = false
         liveScreen = live

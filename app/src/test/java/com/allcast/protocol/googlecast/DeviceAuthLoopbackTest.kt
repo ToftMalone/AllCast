@@ -54,6 +54,24 @@ class DeviceAuthLoopbackTest {
         clock = { chain.now },
     )
 
+    /** The protocol as the app builds it: [DeviceAuth.ENFORCE] decides. */
+    private fun buildsProtocol() = GoogleCastProtocol(
+        opener = { host, port ->
+            opened += port
+            Socket(host, port).let {
+                CastStreams(it.getInputStream(), it.getOutputStream(), it, CastTls.fingerprint(chain.tls.cert), chain.tls.der)
+            }
+        },
+        timing = timing,
+        authRoots = chain.roots,
+        clock = { chain.now },
+    )
+
+    private fun connectAsBuilt(ctx: Ctx): CastResult<CastConnection> = runBlocking {
+        val d = device(receiver.listen())
+        buildsProtocol().connect(d, d.endpoints[0], ctx)
+    }
+
     private inner class Ctx(override val expectedDevice: String? = null) : CastContext {
         val journal = CopyOnWriteArrayList<String>()
         val steps = CopyOnWriteArrayList<ConnectStep>()
@@ -151,7 +169,7 @@ class DeviceAuthLoopbackTest {
         val r = connect(ctx, enforce = false)
         assertTrue("$r", r is CastResult.Ok)
         assertNull((r as CastResult.Ok).value.deviceIdentity)
-        assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Connect Failed deviceauth WOULD REFUSE (not enforced in this build): no path to a Google Cast root") })
+        assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Connect Failed deviceauth WOULD REFUSE (not enforced): no path to a Google Cast root") })
         assertTrue(launched)
         runBlocking { r.value.close() }
     }
@@ -216,5 +234,110 @@ class DeviceAuthLoopbackTest {
         // The other device's key is not carried: the cast keeps the key it first proved as its reference.
         assertNull((r as CastResult.Ok).value.deviceIdentity)
         runBlocking { r.value.close() }
+    }
+
+    // As built: DeviceAuth.ENFORCE is on (the Freebox Player Pop answered « deviceauth ok »).
+
+    @Test fun enforcedInThisBuild() {
+        assertTrue(DeviceAuth.ENFORCE)
+    }
+
+    @Test fun asBuiltAGenuineReceiverGoesOnWithItsDeviceKey() {
+        receiver.deviceAuth = ::genuine
+        val ctx = Ctx()
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r", r is CastResult.Ok)
+        assertEquals(CastRoots.sha256Hex(chain.leaf.cert.publicKey.encoded), (r as CastResult.Ok).value.deviceIdentity)
+        assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Connect Ok deviceauth ok: Test Device 1234") })
+        runBlocking { r.value.close() }
+    }
+
+    @Test fun asBuiltAForgedReceiverIsRefused() {
+        val stranger = TestCerts.Chain(rootName = "Stranger Root")
+        receiver.deviceAuth = { ch -> DeviceAuth.encode(DeviceAuth.Message(response = stranger.response(ch.senderNonce, signedTls = chain.tls.der))) }
+        val ctx = Ctx()
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r", r is CastResult.Err && r.error is CastError.NotAuthentic)
+        assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Connect Failed deviceauth refused: no path to a Google Cast root") })
+        assertTrue(ctx.journal.toString(), ctx.journal.none { it.contains("WOULD REFUSE") })
+    }
+
+    @Test fun asBuiltASilentReceiverGoesOn() {
+        receiver.deviceAuth = null
+        val ctx = Ctx()
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r", r is CastResult.Ok)
+        assertNull((r as CastResult.Ok).value.deviceIdentity)
+        assertTrue(ctx.journal.toString(), ctx.journal.contains("Connect Failed deviceauth unverified: no answer to the challenge in 500 ms; encrypted, not authenticated"))
+        runBlocking { r.value.close() }
+    }
+
+    @Test fun asBuiltAnAuthErrorGoesOn() {
+        receiver.deviceAuth = { _ -> DeviceAuth.encode(DeviceAuth.Message(errorType = DeviceAuth.ERR_INTERNAL)) }
+        val ctx = Ctx()
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r", r is CastResult.Ok)
+        assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Connect Failed deviceauth unverified: AuthError INTERNAL_ERROR") })
+        runBlocking { (r as CastResult.Ok).value.close() }
+    }
+
+    @Test fun asBuiltAReceiverThatClosesOnTheChallengeIsReopenedWithoutIt() {
+        receiver.closeOnChallenge = true
+        receiver.acceptMany = true
+        val ctx = Ctx()
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r ${ctx.journal}", r is CastResult.Ok)
+        assertEquals(2, opened.size)
+        runBlocking { (r as CastResult.Ok).value.close() }
+    }
+
+    @Test fun asBuiltARestartedReceiverWithAnotherKeyIsRefused() {
+        receiver.deviceAuth = ::genuine
+        val ctx = Ctx(expectedDevice = "another device key")
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r", r is CastResult.Err && r.error is CastError.ReceiverChanged)
+        assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("Connect Failed deviceauth refused: another device than before the restart") })
+    }
+
+    @Test fun asBuiltARestartedReceiverThatDoesNotAnswerIsRetried() {
+        receiver.deviceAuth = null
+        val ctx = Ctx(expectedDevice = CastRoots.sha256Hex(chain.leaf.cert.publicKey.encoded))
+        val r = connectAsBuilt(ctx)
+        // A timeout: the reconnection tries again (CastController.reconnect), it does not end the cast.
+        assertTrue("$r", r is CastResult.Err && r.error is CastError.Timeout && r.error.retryable)
+        assertTrue(launched.not())
+        assertTrue(
+            ctx.journal.toString(),
+            ctx.journal.contains("Connect Failed deviceauth unverified after a restart: no answer to the challenge in 500 ms; nothing sent, the next attempt challenges again"),
+        )
+    }
+
+    @Test fun asBuiltARestartedReceiverThatTimesOutOnceThenAnswersReconnects() {
+        val key = CastRoots.sha256Hex(chain.leaf.cert.publicKey.encoded)
+        receiver.deviceAuth = null
+        val first = connectAsBuilt(Ctx(expectedDevice = key))
+        assertTrue("$first", first is CastResult.Err && first.error is CastError.Timeout)
+        receiver.close()
+        val back = FakeCastReceiver().apply { deviceAuth = ::genuine }
+        try {
+            val d = device(back.listen())
+            val ctx = Ctx(expectedDevice = key)
+            val r = runBlocking { buildsProtocol().connect(d, d.endpoints[0], ctx) }
+            assertTrue("$r", r is CastResult.Ok)
+            assertEquals(key, (r as CastResult.Ok).value.deviceIdentity)
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("the same device as before the restart") })
+            runBlocking { r.value.close() }
+        } finally {
+            back.close()
+        }
+    }
+
+    @Test fun asBuiltARestartedReceiverThatClosesOnTheChallengeIsRetriedNotReopenedWithoutIt() {
+        receiver.closeOnChallenge = true
+        receiver.acceptMany = true
+        val ctx = Ctx(expectedDevice = CastRoots.sha256Hex(chain.leaf.cert.publicKey.encoded))
+        val r = connectAsBuilt(ctx)
+        assertTrue("$r", r is CastResult.Err && r.error is CastError.Timeout)
+        assertEquals(1, opened.size)
     }
 }

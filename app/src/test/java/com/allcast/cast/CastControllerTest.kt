@@ -648,6 +648,60 @@ class CastControllerTest {
         w.done()
     }
 
+    /**
+     * A restarted TV that does not answer the device key challenge in time once (deviceauth unverified: a timeout, not a
+     * definite failure) is tried again, and the cast goes on once it proves the same key.
+     */
+    @Test fun aRestartedCastTvUnverifiedOnceIsTriedAgain() = runTest {
+        val expected = ArrayList<Pair<String?, String?>>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer to ctx.expectedDevice
+            when {
+                ctx.expectedDevice == null -> CastResult.Ok(FakeConnection(peerIdentity = "cert-tv", deviceIdentity = "key-tv"))
+                expected.size == 2 -> CastResult.Err(CastError.Timeout("deviceauth unverified after a restart: no answer to the challenge in 5000 ms"))
+                else -> CastResult.Ok(FakeConnection(peerIdentity = "cert-new", deviceIdentity = "key-tv"))
+            }
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        advanceTimeBy(300)
+        w.host.devices.value = listOf(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "192.168.1.42", 8009, setOf(Capability.Mirror)))))
+        runCurrent()
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(listOf<Pair<String?, String?>>(null to null, null to "key-tv", null to "key-tv"), expected)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertTrue(R.string.cast_error_receiver_changed !in w.notices())
+        w.done()
+    }
+
+    /** A restarted TV that stays unverified on every attempt: nothing is sent to it, and the journal says why. */
+    @Test fun aRestartedCastTvAlwaysUnverifiedIsNotSentTo() = runTest {
+        val proto = FakeProtocol(behaviour = { ctx ->
+            if (ctx.expectedDevice == null) CastResult.Ok(FakeConnection(peerIdentity = "cert-tv", deviceIdentity = "key-tv"))
+            else CastResult.Err(CastError.Timeout("deviceauth unverified after a restart: AuthError INTERNAL_ERROR"))
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        advanceTimeBy(300)
+        w.host.devices.value = listOf(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "192.168.1.42", 8009, setOf(Capability.Mirror)))))
+        advanceUntilIdle()
+        assertEquals(6, proto.connects)
+        assertTrue(w.cast.session.value?.status != SessionStatus.Live)
+        assertTrue(R.string.cast_error_receiver_changed !in w.notices())
+        assertTrue(
+            w.journal.entries.value.map { it.detail }.toString(),
+            w.journal.entries.value.any { it.detail == "the TV did not prove the device key met before on its last attempt (AuthError INTERNAL_ERROR): nothing is sent to it" },
+        )
+        w.done()
+    }
+
     /** A receiver that is no genuine Cast device (enforced deviceauth): the cast fails with its own words, no fallback. */
     @Test fun aNotAuthenticReceiverEndsTheAttempt() = runTest {
         val proto = FakeProtocol(behaviour = { _ -> CastResult.Err(CastError.NotAuthentic("bad signature")) })

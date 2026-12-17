@@ -122,6 +122,13 @@ class StreamSender(
     /** The id of the last frame sent, -1 before the first. */
     val lastFrameId: Long get() = lastEnqueuedFrameId
 
+    /** The receiver's checkpoint: every frame up to it was received (not necessarily decoded); -1 before one. */
+    val checkpoint: Long get() = checkpointFrameId
+
+    /** Picture loss indications (PLI) the receiver sent for this stream: it asked for a key frame. */
+    var pictureLossRequests = 0L
+        private set
+
     /** Whether the receiver acknowledged frame [frameId] (by its checkpoint or by name). */
     fun isAcked(frameId: Long): Boolean =
         frameId in 0..lastEnqueuedFrameId && (frameId <= checkpointFrameId || frameId !in history)
@@ -216,12 +223,14 @@ class StreamSender(
             // Nothing sent yet: only a PLI can matter (feedback cannot be expanded without a frame id).
             val r = CastRtcp.parse(packet, ssrc, receiverSsrc, 0) ?: return Outcome(false)
             if (r.reportBlock != null || r.pictureLost || r.receiverReferenceNtp != null) lastRtcpUs = nowUs
+            if (r.pictureLost) pictureLossRequests++
             return Outcome(r.pictureLost)
         }
         val r = CastRtcp.parse(packet, ssrc, receiverSsrc, lastEnqueuedFrameId) ?: return Outcome(false)
         val concerned = r.receiverReferenceNtp != null || r.reportBlock != null || r.checkpointFrameId != null || r.pictureLost
         if (!concerned) return Outcome(false)
         lastRtcpUs = nowUs
+        if (r.pictureLost) pictureLossRequests++
         r.receiverReferenceNtp?.let {
             // Out-of-order RTCP is stale: drop it (Open Screen does the same).
             if (latestReceiverNtp != Long.MIN_VALUE && java.lang.Long.compareUnsigned(it, latestReceiverNtp) < 0) return Outcome(false)

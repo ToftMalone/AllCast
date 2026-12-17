@@ -396,7 +396,8 @@ interface MirrorSource {
     val ceiling: VideoMode? get() = null
 
     /**
-     * As [ceiling] with « Max », for the phone's hardware HEVC encoder: what an HEVC stream could carry. Null when the
+     * As [ceiling] (« Max » in it on the same terms), for the phone's hardware HEVC encoder: what an HEVC stream could
+     * carry, in whichever quality. Null when the
      * phone has no hardware HEVC encoder that Allcast can use (a software one never is), or HEVC failed on it in this
      * run ([HevcMemory]); [hevcNote] says which, for the technical journal.
      */

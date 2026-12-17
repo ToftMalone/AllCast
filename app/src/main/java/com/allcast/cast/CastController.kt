@@ -1072,6 +1072,7 @@ class CastController(
         var listed = false
         var vanished = false
         var restarted = false
+        var unverified: CastError? = null
         for ((i, wait) in backoffMs.withIndex()) {
             setLost(run, true, i + 1)
             if (!(i == 0 && immediate)) {
@@ -1107,6 +1108,7 @@ class CastController(
             }
             val link = when (val r = open(run.device, run.impl, run.scope, showProgress = false, expectedPeer = expected, reconnecting = true, expectedDevice = expectedDevice)) {
                 is CastResult.Ok -> r.value.also { l ->
+                    unverified = null
                     if (expected == null) l.connection.peerIdentity?.let { run.peer = it }
                     l.connection.deviceIdentity?.let { run.deviceKey = it }
                 }
@@ -1117,6 +1119,9 @@ class CastController(
                         end(run, R.string.cast_error_receiver_changed)
                         return false
                     }
+                    // A restarted TV that did not prove its device key this time (no answer, an AuthError, its
+                    // clock): nothing definite, the next attempt challenges again.
+                    unverified = r.error.takeIf { expectedDevice != null && it.detail?.startsWith("deviceauth unverified") == true }
                     continue
                 }
             }
@@ -1155,6 +1160,12 @@ class CastController(
             link.close()
             // Still lost: encoding stops again.
             applyHolds(run)
+        }
+        unverified?.let {
+            log(
+                run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Failed, it,
+                "the TV did not prove the device key met before on its last attempt (${it.detail?.removePrefix("deviceauth unverified after a restart: ")}): nothing is sent to it",
+            )
         }
         return false
     }

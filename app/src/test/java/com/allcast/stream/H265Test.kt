@@ -114,4 +114,66 @@ class H265Test {
         assertNotNull(H265.hvcC(vps, sps, pps))
         assertNull(H265.sampleEntry(sps, sps, pps))
     }
+
+    /**
+     * No reordering stated in the SPS (HEVC's counterpart of H.264's VUI rewrite): an SPS that says the decoder may hold
+     * pictures back (`sps_max_num_reorder_pics` > 0) is rewritten to 0, every other bit kept; one that says 0 stays.
+     */
+    @Test fun lowLatencySpsStatesNoReordering() {
+        assertEquals(H265.Reordering(0, H265.reordering(sps)!!.maxDecPicBufferingMinus1), H265.reordering(sps))
+        // Already 0 (x265 with no B-frames): the very same array.
+        assertTrue(H265.lowLatencySps(sps) === sps)
+        for (n in listOf(1, 2, 4)) {
+            val held = H265.withReorder(sps, n)!!
+            assertEquals(n, H265.reordering(held)!!.maxNumReorderPics)
+            assertEquals(n, H265.parseSps(held)!!.maxNumReorderPics)
+            assertEquals(1920, H265.parseSps(held)!!.width)
+            val fixed = H265.lowLatencySps(held)
+            assertEquals(0, H265.reordering(fixed)!!.maxNumReorderPics)
+            // Back to the encoder's own bits: only the field changed.
+            assertArrayEquals(sps, fixed)
+            assertEquals(H265.codecString(sps), H265.codecString(fixed))
+        }
+        // Not an SPS, or cut short: kept as it is.
+        assertTrue(H265.lowLatencySps(pps) === pps)
+        val cut = sps.copyOfRange(0, 12)
+        assertTrue(H265.lowLatencySps(cut) === cut)
+    }
+
+    /** A key frame with its parameter sets in front: its SPS replaced in place, the rest byte for byte. */
+    @Test fun replacesTheLeadingSps() {
+        val held = H265.withReorder(sps, 2)!!
+        val slice = byteArrayOf(0x28, 0x01, 0x11, 0x22)
+        val au = sc + vps + sc + held + sc + pps + sc + slice
+        val out = H265.replaceLeadingSps(au) { H265.lowLatencySps(it) }
+        assertArrayEquals(sc + vps + sc + sps + sc + pps + sc + slice, out)
+        assertTrue(H265.replaceLeadingSps(out) { H265.lowLatencySps(it) } === out)
+        val noSps = sc + slice
+        assertTrue(H265.replaceLeadingSps(noSps) { byteArrayOf(1) } === noSps)
+    }
+
+    /**
+     * The VPS states the same ordering info as the SPS (`vps_max_num_reorder_pics`): rewritten to 0 the same way, so
+     * that a decoder sizing its output delay from the VPS holds nothing back either; every other bit kept.
+     */
+    @Test fun lowLatencyVpsStatesNoReordering() {
+        val was = H265.vpsReordering(vps)!!
+        assertEquals(0, was.maxNumReorderPics)
+        assertTrue(H265.lowLatencyVps(vps) === vps)
+        for (n in listOf(1, 2, 4)) {
+            val held = H265.withVpsReorder(vps, n)!!
+            assertEquals(H265.Reordering(n, was.maxDecPicBufferingMinus1), H265.vpsReordering(held))
+            val fixed = H265.lowLatencyVps(held)
+            assertEquals(0, H265.vpsReordering(fixed)!!.maxNumReorderPics)
+            assertArrayEquals(vps, fixed)
+        }
+        // Not a VPS, or cut short: kept as it is.
+        assertTrue(H265.lowLatencyVps(sps) === sps)
+        val cut = vps.copyOfRange(0, 10)
+        assertTrue(H265.lowLatencyVps(cut) === cut)
+        // In a key frame with its parameter sets: the VPS replaced in place, the rest byte for byte.
+        val slice = byteArrayOf(0x28, 0x01, 0x11, 0x22)
+        val au = sc + H265.withVpsReorder(vps, 2)!! + sc + sps + sc + pps + sc + slice
+        assertArrayEquals(sc + vps + sc + sps + sc + pps + sc + slice, H265.replaceLeadingVps(au) { H265.lowLatencyVps(it) })
+    }
 }
