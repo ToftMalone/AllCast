@@ -183,6 +183,20 @@ class SettingsScreenshotTest {
     @Test
     fun journalTechniqueSombre() = compose.shot("Journal-sombre", dark = true, nav = journalPage, setup = ::journal)
 
+    /** The journal after a crash of the run before: « Dernier plantage » above the steps. */
+    private fun journalAfterCrash(vm: MainViewModel) {
+        journal(vm)
+        vm.seedCrash(MockupData.crash)
+    }
+
+    @Test
+    @Config(qualifiers = "+h1300dp")
+    fun journalPlantage() = compose.shot("Journal-plantage", nav = journalPage, setup = ::journalAfterCrash)
+
+    @Test
+    @Config(qualifiers = "+h1300dp-night")
+    fun journalPlantageSombre() = compose.shot("Journal-plantage-sombre", dark = true, nav = journalPage, setup = ::journalAfterCrash)
+
     @Test
     fun journalTechniqueVide() = compose.shot("Journal-vide", nav = journalPage) { it.seedJournal(emptyList()) }
 }

@@ -185,6 +185,8 @@ class CastControllerTest {
         val mirrorGate: CompletableDeferred<Unit>? = null,
         /** The receiver's identity (its TLS certificate's hash for Google Cast). */
         override val peerIdentity: String? = null,
+        /** The device key the receiver proved (Google Cast's deviceauth). */
+        override val deviceIdentity: String? = null,
     ) : CastConnection {
         override val capabilities = caps
         override val link = MutableStateFlow<LinkState>(LinkState.Connected)
@@ -591,6 +593,71 @@ class CastControllerTest {
         runCurrent()
         assertEquals(listOf(null, null, "cert-new"), expected)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /**
+     * A TV that restarted with a new certificate must prove the device key its first connection proved (deviceauth):
+     * the reconnection asks for it, and another device (ReceiverChanged) ends the cast.
+     */
+    @Test fun aRestartedCastTvMustProveTheSameDeviceKey() = runTest {
+        val expected = ArrayList<Pair<String?, String?>>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer to ctx.expectedDevice
+            when (ctx.expectedDevice) {
+                null -> CastResult.Ok(FakeConnection(peerIdentity = "cert-tv", deviceIdentity = "key-tv"))
+                else -> CastResult.Err(CastError.ReceiverChanged("deviceauth: another device key"))
+            }
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        advanceTimeBy(300)
+        w.host.devices.value = listOf(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "192.168.1.42", 8009, setOf(Capability.Mirror)))))
+        advanceUntilIdle()
+        assertEquals(listOf<Pair<String?, String?>>(null to null, null to "key-tv"), expected)
+        assertNull(w.cast.session.value)
+        assertTrue(R.string.cast_error_receiver_changed in w.notices())
+        assertTrue(w.journal.entries.value.any { it.detail == "the TV may have restarted: its new certificate is taken, if it proves the device key met before" })
+        w.done()
+    }
+
+    /** The same device back after a restart: its key proved again, the cast goes on and the new certificate is pinned. */
+    @Test fun aRestartedCastTvThatProvesItsKeyGoesOn() = runTest {
+        val expected = ArrayList<Pair<String?, String?>>()
+        val proto = FakeProtocol(behaviour = { ctx ->
+            expected += ctx.expectedPeer to ctx.expectedDevice
+            CastResult.Ok(FakeConnection(peerIdentity = if (expected.size == 1) "cert-tv" else "cert-new", deviceIdentity = "key-tv"))
+        })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        advanceTimeBy(300)
+        w.host.devices.value = listOf(tv.copy(endpoints = listOf(Endpoint(Protocol.GoogleCast, "192.168.1.42", 8009, setOf(Capability.Mirror)))))
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        advanceTimeBy(1_001)
+        runCurrent()
+        // No restart sign this time: the new certificate is required, no device key asked.
+        assertEquals(listOf<Pair<String?, String?>>(null to null, null to "key-tv", "cert-new" to null), expected)
+        w.done()
+    }
+
+    /** A receiver that is no genuine Cast device (enforced deviceauth): the cast fails with its own words, no fallback. */
+    @Test fun aNotAuthenticReceiverEndsTheAttempt() = runTest {
+        val proto = FakeProtocol(behaviour = { _ -> CastResult.Err(CastError.NotAuthentic("bad signature")) })
+        val w = World(this, proto)
+        w.mirror()
+        advanceUntilIdle()
+        assertEquals(1, proto.connects)
+        assertNull(w.cast.session.value)
+        assertTrue(R.string.cast_error_not_authentic in w.notices())
+        assertTrue(w.journal.entries.value.any { it.error == "NotAuthentic" && it.detail == "bad signature" })
         w.done()
     }
 
@@ -1015,7 +1082,7 @@ class CastControllerTest {
         )
         val no = listOf(
             CastError.PairingCancelled, CastError.PairingFailed(), CastError.NoWifi, CastError.LocalNetworkDenied,
-            CastError.CaptureFailed(), CastError.LinkLost(),
+            CastError.CaptureFailed(), CastError.LinkLost(), CastError.NotAuthentic(), CastError.ReceiverChanged(),
         )
         for (e in yes) assertTrue(e.toString(), e.fallsBack)
         for (e in no) assertFalse(e.toString(), e.fallsBack)

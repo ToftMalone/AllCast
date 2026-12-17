@@ -29,6 +29,8 @@ import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
+import com.allcast.model.VideoCodec
+import com.allcast.cast.HevcMemory
 import com.allcast.stream.Aac
 import com.allcast.stream.HttpLease
 import java.net.DatagramPacket
@@ -96,7 +98,13 @@ class GoogleCastLoopbackTest {
         return (r as CastResult.Ok).value
     }
 
+    @org.junit.Before fun forgetHevc() {
+        HevcMemory.clear()
+        HevcMemory.enabledForTests = true // The HEVC paths, switched off in this build (HevcMemory.ENABLE).
+    }
+
     @After fun tearDown() {
+        HevcMemory.clear()
         receiver.close()
         scope.cancel()
     }
@@ -333,11 +341,25 @@ class GoogleCastLoopbackTest {
 
     // Mirroring.
 
-    private class FakeSource(override val ceiling: VideoMode? = null, val sends: VideoMode = VideoMode(1280, 720, 30)) : MirrorSource {
+    private class FakeSource(
+        override val ceiling: VideoMode? = null,
+        val sends: VideoMode = VideoMode(1280, 720, 30),
+        /** What the phone's hardware HEVC encoder would make; null: none. */
+        override val hevcCeiling: VideoMode? = null,
+        /** Whether an HEVC encoder starts when asked for. */
+        val hevcStarts: Boolean = true,
+    ) : MirrorSource {
+        override val hevcNote = if (hevcCeiling != null) "HEVC encoder c2.fake.hevc.encoder (hardware)" else "no HEVC hardware encoder: H.264 only"
         override val bus = FrameBus()
         val keyRequests = AtomicInteger()
         val shares = CopyOnWriteArrayList<Double>()
         var request: StreamRequest? = null
+        val requests = CopyOnWriteArrayList<StreamRequest>()
+        @Volatile var codec = VideoCodec.H264
+        private val started = AtomicBoolean(false)
+        val vps = byteArrayOf(0x40, 0x01, 0x0c, 0x01)
+        val hevcSps = byteArrayOf(0x42, 0x01, 0x01, 0x01)
+        val hevcPps = byteArrayOf(0x44, 0x01, 0xc0.toByte())
         val published = ConcurrentHashMap<Long, ByteArray>() // pts → Annex-B
         private val running = AtomicBoolean(true)
         @Volatile private var wantKey = true
@@ -350,11 +372,18 @@ class GoogleCastLoopbackTest {
         }
 
         override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
+            requests += request
+            if (request.videoCodec == VideoCodec.Hevc && !hevcStarts) return CastResult.Err(CastError.CaptureFailed("no encoder"))
             this.request = request
-            val v = VideoFormat(sends.width, sends.height, sends.fps, 4_000_000, sps, pps)
+            codec = request.videoCodec
+            val hevc = codec == VideoCodec.Hevc
+            wantKey = true
+            val v = if (hevc) VideoFormat(sends.width, sends.height, sends.fps, 4_000_000, hevcSps, hevcPps, codec = VideoCodec.Hevc, vps = vps)
+            else VideoFormat(sends.width, sends.height, sends.fps, 4_000_000, sps, pps)
             val a = AudioFormat(48_000, 2, AudioCodec.Aac, Aac.config(48_000, 2), 128_000)
             bus.setVideoFormat(v)
             bus.setAudioFormat(a)
+            if (!started.compareAndSet(false, true)) return CastResult.Ok(StreamFormat(v, a))
             Thread({
                 var pts = System.nanoTime() / 1000
                 var n = 0
@@ -362,8 +391,13 @@ class GoogleCastLoopbackTest {
                     val key = wantKey
                     wantKey = false
                     val body = ByteArray(if (key) 6000 else 800) { (it + n).toByte() }
-                    val au = if (key) byteArrayOf(0, 0, 0, 1) + sps + byteArrayOf(0, 0, 0, 1) + pps + byteArrayOf(0, 0, 0, 1, 0x65) + body
-                    else byteArrayOf(0, 0, 0, 1, 0x41) + body
+                    val sc = byteArrayOf(0, 0, 0, 1)
+                    val au = when {
+                        codec == VideoCodec.Hevc && key -> sc + vps + sc + hevcSps + sc + hevcPps + sc + byteArrayOf(0x28, 0x01) + body
+                        codec == VideoCodec.Hevc -> sc + byteArrayOf(0x02, 0x01) + body
+                        key -> sc + sps + sc + pps + byteArrayOf(0, 0, 0, 1, 0x65) + body
+                        else -> byteArrayOf(0, 0, 0, 1, 0x41) + body
+                    }
                     published[pts] = au
                     bus.publish(EncodedFrame(Track.Video, au, pts, key))
                     bus.publish(EncodedFrame(Track.Audio, ByteArray(200) { 7 }, pts, true))
@@ -702,5 +736,156 @@ class GoogleCastLoopbackTest {
     @Test fun interruptedAnswerIsFailed() {
         val e = GoogleCastConnection.answerError(CastStreaming.AnswerResult.Error(7, "Received a new OFFER before negotiation could complete."), true)
         assertTrue("$e", e is CastError.Failed)
+    }
+
+    // HEVC (H.265) next to H.264.
+
+    private val uhd60 = VideoMode(3840, 2160, 60)
+
+    private fun videoStreams(o: JsonObject) = o.obj("offer")!!.objects("supportedStreams").filter { it.str("type") == "video_source" }
+
+    /** Mirrors [source] in [quality] against the receiver as set, checks with [check] while it streams, then closes. */
+    private fun hevcRun(source: FakeSource, quality: Quality = Quality.Max, check: (Ctx, UdpReceiver) -> Unit) = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        try {
+            val ctx = Ctx(AppSettings(quality = quality))
+            val c = connect(ctx)
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            check(ctx, udp)
+            c.close()
+        } finally {
+            source.stop(); udp.close()
+        }
+    }
+
+    /** The first video frame received on [ssrc], decrypted. */
+    private fun firstFrame(udp: UdpReceiver, ssrc: Long): ByteArray {
+        waitFor(what = "video frames on $ssrc") { udp.frames[ssrc]?.get(0) != null }
+        return udp.frames[ssrc]!![0]!!
+    }
+
+    /** A receiver that prefers HEVC (Open Screen's standalone receiver with HEVC enabled): the phone sends HEVC. */
+    @Test fun hevcIsSentWhenTheReceiverTakesIt() {
+        receiver.answerResult = { o -> receiver.answerPreferring(o, "hevc", "h264") }
+        val source = FakeSource(ceiling = VideoMode(2560, 1440, 60), sends = uhd60, hevcCeiling = uhd60)
+        hevcRun(source) { ctx, udp ->
+            val video = videoStreams(receiver.offers.single())
+            assertEquals(listOf("h264", "hevc"), video.map { it.str("codecName") })
+            assertEquals("hev1.1.6.L153.B0", video[1].str("codecParameter"))
+            assertEquals(listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720), video[1].objects("resolutions").map { it.int("width")!! to it.int("height")!! })
+            assertEquals(listOf(2560 to 1440, 1920 to 1080, 1280 to 720), video[0].objects("resolutions").map { it.int("width")!! to it.int("height")!! })
+            val req = source.request!!
+            assertEquals(VideoCodec.Hevc, req.videoCodec)
+            // HEVC with no stated pixel rate: 4K60 (the default answer's 1280 × 720 bounds the size).
+            assertEquals(3840.0 * 2160 * 60, req.maxPixelsPerSecond!!, 0.0)
+            val frame = firstFrame(udp, video[1].long("ssrc")!!)
+            // The key frame starts with the VPS (HEVC NAL type 32).
+            assertEquals(32, (frame[4].toInt() shr 1) and 0x3F)
+            assertEquals(null, udp.frames[video[0].long("ssrc")!!])
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("HEVC offered next to H.264, up to 3840×2160@60 (hev1.1.6.L153.B0)") })
+            assertTrue(ctx.journal.toString(), ctx.journal.any {
+                it.startsWith("StartMirroring Ok video: offered H.264 up to 2560×1440@60 and HEVC up to 3840×2160@60 (hev1.1.6.L153.B0); receiver took HEVC (stream 2)") &&
+                    it.contains("capture sends HEVC 3840×2160@60")
+            })
+        }
+    }
+
+    /** A receiver that lists H.264 first (Open Screen's default `{kVp8, kH264}`, or one that drops `hevc`): H.264 as ever. */
+    @Test fun h264IsKeptWhenTheReceiverPrefersIt() {
+        receiver.answerResult = { o -> receiver.answerPreferring(o, "h264", "hevc") }
+        val source = FakeSource(ceiling = uhd60, sends = VideoMode(3840, 2160, 30), hevcCeiling = uhd60)
+        hevcRun(source) { ctx, udp ->
+            val video = videoStreams(receiver.offers.single())
+            assertEquals(VideoCodec.H264, source.request!!.videoCodec)
+            val frame = firstFrame(udp, video[0].long("ssrc")!!)
+            assertEquals(0x67, frame[4].toInt() and 0xFF) // The fake capture's H.264 SPS.
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("receiver took H.264 (stream 1)") && it.contains("capture sends 3840×2160@30") })
+            // H.264 without a stated pixel rate: 4K30 at most, as before HEVC.
+            assertEquals(3840.0 * 2160 * 30, source.request!!.maxPixelsPerSecond!!, 0.0)
+        }
+        assertEquals(null, HevcMemory.receiverFailure("127.0.0.1"))
+    }
+
+    /** A receiver that answers an error to the OFFER with HEVC: H.264 alone is offered at once, and in the rest of this run. */
+    @Test fun anErrorToTheHevcOfferFallsBackToH264() {
+        receiver.answerResult = { o ->
+            if (videoStreams(o).any { it.str("codecName") == "hevc" }) mapOf("type" to "ANSWER", "seqNum" to o.int("seqNum"), "result" to "error",
+                "error" to mapOf("code" to 3, "description" to "Failed to parse OFFER"))
+            else receiver.defaultAnswer(o)
+        }
+        val source = FakeSource(ceiling = uhd60, sends = VideoMode(1920, 1080, 30), hevcCeiling = uhd60)
+        hevcRun(source) { ctx, udp ->
+            assertEquals(listOf(listOf("h264", "hevc"), listOf("h264")), receiver.offers.map { o -> videoStreams(o).map { it.str("codecName") } })
+            // The H.264 OFFER keeps its audio.
+            assertTrue(receiver.offers[1].obj("offer")!!.objects("supportedStreams").any { it.str("type") == "audio_source" })
+            assertEquals(VideoCodec.H264, source.request!!.videoCodec)
+            firstFrame(udp, videoStreams(receiver.offers[1])[0].long("ssrc")!!)
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.startsWith("StartMirroring Failed HEVC: the OFFER with HEVC was answered ANSWER error 3: Failed to parse OFFER") && it.contains("re-offered H.264 only") })
+        }
+        assertTrue(HevcMemory.receiverFailure("127.0.0.1")!!.contains("Failed to parse OFFER"))
+    }
+
+    /** A receiver that never answers an OFFER with HEVC: after the wait, H.264 alone. */
+    @Test fun noAnswerToTheHevcOfferFallsBackToH264() {
+        receiver.ignoreOffer = { o -> videoStreams(o).any { it.str("codecName") == "hevc" } }
+        val source = FakeSource(ceiling = uhd60, sends = VideoMode(1920, 1080, 30), hevcCeiling = uhd60)
+        hevcRun(source) { ctx, _ ->
+            assertEquals(2, receiver.offers.size)
+            assertEquals(listOf("h264"), videoStreams(receiver.offers[1]).map { it.str("codecName") })
+            assertEquals(VideoCodec.H264, source.request!!.videoCodec)
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("HEVC: no ANSWER to the OFFER with HEVC in 2 s: re-offered H.264 only") })
+        }
+    }
+
+    /** The receiver took HEVC but the phone's encoder does not start: H.264 alone, in the same attempt; the phone remembers it. */
+    @Test fun anHevcEncoderThatDoesNotStartFallsBackToH264() {
+        receiver.answerResult = { o -> receiver.answerPreferring(o, "hevc", "h264") }
+        val source = FakeSource(ceiling = uhd60, sends = VideoMode(1920, 1080, 30), hevcCeiling = uhd60, hevcStarts = false)
+        hevcRun(source) { ctx, udp ->
+            assertEquals(listOf(VideoCodec.Hevc, VideoCodec.H264), source.requests.map { it.videoCodec })
+            assertEquals(listOf("h264"), videoStreams(receiver.offers[1]).map { it.str("codecName") })
+            firstFrame(udp, videoStreams(receiver.offers[1])[0].long("ssrc")!!)
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("HEVC: the receiver took HEVC but the phone's encoder did not start") && it.contains("H.264 only with this phone in this run") })
+        }
+        assertTrue(HevcMemory.encoderFailure() != null)
+        assertEquals(null, HevcMemory.receiverFailure("127.0.0.1"))
+    }
+
+    /**
+     * HEVC switched off in this build (HevcMemory.ENABLE): « Max » with a 4K HEVC encoder and a receiver that prefers HEVC
+     * still gets the H.264-only OFFER, and the journal says HEVC would have been offered.
+     */
+    @Test fun hevcSwitchedOffSendsTheH264OnlyOffer() {
+        HevcMemory.enabledForTests = false
+        assertEquals(false, HevcMemory.ENABLE)
+        assertEquals(null, GoogleCastConnection.hevcOffer(Quality.Max, uhd60, "enc", null, enabled = false).first)
+        receiver.answerResult = { o -> receiver.answerPreferring(o, "hevc", "h264") }
+        val source = FakeSource(ceiling = VideoMode(1920, 1080, 30), sends = VideoMode(1920, 1080, 30), hevcCeiling = uhd60)
+        hevcRun(source) { ctx, udp ->
+            val video = videoStreams(receiver.offers.single())
+            assertEquals(listOf("h264"), video.map { it.str("codecName") })
+            assertEquals(VideoCodec.H264, source.request!!.videoCodec)
+            firstFrame(udp, video[0].long("ssrc")!!)
+            assertTrue(ctx.journal.toString(), ctx.journal.any {
+                it.contains("HEVC not offered: switched off in this build until tried on a real TV (H.264 only; it would be offered up to 3840×2160@60; HEVC encoder c2.fake.hevc.encoder (hardware))")
+            })
+        }
+    }
+
+    /** Not « Max », no HEVC encoder, or a receiver that failed HEVC earlier: the OFFER is H.264 alone, as before HEVC. */
+    @Test fun hevcIsOfferedOnlyInMaxWithAnEncoderAndNoEarlierFailure() {
+        assertEquals(null, GoogleCastConnection.hevcOffer(Quality.High, uhd60, "enc", null).first)
+        assertTrue(GoogleCastConnection.hevcOffer(Quality.Auto, uhd60, "enc", null).second.contains("not Max"))
+        assertEquals("HEVC not offered: no HEVC hardware encoder: H.264 only", GoogleCastConnection.hevcOffer(Quality.Max, null, "no HEVC hardware encoder: H.264 only", null).second)
+        assertEquals(null, GoogleCastConnection.hevcOffer(Quality.Max, VideoMode(1920, 1080, 60), "enc", null).first)
+        assertEquals(null, GoogleCastConnection.hevcOffer(Quality.Max, uhd60, "enc", "error 3").first)
+        assertEquals(uhd60, GoogleCastConnection.hevcOffer(Quality.Max, uhd60, "enc", null).first)
+        val source = FakeSource(ceiling = VideoMode(1920, 1080, 30), hevcCeiling = uhd60)
+        hevcRun(source, quality = Quality.Auto) { ctx, _ ->
+            assertEquals(listOf("h264"), videoStreams(receiver.offers.single()).map { it.str("codecName") })
+            assertEquals(null, receiver.offers.single().obj("offer")!!.objects("supportedStreams").firstNotNullOfOrNull { it.str("codecParameter") })
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("HEVC not offered: the quality is Auto, not Max (H.264 only)") })
+        }
     }
 }

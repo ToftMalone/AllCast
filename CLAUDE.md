@@ -34,7 +34,8 @@ of All Radio Tools (same studio).
   and if it fails the core falls back to the rest of the ranking. Nothing of it is remembered across launches or
   even across selections (amnesic); there is no user-set priority.
 - Allcast is amnesic: it keeps no device (no saved, favourite, renamed, recently used or typed-IP device). Only the
-  app's own preferences (theme, colours…) are stored.
+  app's own preferences (theme, colours…) and the cause of the last crash (on the phone, until cleared, never sent) are
+  stored.
 - Nothing leaves the local network except what a protocol itself requires. No analytics, no Google Play services.
 - Never simulate a feature as if it worked: the app has no demo content. A feature that is not built yet says so.
 

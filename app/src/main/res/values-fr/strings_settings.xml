@@ -50,7 +50,7 @@
 
     <string name="settings_ok">OK</string>
 
-    <string name="settings_journal_intro">Les dernières étapes des connexions à vos appareils, avec la raison technique quand l’une échoue. Gardées en mémoire seulement : elles disparaissent quand Allcast se ferme. Copiez-les pour les envoyer au développeur.</string>
+    <string name="settings_journal_intro">Les dernières étapes des connexions à vos appareils, avec la raison technique quand l’une échoue. Gardées en mémoire seulement : elles disparaissent quand Allcast se ferme (seule la cause du dernier plantage est gardée). Copiez-les pour les envoyer au développeur.</string>
     <string name="settings_journal_copy">Copier</string>
     <string name="settings_journal_copied">Journal copié</string>
     <plurals name="settings_journal_count">
@@ -59,6 +59,16 @@
     </plurals>
     <string name="settings_journal_empty_title">Rien pour l’instant</string>
     <string name="settings_journal_empty_body">Diffusez vers un appareil : chaque étape de la connexion s’affichera ici.</string>
+    <!-- La cause du dernier plantage, en tête du journal technique (cast/CrashLog.kt). -->
+    <string name="settings_journal_crash_header">Dernier plantage</string>
+    <string name="settings_journal_crash_title">Allcast s’est arrêté le %1$s</string>
+    <string name="settings_journal_crash_meta">Allcast %1$s · %2$s</string>
+    <string name="settings_journal_crash_body">Gardé sur ce téléphone seulement, jusqu’à ce que vous l’effaciez. Rien n’a été envoyé : copiez le journal pour l’envoyer au développeur.</string>
+    <string name="settings_journal_crash_more">Trace complète</string>
+    <string name="settings_journal_crash_less">Réduire</string>
+    <string name="settings_journal_crash_clear">Effacer</string>
+    <string name="settings_journal_crash_cleared">Plantage effacé</string>
+    <string name="settings_journal_steps">Étapes des connexions</string>
 
     <string name="settings_changelog_loading">Lecture des notes de chaque version…</string>
     <string name="settings_changelog_failed">Lecture des notes impossible : %1$s</string>

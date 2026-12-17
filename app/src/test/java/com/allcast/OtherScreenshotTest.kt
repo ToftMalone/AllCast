@@ -25,4 +25,30 @@ class OtherScreenshotTest {
 
     @Test fun miracast() = compose.shot("Miracast", nav = miracast, setup = { ShadowBuild.setManufacturer("samsung") })
     @Test fun miracastDark() = compose.shot("Miracast-sombre", dark = true, nav = miracast, setup = { ShadowBuild.setManufacturer("samsung") })
+
+    // No mockup: TVs with neither Google Cast nor AirPlay, found from their own LAN announcement.
+    private val tvs: (MainViewModel) -> Unit = {
+        it.seedDevices(listOf(MockupData.devices().first(), MockupData.fireTv, MockupData.roku), MockupData.discovery)
+    }
+
+    /** Home: the Fire TV's receiver is closed (« ouvrez la duplication sur la TV »), the Roku listens (« prête »). */
+    @Test fun homeTvs() = compose.shot("Accueil-tv-miracast", setup = tvs)
+    @Test fun homeTvsDark() = compose.shot("Accueil-tv-miracast-sombre", dark = true, setup = tvs)
+
+    /** A Fire TV whose receiver is closed, on a phone whose Android has Wi-Fi Display: a fourth step comes first. */
+    private val fireTvPage = NavState(selected = MockupData.fireTv.id, page = Page.Device(MockupData.fireTv.id))
+    private val fireTvSetup: (MainViewModel) -> Unit = { tvs(it); it.seedPhoneMiracast(com.allcast.ui.miracast.PhoneMiracast.System) }
+    @Test fun fireTv() = compose.shot("Miracast-firetv", nav = fireTvPage, setup = fireTvSetup)
+    @Test fun fireTvDark() = compose.shot("Miracast-firetv-sombre", dark = true, nav = fireTvPage, setup = fireTvSetup)
+
+    /** A Roku whose receiver listens, from a Samsung: the usual three steps and the Roku's prompt. */
+    private val rokuPage = NavState(selected = MockupData.roku.id, page = Page.Device(MockupData.roku.id))
+    private val rokuSetup: (MainViewModel) -> Unit = { tvs(it); it.seedPhoneMiracast(com.allcast.ui.miracast.PhoneMiracast.SmartView) }
+    @Test fun roku() = compose.shot("Miracast-roku", nav = rokuPage, setup = rokuSetup)
+    @Test fun rokuDark() = compose.shot("Miracast-roku-sombre", dark = true, nav = rokuPage, setup = rokuSetup)
+
+    /** A phone whose Android says it has no Miracast (a Pixel): the page says so and what to do instead. */
+    private val noPhoneSetup: (MainViewModel) -> Unit = { tvs(it); it.seedPhoneMiracast(com.allcast.ui.miracast.PhoneMiracast.None) }
+    @Test fun noPhone() = compose.shot("Miracast-sans-telephone", nav = fireTvPage, setup = noPhoneSetup)
+    @Test fun noPhoneDark() = compose.shot("Miracast-sans-telephone-sombre", dark = true, nav = fireTvPage, setup = noPhoneSetup)
 }

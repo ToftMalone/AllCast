@@ -106,7 +106,7 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
         listOf(
             HelpEntry(
                 HelpTopic.NoTv, Sym.WifiFind, R.string.help_no_tv_title,
-                listOf(R.string.help_no_tv_1, R.string.help_no_tv_2, R.string.help_no_tv_3, R.string.help_no_tv_4),
+                listOf(R.string.help_no_tv_1, R.string.help_no_tv_2, R.string.help_no_tv_3, R.string.help_no_tv_4, R.string.help_no_tv_5),
                 listOf(HelpAction.CheckNetwork),
             ),
             HelpEntry(
@@ -115,9 +115,11 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
             ),
             HelpEntry(
                 HelpTopic.Miracast, Sym.ScreenShare, R.string.help_miracast_title,
-                listOf(
-                    R.string.help_miracast_1, R.string.help_miracast_2,
+                listOfNotNull(
+                    R.string.help_miracast_1, R.string.help_miracast_2, R.string.help_miracast_brands,
                     if (smartView) R.string.help_miracast_3_smart_view else R.string.help_miracast_3_cast,
+                    // Not on a Samsung: Smart View is there.
+                    if (smartView) null else R.string.help_miracast_no_phone,
                 ),
             ),
         ),

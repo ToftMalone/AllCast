@@ -13,6 +13,9 @@
     <string name="castflow_dnd_title">Your notifications will be visible</string>
     <string name="castflow_dnd_body">Turn on “Do not disturb” to keep them to yourself.</string>
     <string name="castflow_dnd_dismiss">Hide this tip</string>
+    <string name="castflow_wifi_weak_title">Weak Wi-Fi: the cast may stutter</string>
+    <string name="castflow_wifi_weak_24">You can still cast. For a smoother picture, move closer to the box or use its 5 GHz network.</string>
+    <string name="castflow_wifi_weak_closer">You can still cast. For a smoother picture, move closer to the box.</string>
     <string name="castflow_mirror">Mirror the screen</string>
     <string name="castflow_mirror_footnote">Android will ask you to confirm the sharing.</string>
     <!-- Instead of « Mirror the screen » on the page of the device being cast: opens the session's page. -->

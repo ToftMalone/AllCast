@@ -58,6 +58,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import com.allcast.model.WifiBand
+import com.allcast.model.WifiLink
+import com.allcast.ui.help.HelpLink
 import com.allcast.MainViewModel
 import com.allcast.R
 import com.allcast.ui.LocalToaster
@@ -206,6 +213,10 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 )
             }
 
+            // The phone's Wi-Fi link is weak: the cast may stutter. A warning only, the button stays.
+            val castWifi by vm.castWifi.collectAsStateWithLifecycle()
+            WeakWifiBeforeCast(d.id, castWifi, onWatch = vm::watchWifiBeforeCast, onStop = vm::stopWifiBeforeCast, onHelp = vm::openHelp)
+
             Column {
                 // None of the device's protocols receives a screen (a renderer that only plays files): no button to
                 // promise it.
@@ -291,6 +302,45 @@ private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSessio
                 fg = accent.onAccent,
             )
         }
+    }
+}
+
+/**
+ * « Wi-Fi faible : la diffusion risque de saccader », before a cast: the session's weak-link tip (same −67 dBm
+ * threshold, same hysteresis, the 5 GHz advice only when the phone is on 2.4 GHz) with the way to Help's « Choppy
+ * picture ». It never blocks casting. The link of the device [deviceId] is read only while the page is seen (STARTED):
+ * a stopped activity keeps its composition, and nothing is read in the background. [link] null (not read yet, or not
+ * on a Wi-Fi): nothing shows.
+ */
+@Composable
+internal fun WeakWifiBeforeCast(
+    deviceId: String,
+    link: WifiLink?,
+    /** Starts reading the link towards the device; returns what [onStop] takes to stop that reading only. */
+    onWatch: (String) -> Any,
+    onStop: (Any) -> Unit,
+    onHelp: (HelpTopic) -> Unit,
+) {
+    val started = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
+    DisposableEffect(deviceId, started) {
+        // This page's own reading: leaving stops it, never one another device page started meanwhile.
+        val token = if (started) onWatch(deviceId) else null
+        onDispose { token?.let(onStop) }
+    }
+    // Hysteresis: the last decision, held between readings (each new reading recomposes).
+    val held = remember(deviceId) { booleanArrayOf(false) }
+    held[0] = link?.weakAfter(held[0]) ?: false
+    val warning = AllcastTheme.protocols.warning
+    AnimatedVisibility(held[0], enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        TintedBanner(
+            Sym.SignalWifiBad,
+            S(R.string.castflow_wifi_weak_title),
+            S(if (link?.band == WifiBand.B24) R.string.castflow_wifi_weak_24 else R.string.castflow_wifi_weak_closer),
+            warning,
+            action = {
+                HelpLink(S(R.string.help_link_slow), HelpTopic.Slow, onHelp, Modifier.offset(x = (-12).dp), color = warning)
+            },
+        )
     }
 }
 

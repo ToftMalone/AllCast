@@ -133,6 +133,8 @@ class CastTlsTest {
             val cert = CastTls.fingerprint(ks!!.getCertificate("cast") as X509Certificate)
             val first = CastTls.open("127.0.0.1", server.localPort)
             assertEquals(cert, first.peerCertificate)
+            // The DER deviceauth signs: the server's certificate, byte for byte.
+            assertTrue(ks.getCertificate("cast").encoded.contentEquals(first.peerCertificateDer))
             first.close()
             CastTls.open("127.0.0.1", server.localPort, expected = cert).close()
             val wrong = "00".repeat(32)

@@ -291,18 +291,28 @@ class ScreenCapture(
     override val ceiling: VideoMode
         get() = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps, withMax = quality == Quality.Max).also { offered = it }
 
+    // « Max »'s reach with the hardware HEVC encoder, whatever the quality now: the protocol offers HEVC only for « Max ».
+    override val hevcCeiling: VideoMode?
+        get() = VideoEncoder.hevcCaps?.let { QualityPolicy.ceiling(screenW, screenH, maxLines, it, withMax = true) }
+
+    override val hevcNote: String get() = VideoEncoder.hevcNote
+
+    /** The encoder's limits for the codec [req] asks for. */
+    private fun capsFor(req: StreamRequest) = VideoEncoder.capsFor(req.videoCodec)
+
     /**
      * What « Max » reaches for [req]. When the protocol's offer was made for another quality (« Max » chosen during the
      * session) and the receiver took all of it, the limit is that offer, not the TV: a new cast in « Max » would get more.
      */
     private fun reachFor(req: StreamRequest): QualityReach {
-        val r = QualityPolicy.reach(screenW, screenH, req, VideoEncoder.caps)
+        val caps = capsFor(req)
+        val r = QualityPolicy.reach(screenW, screenH, req, caps)
         val o = offered ?: return r
         if (r.by != ReachLimit.Tv && r.by != ReachLimit.Both) return r
         // The receiver stated less than was offered: that is its own limit.
         if (req.maxHeight < o.height || req.maxFps < o.fps) return r
-        val top = QualityPolicy.ceiling(screenW, screenH, maxLines, VideoEncoder.caps, withMax = true)
-        val more = QualityPolicy.reach(screenW, screenH, req.copy(maxWidth = top.width, maxHeight = top.height, maxFps = top.fps), VideoEncoder.caps)
+        val top = QualityPolicy.ceiling(screenW, screenH, maxLines, caps, withMax = true)
+        val more = QualityPolicy.reach(screenW, screenH, req.copy(maxWidth = top.width, maxHeight = top.height, maxFps = top.fps), caps)
         return if (more.lines > r.lines || more.fps > r.fps) r.copy(by = ReachLimit.Offer) else r
     }
 
@@ -368,11 +378,11 @@ class ScreenCapture(
     /** (Re)starts the encoder for the current request, size and quality: a new generation. */
     private fun startEncoder(): Boolean {
         val req = request ?: return false
-        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, VideoEncoder.caps, heat)
+        val config = QualityPolicy.config(screenW, screenH, req, quality, maxLines, capsFor(req), heat)
         _reach.value = reachFor(req)
         val old = encoder
         generation++
-        val enc = VideoEncoder.create(config, bus, generation, screenW, screenH, onNote = ::note) ?: run {
+        val enc = VideoEncoder.create(config, bus, generation, screenW, screenH, onNote = ::note, codec = req.videoCodec) ?: run {
             Log.w(TAG, "no encoder for $config")
             return false
         }
@@ -676,7 +686,7 @@ class ScreenCapture(
         val req = request ?: return
         val r = relay
         val enc = encoder ?: return
-        val config = QualityPolicy.config(w, h, req, quality, maxLines, VideoEncoder.caps, heat)
+        val config = QualityPolicy.config(w, h, req, quality, maxLines, capsFor(req), heat)
         if (r != null) {
             display?.resize(w, h, dpi)
             if (config.width == enc.config.width && config.height == enc.config.height) {

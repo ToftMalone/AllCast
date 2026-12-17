@@ -71,6 +71,7 @@
     <string name="session_protocol">Protocole</string>
     <string name="session_also_compatible">Aussi compatible</string>
     <string name="session_tv_address">Adresse de la TV</string>
+    <string name="session_video_codec">Codec vidéo</string>
     <!-- Pourquoi ce protocole : recommandé, choisi sur la carte sélectionnée, ou le suivant après un échec. -->
     <string name="session_protocol_note">Recommandé par Allcast : c’est le plus fluide pour cet appareil.</string>
     <string name="session_protocol_note_picked">Choisi par vous sur la carte de l’appareil.</string>

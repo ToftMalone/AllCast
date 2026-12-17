@@ -153,6 +153,10 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.material.components)
+    // Installs the app's baseline profile (src/main/baseline-prof.txt, plus the libraries' own) on first launch, also
+    // for an APK installed from GitHub or the in-app updater, where no store does it: ART then compiles those paths
+    // ahead of time at the next idle maintenance. Local only: it writes to the phone's profile folder, sends nothing.
+    implementation(libs.androidx.profileinstaller)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 

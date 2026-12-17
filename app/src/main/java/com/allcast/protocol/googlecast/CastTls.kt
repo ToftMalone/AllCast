@@ -19,12 +19,12 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
 /**
- * TLS to a Cast receiver (port 8009). Receivers present a self-signed, per-device certificate that no CA vouches for
- * (the Cast way to authenticate a device is the deviceauth namespace, which the Default Media Receiver and the
- * mirroring receiver do not require of a sender, docs/research/google-cast.md §5.1). So the first connection of a cast
- * accepts the certificate: the link is encrypted, not authenticated. It is pinned for that connection, and the cast's
- * reconnections are opened with it ([open]'s `expected`): a different certificate then is refused
- * ([ReceiverChangedException]). Nothing is kept beyond the cast: Allcast remembers no device.
+ * TLS to a Cast receiver (port 8009). Receivers present a self-signed, per-device certificate that no CA vouches for:
+ * the TLS handshake itself accepts the cast's first certificate, so the link is encrypted, and Google Cast's device
+ * authentication ([DeviceAuth], the deviceauth challenge GoogleCastProtocol sends right after TLS) is what checks that
+ * a genuine Google Cast device holds it (docs/research/google-cast.md §5.1). The certificate is pinned for that
+ * connection, and the cast's reconnections are opened with it ([open]'s `expected`): a different certificate then is
+ * refused ([ReceiverChangedException]). Nothing is kept beyond the cast: Allcast remembers no device.
  */
 object CastTls {
     const val CONNECT_TIMEOUT_MS = 5_000
@@ -90,7 +90,8 @@ object CastTls {
             tls.soTimeout = HANDSHAKE_TIMEOUT_MS
             tls.startHandshake()
             tls.soTimeout = 0 // The heartbeat watches the link from here.
-            return CastStreams(tls.inputStream, tls.outputStream, tls, tm.pinned?.let(::fingerprint))
+            // The DER as it came in the handshake (Android and the JDK keep the original encoding): deviceauth signs it.
+            return CastStreams(tls.inputStream, tls.outputStream, tls, tm.pinned?.let(::fingerprint), tm.pinned?.encoded)
         } catch (e: Exception) {
             runCatching { socket?.close() }
             runCatching { plain.close() }

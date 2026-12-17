@@ -12,7 +12,10 @@ import android.util.Log
 import android.view.Surface
 import android.view.WindowManager
 import com.allcast.cast.CaptureStats
+import com.allcast.cast.HevcMemory
+import com.allcast.model.VideoCodec
 import com.allcast.stream.H264
+import com.allcast.stream.H265
 import java.io.Closeable
 import java.nio.ByteBuffer
 
@@ -28,6 +31,10 @@ import java.nio.ByteBuffer
  * Each output buffer is copied once, straight into the access unit published (the parameter sets in front of a key
  * frame included); a key frame is told by its flag, or by its first units, read in place.
  * [create] tries the configuration, then simpler ones, then smaller sizes, as encoders refuse some combinations.
+ *
+ * HEVC ([VideoCodec.Hevc], only when a receiver took it): the phone's hardware HEVC encoder, Main profile, the same
+ * low-latency settings; VPS, SPS and PPS go in front of every key frame (IDR or CRA). Its SPS is sent as the encoder
+ * made it (the journal says how many frames it may reorder: sps_max_num_reorder_pics, 0 with no B-frames).
  */
 class VideoEncoder private constructor(
     private val codec: MediaCodec,
@@ -38,15 +45,19 @@ class VideoEncoder private constructor(
     private val thread: HandlerThread,
     /** Whether the codec was configured with no B-frames (KEY_MAX_B_FRAMES 0): only then is the SPS rewritten. */
     noBFrames: Boolean,
+    /** What the encoder makes: H.264, or HEVC for a receiver that took it. */
+    val videoCodec: VideoCodec = VideoCodec.H264,
 ) : Closeable {
+    private val hevc = videoCodec == VideoCodec.Hevc
     @Volatile private var closed = false
+    private var vps: ByteArray? = null
     private var sps: ByteArray? = null
     private var pps: ByteArray? = null
     /** The encoder's own SPS and the one sent for it ([H264.lowLatencySps]), so each is rewritten once. */
     private var rawSps: ByteArray? = null
     private var sentSps: ByteArray? = null
-    /** Whether the SPS is rewritten: only while frames come in order (no B-frames). The encoder's thread. */
-    private var rewriteSps = noBFrames
+    /** Whether the SPS is rewritten: only while frames come in order (no B-frames), and only H.264's. The encoder's thread. */
+    private var rewriteSps = noBFrames && !hevc
     private var lastPtsUs = Long.MIN_VALUE
     private val rate = OutputRate()
     @Volatile var bitrate = config.bitrate
@@ -70,10 +81,17 @@ class VideoEncoder private constructor(
 
             override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
                 Log.w(TAG, "encoder error", e)
+                // H.264 again from the next cast on: an HEVC encoder that dies is not tried again in this run.
+                if (hevc) HevcMemory.encoderFailed("the HEVC encoder failed during a stream (${e.diagnosticInfo ?: e.javaClass.simpleName})")
                 onFailure?.invoke(e)
             }
 
             override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
+                if (hevc) {
+                    // HEVC: csd-0 holds the VPS, SPS and PPS together.
+                    format.getByteBuffer("csd-0")?.let { b -> parameterSets(ByteArray(b.remaining()).also { b.get(it) }) }
+                    return
+                }
                 val s = format.getByteBuffer("csd-0")?.let { b -> ByteArray(b.remaining()).also { b.get(it) } }
                 val p = format.getByteBuffer("csd-1")?.let { b -> ByteArray(b.remaining()).also { b.get(it) } }
                 if (s != null && p != null) parameterSets(H264.annexB(H264.nals(s) + H264.nals(p)))
@@ -112,6 +130,26 @@ class VideoEncoder private constructor(
 
     /** The SPS and PPS found in [annexB] (the codec's config, a key frame's first units) become the bus's format. */
     private fun parameterSets(annexB: ByteArray) {
+        if (hevc) {
+            val ps = H265.leadingParameterSets(annexB)
+            ps.vps?.let { vps = it }
+            ps.sps?.let { s1 ->
+                if (!spsNoted) {
+                    spsNoted = true
+                    val parsed = H265.parseSps(s1)
+                    onNote?.invoke(
+                        "encoder: HEVC SPS " + (parsed?.let { "${it.width}×${it.height}, level ${it.levelIdc / 30.0}, sps_max_num_reorder_pics ${it.maxNumReorderPics ?: "?"}" + if ((it.maxNumReorderPics ?: 0) > 0) " (the TV's decoder may hold frames back)" else "" } ?: "could not be read") + ": sent as the encoder made it",
+                    )
+                }
+                sps = s1
+            }
+            ps.pps?.let { pps = it }
+            val v = vps ?: return
+            val s = sps ?: return
+            val p = pps ?: return
+            bus.setVideoFormat(hevcFormat(v, s, p))
+            return
+        }
         val (s0, p0) = H264.leadingParameterSets(annexB)
         s0?.let { sps = outgoingSps(it) }
         p0?.let { pps = it }
@@ -125,6 +163,31 @@ class VideoEncoder private constructor(
         return VideoFormat(parsed?.width ?: config.width, parsed?.height ?: config.height, config.fps, bitrate, s, p, generation)
     }
 
+    private fun hevcFormat(v: ByteArray, s: ByteArray, p: ByteArray): VideoFormat {
+        val parsed = H265.parseSps(s)
+        return VideoFormat(parsed?.width ?: config.width, parsed?.height ?: config.height, config.fps, bitrate, s, p, generation, VideoCodec.Hevc, v)
+    }
+
+    /** One HEVC output buffer: a key frame (by its flag, or an IDR or CRA first slice) gets VPS, SPS and PPS in front. */
+    private fun onHevcOutput(buf: ByteBuffer, info: MediaCodec.BufferInfo) {
+        val size = info.size
+        val head = H265.head(buf, info.offset, size)
+        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || head and H265.HEAD_KEY != 0
+        val v = vps
+        val s = sps
+        val p = pps
+        val au: ByteArray
+        if (key && head and H265.HEAD_PARAMETERS == 0 && v != null && s != null && p != null) {
+            au = ByteArray(12 + v.size + s.size + p.size + size)
+            buf.get(au, H265.putParameterSets(v, s, p, au), size)
+        } else {
+            au = ByteArray(size).also { buf.get(it) }
+            if (key && head and H265.HEAD_PARAMETERS != 0) parameterSets(au)
+        }
+        bus.publish(EncodedFrame(Track.Video, au, info.presentationTimeUs, key, generation))
+        rate.add(System.nanoTime() / 1_000_000, size)
+    }
+
     /** One output buffer ([buf] at [info]'s offset): copied once, into the access unit the bus gets. */
     private fun onOutput(buf: ByteBuffer, info: MediaCodec.BufferInfo) {
         val size = info.size
@@ -134,6 +197,7 @@ class VideoEncoder private constructor(
             parameterSets(ByteArray(size).also { buf.get(it) })
             return
         }
+        if (hevc) return onHevcOutput(buf, info)
         val head = H264.head(buf, info.offset, size)
         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || head and H264.HEAD_IDR != 0
         if (rewriteSps && lastPtsUs != Long.MIN_VALUE && info.presentationTimeUs < lastPtsUs) {
@@ -187,7 +251,7 @@ class VideoEncoder private constructor(
     /** What the encoder made over the last 2 s, worked out now (the capture reads it once a second). */
     fun stats(): CaptureStats {
         val r = rate.rate(System.nanoTime() / 1_000_000)
-        return CaptureStats(config.width, config.height, r?.fps, r?.bitsPerSecond)
+        return CaptureStats(config.width, config.height, r?.fps, r?.bitsPerSecond, videoCodec)
     }
 
     fun requestKeyFrame() {
@@ -231,13 +295,66 @@ class VideoEncoder private constructor(
         /** Qualcomm's low-latency mode, set only when the codec lists it (MediaCodec.getSupportedVendorParameters). */
         private const val QTI_LOW_LATENCY = "vendor.qti-ext-enc-low-latency.enable"
 
-        /** The hardware H.264 encoder, else any. */
-        private fun encoderName(): String? {
+        /** The hardware H.264 encoder, else any; for HEVC, a hardware one only (a software HEVC encoder is too slow). */
+        private fun encoderName(codec: VideoCodec = VideoCodec.H264): String? {
+            val mime = mime(codec)
             val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
-                info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) }
+                info.isEncoder && info.supportedTypes.any { it.equals(mime, true) }
             }
+            if (codec == VideoCodec.Hevc) return infos.firstOrNull { it.isHardwareAccelerated && !it.isSoftwareOnly }?.name
             return (infos.firstOrNull { it.isHardwareAccelerated } ?: infos.firstOrNull())?.name
         }
+
+        private fun mime(codec: VideoCodec) = when (codec) {
+            VideoCodec.H264 -> MediaFormat.MIMETYPE_VIDEO_AVC
+            VideoCodec.Hevc -> MediaFormat.MIMETYPE_VIDEO_HEVC
+        }
+
+        /** The caps of the encoder for [codec]: [caps] for H.264, [hevcCaps] for HEVC ([EncoderCaps.Any] without one). */
+        fun capsFor(codec: VideoCodec): EncoderCaps = when (codec) {
+            VideoCodec.H264 -> caps
+            VideoCodec.Hevc -> hevcCaps ?: EncoderCaps.Any
+        }
+
+        /** The hardware HEVC encoder and what it takes: null caps when there is none Allcast can use. */
+        private class Hevc(val caps: EncoderCaps?, val note: String)
+
+        private val hevc: Hevc by lazy {
+            runCatching {
+                val name = encoderName(VideoCodec.Hevc) ?: return@runCatching Hevc(null, "no HEVC hardware encoder: H.264 only")
+                val info = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == name }
+                    ?: return@runCatching Hevc(null, "no HEVC hardware encoder: H.264 only")
+                val type = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+                val video = type.videoCapabilities ?: return@runCatching Hevc(null, "HEVC encoder $name states no video limits: H.264 only")
+                val top = hevcMaxLevel(info)
+                val cbr = type.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true
+                val main = type.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain }
+                val what = "HEVC encoder $name (hardware), Main ${if (main) "listed" else "not listed"}, top level ${top?.let(::levelName) ?: "?"}, " +
+                    "CBR ${if (cbr) "yes" else "no"}"
+                if (!main || !cbr || top == null) return@runCatching Hevc(null, "$what: not used, H.264 only")
+                val points = runCatching { video.supportedPerformancePoints }.getOrNull().orEmpty()
+                Hevc(
+                    EncoderCaps { w, h, fps ->
+                        runCatching {
+                            val declared = video.areSizeAndRateSupported(w, h, fps.toDouble()) || video.areSizeAndRateSupported(h, w, fps.toDouble())
+                            declared && (points.isEmpty() || points.any { it.covers(MediaCodecInfo.VideoCapabilities.PerformancePoint(w, h, fps)) }) &&
+                                hevcLevelFor(w, h, fps) <= top
+                        }.getOrDefault(false)
+                    },
+                    what,
+                )
+            }.getOrElse { Hevc(null, "HEVC encoder not readable (${it.javaClass.simpleName}): H.264 only") }
+        }
+
+        /**
+         * What the phone's hardware HEVC encoder takes (performance points, declared limits, the Main levels it lists),
+         * null when it has none Allcast uses: none in hardware, no Main profile, no CBR, or it failed in this run
+         * ([HevcMemory]).
+         */
+        val hevcCaps: EncoderCaps? get() = if (HevcMemory.encoderFailure() != null) null else hevc.caps
+
+        /** The HEVC encoder for the journal: its name and what it takes, or why it is not used. */
+        val hevcNote: String get() = HevcMemory.encoderFailure()?.let { "$it: H.264 only in this run" } ?: hevc.note
 
         /**
          * What the H.264 encoder [encoderName] takes, from its MediaCodecInfo: the performance points it declares
@@ -271,8 +388,8 @@ class VideoEncoder private constructor(
             caps !== EncoderCaps.Any && QualityPolicy.canMake4k(b.width(), b.height(), caps)
         }.getOrDefault(false)
 
-        private fun format(c: EncoderConfig, level: Int, codecInfo: MediaCodecInfo?): MediaFormat =
-            MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, c.width, c.height).apply {
+        private fun format(c: EncoderConfig, level: Int, codecInfo: MediaCodecInfo?, codec: VideoCodec = VideoCodec.H264): MediaFormat =
+            MediaFormat.createVideoFormat(mime(codec), c.width, c.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, c.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, c.fps)
@@ -287,14 +404,21 @@ class VideoEncoder private constructor(
                 if (level >= 1) {
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
-                    // The level the frame needs, unless the codec does not list it (some take 4K60 by their
-                    // performance points but list High up to 5.1 only, and Codec2 may refuse the key then): left to the
-                    // codec, the other low-latency settings still apply.
-                    val needed = levelFor(c.width, c.height, c.fps)
-                    val top = maxLevel(codecInfo)
-                    if (top == null || needed <= top) setInteger(MediaFormat.KEY_LEVEL, needed)
-                    val caps = codecInfo?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    if (codec == VideoCodec.Hevc) {
+                        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain)
+                        val needed = hevcLevelFor(c.width, c.height, c.fps)
+                        val top = hevcMaxLevel(codecInfo)
+                        if (top == null || needed <= top) setInteger(MediaFormat.KEY_LEVEL, needed)
+                    } else {
+                        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                        // The level the frame needs, unless the codec does not list it (some take 4K60 by their
+                        // performance points but list High up to 5.1 only, and Codec2 may refuse the key then): left to
+                        // the codec, the other low-latency settings still apply.
+                        val needed = levelFor(c.width, c.height, c.fps)
+                        val top = maxLevel(codecInfo)
+                        if (top == null || needed <= top) setInteger(MediaFormat.KEY_LEVEL, needed)
+                    }
+                    val caps = codecInfo?.getCapabilitiesForType(mime(codec))
                     if (caps?.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true) {
                         setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
                     }
@@ -319,6 +443,44 @@ class VideoEncoder private constructor(
             val high = listed.filter { it.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh }
             (high.ifEmpty { listed.toList() }).maxOfOrNull { it.level }
         }.getOrNull()
+
+        /**
+         * The highest HEVC Main-tier level [info] lists for the Main profile, null when it lists none. The
+         * HEVCMainTierLevel constants grow with the level (a High-tier one counts as its Main-tier level and more).
+         */
+        private fun hevcMaxLevel(info: MediaCodecInfo?): Int? = runCatching {
+            info?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)?.profileLevels.orEmpty()
+                .filter { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain }.maxOfOrNull { it.level }
+        }.getOrNull()
+
+        /**
+         * The MediaCodecInfo HEVC Main-tier level for a [width] × [height] frame at [fps] ([H265.levelIdc], H.265 table
+         * A.8): 1080p30 4.0, 1080p60 4.1, 1440p60 and 2160p30 5.0, 2160p60 5.1.
+         */
+        internal fun hevcLevelFor(width: Int, height: Int, fps: Int): Int = when (H265.levelIdc(width, height, fps)) {
+            93 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel31
+            120 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel4
+            123 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel41
+            150 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel5
+            153 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51
+            156 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel52
+            180 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel6
+            183 -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel61
+            else -> MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel62
+        }
+
+        /** A MediaCodecInfo HEVC level as the journal writes it (4.1, 5…). */
+        internal fun levelName(level: Int): String = when {
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel62 -> "6.2"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel61 -> "6.1"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel6 -> "6"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel52 -> "5.2"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51 -> "5.1"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel5 -> "5"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel41 -> "4.1"
+            level >= MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel4 -> "4"
+            else -> "below 4"
+        }
 
         /**
          * Whether a frame [needed] level can be asked of a codec that lists [top]: always up to 4.2 (1080p60: what
@@ -354,14 +516,19 @@ class VideoEncoder private constructor(
         fun create(
             config: EncoderConfig, bus: FrameBus, generation: Int, screenWidth: Int, screenHeight: Int,
             onNote: ((String) -> Unit)? = null,
+            codec: VideoCodec = VideoCodec.H264,
         ): VideoEncoder? {
-            val name = encoderName() ?: return null
+            val name = encoderName(codec) ?: run {
+                if (codec == VideoCodec.Hevc) onNote?.invoke("encoder: no HEVC hardware encoder")
+                return null
+            }
             val info = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == name }
+            val videoCodec = codec
             var c = config
             repeat(3) {
                 for (level in intArrayOf(3, 2, 1, 0)) {
                     val codec = runCatching { MediaCodec.createByCodecName(name) }.getOrNull() ?: return null
-                    val ok = runCatching { codec.configure(format(c, level, info), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }
+                    val ok = runCatching { codec.configure(format(c, level, info, videoCodec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }
                     if (ok.isFailure) {
                         Log.i(TAG, "configure ${c.width}x${c.height}@${c.fps} level $level refused: ${ok.exceptionOrNull()}")
                         codec.release()
@@ -370,13 +537,13 @@ class VideoEncoder private constructor(
                     val surface = runCatching { codec.createInputSurface() }.getOrNull()
                     if (surface == null) { codec.release(); continue }
                     val thread = HandlerThread("allcast-video-enc").apply { start() }
-                    val e = VideoEncoder(codec, c, surface, bus, generation, thread, noBFrames = level >= 1)
+                    val e = VideoEncoder(codec, c, surface, bus, generation, thread, noBFrames = level >= 1, videoCodec = videoCodec)
                     e.onNote = onNote
                     if (runCatching { e.start() }.isSuccess) {
                         e.lowLatencyVendorMode()
                         e.levelUsed = level
                         onNote?.invoke(
-                            "encoder: ${c.width}×${c.height}@${c.fps}, " + when (level) {
+                            "encoder: ${videoCodec.label} ${c.width}×${c.height}@${c.fps}, " + when (level) {
                                 3 -> "every low-latency setting taken (one frame of output latency, operating rate ${c.fps})"
                                 2 -> "output latency setting refused, operating rate ${c.fps}"
                                 1 -> "plain low-latency settings (no B-frames, CBR)"
@@ -388,6 +555,11 @@ class VideoEncoder private constructor(
                     e.close()
                 }
                 c = c.scaled(0.75, screenWidth, screenHeight)
+            }
+            if (videoCodec == VideoCodec.Hevc) {
+                // Not tried again in this run: the next casts offer H.264 only.
+                HevcMemory.encoderFailed("the HEVC encoder $name refused ${config.width}×${config.height}@${config.fps} and smaller sizes at every setting")
+                onNote?.invoke("encoder: HEVC refused at every setting and size: H.264 only in this run")
             }
             return null
         }

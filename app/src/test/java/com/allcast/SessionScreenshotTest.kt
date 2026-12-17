@@ -10,6 +10,7 @@ import com.allcast.model.PauseReason
 import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
 import com.allcast.model.PrivateGuard
+import com.allcast.model.SessionStats
 import com.allcast.model.SessionStatus
 import com.allcast.model.TvCard
 import com.allcast.model.WifiLink
@@ -48,6 +49,7 @@ class SessionScreenshotTest {
         preview: (() -> Bitmap)? = null,
         quality: Quality = AppSettings().quality,
         reach: QualityReach? = null,
+        stats: SessionStats = MockupData.stats,
     ) =
         compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
             // The store outlives a test in the same JVM: the quality is set every time.
@@ -56,7 +58,7 @@ class SessionScreenshotTest {
             vm.seedMockupSession(
                 "tv-salon", elapsedMs = shown - ADVANCE - FIRST_FRAME + 500, status = status,
                 pauseReason = reason, tvCard = tvCard, privateGuard = guard, privateApp = app,
-                preview = preview?.invoke() ?: MockupData.screenPicture, reach = reach,
+                preview = preview?.invoke() ?: MockupData.screenPicture, reach = reach, stats = stats,
             )
         }
 
@@ -86,6 +88,23 @@ class SessionScreenshotTest {
     fun sessionInfos() = session("Session-infos", dark = false, expanded = true)
     @Test @Config(qualifiers = "+h1216dp")
     fun sessionInfosDark() = session("Session-infos-sombre", dark = true, expanded = true)
+
+    // No mockup: « Max » sent as HEVC (the phone's hardware encoder, the TV took it): the « Connexion » card says so.
+    @Test @Config(qualifiers = "+h1280dp")
+    fun sessionInfosHevc() = session(
+        "Session-infos-hevc", dark = false, expanded = true, quality = Quality.Max,
+        reach = QualityReach(2160, 60, ReachLimit.Top), stats = MockupData.statsHevc,
+    )
+    @Test @Config(qualifiers = "+h1280dp")
+    fun sessionInfosHevcDark() = session(
+        "Session-infos-hevc-sombre", dark = true, expanded = true, quality = Quality.Max,
+        reach = QualityReach(2160, 60, ReachLimit.Top), stats = MockupData.statsHevc,
+    )
+    @Test @Config(qualifiers = "en-w390dp-h1280dp-xhdpi")
+    fun sessionInfosHevcEnglish() = session(
+        "Session-infos-hevc-en", dark = false, expanded = true, quality = Quality.Max,
+        reach = QualityReach(2160, 60, ReachLimit.Top), stats = MockupData.statsHevc,
+    )
 
     // No mockup: the phone's Wi-Fi link in « Infos techniques », weak on 2.4 GHz (with its tip), then good on 5 GHz.
     @Test @Config(qualifiers = "+h1760dp")

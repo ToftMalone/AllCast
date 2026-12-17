@@ -106,4 +106,19 @@ class CastVideoLimitsTest {
         assertEquals(VideoMode(1280, 720, 60), GoogleCastConnection.fallbackCeiling(AppSettings(quality = Quality.Smooth, maxResolution = MaxResolution.P720)))
         assertEquals(VideoMode(1920, 1080, 30), GoogleCastConnection.fallbackCeiling(AppSettings(quality = Quality.High, maxResolution = MaxResolution.P2160)))
     }
+
+    /** HEVC with no stated pixel rate: 4K60 (HEVC level 5.1); H.264 stays at 4K30's pixel rate. */
+    @Test fun hevcWithoutAStatedPixelRateAllowsFourKSixty() {
+        val a = answer(video(3840, 2160, 60.0), CastStreaming.Display(3840, 2160, 60.0))
+        val hevc = CastVideoLimits.of(a, uhd60, com.allcast.model.VideoCodec.Hevc)
+        assertEquals(CastVideoLimits.HEVC_UNSTATED_PIXELS_PER_SECOND, hevc.pixelsPerSecond!!, 0.0)
+        assertEquals(3840.0 * 2160 * 60, hevc.pixelsPerSecond!!, 0.0)
+        assertTrue(hevc.why, !hevc.why.contains("no maxPixelsPerSecond"))
+        val h264 = CastVideoLimits.of(a, uhd60)
+        assertEquals(CastVideoLimits.H264_UNSTATED_PIXELS_PER_SECOND, h264.pixelsPerSecond!!, 0.0)
+        assertTrue(h264.why, h264.why.contains("(4K30, H.264 level 5.1)"))
+        // A stated rate wins either way.
+        val stated = answer(video(3840, 2160, 60.0, 1920.0 * 1080 * 60))
+        assertEquals(1920.0 * 1080 * 60, CastVideoLimits.of(stated, uhd60, com.allcast.model.VideoCodec.Hevc).pixelsPerSecond!!, 0.0)
+    }
 }

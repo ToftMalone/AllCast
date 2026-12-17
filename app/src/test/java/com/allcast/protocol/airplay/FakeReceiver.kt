@@ -87,6 +87,8 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var asksClock = true
     /** Closes the screen's data connection after this many pictures (0: never), as a receiver that dislikes them. */
     @Volatile var closeScreenAfter = 0
+    /** Closes the screen's data connection on an HEVC codec packet, as a receiver that cannot decode HEVC. */
+    @Volatile var refuseHevcScreen = false
     /** The screen-mirroring session SETUP bodies (`isScreenMirroringSession`). */
     val mirrorSessions = CopyOnWriteArrayList<Map<String, Any?>>()
     /** Stream descriptors of every stream SETUP, in order. */
@@ -117,7 +119,11 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     /** Asks also for this sequence number, which the sender no longer keeps (0: none). */
     @Volatile var askExpiredSeq = 0
 
-    data class ScreenCodec(val width: Float, val height: Float, val sps: ByteArray, val pps: ByteArray, val ntp: Long)
+    data class ScreenCodec(
+        val width: Float, val height: Float, val sps: ByteArray, val pps: ByteArray, val ntp: Long,
+        /** An HEVC codec packet (option 0x1E, an `hvc1` sample entry) with its VPS. */
+        val hevc: Boolean = false, val vps: ByteArray? = null,
+    )
     data class ScreenPicture(val idr: Boolean, val ntp: Long, val nalTypes: List<Int>)
 
     /** The `/playback-info` plist. */
@@ -342,6 +348,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             screenSockets += c
             val input = java.io.DataInputStream(c.getInputStream())
             var counter = 0L
+            var hevc = false
             try {
                 while (true) {
                     val h = ByteArray(MirrorFraming.HEADER)
@@ -349,7 +356,26 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     val payload = ByteArray(MirrorFraming.int(h, 0))
                     input.readFully(payload)
                     when (h[4].toInt()) {
-                        MirrorFraming.TYPE_CODEC -> {
+                        MirrorFraming.TYPE_CODEC -> if (h[6].toInt() == MirrorFraming.OPTION_HEVC) {
+                            // UxPlay raop_rtp_mirror.c: `hvc1` at 4, the hvcC arrays from 0x75 (VPS, SPS, PPS).
+                            if (String(payload, 4, 4, Charsets.US_ASCII) != "hvc1") screenErrors += "HEVC codec packet without hvc1"
+                            val sets = ArrayList<ByteArray>()
+                            var p = 0x75
+                            repeat(3) {
+                                val len = ((payload[p + 3].toInt() and 0xFF) shl 8) or (payload[p + 4].toInt() and 0xFF)
+                                sets += payload.copyOfRange(p + 5, p + 5 + len)
+                                p += 5 + len
+                            }
+                            if (p != payload.size) screenErrors += "hvc1 leftovers"
+                            hevc = true
+                            screenCodecs += ScreenCodec(
+                                java.lang.Float.intBitsToFloat(MirrorFraming.int(h, 16)),
+                                java.lang.Float.intBitsToFloat(MirrorFraming.int(h, 20)),
+                                sets[1], sets[2], MirrorFraming.long(h, 8), hevc = true, vps = sets[0],
+                            )
+                            if (refuseHevcScreen) { c.close(); return@thread }
+                        } else {
+                            hevc = false
                             val spsLen = ((payload[6].toInt() and 0xFF) shl 8) or (payload[7].toInt() and 0xFF)
                             val sps = payload.copyOfRange(8, 8 + spsLen)
                             val p = 8 + spsLen + 1
@@ -375,7 +401,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                             while (i + 4 <= plain.size) {
                                 val l = MirrorFraming.int(byteArrayOf(plain[i + 3], plain[i + 2], plain[i + 1], plain[i]), 0)
                                 if (l <= 0 || i + 4 + l > plain.size) { screenErrors += "bad AVCC length $l"; break }
-                                types += plain[i + 4].toInt() and 0x1F
+                                types += if (hevc) (plain[i + 4].toInt() shr 1) and 0x3F else plain[i + 4].toInt() and 0x1F
                                 i += 4 + l
                             }
                             if (i != plain.size) screenErrors += "AVCC leftovers"

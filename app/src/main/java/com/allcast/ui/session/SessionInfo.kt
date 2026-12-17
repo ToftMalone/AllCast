@@ -48,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.allcast.model.ProtocolOrigin
 import com.allcast.model.ScreenSession
+import com.allcast.model.VideoCodec
 import com.allcast.ui.components.InfoListCard
 import com.allcast.ui.components.InfoRow
 import com.allcast.ui.components.MetricTile
@@ -138,11 +139,7 @@ fun SessionTechInfo(
 private fun WifiLinkCard(link: WifiLink, onHelp: ((HelpTopic) -> Unit)?) {
     // Hysteresis: the last decision, held between readings (each new reading recomposes).
     val held = remember { booleanArrayOf(link.weak) }
-    held[0] = when {
-        link.weak -> true
-        link.rssiDbm >= WifiLink.STRONG_AGAIN_RSSI -> false
-        else -> held[0]
-    }
+    held[0] = link.weakAfter(held[0])
     val weak = held[0]
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         InfoListCard(S(R.string.session_wifi_title), footnote = S(R.string.session_wifi_footnote)) {
@@ -219,7 +216,8 @@ private fun MetricGrid(session: ScreenSession) {
 }
 
 /**
- * « Connexion »: the protocol in use, the device's other protocols and its address, then why that protocol: recommended
+ * « Connexion »: the protocol in use, the device's other protocols, its address and the video codec sent (H.264, or
+ * HEVC when the phone and the TV both took it), then why that protocol: recommended
  * by Allcast, picked by the user on the selected card, or used because the one tried first failed.
  */
 @Composable
@@ -235,5 +233,8 @@ private fun ConnectionCard(session: ScreenSession, device: Device) {
         InfoRow(S(R.string.session_protocol), session.protocol.label)
         if (others.isNotEmpty()) InfoRow(S(R.string.session_also_compatible), others.joinToString(", ") { it.label })
         if (address != null) InfoRow(S(R.string.session_tv_address), address)
+        session.stats?.codec?.let { c ->
+            InfoRow(S(R.string.session_video_codec), S(if (c == VideoCodec.Hevc) R.string.session_codec_hevc else R.string.session_codec_h264))
+        }
     }
 }

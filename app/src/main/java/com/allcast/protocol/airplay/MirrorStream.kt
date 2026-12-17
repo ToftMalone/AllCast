@@ -7,7 +7,9 @@ import com.allcast.capture.Track
 import com.allcast.protocol.airplay.crypto.ChaCha20Poly1305
 import com.allcast.protocol.airplay.crypto.ChaChaPoly
 import com.allcast.protocol.airplay.crypto.Hkdf
+import com.allcast.model.VideoCodec
 import com.allcast.stream.H264
+import com.allcast.stream.H265
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
@@ -46,6 +48,10 @@ internal object MirrorClock {
  *   unit in AVCC (4-byte lengths, no SPS/PPS/AUD), sealed with ChaCha20-Poly1305, the 128-byte header as AAD, the
  *   nonce 4 zero bytes then a 64-bit little-endian counter from 0 ([ChaCha20Poly1305.counterNonce]).
  * - Heartbeat: a bare header, type 2, 0x1E at byte 6, about once a second after the first picture.
+ * - HEVC (receivers with features bit 42, ScreenMultiCodec, only): the codec packet's option byte is 0x1E instead of
+ *   0x16 and its payload an ISO `hvc1` sample entry holding the `hvcC` record ([H265.sampleEntry]); pictures are the
+ *   HEVC units with 4-byte lengths, without VPS, SPS, PPS and AUD (doubletake `mirror.go` `sendCodecFrame` lines
+ *   2208-2223 and `mirror_hevc.go`; UxPlay `raop_rtp_mirror.c` reads it the same way: `hvc1` at 4, the VPS at 0x75).
  *
  * The key ([key]) is HKDF-SHA512 of the pair-verify X25519 secret, salt `DataStream-Salt` + the stream's
  * `streamConnectionID` in unsigned decimal, info `DataStream-Output-Encryption-Key` (doubletake `mirror.go`
@@ -64,11 +70,15 @@ object MirrorFraming {
     fun key(shared: ByteArray, streamConnectionId: Long): ByteArray =
         Hkdf.sha512(shared, SALT + java.lang.Long.toUnsignedString(streamConnectionId), INFO)
 
-    fun codecHeader(payloadSize: Int, ntp: Long, width: Int, height: Int): ByteArray {
+    /** Byte 6 of a codec packet: H.264's `avcC`, HEVC's `hvc1` sample entry. */
+    const val OPTION_H264 = 0x16
+    const val OPTION_HEVC = 0x1E
+
+    fun codecHeader(payloadSize: Int, ntp: Long, width: Int, height: Int, codec: VideoCodec = VideoCodec.H264): ByteArray {
         val h = ByteArray(HEADER)
         putInt(h, 0, payloadSize)
         h[4] = TYPE_CODEC.toByte()
-        h[6] = 0x16
+        h[6] = (if (codec == VideoCodec.Hevc) OPTION_HEVC else OPTION_H264).toByte()
         h[7] = 0x01
         putLong(h, 8, ntp)
         for (off in intArrayOf(16, 40, 56)) {
@@ -95,10 +105,14 @@ object MirrorFraming {
      * SPS, PPS and AUD left out) sealed in place by [cipher] for frame [counter], the header as additional data, then
      * the tag. Nothing copied but the units themselves, once.
      */
-    fun picture(cipher: ChaChaPoly, counter: Long, annexB: ByteArray, avccSize: Int, idr: Boolean, ntp: Long): ByteArray {
+    fun picture(
+        cipher: ChaChaPoly, counter: Long, annexB: ByteArray, avccSize: Int, idr: Boolean, ntp: Long,
+        codec: VideoCodec = VideoCodec.H264,
+    ): ByteArray {
         val frame = ByteArray(HEADER + avccSize + ChaCha20Poly1305.TAG_BYTES)
         pictureHeader(frame, avccSize + ChaCha20Poly1305.TAG_BYTES, idr, ntp)
-        H264.writeAvcc(annexB, H264.SKIP_PARAMETERS, frame, HEADER)
+        if (codec == VideoCodec.Hevc) H265.writeLengthPrefixed(annexB, frame, HEADER)
+        else H264.writeAvcc(annexB, H264.SKIP_PARAMETERS, frame, HEADER)
         cipher.seal(counter, frame, 0, HEADER, frame, HEADER, avccSize, HEADER + avccSize)
         return frame
     }
@@ -153,6 +167,8 @@ class MirrorStream(
     private val key: ByteArray,
     private val bus: FrameBus,
     private val leadNs: Long,
+    /** The capture's codec: H.264, or HEVC for a receiver with features bit 42. */
+    private val codec: VideoCodec = VideoCodec.H264,
     private val onClosed: (IOException?) -> Unit,
 ) : Closeable {
     private val out = socket.getOutputStream()
@@ -166,6 +182,7 @@ class MirrorStream(
     private var lastNtp = 0L
     private var sentSps: ByteArray? = null
     private var sentPps: ByteArray? = null
+    private var sentVps: ByteArray? = null
 
     val pictures = AtomicLong()
     val keyFrames = AtomicLong()
@@ -216,6 +233,7 @@ class MirrorStream(
 
     /** Writes one access unit: the codec packet first when its SPS/PPS are new, then the sealed picture. */
     internal fun send(f: EncodedFrame) {
+        if (codec == VideoCodec.Hevc) return sendHevc(f)
         val data = f.data
         // Read in place: only an SPS or a PPS in the unit (key frames) is copied out.
         var spsAt = -1; var spsEnd = 0; var ppsAt = -1; var ppsEnd = 0
@@ -245,6 +263,44 @@ class MirrorStream(
         val avccSize = H264.avccSize(data, H264.SKIP_PARAMETERS)
         if (avccSize == 0) return
         write(MirrorFraming.picture(cipher, counter++, data, avccSize, f.key, ntp))
+        if (pictures.get() < AGE_PICTURES) {
+            val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
+            ageMax = maxOf(ageMax, ageMs)
+            ageSum += ageMs
+        }
+        pictures.incrementAndGet()
+        if (f.key) keyFrames.incrementAndGet()
+        if (firstPictureAtNs == 0L) firstPictureAtNs = System.nanoTime()
+    }
+
+    /** [send] for HEVC: the `hvc1` codec packet when VPS, SPS or PPS are new, then the picture without them. */
+    private fun sendHevc(f: EncodedFrame) {
+        val data = f.data
+        // Read up to the first slice: only parameter sets in front of it (key frames) are copied out.
+        val ps = H265.leadingParameterSets(data)
+        val format = bus.video.value?.takeIf { it.codec == VideoCodec.Hevc }
+        val vps = ps.vps ?: format?.vps?.takeIf { f.key }
+        val sps = ps.sps ?: format?.sps?.takeIf { f.key }
+        val pps = ps.pps ?: format?.pps?.takeIf { f.key }
+        val ntp = stamp(f.ptsUs)
+        if (f.key && vps != null && sps != null && pps != null &&
+            (!vps.contentEquals(sentVps) || !sps.contentEquals(sentSps) || !pps.contentEquals(sentPps))
+        ) {
+            val entry = H265.sampleEntry(vps, sps, pps) ?: throw LocalEnd("HEVC parameter sets not readable")
+            val parsed = H265.parseSps(sps)
+            val w = parsed?.width ?: format?.width ?: 0
+            val h = parsed?.height ?: format?.height ?: 0
+            write(MirrorFraming.codecHeader(entry.size, ntp, w, h, VideoCodec.Hevc) + entry)
+            sentVps = vps
+            sentSps = sps
+            sentPps = pps
+            size = w to h
+            codecPackets.incrementAndGet()
+        }
+        if (sentSps == null) return
+        val units = H265.lengthPrefixedSize(data)
+        if (units == 0) return
+        write(MirrorFraming.picture(cipher, counter++, data, units, f.key, ntp, VideoCodec.Hevc))
         if (pictures.get() < AGE_PICTURES) {
             val ageMs = (System.nanoTime() / 1000 - f.ptsUs) / 1000
             ageMax = maxOf(ageMax, ageMs)
@@ -323,7 +379,7 @@ class MirrorStream(
         val n = minOf(pictures.get(), AGE_PICTURES)
         // Against the lead: a picture sent later than leadNs after its capture reaches the TV after its time.
         val age = if (n > 0) ", capture to send ${ageSum / n} ms average, ${ageMax} ms max over the first $n (lead ${leadNs / 1_000_000} ms)" else ""
-        return "${pictures.get()} pictures ($sz, ${keyFrames.get()} key, codec ×${codecPackets.get()}), " +
+        return "${pictures.get()} ${if (codec == VideoCodec.Hevc) "HEVC " else ""}pictures ($sz, ${keyFrames.get()} key, codec ×${codecPackets.get()}), " +
             "${bytes.get() / 1024} kB, heartbeats ×${heartbeats.get()}, $firstText$age" +
             if (received.get() > 0) ", ${received.get()} B back" else ""
     }

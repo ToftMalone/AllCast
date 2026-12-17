@@ -11,6 +11,7 @@ import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
+import com.allcast.model.VideoCodec
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +62,12 @@ sealed class CastError(val retryable: Boolean, open val detail: String? = null) 
      * earlier in this cast. Never retried: the user starts a new cast deliberately.
      */
     data class ReceiverChanged(override val detail: String? = null) : CastError(false, detail)
+    /**
+     * The device answered Google Cast's device authentication wrongly (a chain that leads to no Google Cast root, a bad
+     * signature, another nonce): it is not a genuine Google Cast device. Nothing is sent to it, and no other protocol is
+     * tried on it (it lied). Only when the check is enforced (protocol/googlecast/DeviceAuth.ENFORCE).
+     */
+    data class NotAuthentic(override val detail: String? = null) : CastError(false, detail)
     /**
      * The device's address is not on the phone's Wi-Fi (loopback, the phone itself, another network): nothing is sent
      * there, so that nothing leaves the local network.
@@ -149,6 +156,13 @@ interface CastContext {
      * address (or at the address discovery moved it to) ends in [CastError.ReceiverChanged]. Memory only.
      */
     val expectedPeer: String? get() = null
+
+    /**
+     * The device key this connection must prove ([CastConnection.deviceIdentity]), null when none is required: a
+     * reconnection after signs that the TV restarted, where [expectedPeer] is no longer required (a TV may make a new
+     * TLS certificate at boot), passes the one the cast met before. Memory only.
+     */
+    val expectedDevice: String? get() = null
 
     /**
      * This connection reconnects a cast that ran (the link was lost), not a cast the user starts: a receiver that is
@@ -246,6 +260,12 @@ interface CastConnection {
     val peerIdentity: String? get() = null
 
     /**
+     * What the receiver proved it is, when it proved it (Google Cast's device authentication: the SHA-256 of its device
+     * certificate's public key, in hex); null otherwise. Kept for the life of the cast only ([CastContext.expectedDevice]).
+     */
+    val deviceIdentity: String? get() = null
+
+    /**
      * Starts mirroring [source]: call [MirrorSource.open] with what the receiver takes, then subscribe to
      * [MirrorSource.bus] (directly, or through a muxer/HLS output of com.allcast.stream). Returns once the first
      * picture is on its way.
@@ -312,6 +332,12 @@ data class StreamRequest(
     val audio: AudioCodec? = AudioCodec.Aac,
     val audioSampleRate: Int = 48_000,
     val audioChannels: Int = 2,
+    /**
+     * The video codec the receiver took: H.264 (every receiver), or HEVC when the protocol negotiated it (the phone's
+     * hardware HEVC encoder, [MirrorSource.hevcCeiling]). Kept for the whole stream: a quality or heat change restarts
+     * the encoder in the same codec, as the receiver expects it.
+     */
+    val videoCodec: VideoCodec = VideoCodec.H264,
 )
 
 /** A frame size and rate: what a receiver allows, what the capture can make, what is sent. */
@@ -333,11 +359,14 @@ data class CaptureStats(
     val fps: Int? = null,
     /** Bits per second actually produced. */
     val bitrate: Int? = null,
+    /** The codec the encoder makes, null before it runs. */
+    val codec: VideoCodec? = null,
 )
 
 /**
  * The phone's screen, captured and encoded (capture/ScreenCapture.kt); one encode for every consumer. A protocol
- * reads the frames from [bus]: H.264 Annex-B access units (key frames start with SPS and PPS), AAC (raw, no ADTS) or
+ * reads the frames from [bus]: H.264 Annex-B access units (key frames start with SPS and PPS; HEVC ones, with VPS, SPS
+ * and PPS, when the request asked for HEVC), AAC (raw, no ADTS) or
  * PCM, with CLOCK_MONOTONIC microsecond timestamps.
  */
 interface MirrorSource {
@@ -365,6 +394,16 @@ interface MirrorSource {
      * read. What a protocol offers; null: not known (1080p30).
      */
     val ceiling: VideoMode? get() = null
+
+    /**
+     * As [ceiling] with « Max », for the phone's hardware HEVC encoder: what an HEVC stream could carry. Null when the
+     * phone has no hardware HEVC encoder that Allcast can use (a software one never is), or HEVC failed on it in this
+     * run ([HevcMemory]); [hevcNote] says which, for the technical journal.
+     */
+    val hevcCeiling: VideoMode? get() = null
+
+    /** The phone's HEVC encoder for the journal: its name and what it takes, or why there is none. */
+    val hevcNote: String get() = "no HEVC encoder known: H.264 only"
 
     val stats: StateFlow<CaptureStats>
 }

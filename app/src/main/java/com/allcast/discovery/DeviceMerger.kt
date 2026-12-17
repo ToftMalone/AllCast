@@ -20,7 +20,11 @@ import com.allcast.model.Protocol
  *    a MAC of the device, or that MAC with the locally-administered bit (0x02 of the first octet) flipped; or, when the
  *    names also match ([Names.normalize]), the same address but for the last octet 1 or 2 apart. A peer that
  *    could join several devices joins none.
- * Names alone never merge: two TVs both called « Salon » stay two cards. Cast groups never get here ([CastInfo]
+ * 4. for a Wi-Fi Direct peer still unjoined, and only towards a Miracast TV known from its own LAN announcement
+ *    (a Roku, a Fire TV, an LG or Panasonic TV: [Sighting.platform]): the same name ([Names.normalize]), when exactly
+ *    one such TV and exactly one peer carry it. Each such match, made or refused, is a note ([merge]'s `notes`) for
+ *    the technical journal.
+ * Otherwise names alone never merge: two TVs both called « Salon » stay two cards. Cast groups never get here ([CastInfo]
  * drops them). A group of sightings with no protocol Allcast casts with (a Samsung REST answer alone) is no device.
  *
  * Per device:
@@ -30,14 +34,16 @@ import com.allcast.model.Protocol
  *   once they expire, and the screens that hold it by id (the device page, the selection) would lose it;
  * - name: Cast `fn`, else Samsung's name, else the AirPlay name, else the RAOP one, else the
  *   P2P name (in [Source] order), `[TV] ` removed;
- * - kind, model: the first known in the order Samsung, Cast, AirPlay, RAOP, Wi-Fi Direct; manufacturer: AirPlay,
- *   RAOP, Samsung;
+ * - kind, model: the first known in the order Samsung, Cast, AirPlay, RAOP, the TV's own LAN announcement (Roku,
+ *   Fire TV, LG, Panasonic), Wi-Fi Direct; manufacturer: AirPlay, RAOP, Samsung, then that announcement;
+ * - platform: the first [Sighting.platform] (in [Source] order);
  * - one endpoint per protocol, listed in [Device.Ranking.Display] order: AirPlay and RAOP of one receiver make one
  *   AirPlay endpoint (the `_airplay` one's address), capabilities joined;
  * - state: [state].
  */
 object DeviceMerger {
-    fun merge(sightings: List<Sighting>, gatewayIp: String? = null): List<Device> {
+    /** [notes]: where the name matches of rule 4 are written, made or refused (null: nowhere). */
+    fun merge(sightings: List<Sighting>, gatewayIp: String? = null, notes: MutableList<String>? = null): List<Device> {
         val s = sightings.sortedWith(compareBy({ it.source }, { it.key }))
         val uf = UnionFind(s.size)
         // Per group (by its root): the address each source sees it at. One source never sees one screen at two
@@ -92,6 +98,28 @@ object DeviceMerger {
             if (target != null) uf.union(target, i)
         }
 
+        // Rule 4: a peer still alone, towards a TV found by its own LAN announcement, by its name only when both
+        // sides hold exactly one candidate (two TVs or two peers with that name: no guess), one peer per TV.
+        // Every group of LAN sightings now (a Wi-Fi Direct peer joined to one included), by its root.
+        val groups = s.indices.groupBy { uf.find(it) }.filterValues { m -> m.any { s[it].source != Source.Miracast } }
+        val platformTvs = groups.filterValues { m -> m.any { s[it].platform != null } && m.none { s[it].source == Source.Miracast } }
+        if (platformTvs.isNotEmpty()) {
+            val alone = s.indices.filter { i -> s[i].p2pAddress != null && groups[uf.find(i)] == null }
+            val peersByName = alone.groupBy { Names.normalize(s[it].name) }.filterKeys { it.isNotEmpty() }
+            val joined = HashSet<Int>()
+            for ((name, peers) in peersByName.toSortedMap()) {
+                val named = groups.filterValues { m -> m.any { s[it].source != Source.Miracast && Names.normalize(s[it].name) == name } }.keys
+                if (named.none { it in platformTvs }) continue
+                val shown = s[peers.first()].name
+                if (named.size == 1 && peers.size == 1 && joined.add(named.first())) {
+                    uf.union(named.first(), peers.first())
+                    notes?.add("name match: Wi-Fi Direct peer \"$shown\" joined the ${platformOf(platformTvs.getValue(named.first()).map { s[it] })} TV of that name")
+                } else {
+                    notes?.add("name match refused for \"$shown\": ${named.size} device(s) on the LAN and ${peers.size} Wi-Fi Direct peer(s) carry it")
+                }
+            }
+        }
+
         return s.indices.groupBy { uf.find(it) }.values
             .map { members -> members.map { s[it] } }
             .filter { group -> group.any { it.protocol != null } }
@@ -109,7 +137,10 @@ object DeviceMerger {
             ?: group.filter { it.source == Source.AirPlay || it.source == Source.Raop }.minOfOrNull { it.key }
             ?: group.firstNotNullOfOrNull { it.p2pAddress }?.let { "p2p:$it" }
             ?: "key:${group.minOf { it.key }}"
-        val trait = listOf(Source.Samsung, Source.GoogleCast, Source.AirPlay, Source.Raop, Source.Miracast)
+        val trait = listOf(
+            Source.Samsung, Source.GoogleCast, Source.AirPlay, Source.Raop,
+            Source.Roku, Source.FireTv, Source.WebOs, Source.Panasonic, Source.Miracast,
+        )
             .flatMap { src -> group.filter { it.source == src } }
         val name = bySource.firstNotNullOfOrNull { it.name }
             ?: trait.firstNotNullOfOrNull { it.model }
@@ -126,11 +157,14 @@ object DeviceMerger {
             state = state,
             activity = if (state == DeviceState.Busy) bySource.firstNotNullOfOrNull { it.activityText } else null,
             model = trait.firstNotNullOfOrNull { it.model },
-            manufacturer = listOf(Source.AirPlay, Source.Raop, Source.Samsung)
+            manufacturer = listOf(Source.AirPlay, Source.Raop, Source.Samsung, Source.Roku, Source.FireTv, Source.WebOs, Source.Panasonic)
                 .flatMap { src -> group.filter { it.source == src } }.firstNotNullOfOrNull { it.manufacturer },
             macs = macs,
+            platform = bySource.firstNotNullOfOrNull { it.platform },
         )
     }
+
+    private fun platformOf(group: List<Sighting>) = group.firstNotNullOfOrNull { it.platform }?.name ?: "?"
 
     /** Both sets known and nothing in common. */
     private fun disjoint(a: Set<String>, b: Set<String>) = a.isNotEmpty() && b.isNotEmpty() && a.none { it in b }

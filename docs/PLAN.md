@@ -93,7 +93,7 @@ vidéo y a été ajoutée ensuite.
 | # | Étape | Livrable | Vérifié ici | README |
 |---|---|---|---|---|
 | 1 | Squelette, thème, tous les écrans sur données fictives | navigation complète, clair/sombre, EN + FR, CLAUDE.md, README, workflows de release (sans déclencher de release), mise à jour intégrée | compilation, captures Robolectric côte à côte avec la maquette | 1 |
-| 2 | Découverte | mDNS (requêteur maison), SSDP (retiré), REST Samsung, Wi-Fi Direct (Miracast), fusion, classement fixe (aucun appareil retenu), permissions, états Wi-Fi/aucun appareil | tests unitaires (fusion, choix du protocole, analyse mDNS/SSDP) | 2 |
+| 2 | Découverte | mDNS (requêteur maison), SSDP (retiré avec DLNA, revenu après la v0.7 seulement pour repérer les TV Roku, LG webOS et Panasonic), REST Samsung, Wi-Fi Direct (Miracast), fusion, classement fixe (aucun appareil retenu), permissions, états Wi-Fi/aucun appareil | tests unitaires (fusion, choix du protocole, analyse mDNS/SSDP) | 2 |
 | 3 | Google Cast · médias (retiré, sauf le serveur HTTP local) | serveur HTTP local, galerie, CASTV2 + Default Media Receiver, lecteur, mini-lecteur, notification | tests unitaires (protocole, Range), test contre un serveur TLS simulé | 3 pour le serveur HTTP local ; le reste retiré |
 | 4 | Capture + Google Cast · écran | MirrorService, H.264, son, image noire, Cast Streaming, session complète, notification, tuile, reconnexion | tests du paquetage RTP/chiffrement, captures | 3 (capture, session, notification, tuile, reconnexion) et 4 (Google Cast) |
 | 5 | Navigateur (retiré) | muxeur fMP4, WebSocket, page web MSE, QR + adresse | lecture réelle dans Chromium headless | — |

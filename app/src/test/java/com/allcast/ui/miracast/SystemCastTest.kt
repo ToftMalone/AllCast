@@ -46,4 +46,12 @@ class SystemCastTest {
         assertEquals("com.samsung.wfd.LAUNCH_WFD_PICKER_DLG", wfd.describe())
         assertEquals("a.b/c.D", Entry("x", null, "a.b", "c.D").describe())
     }
+
+    @Test fun phoneMiracastNeverTurnsUnknownIntoNone() {
+        assertEquals(PhoneMiracast.SmartView, SystemCast.phoneMiracast(smartView = true, wfdConfig = false))
+        assertEquals(PhoneMiracast.SmartView, SystemCast.phoneMiracast(smartView = true, wfdConfig = null))
+        assertEquals(PhoneMiracast.System, SystemCast.phoneMiracast(smartView = false, wfdConfig = true))
+        assertEquals(PhoneMiracast.None, SystemCast.phoneMiracast(smartView = false, wfdConfig = false))
+        assertEquals(PhoneMiracast.Unknown, SystemCast.phoneMiracast(smartView = false, wfdConfig = null))
+    }
 }

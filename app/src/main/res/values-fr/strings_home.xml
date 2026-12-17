@@ -74,4 +74,5 @@
     <string name="home_check_ok_title">Votre Wi-Fi semble en ordre</string>
     <string name="home_check_ok_body">D’autres appareils répondent sur ce Wi-Fi. La TV est peut-être éteinte ou en veille profonde (allumez-la avec sa télécommande), sur un autre Wi-Fi, ou sa fonction de diffusion est désactivée.</string>
 
+    <string name="home_device_open_mirroring">ouvrez la duplication sur la TV</string>
 </resources>

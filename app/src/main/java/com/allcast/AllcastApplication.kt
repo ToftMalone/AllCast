@@ -16,18 +16,25 @@ open class AllcastApplication : Application() {
     }
 
     /**
-     * A crash gives the phone's volume back before the process dies (synchronously, then the handler there was before,
-     * which shows the crash and ends the process), rather than leaving the phone muted until the next start.
-     * Installed once per process.
+     * A crash gives the phone's volume back before the process dies (synchronously), writes its cause for the journal
+     * of the next launch (CrashLog: this phone only, nothing sent), then hands it to the handler there was before,
+     * which shows the crash and ends the process, rather than leaving the phone muted until the next start. Coroutine
+     * crashes no handler takes end here too. Installed once per process.
      */
     private fun giveVolumeBackOnCrash() {
         if (!crashHandler.compareAndSet(false, true)) return
         val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching { com.allcast.capture.PhoneSilencer.restoreNow() }
-            // None before (a bare JVM, the tests): the error is still printed, as the JVM would have.
-            if (previous != null) previous.uncaughtException(thread, error) else error.printStackTrace()
-        }
+        Thread.setDefaultUncaughtExceptionHandler(
+            crashLog.handler(previous) { com.allcast.capture.PhoneSilencer.restoreNow() },
+        )
+    }
+
+    /**
+     * The cause of the last crash, in the private no-backup folder until the user clears it in the journal (or a newer
+     * crash replaces it). Read only when the journal asks for it.
+     */
+    open val crashLog by lazy {
+        com.allcast.cast.CrashLog(java.io.File(noBackupFilesDir, "last_crash.txt"), BuildConfig.VERSION_NAME)
     }
 
     /** Language the process started in: labels built once are in this language. */

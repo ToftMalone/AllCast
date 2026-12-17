@@ -8,6 +8,8 @@ import com.allcast.capture.AudioCodec
 import com.allcast.capture.AudioFormat
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.StreamRequest
+import com.allcast.cast.HevcMemory
+import com.allcast.model.VideoCodec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -88,6 +90,8 @@ internal class LiveScreen(
     private val videoDelayMs: Int = 0,
     /** The receiver's volume (dB) once the sound is sent: what was set after RECORD. */
     private val onVolume: (Double) -> Unit = {},
+    /** The quality is « Max » as the screen starts: the only one that may send HEVC ([AirPlayVideoLimits.hevc]). */
+    private val maxQuality: () -> Boolean = { false },
 ) {
     /** The pictures' lead: [LEAD_MS] and the sync's share. */
     private val leadMs: Long = LEAD_MS + videoDelayMs
@@ -121,6 +125,12 @@ internal class LiveScreen(
     private val teardownSent = AtomicBoolean(false)
     @Volatile private var stopped = false
     private var events = 0
+    /** The pictures are HEVC: a failure is then HEVC's ([HevcMemory]), never remembered as a refusal of the live screen. */
+    @Volatile private var hevcSent = false
+
+    /** [start] failed while it sent HEVC: the receiver gets H.264 from now on ([HevcMemory]). */
+    @Volatile var hevcFailed = false
+        private set
 
     /** The stream once it runs. */
     val running: MirrorStream? get() = stream
@@ -143,7 +153,16 @@ internal class LiveScreen(
                 null -> CastResult.Done
                 else -> {
                     withContext(NonCancellable) { undo() }
-                    if (f.refused) LiveScreenMemory.refuse(session.target.memoryKey, f.error.detail ?: f.error.toString())
+                    if (hevcSent && !stopped) {
+                        // Maybe the receiver's HEVC, maybe not: H.264 from the next cast on, and the live screen not
+                        // remembered as refused (H.264 may well go through).
+                        val why = f.error.detail ?: f.error.toString()
+                        HevcMemory.receiverFailed(session.target.memoryKey, why)
+                        hevcFailed = true
+                        log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "live screen: HEVC failed ($why): H.264 only with this receiver in this run, not remembered as a refusal")
+                    } else if (f.refused) {
+                        LiveScreenMemory.refuse(session.target.memoryKey, f.error.detail ?: f.error.toString())
+                    }
                     CastResult.Err(f.error)
                 }
             }
@@ -162,23 +181,40 @@ internal class LiveScreen(
 
     private suspend fun run(source: MirrorSource, proofMs: Long, t0: Long, onLost: (IOException?) -> Unit): LiveScreenFailure? {
         val shared = session.shared ?: return LiveScreenFailure(CastError.NotSupported("live screen: no pair-verify secret"), false)
-        // The receiver's display, from the control SETUP's info (none yet in the media-first order: 1080p30).
-        val allowed = AirPlayVideoLimits.of(session.display, session.target.features)
-        val opened = source.open(
-            StreamRequest(
-                maxWidth = allowed.mode.width, maxHeight = allowed.mode.height, maxFps = allowed.mode.fps, maxBitrate = 10_000_000,
-                keyFrameIntervalS = 2, canvas = Canvas.Landscape,
-                audio = AudioCodec.Pcm16, audioSampleRate = AudioFraming.RATE, audioChannels = AudioFraming.CHANNELS,
-            ),
+        // The receiver's display, from the control SETUP's info (none yet in the media-first order: 1080p30). HEVC only
+        // for a receiver that advertises it (bit 42) with a display above 1080 lines, in « Max »; nothing else changes
+        // (the pairing, the SETUPs, the key): the codec packet and the pictures' units only.
+        val features = session.target.features
+        val (wantHevc, codecWhy) = AirPlayVideoLimits.hevc(
+            session.display, features, maxQuality(), source.hevcCeiling, source.hevcNote, HevcMemory.receiverFailure(session.target.memoryKey),
         )
+        fun request(a: AirPlayVideoLimits.Result, codec: VideoCodec) = StreamRequest(
+            maxWidth = a.mode.width, maxHeight = a.mode.height, maxFps = a.mode.fps,
+            maxBitrate = if (codec == VideoCodec.Hevc && a.mode.lines > AirPlayVideoLimits.H264_MAX_LINES) HEVC_MAX_BITRATE else 10_000_000,
+            keyFrameIntervalS = 2, canvas = Canvas.Landscape,
+            audio = AudioCodec.Pcm16, audioSampleRate = AudioFraming.RATE, audioChannels = AudioFraming.CHANNELS,
+            videoCodec = codec,
+        )
+        var allowed = AirPlayVideoLimits.of(session.display, features, hevc = wantHevc)
+        var opened = source.open(request(allowed, if (wantHevc) VideoCodec.Hevc else VideoCodec.H264))
+        var fellBack = ""
+        if (wantHevc && (opened !is CastResult.Ok || opened.value.video.codec != VideoCodec.Hevc)) {
+            // The phone's HEVC encoder did not start: H.264 at 1080 lines, in this same attempt.
+            val why = (opened as? CastResult.Err)?.error?.let { it.detail ?: it.toString() } ?: "the capture made H.264"
+            HevcMemory.encoderFailed("the HEVC encoder did not start ($why)")
+            fellBack = "; HEVC did not start ($why): H.264 instead"
+            allowed = AirPlayVideoLimits.of(session.display, features, hevc = false)
+            opened = source.open(request(allowed, VideoCodec.H264))
+        }
         val format = when (opened) {
             is CastResult.Err -> return LiveScreenFailure(opened.error, false)
             is CastResult.Ok -> opened.value
         }
         val v = format.video
+        hevcSent = v.codec == VideoCodec.Hevc
         log.line(
             CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok,
-            "live screen video: receiver allows ${allowed.mode} (${allowed.why}); capture sends H.264 ${v.width}×${v.height}@${v.fps}",
+            "live screen video: receiver allows ${allowed.mode} (${allowed.why}); capture sends ${v.codec.label} ${v.width}×${v.height}@${v.fps}; $codecWhy$fellBack",
         )
         val pcm = format.audio
         if (stopped) return STOPPED
@@ -265,7 +301,7 @@ internal class LiveScreen(
 
         // 4. The pictures.
         val end = AtomicReference<Any?>(null)
-        val s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L) { e ->
+        val s = MirrorStream(socket, MirrorFraming.key(shared, streamConnectionId), source.bus, leadMs * 1_000_000L, v.codec) { e ->
             end.compareAndSet(null, e ?: Unit)
             // The sound goes with the pictures.
             mirrorAudio?.close()
@@ -558,6 +594,8 @@ internal class LiveScreen(
          */
         const val LEAD_MS = 100L
         const val AUDIO_LATENCY_MS = 170
+        /** The HEVC live screen above 1080 lines: as Google Cast's 4K offer (H.264 keeps its 10 Mbit/s). */
+        const val HEVC_MAX_BITRATE = 20_000_000
         /** The capture's first key frame. */
         const val FIRST_PICTURE_MS = 5000L
         /** How long the receiver must keep the stream before the screen counts as sent. */

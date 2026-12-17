@@ -1,6 +1,7 @@
 package com.allcast.protocol.googlecast
 
 import com.allcast.cast.VideoMode
+import com.allcast.model.VideoCodec
 import kotlin.math.roundToInt
 
 /**
@@ -18,7 +19,8 @@ import kotlin.math.roundToInt
  *   (« Fluide » 720p60, « Haute qualité » 1080p30 from the same budget; capture/QualityPolicy.kt);
  * - without it, the pixel rate is bounded by [H264_UNSTATED_PIXELS_PER_SECOND] (4K30, H.264 level 5.1): a display's or
  *   decoder size's 60 Hz describes the panel, and many TV chips decode H.264 only up to 4K30 (4K60 in HEVC or VP9
- *   alone). 1440p60, 1080p60 and 4K30 fit in it; 4K60 needs a receiver that states the rate for it.
+ *   alone). 1440p60, 1080p60 and 4K30 fit in it; 4K60 needs a receiver that states the rate for it. A receiver that
+ *   took the HEVC stream gets [HEVC_UNSTATED_PIXELS_PER_SECOND] instead (4K60, HEVC level 5.1).
  * A rate the receiver does not state is the one offered: accepting the OFFER's `maxFrameRate` is taking it.
  * Never more than [offered] (what the OFFER promised).
  */
@@ -29,10 +31,13 @@ object CastVideoLimits {
     /** The H.264 pixel rate taken when the receiver states none: 3840 × 2160 at 30 fps (level 5.1's 983 040 macroblocks/s). */
     const val H264_UNSTATED_PIXELS_PER_SECOND = 3840.0 * 2160 * 30
 
+    /** The HEVC pixel rate taken when the receiver states none: 3840 × 2160 at 60 fps (level 5.1, what TVs' HEVC decoders take). */
+    const val HEVC_UNSTATED_PIXELS_PER_SECOND = 3840.0 * 2160 * 60
+
     /** [mode]: the most size and the most rate (each one a bound); [pixelsPerSecond]: their product's bound. */
     data class Result(val mode: VideoMode, val why: String, val pixelsPerSecond: Double? = null)
 
-    fun of(answer: CastStreaming.Answer, offered: VideoMode): Result {
+    fun of(answer: CastStreaming.Answer, offered: VideoMode, codec: VideoCodec = VideoCodec.H264): Result {
         val c = answer.constraints
         val d = answer.display
         var w = offered.width
@@ -57,8 +62,10 @@ object CastVideoLimits {
         val f = fps.toInt().coerceAtLeast(1)
         val stated = c?.maxPixelsPerSecond?.takeIf { it > 0 }
         stated?.let { why += "maxPixelsPerSecond ${it.roundToInt()}" }
-        val pps = stated ?: H264_UNSTATED_PIXELS_PER_SECOND.also {
-            if (w.toDouble() * h * f > it) why += "no maxPixelsPerSecond: at most ${it.roundToInt()} pixels/s (4K30, H.264 level 5.1)"
+        val unstated = if (codec == VideoCodec.Hevc) HEVC_UNSTATED_PIXELS_PER_SECOND else H264_UNSTATED_PIXELS_PER_SECOND
+        val pps = stated ?: unstated.also {
+            if (w.toDouble() * h * f > it) why += "no maxPixelsPerSecond: at most ${it.roundToInt()} pixels/s " +
+                if (codec == VideoCodec.Hevc) "(4K60, HEVC level 5.1)" else "(4K30, H.264 level 5.1)"
         }
         return Result(VideoMode(w.coerceAtLeast(16), h.coerceAtLeast(8), f), if (why.isEmpty()) "no limit stated" else why.joinToString(", "), pps)
     }

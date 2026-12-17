@@ -56,4 +56,14 @@ class WifiLinkTest {
         assertFalse(WifiLink.valid(-60, -1))
         assertTrue(WifiLink.valid(-60, 2437))
     }
+
+    @Test fun weakTipHoldsUntilMinus64() {
+        // Shows at −67, not at −66 from a strong link.
+        assertTrue(WifiLink(-67, 5500, null, null).weakAfter(false))
+        assertFalse(WifiLink(-66, 5500, null, null).weakAfter(false))
+        // Once shown, it stays between −66 and −65, and goes at −64.
+        assertTrue(WifiLink(-66, 5500, null, null).weakAfter(true))
+        assertTrue(WifiLink(-65, 5500, null, null).weakAfter(true))
+        assertFalse(WifiLink(-64, 5500, null, null).weakAfter(true))
+    }
 }

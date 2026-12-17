@@ -19,7 +19,10 @@ import java.util.Locale
  * - AirPlay on a screen found another way: for each of [airplayProbes], send [airplayProbeQueries] straight to
  *   `ip:5353` and GET `http://ip:7000/info`, passing the body to [onAirPlayInfo] (or calling [onAirPlayInfoFailed]);
  * - Cast: [onCastStatus] when a CASTV2 `RECEIVER_STATUS` is read;
- * - Wi-Fi Direct: [onMiracastPeers] with the peers of each `requestPeers`.
+ * - Wi-Fi Direct: [onMiracastPeers] with the peers of each `requestPeers`;
+ * - Miracast TVs on the LAN (Roku, LG webOS, Panasonic): send [ssdpSearches] now and then, pass each reply to
+ *   [onSsdp]; for each of [tvDescribes], GET its URL and pass the body to [onTvDescription] (null when it failed).
+ *   Fire TVs come from mDNS. What was taken or refused, and why, comes out of [drainNotes] for the technical journal.
  */
 class DiscoveryEngine(
     private val clock: () -> Long,
@@ -45,7 +48,16 @@ class DiscoveryEngine(
         val airplayProbeMs: Long = 30_000,
         /** How long a `GET /info` answer describes the receiver after it was read. */
         val airplayInfoTtlMs: Long = 120_000,
+        /** How long a TV that answered an SSDP search stays listed after its last reply (searched every minute). */
+        val ssdpTtlMs: Long = 180_000,
+        /** Interval between two reads of one TV's description, and how long one describes it. */
+        val tvDescribeMs: Long = 120_000,
+        /** Interval before a failed description is asked again. */
+        val tvDescribeRetryMs: Long = 30_000,
     )
+
+    /** One line for the technical journal (Step.LanTv): about [device], [taken] or left out, and why. Never an address. */
+    data class LanTvNote(val device: String, val taken: Boolean, val detail: String)
 
     private class Timed<T>(val value: T, val at: Long)
 
@@ -58,6 +70,11 @@ class DiscoveryEngine(
     private val airplayInfo = HashMap<String, Timed<AirPlayInfo>>()
     private val airplaySeen = HashMap<String, Long>()
     private val airplayAttempts = HashMap<String, Long>()
+    /** SSDP replies taken, by `<target>:<ip>`, each with when it last came. */
+    private val ssdp = LinkedHashMap<String, Timed<Ssdp.Reply>>()
+    private val tvInfo = HashMap<String, Timed<TvPlatforms.Info>>()
+    private val tvAttempts = HashMap<String, Long>()
+    private val notes = ArrayList<LanTvNote>()
 
     /** Forgets everything (the phone changed networks). */
     fun reset() {
@@ -65,6 +82,7 @@ class DiscoveryEngine(
         samsung.clear(); samsungAttempts.clear(); castStatus.clear()
         peers.clear()
         airplayInfo.clear(); airplaySeen.clear(); airplayAttempts.clear()
+        ssdp.clear(); tvInfo.clear(); tvAttempts.clear(); notes.clear()
     }
 
     // mDNS.
@@ -204,6 +222,65 @@ class DiscoveryEngine(
         }
     }
 
+    // Miracast TVs on the LAN: SSDP (Roku, LG webOS, Panasonic).
+
+    /** The datagrams of one SSDP search round ([Ssdp.searches]). */
+    fun ssdpSearches(): List<ByteArray> = Ssdp.searches()
+
+    private fun note(device: String, taken: Boolean, detail: String) {
+        if (notes.size < MAX_NOTES) notes += LanTvNote(device, taken, detail)
+    }
+
+    /** What happened since the last call (taken, refused, joined by name), for the technical journal. */
+    fun drainNotes(): List<LanTvNote> = notes.toList().also { notes.clear() }
+
+    /**
+     * A datagram that came to the SSDP search socket from [from] (an IPv4 address of the Wi-Fi's link: LanSockets).
+     * The gateway is never a TV (the box that routes the network: DeviceMerger never joins it by address either).
+     */
+    fun onSsdp(data: ByteArray, length: Int, from: String) {
+        if (from == gatewayIp) { note("SSDP", false, "reply from the gateway, left out"); return }
+        val read = Ssdp.read(data, length, from)
+        val reply = read.reply
+        if (reply == null) { note("SSDP", false, read.why); return }
+        val key = "${reply.target.name}:${reply.ip}"
+        if (key !in ssdp && ssdp.size >= MAX_TVS) { note("SSDP", false, "too many TVs, ${reply.target.name} left out"); return }
+        if (key !in ssdp) note(TvPlatforms.fallbackModel(reply.target.platform), true, read.why)
+        ssdp[key] = Timed(reply, clock())
+    }
+
+    /** The descriptions to GET now: key and URL ([TvPlatforms.describeUrl]), each again after a while. */
+    fun tvDescribes(): List<Pair<String, String>> {
+        val now = clock()
+        return ssdp.filter { (key, t) ->
+            if (now - t.at > config.ssdpTtlMs) return@filter false
+            val known = tvInfo[key]?.let { now - it.at < config.tvDescribeMs } == true
+            val due = tvAttempts[key]?.let { now - it >= config.tvDescribeRetryMs } ?: true
+            if (!known && due) { tvAttempts[key] = now; true } else false
+        }.map { (key, t) -> key to TvPlatforms.describeUrl(t.value) }.sortedBy { it.first }
+    }
+
+    /** The body fetched for [key] ([tvDescribes]), null when the GET failed. */
+    fun onTvDescription(key: String, body: String?) {
+        val reply = ssdp[key]?.value ?: return
+        val family = TvPlatforms.fallbackModel(reply.target.platform)
+        val info = body?.let { TvPlatforms.parse(reply.target, it) }
+        when {
+            body == null -> note(family, false, "description not read: the TV stays listed under its family's name")
+            info == null -> note(family, false, "description unreadable or another maker's: the TV stays listed under its family's name")
+            else -> {
+                tvInfo[key] = Timed(info, clock())
+                note(info.name ?: family, true, buildString {
+                    append("description read")
+                    info.model?.let { append(", model ").append(it) }
+                    info.manufacturer?.let { append(", maker ").append(it) }
+                    append(if (info.macs.isEmpty()) ", no MAC" else ", MAC given")
+                    if (info.power != Power.Unknown) append(", power ").append(info.power.name)
+                })
+            }
+        }
+    }
+
     // Results.
 
     /** Drops what expired. */
@@ -211,6 +288,9 @@ class DiscoveryEngine(
         val now = clock()
         samsung.values.removeAll { now - it.at > config.samsungInfoTtlMs }
         airplayInfo.values.removeAll { now - it.at > config.airplayInfoTtlMs }
+        ssdp.values.removeAll { now - it.at > config.ssdpTtlMs }
+        tvInfo.keys.retainAll(ssdp.keys)
+        tvAttempts.keys.retainAll(ssdp.keys)
         return mdns.tick()
     }
 
@@ -231,6 +311,14 @@ class DiscoveryEngine(
                 )
             }
             AirPlayTxt.parse(s)?.let { out += it.toSighting() }
+            if (s.type == Mdns.FireTv) {
+                val read = TvPlatforms.fireTv(s)
+                read.sighting?.let { out += it }
+                note(read.sighting?.name ?: "Fire TV", read.sighting != null, read.why)
+            }
+        }
+        for ((key, t) in ssdp) if (now - t.at <= config.ssdpTtlMs) {
+            out += TvPlatforms.sighting(t.value, tvInfo[key]?.takeIf { now - it.at <= config.tvDescribeMs * 2 }?.value)
         }
         // `GET /info` only stands in for an AirPlay the TV's mDNS does not show.
         val heard = mdnsAirPlayHosts()
@@ -250,5 +338,16 @@ class DiscoveryEngine(
     }
 
     /** The devices, one per physical screen, unordered (rank them with [DeviceRanker]). */
-    fun devices(): List<Device> = DeviceMerger.merge(sightings(), gatewayIp)
+    fun devices(): List<Device> {
+        val merges = ArrayList<String>()
+        val list = DeviceMerger.merge(sightings(), gatewayIp, merges)
+        for (m in merges) note("Wi-Fi Direct", m.startsWith("name match:"), m)
+        return list
+    }
+
+    private companion object {
+        /** TVs kept from SSDP, and notes kept between two drains: more is noise, or someone flooding the network. */
+        const val MAX_TVS = 32
+        const val MAX_NOTES = 200
+    }
 }

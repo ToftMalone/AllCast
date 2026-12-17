@@ -60,6 +60,27 @@ object MockupData {
     )
 
     /**
+     * Not in the mockups: a Fire TV found from its own mDNS announcement, whose Miracast receiver is closed (Wi-Fi
+     * Direct does not see it), so its page says what to open on the TV first. Test data, never stored by the app.
+     */
+    val fireTv = Device(
+        "ip:192.168.1.60", "Fire TV Stick 4K", DeviceKind.Unknown,
+        listOf(Endpoint(Protocol.Miracast, "192.168.1.60", 0, emptySet())),
+        model = "Fire TV", manufacturer = "Amazon", platform = com.allcast.model.TvPlatform.FireTv,
+    )
+
+    /**
+     * Not in the mockups: a Roku found over SSDP and joined to its Wi-Fi Direct peer (its receiver listens), on
+     * according to its device-info. Test data, never stored by the app.
+     */
+    val roku = Device(
+        "mac:B0:A7:37:00:00:61", "Roku Chambre", DeviceKind.SetTopBox,
+        listOf(Endpoint(Protocol.Miracast, "192.168.1.61", 0, setOf(Capability.Mirror))),
+        state = DeviceState.Idle, model = "Roku Express 4K", manufacturer = "Roku",
+        macs = setOf("B0:A7:37:00:00:61"), platform = com.allcast.model.TvPlatform.Roku,
+    )
+
+    /**
      * Not in the mockups: a Samsung TV on standby (its own answer gave its
      * standby state; test data, never stored by the app). Shown alone on the home screen and on its page.
      */
@@ -95,6 +116,34 @@ object MockupData {
      * quality is and which sends at most 30 fps).
      */
     val stats = SessionStats(1080, 30, 8.4, 120)
+
+    /** « Max » in 4K at 60 fps, HEVC (not in the mockups): the TV took the HEVC stream the phone offered. */
+    val statsHevc = SessionStats(2160, 60, 19.6, 110, com.allcast.model.VideoCodec.Hevc)
+
+    /**
+     * A crash of an earlier run, for the technical journal (not in the mockups): a made-up failure of the AirPlay
+     * session's thread, as CrashLog writes it (addresses already scrubbed). Only the screenshots show it.
+     */
+    val crash: com.allcast.cast.CrashLog.Crash by lazy {
+        val at = java.time.LocalDateTime.of(2026, 12, 11, 20, 58, 3).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val message = "Socket closed while reading the reply of <ip>:7000"
+        com.allcast.cast.CrashLog.Crash(
+            at, "0.7", "DefaultDispatcher-worker-3", "java.lang.IllegalStateException", message,
+            listOf(
+                "java.lang.IllegalStateException: $message",
+                "\tat com.allcast.protocol.airplay.AirPlaySession.readReply(AirPlaySession.kt:412)",
+                "\tat com.allcast.protocol.airplay.AirPlaySession.feedback(AirPlaySession.kt:388)",
+                "\tat com.allcast.protocol.airplay.AirPlaySession\$keepAlive\$1.invokeSuspend(AirPlaySession.kt:201)",
+                "\tat kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:33)",
+                "\tat kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)",
+                "\tat kotlinx.coroutines.scheduling.CoroutineScheduler\$Worker.run(CoroutineScheduler.kt:586)",
+                "Caused by: java.net.SocketException: Connection reset",
+                "\tat java.net.SocketInputStream.read(SocketInputStream.java:186)",
+                "\tat com.allcast.protocol.airplay.Rtsp.readLine(Rtsp.kt:77)",
+                "\t... 6 more",
+            ).joinToString("\n"),
+        )
+    }
 }
 
 /** Seeds the mockups' devices and discovery (what most screens show). */
@@ -116,6 +165,7 @@ fun MainViewModel.seedMockupSession(
     privateApp: String? = null,
     preview: Bitmap = MockupData.screenPicture,
     reach: com.allcast.model.QualityReach? = null,
+    stats: SessionStats = MockupData.stats,
 ) {
     val d = device(id) ?: error("No device $id")
     val now = SystemClock.elapsedRealtime()
@@ -124,7 +174,7 @@ fun MainViewModel.seedMockupSession(
             id, d.mirrorProtocol!!, ScreenSource.WholeScreen, now - elapsedMs,
             status = status,
             pausedSince = if (status == SessionStatus.Paused) now else null,
-            stats = MockupData.stats,
+            stats = stats,
             retry = if (status == SessionStatus.Lost) 2 else 0,
             pauseReason = pauseReason,
             tvCard = tvCard,

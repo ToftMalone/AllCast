@@ -18,8 +18,13 @@ open class FakeApp : AllcastApplication() {
 
     override val discovery by lazy { FakeDiscovery() }
 
-    /** No Wi-Fi link to read (the screenshots seed one when they show it). */
-    override val wifiLink by lazy { com.allcast.data.WifiLinkSource { null } }
+    /** The Wi-Fi link a reading gives: none by default (the screenshots seed one when they show it). */
+    @Volatile var wifiReading: com.allcast.model.WifiLink? = null
+
+    /** The peers the Wi-Fi link was read towards, in order. */
+    val wifiReads: MutableList<String?> = java.util.Collections.synchronizedList(ArrayList())
+
+    override val wifiLink by lazy { com.allcast.data.WifiLinkSource { peer -> wifiReads += peer; wifiReading } }
 }
 
 /**

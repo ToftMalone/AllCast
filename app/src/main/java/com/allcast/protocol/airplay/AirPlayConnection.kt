@@ -53,6 +53,13 @@ class AirPlayConnection internal constructor(
     private val log: AirPlayLog = AirPlayLog.None,
     /** When the live screen fails, the HLS stream on a new session; else the failure goes back to the core. */
     private val hlsAfterLive: Boolean = true,
+    /** The quality is « Max » now: the live screen may then go as HEVC ([AirPlayVideoLimits.hevc]). */
+    private val maxQuality: () -> Boolean = { false },
+    /**
+     * A new mirroring session on the same receiver, as a reconnection opens it (pairing kept in memory: no code, never a
+     * new pairing): the live screen once more in H.264 after its HEVC failed. Null: no second try.
+     */
+    private val reopenLive: (suspend () -> AirPlaySession)? = null,
 ) : CastConnection {
     override val protocol = Protocol.AirPlay
     private val target = first.target
@@ -64,6 +71,8 @@ class AirPlayConnection internal constructor(
     @Volatile private var liveScreen: LiveScreen? = null
     /** stopMirroring() came while the live screen was starting: no HLS stream after it. */
     @Volatile private var liveStopped = false
+    /** The last live screen failed while it sent HEVC. */
+    @Volatile private var lastLiveHevc = false
 
     /** How long the receiver must keep the live screen before it counts as sent ([LiveScreen.PROOF_MS]; tests shorten it). */
     internal var liveProofMs: Long = LiveScreen.PROOF_MS
@@ -290,7 +299,27 @@ class AirPlayConnection internal constructor(
      */
     override suspend fun startMirroring(source: MirrorSource): CastResult<Unit> {
         if (session.mirror) {
-            val r = startLive(source)
+            var r = startLive(source)
+            val again = reopenLive
+            if (r is CastResult.Err && lastLiveHevc && again != null && !closing && !liveStopped) {
+                // The HEVC live screen failed (HevcMemory now says H.264 for this receiver): once more, in H.264, on a
+                // new mirroring session (the receiver may hold the first one's streams), before anything else.
+                val error = r.error
+                log.line(CastJournal.Step.StartMirroring, CastJournal.Outcome.Started, "live screen in HEVC failed (${error.detail ?: error}): once more in H.264 on a new session")
+                val switched = lock.withLock {
+                    guard("mirror") {
+                        val old = session
+                        old.close()
+                        if (closing) return@guard CastResult.Err(CastError.Failed("closed"))
+                        val s = again()
+                        session = s
+                        attach(s)
+                        CastResult.Done
+                    }
+                }
+                // A new session that does not open: the HLS stream as after any live screen that failed.
+                if (switched is CastResult.Err) r = switched else if (session.mirror) r = startLive(source)
+            }
             if (r is CastResult.Ok || !hlsAfterLive || closing || liveStopped) return r
             // The live screen failed: the HLS stream on a session of its own, the mirroring session closed first (a
             // TV built on a third-party receiver serves one session at a time).
@@ -357,9 +386,9 @@ class AirPlayConnection internal constructor(
     private suspend fun startLive(source: MirrorSource): CastResult<Unit> {
         val s = session
         videoDelayMs = SoundSync.videoDelayMs(syncOffsetMs)
-        val live = LiveScreen(s, log, videoDelayMs) { db ->
+        val live = LiveScreen(s, log, videoDelayMs, onVolume = { db ->
             if (session === s && liveScreen != null) _tvVolume.value = RemoteVolume.airPlayVolume(db)
-        }
+        }, maxQuality = maxQuality)
         live.setAudioDelayMs(SoundSync.plan(syncOffsetMs, videoDelayMs).audioDelayMs)
         liveStopped = false
         liveScreen = live
@@ -371,6 +400,7 @@ class AirPlayConnection internal constructor(
                 _link.value = if (e == null) LinkState.Closed else LinkState.Lost(AirPlayErrors.forIo(e, "live screen"))
             }
         }
+        lastLiveHevc = live.hevcFailed
         if (r is CastResult.Ok) mirroring = true
         else if (liveScreen === live) { liveScreen = null; _tvVolume.value = null }
         return r

@@ -146,4 +146,36 @@ class SettingsBehaviourTest {
         }
         return last
     }
+
+    /**
+     * A crash of the run before shows at the top of the journal, with its date and trace, goes into « Copier »'s text,
+     * and « Effacer » deletes it, file included. Nothing else touches it.
+     */
+    @Test
+    fun theLastCrashShowsInTheJournalAndIsCleared() {
+        val app = ApplicationProvider.getApplicationContext<FakeApp>()
+        runBlocking { app.settings.setOnboardingDone(true) }
+        val file = java.io.File(app.noBackupFilesDir, "last_crash.txt")
+        // The run before crashed: what the handler wrote, read by this launch's CrashLog.
+        com.allcast.cast.CrashLog(file, "0.7").write(Thread("main"), IllegalStateException("TV at 192.168.1.30 gone"))
+        assertEquals(true, file.isFile)
+        val vm = MainViewModel(app)
+        vm.seedMockup()
+        vm.open(Page.Journal)
+        compose.setContent { AllcastApp(vm, rose = true, systemBars = PaddingValues(top = 32.dp, bottom = 20.dp)) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Dernier plantage").assertIsDisplayed()
+        compose.onNodeWithText("java.lang.IllegalStateException: TV at <ip> gone").assertIsDisplayed()
+        compose.onNode(hasText("Allcast s’est arrêté le", substring = true)).assertIsDisplayed()
+        val copied = vm.journalText()
+        assertEquals(true, "Last crash · " in copied && "TV at <ip> gone" in copied)
+        assertEquals(false, "192.168" in copied)
+
+        compose.onNodeWithText("Effacer").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Dernier plantage").assertDoesNotExist()
+        assertEquals(false, file.exists())
+        assertEquals(null, vm.lastCrash.value)
+        assertEquals(false, "Last crash" in vm.journalText())
+    }
 }

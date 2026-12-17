@@ -59,6 +59,11 @@ data class Device(
     val manufacturer: String? = null,
     /** MAC addresses its protocols publish (`AA:BB:CC:DD:EE:FF`): its identity across protocols. */
     val macs: Set<String> = emptySet(),
+    /**
+     * The TV family its LAN announcement names (a Roku, a Fire TV, an LG webOS or Panasonic TV), when one does: it
+     * takes the phone's screen over Miracast, and [receiverListening] says whether its receiver is open now.
+     */
+    val platform: TvPlatform? = null,
 ) {
     val protocols: List<Protocol> get() = endpoints.map { it.protocol }.distinct()
 
@@ -102,6 +107,13 @@ data class Device(
      * mirrors (an AirPlay receiver that takes neither its live screen nor HLS, say).
      */
     val mirrorsThroughSystem: Boolean get() = mirrorProtocol == null && Protocol.Miracast in protocols
+
+    /**
+     * Its Miracast receiver is seen listening over Wi-Fi Direct now (a sink with [Capability.Mirror]). False for a TV
+     * known only from its LAN announcement ([platform]): its Miracast endpoint has no capability until the Wi-Fi
+     * Direct scan sees the receiver open.
+     */
+    val receiverListening: Boolean get() = endpoint(Protocol.Miracast)?.capabilities?.contains(Capability.Mirror) == true
 
     /** The fixed rankings of the protocols, best first, per job. */
     object Ranking {

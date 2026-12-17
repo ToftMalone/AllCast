@@ -97,6 +97,8 @@ class AirPlayProtocol(
                 hlsAfterLive = hlsAfterLive,
                 lease = { context.http() },
                 log = log,
+                maxQuality = { context.settings.quality == com.allcast.data.Quality.Max },
+                reopenLive = { open(mirror = true, reconnecting = true) {} },
             ),
         )
     }

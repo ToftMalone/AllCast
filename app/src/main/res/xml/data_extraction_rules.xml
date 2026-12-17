@@ -2,7 +2,7 @@
 <!-- Nothing of Allcast's leaves the phone, by backup or by transfer to a new phone (Android 12+ still transfers an app
      with android:allowBackup="false" from phone to phone). Its preferences are this phone's, and the phone volume that
      capture/PhoneSilencer.kt keeps while a cast mutes it (to give it back after a crash) must never be restored on
-     another phone. -->
+     another phone. The cause of the last crash (cast/CrashLog.kt, in no_backup/) never leaves the phone either. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

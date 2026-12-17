@@ -2,6 +2,7 @@ package com.allcast.protocol.googlecast
 
 import com.allcast.cast.CastConnection
 import com.allcast.cast.CastContext
+import com.allcast.cast.CastJournal
 import com.allcast.cast.CastError
 import com.allcast.cast.CastProtocol
 import com.allcast.cast.CastResult
@@ -11,6 +12,8 @@ import com.allcast.discovery.CastTxt
 import com.allcast.model.Device
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,10 +30,14 @@ import kotlinx.coroutines.selects.select
  * is NotSupported (both answers and the receiver's own status in the detail), and the core then goes on with the
  * device's next protocol (AirPlay on a Google TV that also does it).
  *
- * Device authentication (the deviceauth namespace) is not done: receivers never authenticate senders, and neither
- * mirroring receiver needs it (Open Screen `protocol_flow.md`; VLC and pychromecast skip it too). So the receiver is
- * not authenticated: « Connexion en cours » says the connection is encrypted ([ConnectStep.Encrypted]), never secure,
- * and a cast's reconnections require the certificate its first connection met ([CastContext.expectedPeer]).
+ * Device authentication ([DeviceAuth]): right after TLS, before any other message, Allcast sends Chrome's deviceauth
+ * challenge on every connection (first and reconnections) and checks the answer: a chain to a Google Cast root, a
+ * signature over its nonce and the TLS certificate of this very connection. [DeviceAuth.policy] decides what the verdict
+ * does; while [DeviceAuth.ENFORCE] is off, a receiver that fails is only written to the journal (« deviceauth WOULD
+ * REFUSE »). It proves a genuine Google Cast device, not the user's TV: « Connexion en cours » still says the
+ * connection is encrypted ([ConnectStep.Encrypted]), never secure. A cast's reconnections require the certificate its
+ * first connection met ([CastContext.expectedPeer]), or, after signs that the TV restarted, the device key it proved
+ * ([CastContext.expectedDevice]).
  */
 class GoogleCastProtocol(
     /**
@@ -44,9 +51,17 @@ class GoogleCastProtocol(
      * (DiscoveryRunner.onCastStatus). Keyed by the Cast device id of the endpoint (`castId`).
      */
     private val onReceiverStatus: ((castId: String, status: CastReceiverStatus) -> Unit)? = null,
+    /** The roots a deviceauth chain must lead to: Google's ([CastRoots]); tests inject their own. */
+    private val authRoots: List<X509Certificate> = CastRoots.ALL,
+    /** Whether a failed deviceauth refuses the receiver ([DeviceAuth.policy]). */
+    private val enforceAuth: Boolean = DeviceAuth.ENFORCE,
+    /** Wall clock (ms since the epoch) the certificates' dates are checked at. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : CastProtocol {
     data class Timing(
         val channel: CastChannel.Timing = CastChannel.Timing(),
+        /** The deviceauth challenge: without an answer, the receiver is unverified (and the cast goes on). */
+        val authTimeoutMs: Long = 5_000,
         /** GET_APP_AVAILABILITY: without an answer, Allcast launches anyway. */
         val availabilityTimeoutMs: Long = 5_000,
         /**
@@ -70,17 +85,32 @@ class GoogleCastProtocol(
 
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
         val port = endpoint.port.takeIf { it > 0 } ?: CastTxt.PORT
-        val streams = try {
-            val network = context.network
-            blocking { opener?.invoke(endpoint.host, port) ?: CastTls.open(endpoint.host, port, network, context.expectedPeer) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            return CastResult.Err(CastTls.error(e))
+        var streams = when (val o = openStreams(endpoint.host, port, context)) {
+            is CastResult.Ok -> o.value
+            is CastResult.Err -> return o
         }
-        val channel = CastChannel(streams, timing.channel)
+        var channel = CastChannel(streams, timing.channel)
         try {
             channel.start()
+            // Device authentication first, as Chrome: nothing else is sent before it.
+            val verdict = authenticate(channel, streams)
+            val decision = DeviceAuth.policy(verdict, enforceAuth, context.expectedDevice)
+            if (verdict != DeviceAuth.Verdict.Skipped) {
+                CastLog.w(decision.line)
+                context.journal(CastJournal.Step.Connect, if (decision.failed) CastJournal.Outcome.Failed else CastJournal.Outcome.Ok, decision.line)
+            }
+            decision.error?.let { return fail(channel, it) }
+            if (verdict is DeviceAuth.Verdict.Unverified && verdict.closed) {
+                // A receiver that closes the connection on the challenge: once more without it, as before the check.
+                channel.close()
+                context.journal(CastJournal.Step.Connect, CastJournal.Outcome.Started, "deviceauth: the receiver closed the connection after the challenge; reopened once without it")
+                streams = when (val o = openStreams(endpoint.host, port, context)) {
+                    is CastResult.Ok -> o.value
+                    is CastResult.Err -> return o
+                }
+                channel = CastChannel(streams, timing.channel)
+                channel.start()
+            }
             if (!channel.send(CastChannel.RECEIVER_0, Ns.CONNECTION, connectMessage(CONN_STRONG))) {
                 return fail(channel, CastError.LinkLost("CONNECT"))
             }
@@ -105,6 +135,7 @@ class GoogleCastProtocol(
                 host = endpoint.host,
                 timing = timing,
                 peerIdentity = streams.peerCertificate,
+                deviceIdentity = decision.deviceKey,
             )
             connection.start()
             return CastResult.Ok(connection)
@@ -115,6 +146,36 @@ class GoogleCastProtocol(
             return fail(channel, CastError.Failed(e.message ?: e.javaClass.simpleName))
         }
     }
+
+    /** The byte streams to the receiver: TLS through the connection's network (tests: [opener]). */
+    private suspend fun openStreams(host: String, port: Int, context: CastContext): CastResult<CastStreams> = try {
+        val network = context.network
+        CastResult.Ok(blocking { opener?.invoke(host, port) ?: CastTls.open(host, port, network, context.expectedPeer) })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        CastResult.Err(CastTls.error(e))
+    }
+
+    /**
+     * Sends the deviceauth challenge with a fresh nonce and checks the reply ([DeviceAuth.check]). Other messages that
+     * come meanwhile are left to the channel (its heartbeat answers the receiver's PINGs). [DeviceAuth.Verdict.Skipped]
+     * without a TLS certificate to bind to (tests' plain sockets).
+     */
+    private suspend fun authenticate(channel: CastChannel, streams: CastStreams): DeviceAuth.Verdict {
+        val tls = streams.peerCertificateDer ?: return DeviceAuth.Verdict.Skipped
+        val nonce = ByteArray(DeviceAuth.NONCE_SIZE).also { random.nextBytes(it) }
+        val r = channel.exchangeBinary(CastChannel.RECEIVER_0, Ns.DEVICEAUTH, DeviceAuth.challenge(nonce), timing.authTimeoutMs) {
+            it.namespace == Ns.DEVICEAUTH
+        }
+        return when (r) {
+            is CastChannel.Reply.Got -> DeviceAuth.check(r.inbound.message, tls, nonce, clock(), authRoots)
+            CastChannel.Reply.TimedOut -> DeviceAuth.Verdict.Unverified("no answer to the challenge in ${timing.authTimeoutMs} ms")
+            CastChannel.Reply.Down -> DeviceAuth.Verdict.Unverified("the receiver closed the connection after the challenge", closed = true)
+        }
+    }
+
+    private val random = SecureRandom()
 
     private fun fail(channel: CastChannel, e: CastError): CastResult.Err {
         CastLog.w("connect failed: $e")

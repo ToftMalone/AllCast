@@ -37,6 +37,14 @@ class CastflowScreenshotTest {
     @Test fun ecranStandby() = compose.shot("Ecran-veille", nav = standbyTab, setup = standby)
     @Test fun ecranStandbyDark() = compose.shot("Ecran-veille-sombre", dark = true, nav = standbyTab, setup = standby)
 
+    // No mockup: the phone's Wi-Fi link is weak (−72 dBm on 2.4 GHz) before the cast; the page warns, the button stays.
+    private val weakWifi: (MainViewModel) -> Unit = { it.seedWifiLink(com.allcast.model.WifiLink(-72, 2437, 72, 4)) }
+    // A taller frame: the « Ne pas déranger » tip and the banner would push « Dupliquer l’écran » under the dock in 844 dp.
+    @Test @Config(qualifiers = "+h1100dp")
+    fun ecranWifiWeak() = compose.shot("Ecran-wifi-faible", nav = screenTab, setup = weakWifi)
+    @Test @Config(qualifiers = "+h1100dp-night")
+    fun ecranWifiWeakDark() = compose.shot("Ecran-wifi-faible-sombre", dark = true, nav = screenTab, setup = weakWifi)
+
     // No mockup: the page of the TV being cast (« Voir la diffusion » instead of « Dupliquer l’écran »).
     private val casting: (MainViewModel) -> Unit = { vm ->
         vm.seedMockupSession("tv-salon", elapsedMs = 60_000)
@@ -44,6 +52,11 @@ class CastflowScreenshotTest {
     }
     @Test fun ecranCasting() = compose.shot("Ecran-diffusion", setup = casting)
     @Test fun ecranCastingDark() = compose.shot("Ecran-diffusion-sombre", dark = true, setup = casting)
+
+    // No mockup: a Google Cast device failed its device authentication (when enforced); back on its page, the snackbar.
+    private val notAuthentic: (MainViewModel) -> Unit = { it.seedNotice(R.string.cast_error_not_authentic) }
+    @Test fun ecranNotAuthentic() = compose.shot("Ecran-non-authentique", nav = screenTab, setup = notAuthentic)
+    @Test fun ecranNotAuthenticDark() = compose.shot("Ecran-non-authentique-sombre", dark = true, nav = screenTab, setup = notAuthentic)
 
     // The mockup shows the second step in progress, as the protocol would report it.
     private val connecting: (MainViewModel) -> Unit = { vm ->

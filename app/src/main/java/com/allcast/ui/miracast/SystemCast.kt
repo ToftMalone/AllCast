@@ -1,6 +1,17 @@
 package com.allcast.ui.miracast
 
 /**
+ * Whether this phone can send its screen over Miracast at all, as far as Allcast can tell:
+ * - [SmartView]: a Samsung phone (Smart View, its maker's or installed);
+ * - [System]: Android says it has Wi-Fi Display (the framework's `config_enableWifiDisplay` is true): the phone's
+ *   maker kept a Miracast sender in its cast settings (Xiaomi, Oppo, OnePlus, Motorola…);
+ * - [None]: that setting is readable and false, as on a Pixel or stock Android, which have no Miracast sender;
+ * - [Unknown]: the setting could not be read. Never taken for [None]: the page then says « if this phone supports
+ *   Miracast », as before.
+ */
+enum class PhoneMiracast { SmartView, System, None, Unknown }
+
+/**
  * Where a Miracast page sends the user (Allcast cannot drive Wi-Fi Direct: CONFIGURE_WIFI_DISPLAY is signature-only).
  * Pure data, so the order is a function of what is installed and can be tested without Android; MiracastScreen.kt
  * turns each entry into an Intent and tries them in order, the next one only when startActivity throws.
@@ -49,6 +60,17 @@ object SystemCast {
      * Elsewhere: Android's cast settings (where the phone's maker puts Miracast, if it supports it), then the
      * wireless settings.
      */
+    /**
+     * [PhoneMiracast] from what the phone shows: [smartView] (a Samsung or Smart View installed) and [wfdConfig], the
+     * framework's `config_enableWifiDisplay` (null: unreadable).
+     */
+    fun phoneMiracast(smartView: Boolean, wfdConfig: Boolean?): PhoneMiracast = when {
+        smartView -> PhoneMiracast.SmartView
+        wfdConfig == true -> PhoneMiracast.System
+        wfdConfig == false -> PhoneMiracast.None
+        else -> PhoneMiracast.Unknown
+    }
+
     fun candidates(smartView: Boolean, smartViewLauncher: String? = null): List<Entry> =
         if (smartView) {
             buildList {

@@ -44,6 +44,19 @@ class FakeCastReceiver(
     @Volatile var otherApp: Pair<String, String>? = null // appId, displayName running before us
     @Volatile var offer: JsonObject? = null
     @Volatile var answerResult: (JsonObject) -> JsonObject = { o -> defaultAnswer(o) }
+    /** OFFERs this says true of go unanswered (a legacy receiver that hangs on an OFFER it cannot read). */
+    @Volatile var ignoreOffer: (JsonObject) -> Boolean = { false }
+    /**
+     * The deviceauth answer to a challenge: the binary DeviceAuthMessage to send back, null for none (silence, what a
+     * receiver without device credentials or this handler unset does).
+     */
+    @Volatile var deviceAuth: ((DeviceAuth.Challenge) -> ByteArray?)? = null
+    /** The next deviceauth challenge closes the connection instead of being answered. */
+    @Volatile var closeOnChallenge = false
+    /** Accepts connections one after the other (a sender that reconnects), not just the first. */
+    @Volatile var acceptMany = false
+    /** Every OFFER received, in order. */
+    val offers = CopyOnWriteArrayList<JsonObject>()
     private val apps = CopyOnWriteArrayList<Map<String, Any?>>()
     private var out: OutputStream? = null
     private var socket: Socket? = null
@@ -54,9 +67,11 @@ class FakeCastReceiver(
         val s = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         listening = s
         Thread({
-            val c = runCatching { s.accept() }.getOrNull() ?: return@Thread
-            socket = c
-            serve(c.getInputStream(), c.getOutputStream())
+            do {
+                val c = runCatching { s.accept() }.getOrNull() ?: return@Thread
+                socket = c
+                serve(c.getInputStream(), c.getOutputStream())
+            } while (acceptMany)
         }, "fake-receiver").apply { isDaemon = true; start() }
         return s.localPort
     }
@@ -115,6 +130,21 @@ class FakeCastReceiver(
     }
 
     private fun handle(m: CastMessage) {
+        if (m.namespace == Ns.DEVICEAUTH) {
+            val challenge = m.payloadBinary?.let { runCatching { DeviceAuth.decode(it).challenge }.getOrNull() } ?: return
+            if (closeOnChallenge) {
+                closeOnChallenge = false
+                dropConnection()
+                return
+            }
+            val reply = deviceAuth?.invoke(challenge) ?: return
+            val o = out ?: return
+            synchronized(this) {
+                o.write(CastFraming.frame(CastMessage("receiver-0", m.sourceId, Ns.DEVICEAUTH, payloadBinary = reply)))
+                o.flush()
+            }
+            return
+        }
         val json = parseJsonObject(m.payloadUtf8) ?: return
         val type = json.str("type")
         val rid = json.int("requestId") ?: 0
@@ -173,6 +203,8 @@ class FakeCastReceiver(
                 }
             }
             Ns.WEBRTC -> if (type == "OFFER") {
+                offers += json
+                if (ignoreOffer(json)) return
                 offer = json
                 send("transport-1", m.sourceId, Ns.WEBRTC, answerResult(json))
             }
@@ -187,6 +219,23 @@ class FakeCastReceiver(
             "transportId" to "transport-1", "isIdleScreen" to false,
             "namespaces" to listOf(mapOf("name" to Ns.WEBRTC)),
         )
+    }
+
+    /**
+     * An Open Screen receiver's choice (receiver_session.cc `SelectStream`): the audio stream and the first offered video
+     * stream whose codec comes first in [preference] (its `video_codecs`); a codec it does not list is dropped.
+     */
+    fun answerPreferring(offerMessage: JsonObject, vararg preference: String): JsonObject {
+        val streams = offerMessage.obj("offer")!!.objects("supportedStreams")
+        val video = preference.firstNotNullOfOrNull { c -> streams.firstOrNull { it.str("type") == "video_source" && it.str("codecName") == c } }
+        val chosen = streams.filter { it.str("type") == "audio_source" } + listOfNotNull(video)
+        val a = defaultAnswer(offerMessage)
+        @Suppress("UNCHECKED_CAST")
+        val answer = (a["answer"] as Map<String, Any?>) + mapOf(
+            "sendIndexes" to chosen.map { it.int("index") },
+            "ssrcs" to chosen.map { (it.long("ssrc") ?: 0) + 1 },
+        )
+        return a + ("answer" to answer)
     }
 
     fun defaultAnswer(offerMessage: JsonObject): JsonObject {

@@ -18,4 +18,20 @@
     <string name="other_miracast_open_cast">Open cast settings</string>
     <string name="other_miracast_open_failed">Android’s cast settings could not be opened</string>
     <string name="other_miracast_smart_view_failed">Smart View did not open: swipe down from the top of the screen and tap Smart View in Quick Settings.</string>
+    <plurals name="other_miracast_steps_n">
+        <item quantity="one">In %1$d step</item>
+        <item quantity="other">In %1$d steps</item>
+    </plurals>
+    <string name="other_miracast_step_tv_firetv">On the TV, open Settings › Display &amp; Sounds › Enable Display Mirroring</string>
+    <string name="other_miracast_step_tv_webos">On the TV, open the Screen Share app</string>
+    <string name="other_miracast_step_tv_panasonic">On the TV’s remote, press APPS and open Mirroring</string>
+    <string name="other_miracast_roku_title">The Roku asks first</string>
+    <string name="other_miracast_roku_body">The first time, the TV asks whether to let this phone in: choose Allow.</string>
+    <string name="other_miracast_no_phone_title">This phone cannot send its screen to this TV</string>
+    <string name="other_miracast_no_phone_body">This TV only takes Miracast, and Android on this phone says it has no Miracast.</string>
+    <string name="other_miracast_no_phone_options">What you can do</string>
+    <string name="other_miracast_no_phone_cable">Use a USB-C to HDMI cable, if your phone has video output</string>
+    <string name="other_miracast_no_phone_receiver">Plug a Google Cast or AirPlay receiver into the TV: Allcast mirrors to it directly</string>
+    <string name="other_miracast_open_anyway">Open cast settings anyway</string>
+    <string name="other_miracast_body_system">Android can already mirror your screen to it: Allcast opens its cast settings for you.</string>
 </resources>

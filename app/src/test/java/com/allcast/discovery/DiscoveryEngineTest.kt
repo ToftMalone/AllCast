@@ -38,7 +38,7 @@ class DiscoveryEngineTest {
         assertTrue(DnsCodec.parse(engine.mdnsQueries().single())!!.answers.isEmpty())
         engine.onMdnsPacket(response(freeboxCast))
         val q = DnsCodec.parse(engine.mdnsQueries().single())!!
-        assertEquals(3, q.questions.size)
+        assertEquals(4, q.questions.size) // Cast, AirPlay, RAOP, Fire TV
         assertEquals(Mdns.GoogleCast.child("Freebox-Player-POP-6a7b"), (q.answers.single() as DnsRecord.Ptr).target)
         assertTrue(engine.mdnsFollowUps().isEmpty())
         engine.reset()

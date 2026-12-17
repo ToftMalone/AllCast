@@ -3,11 +3,16 @@ package com.allcast.discovery
 import com.allcast.model.Capability
 import com.allcast.model.DeviceKind
 import com.allcast.model.Protocol
+import com.allcast.model.TvPlatform
 import java.text.Normalizer
 import java.util.Locale
 
-/** Where a [Sighting] comes from. Its order is the order of trust for names and kinds (see [DeviceMerger]). */
-enum class Source { GoogleCast, Samsung, AirPlay, Raop, Miracast }
+/**
+ * Where a [Sighting] comes from. Its order is the order of trust for names and kinds (see [DeviceMerger]). [Roku],
+ * [FireTv], [WebOs] and [Panasonic] are a Miracast TV's own LAN announcement (TvPlatforms.kt): SSDP for the Roku, LG
+ * and Panasonic, mDNS for the Fire TV.
+ */
+enum class Source { GoogleCast, Samsung, AirPlay, Raop, Roku, FireTv, WebOs, Panasonic, Miracast }
 
 /** Power of a device as one source reports it. Only Samsung's `PowerState`, Cast's `isStandBy` and Miracast say it. */
 enum class Power { On, Standby, Unknown }
@@ -46,6 +51,8 @@ data class Sighting(
     val activity: Activity = Activity.Unknown,
     /** What plays when [activity] is busy, as the device names it (Cast `rs`: « YouTube »). */
     val activityText: String? = null,
+    /** The Miracast TV family its LAN announcement names (TvPlatforms.kt), null for every other source. */
+    val platform: TvPlatform? = null,
 )
 
 internal fun String.isIpv4(): Boolean {

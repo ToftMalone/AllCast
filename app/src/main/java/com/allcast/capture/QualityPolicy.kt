@@ -6,6 +6,7 @@ import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
 import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
+import com.allcast.model.VideoCodec
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -36,7 +37,7 @@ data class EncoderConfig(
 
 internal fun align(v: Double, to: Int): Int = ((v / to).roundToInt() * to).coerceAtLeast(to)
 
-/** What the phone's H.264 encoder takes (capture/VideoEncoder.kt reads it from MediaCodecInfo). */
+/** What the phone's H.264 (or HEVC) encoder takes (capture/VideoEncoder.kt reads it from MediaCodecInfo). */
 fun interface EncoderCaps {
     fun supports(width: Int, height: Int, fps: Int): Boolean
 
@@ -75,6 +76,11 @@ object QualityPolicy {
     /** The most « Max » sends: 4K lines, 60 frames per second (what receivers' panels show; AirPlay's own maximum). */
     const val MAX_LINES = 2160
     const val MAX_FPS = 60
+    /**
+     * HEVC's share of H.264's bits per pixel for the same picture (a guess for low-latency hardware HEVC on screen
+     * content, to be checked by eye and with the journal's measured kbit/s).
+     */
+    const val HEVC_BPP_FACTOR = 0.75
     /** The lowest frame rate the heat steps down to. */
     const val HEAT_MIN_FPS = 15
     private val STEPS = intArrayOf(1440, 1080, 720, 540)
@@ -167,7 +173,10 @@ object QualityPolicy {
         if (heat >= 1) fps = minOf(fps, maxOf(HEAT_MIN_FPS, fps / 2))
         if (heat >= 2) size = frame(sw, sh, request, minOf(size.first, size.second) * 2 / 3)
         val (w, h) = size
-        val bitrate = (w.toDouble() * h * fps * bitsPerPixel).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
+        // HEVC carries the same picture in fewer bits: below the receiver's cap, a quarter fewer (screen content at low
+        // latency gains less than film's 30 to 50 %); at the cap (« Max » above 1080 lines), the gain is picture quality.
+        val bpp = if (request.videoCodec == VideoCodec.Hevc) bitsPerPixel * HEVC_BPP_FACTOR else bitsPerPixel
+        val bitrate = (w.toDouble() * h * fps * bpp).roundToInt().coerceIn(MIN_BITRATE, maxOf(MIN_BITRATE, request.maxBitrate))
         return EncoderConfig(w, h, fps, bitrate, request.keyFrameIntervalS.coerceAtLeast(1), fit(sw, sh, w, h), capFps = heat >= 1)
     }
 

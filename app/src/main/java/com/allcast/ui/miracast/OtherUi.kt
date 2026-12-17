@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import com.allcast.ui.components.Hairline
 import com.allcast.ui.components.SectionCard
+import com.allcast.ui.components.Symbol
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
@@ -70,5 +71,32 @@ private fun StepRow(number: Int, text: String) {
     ) {
         NumberBadge(number)
         Text(text, Modifier.weight(1f), style = Txt.stepLabel.css, color = cs.onSurface)
+    }
+}
+
+/**
+ * Card of separate options (not steps to do in order): [NumberedStepsCard]'s look, each row with its own symbol in the
+ * 28 dp accent circle instead of a number.
+ */
+@Composable
+fun OptionsCard(header: String, options: List<Pair<String, String>>, modifier: Modifier = Modifier) {
+    val accent = AllcastTheme.accent
+    SectionCard(modifier, padding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 8.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).semantics { heading() }, contentAlignment = Alignment.CenterStart) {
+            Text(header, style = Txt.sectionHeader.css, color = accent.accent)
+        }
+        options.forEachIndexed { i, (icon, text) ->
+            if (i > 0) Hairline()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(accent.container), contentAlignment = Alignment.Center) {
+                    Symbol(icon, size = 18.dp, tint = accent.onContainer, description = null)
+                }
+                Text(text, Modifier.weight(1f), style = Txt.stepLabel.css, color = cs.onSurface)
+            }
+        }
     }
 }

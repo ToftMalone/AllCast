@@ -7,6 +7,7 @@ import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
 import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
+import com.allcast.model.VideoCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -308,5 +309,45 @@ class QualityPolicyTest {
         assertEquals(CodecProfileLevel.AVCLevel51, VideoEncoder.levelFor(2560, 1440, 60))
         assertEquals(CodecProfileLevel.AVCLevel51, VideoEncoder.levelFor(3840, 2160, 30))
         assertEquals(CodecProfileLevel.AVCLevel52, VideoEncoder.levelFor(3840, 2160, 60))
+    }
+
+    /** The phone's HEVC encoder takes 4K60 where its H.264 one stops at 4K30's pixel rate: « Max » follows the codec's caps. */
+    @Test fun hevcCapsReachFurtherThanH264s() {
+        val h264 = EncoderCaps { w, h, f -> minOf(w, h) <= 2160 && w.toLong() * h * f <= 3840L * 2160 * 30 }
+        val hevc = EncoderCaps { w, h, f -> minOf(w, h) <= 2160 && w.toLong() * h * f <= 3840L * 2160 * 60 }
+        val uhd = StreamRequest(maxWidth = 3840, maxHeight = 2160, maxFps = 60, maxBitrate = 20_000_000)
+        val a = QualityPolicy.config(1080, 2400, uhd, Quality.Max, 1080, h264)
+        assertEquals(Triple(2560, 1440, 60), Triple(a.width, a.height, a.fps))
+        val b = QualityPolicy.config(1080, 2400, uhd.copy(videoCodec = VideoCodec.Hevc), Quality.Max, 1080, hevc)
+        assertEquals(Triple(3840, 2160, 60), Triple(b.width, b.height, b.fps))
+        assertEquals(VideoMode(3840, 2160, 60), QualityPolicy.ceiling(1080, 2400, 1080, hevc, withMax = true))
+        assertEquals(VideoMode(2560, 1440, 60), QualityPolicy.ceiling(1080, 2400, 1080, h264, withMax = true))
+    }
+
+    /** HEVC takes a quarter fewer bits below the receiver's cap; at the cap (4K) the gain is picture quality, not fewer bits. */
+    @Test fun hevcBitrateIsLowerOnlyBelowTheCap() {
+        val r = StreamRequest(maxBitrate = 20_000_000)
+        val h264 = QualityPolicy.config(1080, 2400, r, Quality.High, 1080)
+        val hevc = QualityPolicy.config(1080, 2400, r.copy(videoCodec = VideoCodec.Hevc), Quality.High, 1080)
+        assertEquals(9_953_280, h264.bitrate)
+        assertEquals(7_464_960, hevc.bitrate)
+        assertEquals(h264.width to h264.height, hevc.width to hevc.height)
+        val uhd = StreamRequest(maxWidth = 3840, maxHeight = 2160, maxFps = 60, maxBitrate = 20_000_000)
+        val any = EncoderCaps { _, _, _ -> true }
+        assertEquals(20_000_000, QualityPolicy.config(1080, 2400, uhd, Quality.Max, 1080, any).bitrate)
+        assertEquals(20_000_000, QualityPolicy.config(1080, 2400, uhd.copy(videoCodec = VideoCodec.Hevc), Quality.Max, 1080, any).bitrate)
+        // Never below the floor.
+        val tiny = QualityPolicy.config(1080, 2400, StreamRequest(maxWidth = 640, maxHeight = 360, videoCodec = VideoCodec.Hevc), Quality.Auto, 1080)
+        assertTrue(tiny.bitrate >= QualityPolicy.MIN_BITRATE)
+    }
+
+    @Test fun hevcLevelFitsTheFrameAndItsRate() {
+        assertEquals(CodecProfileLevel.HEVCMainTierLevel4, VideoEncoder.hevcLevelFor(1920, 1080, 30))
+        assertEquals(CodecProfileLevel.HEVCMainTierLevel41, VideoEncoder.hevcLevelFor(1920, 1080, 60))
+        assertEquals(CodecProfileLevel.HEVCMainTierLevel5, VideoEncoder.hevcLevelFor(3840, 2160, 30))
+        assertEquals(CodecProfileLevel.HEVCMainTierLevel5, VideoEncoder.hevcLevelFor(2560, 1440, 60))
+        assertEquals(CodecProfileLevel.HEVCMainTierLevel51, VideoEncoder.hevcLevelFor(3840, 2160, 60))
+        assertEquals("5.1", VideoEncoder.levelName(CodecProfileLevel.HEVCMainTierLevel51))
+        assertEquals("5.1", VideoEncoder.levelName(CodecProfileLevel.HEVCHighTierLevel51))
     }
 }

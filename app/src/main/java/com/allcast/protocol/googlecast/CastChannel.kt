@@ -21,6 +21,8 @@ object Ns {
     const val RECEIVER = "urn:x-cast:com.google.cast.receiver"
     /** Cast Streaming control (OFFER / ANSWER), Open Screen `kCastWebrtcNamespace`. */
     const val WEBRTC = "urn:x-cast:com.google.cast.webrtc"
+    /** Device authentication (binary payloads, [DeviceAuth]). */
+    const val DEVICEAUTH = DeviceAuth.NAMESPACE
 }
 
 /** A message read from the receiver, with its JSON when the payload is one. */
@@ -39,6 +41,8 @@ class CastStreams(
     private val closer: Closeable,
     /** The SHA-256 of the receiver's TLS certificate (hex), null without TLS (tests). */
     val peerCertificate: String? = null,
+    /** The DER of the receiver's TLS certificate, as it came in the handshake: what deviceauth signs. Null without TLS. */
+    val peerCertificateDer: ByteArray? = null,
 ) : Closeable {
     override fun close() { runCatching { closer.close() } }
 }
@@ -151,7 +155,12 @@ class CastChannel(
 
     /** Writes one message now, on the calling thread (blocking). */
     fun sendNow(destination: String, namespace: String, payload: JsonObject) {
-        val frame = CastFraming.frame(CastMessage(senderId, destination, namespace, JsonOut.write(payload)))
+        sendNow(CastMessage(senderId, destination, namespace, JsonOut.write(payload)))
+    }
+
+    /** Writes one message now, on the calling thread (blocking). */
+    private fun sendNow(message: CastMessage) {
+        val frame = CastFraming.frame(message)
         synchronized(writeLock) {
             streams.output.write(frame)
             streams.output.flush()
@@ -160,9 +169,12 @@ class CastChannel(
 
     /** Writes one message on the IO dispatcher; false when the link is down. */
     suspend fun send(destination: String, namespace: String, payload: JsonObject): Boolean =
+        send(CastMessage(senderId, destination, namespace, JsonOut.write(payload)))
+
+    private suspend fun send(message: CastMessage): Boolean =
         withContext(Dispatchers.IO) {
             if (_state.value != State.Open) return@withContext false
-            runCatching { sendNow(destination, namespace, payload) }.onFailure { fail("write failed: ${it.message}") }.isSuccess
+            runCatching { sendNow(message) }.onFailure { fail("write failed: ${it.message}") }.isSuccess
         }
 
     /**
@@ -175,11 +187,22 @@ class CastChannel(
         payload: JsonObject,
         timeoutMs: Long = timing.requestTimeoutMs,
         predicate: (Inbound) -> Boolean,
-    ): Reply {
+    ): Reply = exchange(CastMessage(senderId, destination, namespace, JsonOut.write(payload)), timeoutMs, predicate)
+
+    /** As [exchange], with a binary payload (deviceauth). */
+    suspend fun exchangeBinary(
+        destination: String,
+        namespace: String,
+        payload: ByteArray,
+        timeoutMs: Long = timing.requestTimeoutMs,
+        predicate: (Inbound) -> Boolean,
+    ): Reply = exchange(CastMessage(senderId, destination, namespace, payloadBinary = payload), timeoutMs, predicate)
+
+    private suspend fun exchange(message: CastMessage, timeoutMs: Long, predicate: (Inbound) -> Boolean): Reply {
         val w = Waiter(predicate, CompletableDeferred())
         waiters += w
         try {
-            if (!send(destination, namespace, payload)) return Reply.Down
+            if (!send(message)) return Reply.Down
             val r = withTimeoutOrNull(timeoutMs) { runCatching { w.result.await() }.getOrNull() }
             return when {
                 r != null -> Reply.Got(r)

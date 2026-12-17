@@ -68,6 +68,13 @@ class CastJournal(
          * mDNS probes. Never the network's name nor any address.
          */
         NetworkCheck,
+        /**
+         * Discovery of the TVs that take the screen only over Miracast, from their own LAN announcement
+         * (discovery/TvPlatforms.kt): each SSDP reply or Fire TV record taken or refused and why, each description
+         * read or not, each Wi-Fi Direct peer joined to one by its name or not, and once per run whether this phone
+         * has a Miracast sender. Never an address.
+         */
+        LanTv,
     }
 
     /** [Ignored]: something discovery saw and left out on purpose (a Wi-Fi Direct peer that is not a screen). */
@@ -152,5 +159,6 @@ val CastError.code: String
         is CastError.CaptureFailed -> "CaptureFailed"
         is CastError.Failed -> "Failed"
         is CastError.ReceiverChanged -> "ReceiverChanged"
+        is CastError.NotAuthentic -> "NotAuthentic"
         is CastError.NotOnLan -> "NotOnLan"
     }

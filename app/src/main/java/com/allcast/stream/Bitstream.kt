@@ -519,7 +519,7 @@ object H264 {
         }
     }
 
-    private class BitReader(private val data: ByteArray) {
+    internal class BitReader(private val data: ByteArray) {
         var pos = 0
             private set
 
@@ -543,6 +543,293 @@ object H264 {
             val k = ue()
             return if (k and 1 == 1) (k + 1) / 2 else -(k / 2)
         }
+    }
+}
+
+/**
+ * HEVC (H.265, ITU-T H.265) helpers for the encoder's Annex-B output: NAL unit types (two-byte headers, the type in
+ * bits 1-6 of the first), the parameter sets (VPS, SPS, PPS), the SPS's fields, the RFC 6381 / ISO 14496-15 Annex E
+ * codec string, the level a size and rate need (H.265 table A.8), and AirPlay's `hvc1` sample entry (ISO 14496-15
+ * §8.3.3 `HEVCDecoderConfigurationRecord`). Written from the standards; Annex-B framing is [H264.forEachNal]'s.
+ */
+object H265 {
+    const val NAL_IDR_W_RADL = 19
+    const val NAL_IDR_N_LP = 20
+    const val NAL_CRA = 21
+    const val NAL_VPS = 32
+    const val NAL_SPS = 33
+    const val NAL_PPS = 34
+    const val NAL_AUD = 35
+
+    fun type(first: Byte): Int = (first.toInt() ushr 1) and 0x3F
+
+    fun type(nal: ByteArray): Int = if (nal.isEmpty()) -1 else type(nal[0])
+
+    /** A picture a decoder can start from: IDR (19, 20) or CRA (21); BLA (16-18) too. */
+    fun isKey(type: Int): Boolean = type in 16..21
+
+    /** Slices (VCL units): types 0 to 31. */
+    private fun isSlice(type: Int) = type in 0..31
+
+    /** [head]'s bits: the access unit's first slice starts a clean picture; a VPS or SPS comes before it. */
+    const val HEAD_KEY = 1
+    const val HEAD_PARAMETERS = 2
+
+    /** What the Annex-B access unit in [buf] (from [off], [len] bytes) starts with, read in place up to its first slice. */
+    fun head(buf: java.nio.ByteBuffer, off: Int, len: Int): Int {
+        var bits = 0
+        var i = off
+        val end = off + len
+        while (i + 3 < end) {
+            if (buf.get(i).toInt() == 0 && buf.get(i + 1).toInt() == 0 && buf.get(i + 2).toInt() == 1) {
+                val t = type(buf.get(i + 3))
+                if (t == NAL_VPS || t == NAL_SPS) bits = bits or HEAD_PARAMETERS
+                if (isSlice(t)) return if (isKey(t)) bits or HEAD_KEY else bits
+                i += 3
+            } else {
+                i++
+            }
+        }
+        return bits
+    }
+
+    /** The parameter sets of [annexB] (each null when absent) that come before its first slice. */
+    data class ParameterSets(val vps: ByteArray?, val sps: ByteArray?, val pps: ByteArray?)
+
+    fun leadingParameterSets(annexB: ByteArray): ParameterSets {
+        var vps: ByteArray? = null
+        var sps: ByteArray? = null
+        var pps: ByteArray? = null
+        H264.forEachNal(annexB) { s, e ->
+            when (type(annexB[s])) {
+                NAL_VPS -> vps = annexB.copyOfRange(s, e)
+                NAL_SPS -> sps = annexB.copyOfRange(s, e)
+                NAL_PPS -> pps = annexB.copyOfRange(s, e)
+                in 0..31 -> return ParameterSets(vps, sps, pps)
+            }
+        }
+        return ParameterSets(vps, sps, pps)
+    }
+
+    /** Writes [vps], [sps] and [pps] at the start of [out], each after a 4-byte start code; returns where the rest goes. */
+    fun putParameterSets(vps: ByteArray, sps: ByteArray, pps: ByteArray, out: ByteArray): Int {
+        var p = 0
+        for (nal in arrayOf(vps, sps, pps)) {
+            H264.START_CODE.copyInto(out, p)
+            nal.copyInto(out, p + 4)
+            p += 4 + nal.size
+        }
+        return p
+    }
+
+    /** The units an AirPlay picture leaves out (they go in the codec packet's `hvcC`): VPS, SPS, PPS and AUD. */
+    private fun skipped(type: Int) = type in NAL_VPS..NAL_AUD
+
+    /** The size of [annexB] with 4-byte lengths instead of start codes, VPS, SPS, PPS and AUD left out. */
+    fun lengthPrefixedSize(annexB: ByteArray): Int {
+        var size = 0
+        H264.forEachNal(annexB) { s, e -> if (!skipped(type(annexB[s]))) size += 4 + e - s }
+        return size
+    }
+
+    /** Writes [annexB] with 4-byte lengths into [out] at [off] (the size [lengthPrefixedSize] gives); the end. */
+    fun writeLengthPrefixed(annexB: ByteArray, out: ByteArray, off: Int): Int {
+        var p = off
+        H264.forEachNal(annexB) { s, e ->
+            if (!skipped(type(annexB[s]))) {
+                val l = e - s
+                out[p] = (l ushr 24).toByte(); out[p + 1] = (l ushr 16).toByte(); out[p + 2] = (l ushr 8).toByte(); out[p + 3] = l.toByte()
+                System.arraycopy(annexB, s, out, p + 4, l)
+                p += 4 + l
+            }
+        }
+        return p
+    }
+
+    /** The SPS fields Allcast reads: its profile, tier and level, the picture's size, and how many frames it reorders. */
+    data class Sps(
+        val profileSpace: Int,
+        val highTier: Boolean,
+        val profileIdc: Int,
+        /** general_profile_compatibility_flag[0..31], flag 0 in the top bit. */
+        val compatibility: Int,
+        /** The 48 constraint bits (progressive_source_flag first), 6 bytes. */
+        val constraints: ByteArray,
+        val levelIdc: Int,
+        val maxSubLayersMinus1: Int,
+        val temporalIdNesting: Boolean,
+        val chromaFormatIdc: Int,
+        val bitDepthLumaMinus8: Int,
+        val bitDepthChromaMinus8: Int,
+        /** The picture's size, the conformance window taken off. */
+        val width: Int,
+        val height: Int,
+        /** sps_max_num_reorder_pics of the highest sub-layer: 0 when every frame is shown as it is decoded. */
+        val maxNumReorderPics: Int?,
+    )
+
+    /** Parses an SPS NAL (without start code); null when it is not one or is cut short. */
+    fun parseSps(sps: ByteArray): Sps? = runCatching {
+        if (sps.size < 15 || type(sps) != NAL_SPS) return null
+        val rbsp = H264.unescape(sps.copyOfRange(2, sps.size))
+        if (rbsp.size < 13) return null
+        val r = H264.BitReader(rbsp)
+        r.bits(4) // sps_video_parameter_set_id
+        val maxSub = r.bits(3)
+        val nesting = r.bits(1) == 1
+        val space = r.bits(2)
+        val tier = r.bits(1) == 1
+        val profile = r.bits(5)
+        val compat = (r.bits(16) shl 16) or r.bits(16)
+        val constraints = ByteArray(6) { r.bits(8).toByte() }
+        val level = r.bits(8)
+        val profilePresent = BooleanArray(maxSub)
+        val levelPresent = BooleanArray(maxSub)
+        for (i in 0 until maxSub) { profilePresent[i] = r.bits(1) == 1; levelPresent[i] = r.bits(1) == 1 }
+        if (maxSub > 0) for (i in maxSub until 8) r.bits(2)
+        for (i in 0 until maxSub) {
+            if (profilePresent[i]) { r.bits(32); r.bits(32); r.bits(24) }
+            if (levelPresent[i]) r.bits(8)
+        }
+        r.ue() // sps_seq_parameter_set_id
+        val chroma = r.ue()
+        if (chroma > 3) return null
+        val separate = chroma == 3 && r.bits(1) == 1
+        var w = r.ue()
+        var h = r.ue()
+        if (r.bits(1) == 1) {
+            val subW = if (!separate && chroma in 1..2) 2 else 1
+            val subH = if (!separate && chroma == 1) 2 else 1
+            val l = r.ue(); val ri = r.ue(); val t = r.ue(); val b = r.ue()
+            w -= (l + ri) * subW
+            h -= (t + b) * subH
+        }
+        val lumaDepth = r.ue()
+        val chromaDepth = r.ue()
+        if (w <= 0 || h <= 0 || lumaDepth > 7 || chromaDepth > 7) return null
+        val reorder = runCatching {
+            r.ue() // log2_max_pic_order_cnt_lsb_minus4
+            val all = r.bits(1) == 1
+            var last = 0
+            for (i in (if (all) 0 else maxSub)..maxSub) {
+                r.ue() // sps_max_dec_pic_buffering_minus1
+                last = r.ue()
+                r.ue() // sps_max_latency_increase_plus1
+            }
+            last
+        }.getOrNull()
+        Sps(space, tier, profile, compat, constraints, level, maxSub, nesting, chroma, lumaDepth, chromaDepth, w, h, reorder)
+    }.getOrNull()
+
+    /**
+     * `hev1.…` (RFC 6381 with ISO 14496-15 Annex E) from an SPS: profile space and profile, the compatibility flags in
+     * reverse bit order (hex), the tier and level, then the constraint bytes in hex (trailing zero bytes left out).
+     * Main 4.0 progressive: `hev1.1.6.L120.B0`.
+     */
+    fun codecString(sps: ByteArray): String {
+        val p = parseSps(sps) ?: return "hev1.1.6.L120.B0"
+        val space = if (p.profileSpace == 0) "" else ('A' + p.profileSpace - 1).toString()
+        val compat = Integer.toHexString(Integer.reverse(p.compatibility)).uppercase()
+        val bytes = p.constraints.map { it.toInt() and 0xFF }.dropLastWhile { it == 0 }
+        val tail = bytes.joinToString("") { ".%X".format(it) }
+        return "hev1.$space${p.profileIdc}.$compat.${if (p.highTier) "H" else "L"}${p.levelIdc}$tail"
+    }
+
+    /**
+     * The general_level_idc (30 × the level) a Main-tier [width] × [height] frame at [fps] needs (H.265 table A.8:
+     * MaxLumaPs, MaxLumaSr, and each side at most √(8 × MaxLumaPs)): 1080p30 120 (4.0), 1080p60 123 (4.1), 1440p60 and
+     * 2160p30 150 (5.0), 2160p60 153 (5.1).
+     */
+    fun levelIdc(width: Int, height: Int, fps: Int): Int {
+        val ps = width.toLong() * height
+        val sr = ps * fps
+        val side = maxOf(width, height).toLong()
+        for ((idc, maxPs, maxSr) in LEVELS) {
+            if (ps <= maxPs && sr <= maxSr && side * side <= 8 * maxPs) return idc
+        }
+        return LEVELS.last().first
+    }
+
+    /** level_idc, MaxLumaPs, MaxLumaSr (H.265 table A.8, Main tier), from level 3.1 up. */
+    private val LEVELS = listOf(
+        Triple(93, 983_040L, 33_177_600L),
+        Triple(120, 2_228_224L, 66_846_720L),
+        Triple(123, 2_228_224L, 133_693_440L),
+        Triple(150, 8_912_896L, 267_386_880L),
+        Triple(153, 8_912_896L, 534_773_760L),
+        Triple(156, 8_912_896L, 1_069_547_520L),
+        Triple(180, 35_651_584L, 1_069_547_520L),
+        Triple(183, 35_651_584L, 2_139_095_040L),
+        Triple(186, 35_651_584L, 4_278_190_080L),
+    )
+
+    /**
+     * The `codecParameter` of a Cast Streaming OFFER's HEVC stream, as Chrome writes it (Main profile, Main tier,
+     * progressive): `hev1.1.6.L{level}.B0`. Never `hvc1…`: Open Screen's receiver rejects the whole OFFER for it
+     * (offer_messages.cc `CodecParameterIsValid` wants `hev1`).
+     */
+    fun offerCodecParameter(width: Int, height: Int, fps: Int): String = "hev1.1.6.L${levelIdc(width, height, fps)}.B0"
+
+    /**
+     * The `HEVCDecoderConfigurationRecord` (ISO 14496-15 §8.3.3.1.2) of [vps], [sps] and [pps]: profile, tier and level
+     * from the SPS, 4-byte NAL lengths, one array per parameter set. Null when the SPS does not parse.
+     */
+    fun hvcC(vps: ByteArray, sps: ByteArray, pps: ByteArray): ByteArray? {
+        val p = parseSps(sps) ?: return null
+        if (type(vps) != NAL_VPS || type(pps) != NAL_PPS) return null
+        val out = ByteArrayOutputStream()
+        out.write(1)
+        out.write((p.profileSpace shl 6) or ((if (p.highTier) 1 else 0) shl 5) or p.profileIdc)
+        for (k in 3 downTo 0) out.write((p.compatibility ushr (8 * k)) and 0xFF)
+        out.write(p.constraints)
+        out.write(p.levelIdc)
+        out.write(0xF0); out.write(0x00) // reserved, min_spatial_segmentation_idc 0
+        out.write(0xFC) // reserved, parallelismType 0 (unknown)
+        out.write(0xFC or p.chromaFormatIdc)
+        out.write(0xF8 or p.bitDepthLumaMinus8)
+        out.write(0xF8 or p.bitDepthChromaMinus8)
+        out.write(0); out.write(0) // avgFrameRate unknown
+        // constantFrameRate 0, numTemporalLayers, temporalIdNested, lengthSizeMinusOne 3.
+        out.write(((p.maxSubLayersMinus1 + 1) shl 3) or ((if (p.temporalIdNesting) 1 else 0) shl 2) or 3)
+        out.write(3)
+        for ((t, nal) in listOf(NAL_VPS to vps, NAL_SPS to sps, NAL_PPS to pps)) {
+            if (nal.size > 0xFFFF) return null
+            out.write(0x80 or t) // array_completeness 1
+            out.write(0); out.write(1)
+            out.write(nal.size ushr 8); out.write(nal.size and 0xFF)
+            out.write(nal)
+        }
+        return out.toByteArray()
+    }
+
+    /** Size of the ISO `VisualSampleEntry` fields before its boxes. */
+    const val VISUAL_SAMPLE_ENTRY = 86
+
+    /**
+     * An ISO `hvc1` VisualSampleEntry (ISO 14496-12 §12.1.3) holding the `hvcC` box of [vps], [sps] and [pps]: what
+     * an AirPlay codec packet for HEVC carries (UxPlay `raop_rtp_mirror.c` reads `hvc1` at its offset 4 and the VPS
+     * array at 0x75). Null when the parameter sets do not parse.
+     */
+    fun sampleEntry(vps: ByteArray, sps: ByteArray, pps: ByteArray): ByteArray? {
+        val p = parseSps(sps) ?: return null
+        val record = hvcC(vps, sps, pps) ?: return null
+        val out = ByteArray(VISUAL_SAMPLE_ENTRY + 8 + record.size)
+        fun u16(off: Int, v: Int) { out[off] = (v ushr 8).toByte(); out[off + 1] = v.toByte() }
+        fun u32(off: Int, v: Int) { u16(off, v ushr 16); u16(off + 2, v) }
+        u32(0, out.size)
+        "hvc1".toByteArray(Charsets.US_ASCII).copyInto(out, 4)
+        u16(14, 1) // data_reference_index
+        u16(32, p.width)
+        u16(34, p.height)
+        u32(36, 0x00480000) // 72 dpi
+        u32(40, 0x00480000)
+        u16(48, 1) // frame_count
+        u16(82, 0x0018) // depth
+        u16(84, 0xFFFF) // pre_defined -1
+        u32(VISUAL_SAMPLE_ENTRY, 8 + record.size)
+        "hvcC".toByteArray(Charsets.US_ASCII).copyInto(out, VISUAL_SAMPLE_ENTRY + 4)
+        record.copyInto(out, VISUAL_SAMPLE_ENTRY + 8)
+        return out
     }
 }
 

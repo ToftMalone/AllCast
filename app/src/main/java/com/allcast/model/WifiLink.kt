@@ -32,6 +32,16 @@ data class WifiLink(
 
     val standardName: WifiStandard? get() = standardOf(standard, band)
 
+    /**
+     * Whether the weak-link tip shows after this reading, given whether it showed before ([wasWeak]): it shows at
+     * [WEAK_RSSI] and goes only once back at [STRONG_AGAIN_RSSI] (no blinking around −67).
+     */
+    fun weakAfter(wasWeak: Boolean): Boolean = when {
+        weak -> true
+        rssiDbm >= STRONG_AGAIN_RSSI -> false
+        else -> wasWeak
+    }
+
     companion object {
         /** All Radio Tools' WifiAdvisor.ROAM_WEAK_RSSI. */
         const val WEAK_RSSI = -67

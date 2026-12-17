@@ -1,5 +1,6 @@
 package com.allcast.capture
 
+import com.allcast.model.VideoCodec
 import java.io.Closeable
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,7 +26,8 @@ enum class AudioCodec {
 
 /**
  * One encoded frame on the [FrameBus].
- * - Video: one H.264 access unit in Annex-B (start codes). A key frame (IDR) always begins with its SPS and PPS.
+ * - Video: one H.264 access unit in Annex-B (start codes). A key frame (IDR) always begins with its SPS and PPS. In an
+ *   HEVC stream ([VideoFormat.codec]), one HEVC access unit, a key frame (IDR or CRA) beginning with its VPS, SPS, PPS.
  * - Audio: one raw AAC frame (1024 samples), or a block of PCM ([AudioCodec.Pcm16]).
  * [ptsUs] is on the CLOCK_MONOTONIC base (System.nanoTime / 1000), shared by both tracks. [generation] changes
  * when the encoder restarts with a new format (rotation, quality): consumers then re-read [FrameBus.video].
@@ -48,13 +50,20 @@ data class VideoFormat(
     val sps: ByteArray,
     val pps: ByteArray,
     val generation: Int = 0,
+    /** The codec of the access units: H.264 unless the receiver took HEVC ([com.allcast.cast.StreamRequest.videoCodec]). */
+    val codec: VideoCodec = VideoCodec.H264,
+    /** HEVC's video parameter set (without start code), null for H.264. */
+    val vps: ByteArray? = null,
 ) {
-    /** RFC 6381 codec string from the SPS (`avc1.640028` for High 4.0). */
-    val codecString: String get() = com.allcast.stream.H264.codecString(sps)
+    /** RFC 6381 codec string from the SPS (`avc1.640028` for High 4.0, `hev1.1.6.L120.B0` for HEVC Main 4.0). */
+    val codecString: String get() = when (codec) {
+        VideoCodec.H264 -> com.allcast.stream.H264.codecString(sps)
+        VideoCodec.Hevc -> com.allcast.stream.H265.codecString(sps)
+    }
 
     override fun equals(other: Any?) = other is VideoFormat && width == other.width && height == other.height &&
         fps == other.fps && bitrate == other.bitrate && sps.contentEquals(other.sps) && pps.contentEquals(other.pps) &&
-        generation == other.generation
+        generation == other.generation && codec == other.codec && (vps contentEquals other.vps)
 
     override fun hashCode() = (width * 31 + height) * 31 + generation
 }

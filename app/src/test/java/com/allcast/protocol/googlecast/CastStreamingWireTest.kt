@@ -269,4 +269,58 @@ class CastStreamingWireTest {
         assertEquals(CastStreaming.AnswerResult.Invalid, CastStreaming.parseAnswer(parseJsonObject("""{"type":"ANSWER","result":"ok","answer":{"udpPort":5,"sendIndexes":[0,1],"ssrcs":[1]}}""")!!))
         assertNotNull(CastStreaming.hex(byteArrayOf(0, 15, -1)).takeIf { it == "000fff" })
     }
+
+    /**
+     * HEVC next to H.264, as Chrome's multi-codec OFFER: a second video stream after the H.264 one, codec `hevc`, the
+     * same payload type, its own SSRC and keys, a `codecParameter` `hev1.…` (never `hvc1`, which Open Screen refuses).
+     * The H.264 stream is written exactly as in an OFFER without HEVC (no codecParameter).
+     */
+    @Test fun offersHevcNextToH264() {
+        val plain = CastStreaming.offer(3, 3840, 2160, 60, 20_000_000, audio = true)
+        val offer = CastStreaming.offer(3, 3840, 2160, 60, 20_000_000, audio = true, hevc = com.allcast.cast.VideoMode(3840, 2160, 60))
+        val json = parseJsonObject(JsonOut.write(offer.toJson()))!!
+        val streams = json.obj("offer")!!.objects("supportedStreams")
+        assertEquals(listOf("aac", "h264", "hevc"), streams.map { it.str("codecName") })
+        assertEquals(listOf(0, 1, 2), streams.map { it.int("index") })
+        val (h264, hevc) = streams[1] to streams[2]
+        assertEquals("video_source", hevc.str("type"))
+        assertEquals(h264.int("rtpPayloadType"), hevc.int("rtpPayloadType"))
+        assertTrue(h264.long("ssrc") != hevc.long("ssrc"))
+        assertTrue(hevc.long("ssrc")!! in 50_001..100_000)
+        assertTrue(h264.str("aesKey") != hevc.str("aesKey") && h264.str("aesIvMask") != hevc.str("aesIvMask"))
+        assertEquals("hev1.1.6.L153.B0", hevc.str("codecParameter"))
+        assertTrue(hevc.str("codecParameter")!!.startsWith("hev1"))
+        assertEquals("60000/1000", hevc.str("maxFrameRate"))
+        assertEquals(listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720), hevc.objects("resolutions").map { it.int("width")!! to it.int("height")!! })
+        assertNull(h264.str("codecParameter"))
+        // The H.264 and audio streams as without HEVC: the same keys in the same order, the same values but the random ones.
+        val before = parseJsonObject(JsonOut.write(plain.toJson()))!!.obj("offer")!!.objects("supportedStreams")
+        val random = setOf("ssrc", "aesKey", "aesIvMask")
+        for (i in 0..1) {
+            assertEquals(before[i].keys.toList(), streams[i].keys.toList())
+            assertEquals(before[i].filterKeys { it !in random }, streams[i].filterKeys { it !in random })
+        }
+        assertEquals(2, before.size)
+        assertNull(plain.hevc)
+        assertEquals(com.allcast.model.VideoCodec.Hevc, offer.hevc!!.videoCodec)
+        assertEquals(com.allcast.model.VideoCodec.H264, offer.video!!.videoCodec)
+    }
+
+    @Test fun theAnswersSendIndexesSayWhichVideoStream() {
+        val offer = CastStreaming.offer(3, 3840, 2160, 60, 20_000_000, audio = true, hevc = com.allcast.cast.VideoMode(3840, 2160, 60))
+        fun answer(vararg indexes: Int) = CastStreaming.Answer(9, indexes.associateWith { 7L }, null)
+        assertEquals("hevc", offer.selectedVideo(answer(0, 2))!!.codecName)
+        assertEquals("h264", offer.selectedVideo(answer(0, 1))!!.codecName)
+        // A receiver naming both video streams gets H.264, the one every receiver decodes.
+        assertEquals("h264", offer.selectedVideo(answer(0, 1, 2))!!.codecName)
+        assertNull(offer.selectedVideo(answer(0)))
+        // The ANSWER's video limits may name their codec.
+        val ok = parseJsonObject(
+            """{"type":"ANSWER","seqNum":3,"result":"ok","answer":{"udpPort":5,"sendIndexes":[0,2],"ssrcs":[1,2],
+               "constraints":{"video":{"codecName":"hevc","maxDimensions":{"width":3840,"height":2160,"frameRate":60}}}}}"""
+        )!!
+        val a = (CastStreaming.parseAnswer(ok) as CastStreaming.AnswerResult.Accepted).answer
+        assertEquals("hevc", a.constraints!!.videoCodecName)
+        assertEquals("hevc", offer.selectedVideo(a)!!.codecName)
+    }
 }

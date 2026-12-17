@@ -85,4 +85,5 @@
     <string name="home_check_ok_title">Your Wi-Fi looks fine</string>
     <string name="home_check_ok_body">Other devices answer on this Wi-Fi. The TV may be off or in deep standby (turn it on with its remote), on another Wi-Fi, or have its casting feature turned off.</string>
 
+    <string name="home_device_open_mirroring">open mirroring on the TV</string>
 </resources>

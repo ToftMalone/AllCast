@@ -406,8 +406,14 @@ object Mdns {
     val AirPlay = DnsName.of("_airplay._tcp.local")
     val Raop = DnsName.of("_raop._tcp.local")
 
+    /**
+     * Amazon's WhisperPlay, which Fire TV devices announce (community captures, no Amazon document): only to list a
+     * Fire TV whose Miracast receiver is closed (TvPlatforms.fireTv); Allcast never talks to it.
+     */
+    val FireTv = DnsName.of("_amzn-wplay._tcp.local")
+
     /** The service types Allcast browses. */
-    val ServiceTypes = listOf(GoogleCast, AirPlay, Raop)
+    val ServiceTypes = listOf(GoogleCast, AirPlay, Raop, FireTv)
 
     /**
      * DNS-SD's service type enumeration (RFC 6763 §9): every responder that advertises any service answers it. Asked

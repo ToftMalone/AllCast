@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -417,11 +418,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** The journal as text, for the clipboard, under a line naming the app's version and the phone. */
-    fun journalText(): String = g.cast.journal.text(
-        "Allcast ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · " +
-            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
-    )
+    /** Whether this phone has a Miracast sender ([com.allcast.ui.miracast.PhoneMiracast]); read once, then kept in memory. */
+    private var phoneMiracast: com.allcast.ui.miracast.PhoneMiracast? = null
+
+    /**
+     * Whether this phone can send its screen over Miracast (the Miracast page's wording), read on first use and
+     * written once to the technical journal with what it was read from, so that a wrong « this phone can't » can be
+     * traced on a real phone.
+     */
+    fun phoneMiracast(): com.allcast.ui.miracast.PhoneMiracast {
+        phoneMiracast?.let { return it }
+        val (value, detail) = com.allcast.ui.miracast.readPhoneMiracast(getApplication())
+        phoneMiracast = value
+        g.cast.journal.record(
+            "Phone", Protocol.Miracast, com.allcast.cast.CastJournal.Step.LanTv,
+            if (value == com.allcast.ui.miracast.PhoneMiracast.None) com.allcast.cast.CastJournal.Outcome.Ignored else com.allcast.cast.CastJournal.Outcome.Ok,
+            detail = "Miracast sender: ${value.name} ($detail)",
+        )
+        return value
+    }
+
+    /**
+     * The cause of Allcast's last crash (an earlier run), shown at the top of the journal until the user clears it;
+     * null when none. Kept on this phone only (CrashLog), never sent.
+     */
+    val lastCrash: StateFlow<com.allcast.cast.CrashLog.Crash?> get() = g.crashLog.last
+
+    /** The journal's « Effacer » of the last crash: the file is deleted. */
+    fun clearCrash() = g.crashLog.clear()
+
+    /**
+     * The journal as text, for the clipboard, under a line naming the app's version and the phone: the last crash
+     * first when there is one, then the casting core's steps.
+     */
+    fun journalText(): String {
+        val header = "Allcast ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · " +
+            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+        val crash = g.crashLog.last.value ?: return g.cast.journal.text(header)
+        return listOf(header, crash.text(), g.cast.journal.text()).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
 
     // No Wi-Fi Direct scan while something is cast: it would take the radio off the Wi-Fi channel. (After the flows it
     // reads, which are declared above.)
@@ -462,6 +497,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // The phone's Wi-Fi link before a cast (the device page's « Wi-Fi faible » warning): read every 2 s while that page
+    // is seen, from the Wi-Fi that reaches the device through the protocol it would start with; nothing kept, nothing
+    // in the journal. Its own reading, so the session page's and this one never stop each other mid-transition.
+
+    private val _castWifi = MutableStateFlow<com.allcast.model.WifiLink?>(null)
+    val castWifi: StateFlow<com.allcast.model.WifiLink?> = _castWifi.asStateFlow()
+    private var castWifiJob: kotlinx.coroutines.Job? = null
+
+    /** The page whose reading runs ([watchWifiBeforeCast]'s token), and the device it reads towards. */
+    private var castWifiWatcher: Any? = null
+    private var castWifiDevice: String? = null
+
+    /**
+     * Starts reading the Wi-Fi link towards the device [deviceId] (in place of any reading running) and returns the
+     * token that stops it ([stopWifiBeforeCast]). A reading towards another device starts from no link.
+     */
+    fun watchWifiBeforeCast(deviceId: String): Any {
+        val token = Any()
+        if (wifiLinkSeeded) return token
+        castWifiJob?.cancel()
+        castWifiWatcher = token
+        if (castWifiDevice != deviceId) _castWifi.value = null
+        castWifiDevice = deviceId
+        castWifiJob = viewModelScope.launch {
+            while (true) {
+                val host = device(deviceId)?.let { d ->
+                    val protocol = chosen(d)?.protocol ?: d.primary
+                    d.endpoint(protocol)?.host?.takeIf { it.isNotEmpty() }
+                }
+                _castWifi.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { g.wifiLink.read(host) }.getOrNull()
+                }
+                kotlinx.coroutines.delay(WIFI_LINK_POLL_MS)
+            }
+        }
+        return token
+    }
+
+    /**
+     * Stops the reading [token] started, and forgets the link; nothing when another page's reading has replaced it since
+     * (a device page leaving while the next one is already shown must not stop that one's).
+     */
+    fun stopWifiBeforeCast(token: Any) {
+        if (wifiLinkSeeded || castWifiWatcher !== token) return
+        castWifiJob?.cancel()
+        castWifiJob = null
+        castWifiWatcher = null
+        castWifiDevice = null
+        _castWifi.value = null
+    }
+
     // Test seam: the screenshot tests put the view model in the mockups' states with these. No screen calls them.
 
     /** Replaces what discovery reports with [devices] (ranked as discovery's would be) and [discovery], for good. */
@@ -478,12 +564,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @VisibleForTesting
     internal fun seedSession(session: ScreenSession?, preview: Bitmap? = null) = cast.seedSession(session, preview)
 
-    /** Shows [link] as the phone's Wi-Fi link, for good (no reading). */
+    /** Shows [link] as the phone's Wi-Fi link, for good (no reading), on the session page and before a cast. */
     @VisibleForTesting
     internal fun seedWifiLink(link: com.allcast.model.WifiLink?) {
         wifiLinkSeeded = true
         wifiLinkJob?.cancel()
+        castWifiJob?.cancel()
         _wifiLink.value = link
+        _castWifi.value = link
     }
 
     /** A protocol waiting for a code on [request]'s device (its attempt past the first: the code before was wrong). */
@@ -492,4 +580,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     @VisibleForTesting
     internal fun seedJournal(entries: List<com.allcast.cast.CastJournal.Entry>) = cast.seedJournal(entries)
+
+    /** Takes [value] as this phone's Miracast sender, without reading the phone. */
+    @VisibleForTesting
+    internal fun seedPhoneMiracast(value: com.allcast.ui.miracast.PhoneMiracast) { phoneMiracast = value }
+
+    @VisibleForTesting
+    internal fun seedCrash(crash: com.allcast.cast.CrashLog.Crash?) = g.crashLog.seed(crash)
+
+    /** Shows [message] in the snackbar as the casting core would, once the shell listens. */
+    @VisibleForTesting
+    internal fun seedNotice(message: Int) {
+        viewModelScope.launch {
+            _notices.subscriptionCount.first { it > 0 }
+            _notices.emit(message)
+        }
+    }
 }

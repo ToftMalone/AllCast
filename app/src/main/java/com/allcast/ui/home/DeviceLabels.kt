@@ -59,10 +59,19 @@ fun deviceStateText(device: Device): String? {
 }
 
 /**
- * The line under a device's name on its home card: its state (« prête », « en veille »), null when the device says
- * nothing of it. Never its protocol: the user picks a device; its protocols show once it is selected (HomeCards.kt).
+ * The line under a device's name on its home card: its state (« prête », « en veille »), else for a Miracast TV
+ * whose receiver is closed what to do (« ouvrez la duplication sur la TV », [closedReceiver]), null when the device
+ * says nothing of it. Never its protocol: the user picks a device; its protocols show once it is selected (HomeCards.kt).
  */
 fun deviceSubtitle(device: Device): String? = deviceStateText(device)
+    ?: if (closedReceiver(device)) S(R.string.home_device_open_mirroring) else null
+
+/**
+ * A TV that takes the screen only over Miracast, found from its own LAN announcement, whose receiver must be opened on
+ * the TV and is not seen listening yet (a Fire TV, an LG, a Panasonic; never a Roku, whose receiver always listens).
+ */
+fun closedReceiver(device: Device): Boolean =
+    device.mirrorsThroughSystem && device.platform?.openStep != null && !device.receiverListening
 
 /**
  * The line under a device's name on its home card and in the search results, in lower case: the cast when [casting]

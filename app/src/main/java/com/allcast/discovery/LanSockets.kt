@@ -19,7 +19,9 @@ import kotlin.concurrent.thread
  * - an mDNS listener on 5353 joined to the group (SO_REUSEADDR, next to the system's own socket): announcements, TXT
  *   updates, goodbyes and the replies some responders only multicast;
  * - for an AirPlay probe, an mDNS query sent from the query socket straight to a TV's 5353, and `GET /info` on a TCP
- *   socket from [tcp] (bound to the Wi-Fi network like the others).
+ *   socket from [tcp] (bound to the Wi-Fi network like the others);
+ * - SSDP searches for Miracast TVs ([Ssdp]) from another ephemeral port to 239.255.255.250:1900, TTL 1 (the link
+ *   only); their unicast replies come back to it. Nothing listens on 1900.
  * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. The
  * listener needs the multicast lock (held by DeviceDiscovery while this runs); one that cannot open is left out, the
  * others still work. Each socket has its own receive thread, which ends when [close] closes the socket.
@@ -39,6 +41,8 @@ class LanSockets private constructor(
     private val sockets = ArrayList<DatagramSocket>()
     @Volatile private var closed = false
     private var mdnsQuery: MulticastSocket? = null
+    private var ssdpQuery: MulticastSocket? = null
+    private val ssdpGroup = InetSocketAddress(InetAddress.getByName(Ssdp.GROUP), Ssdp.PORT)
 
     /**
      * A socket could not be bound to the Wi-Fi network (`Network.bindSocket` refused): what a VPN that allows no local
@@ -63,6 +67,19 @@ class LanSockets private constructor(
         own = runCatching { iface?.inetAddresses?.toList()?.mapNotNull { it.hostAddress }?.toSet() }.getOrNull().orEmpty()
         mdnsQuery = sender(ttl = 255, bind)?.also { s -> receive(s, "mdns-q") { p -> mdns(p, legacyUnicast = true) } }
         listener(Mdns.PORT, mdnsGroup, bind)?.let { s -> receive(s, "mdns-l") { p -> mdns(p, legacyUnicast = false) } }
+        // TTL 1: a search never crosses a router (UDA suggests 2; the TVs Allcast looks for are on the phone's link).
+        ssdpQuery = sender(ttl = 1, bind)?.also { s -> receive(s, "ssdp") { p -> ssdp(p) } }
+    }
+
+    /**
+     * An SSDP reply: only from an IPv4 address of the Wi-Fi's link ([receive] dropped the rest), never from the phone
+     * itself (another app posing as a TV).
+     */
+    private fun ssdp(p: DatagramPacket) {
+        val a = p.address as? java.net.Inet4Address ?: return
+        val from = a.hostAddress ?: return
+        if (from in own || isOwn(a, from)) return
+        sink.onSsdp(p.data, p.length, from)
     }
 
     /**
@@ -169,6 +186,10 @@ class LanSockets private constructor(
 
     override fun sendMdns(packet: ByteArray) {
         mdnsQuery?.send(DatagramPacket(packet, packet.size, mdnsGroup))
+    }
+
+    override fun sendSsdp(packet: ByteArray) {
+        ssdpQuery?.send(DatagramPacket(packet, packet.size, ssdpGroup))
     }
 
     override fun sendMdnsTo(ip: String, packet: ByteArray) {

@@ -24,6 +24,9 @@ interface LanSink {
      * may be taken (on the Wi-Fi network's link, not the phone's own).
      */
     fun onMdns(data: ByteArray, length: Int, legacyUnicast: Boolean, from: String? = null, announced: (String) -> Boolean = { true })
+
+    /** A datagram that came to the SSDP search socket from [from], an IPv4 address of the Wi-Fi's link ([Ssdp]). */
+    fun onSsdp(data: ByteArray, length: Int, from: String) {}
 }
 
 /**
@@ -37,6 +40,8 @@ interface LanLink {
     fun httpGet(url: String): String?
     /** One mDNS datagram straight to [ip]:5353 (RFC 6762 §5.5), from the query socket: its replies come back to it. */
     fun sendMdnsTo(ip: String, packet: ByteArray) {}
+    /** One SSDP M-SEARCH to 239.255.255.250:1900 from the search socket ([Ssdp]): its replies come back to it. */
+    fun sendSsdp(packet: ByteArray) {}
     /** `GET /info` of an AirPlay receiver at [ip]:[port]: the body (a plist), null when nothing answers with a 200. */
     fun airplayInfo(ip: String, port: Int = 7000): ByteArray? = null
     /** A socket could not be bound to the Wi-Fi network: Android keeps Allcast off it (a VPN without local access). */
@@ -58,6 +63,8 @@ class DiscoveryRunner(
     private val clock: () -> Long,
     private val locale: () -> Locale = { Locale.getDefault() },
     private val timing: Timing = Timing(),
+    /** The technical journal's lines about Miracast TVs on the LAN (DiscoveryEngine.LanTvNote), each once per run. */
+    private val journal: (DiscoveryEngine.LanTvNote) -> Unit = {},
 ) {
     data class Timing(
         /** mDNS queries: the first interval (RFC 6762 §5.2: at least 1 s), doubled each time up to [mdnsMaxIntervalMs]. */
@@ -71,6 +78,12 @@ class DiscoveryRunner(
         val httpParallelism: Int = 4,
         /** The network check's mDNS probes ([Mdns.probeQuery]), after the link opens and after each refresh. */
         val probeAtMs: List<Long> = listOf(0, 4_000, 9_000),
+        /**
+         * SSDP searches for Miracast TVs ([Ssdp]): at these times after a start or a refresh (twice, as UDP may lose
+         * one), then every [ssdpEveryMs].
+         */
+        val ssdpAtMs: List<Long> = listOf(0, 2_000),
+        val ssdpEveryMs: Long = 60_000,
     )
 
     private val lock = Any()
@@ -105,7 +118,14 @@ class DiscoveryRunner(
             val events = synchronized(lock) { engine.onMdnsPacket(data, length, legacyUnicast, from, announced) }
             if (events.isNotEmpty()) answered.set(true)
         }
+
+        override fun onSsdp(data: ByteArray, length: Int, from: String) {
+            synchronized(lock) { engine.onSsdp(data, length, from) }
+        }
     }
+
+    /** The journal lines already written in this run (DiscoveryEngine.LanTvNote), capped. */
+    private val noted = HashSet<DiscoveryEngine.LanTvNote>()
 
     val running: Boolean get() = synchronized(lock) { scope != null }
 
@@ -171,6 +191,7 @@ class DiscoveryRunner(
             gatewayHeard = false
             probesSent = 0
             checkSince = null
+            noted.clear()
         }
         _multicast.value = MulticastCheck.Unknown
         _lanRefused.value = false
@@ -244,6 +265,7 @@ class DiscoveryRunner(
         val started = ArrayList<Job>()
         started += s.launch { mdnsSchedule() }
         started += s.launch { probeSchedule() }
+        started += s.launch { ssdpSchedule() }
         started += s.launch {
             delay(timing.liveWindowMs)
             // The network check's verdict lands with the end of the search, not up to a tick later (no tip flashing
@@ -271,6 +293,24 @@ class DiscoveryRunner(
             interval = (interval * 2).coerceAtMost(timing.mdnsMaxIntervalMs)
         }
     }
+
+    /** SSDP searches at [Timing.ssdpAtMs], then every [Timing.ssdpEveryMs]. */
+    private suspend fun ssdpSchedule() {
+        var at = 0L
+        for (t in timing.ssdpAtMs) {
+            delay((t - at).coerceAtLeast(0))
+            at = t
+            val l = currentLink() ?: return
+            engine().ssdpSearches().forEach { runCatching { l.sendSsdp(it) } }
+        }
+        while (true) {
+            delay(timing.ssdpEveryMs)
+            val l = currentLink() ?: return
+            engine().ssdpSearches().forEach { runCatching { l.sendSsdp(it) } }
+        }
+    }
+
+    private fun engine(): DiscoveryEngine = synchronized(lock) { engine }
 
     /** The network check's probes at [Timing.probeAtMs]: a DNS-SD enumeration every responder answers. */
     private suspend fun probeSchedule() {
@@ -334,6 +374,13 @@ class DiscoveryRunner(
                     apply(e) { if (body != null) it.onAirPlayInfoDecoded(ip, plist) else it.onAirPlayInfoFailed(ip) }
                 }
             }
+            // A Miracast TV that answered SSDP: its description (a Roku's device-info, an LG or Panasonic UPnP
+            // description at the address that answered), for its name. One GET, nothing else is ever sent to it.
+            val tvs = synchronized(lock) { engine.tvDescribes() }
+            for ((key, url) in tvs) fetch("t:$key") { e ->
+                val body = if (LanAddress.isLocalUrl(url)) l.httpGet(url)?.takeIf { it.length <= TvPlatforms.MAX_BODY } else null
+                apply(e) { it.onTvDescription(key, body) }
+            }
             val samsung = synchronized(lock) { engine.samsungProbes() }
             for (ip in samsung) fetch("s:$ip") { e ->
                 val json = if (LanAddress.isLocalHost(ip)) l.httpGet(SamsungRest.url(ip)) else null
@@ -372,10 +419,13 @@ class DiscoveryRunner(
 
     private fun publish() {
         val now = clock()
-        val (fresh, carry) = synchronized(lock) {
+        val (fresh, carry, notes) = synchronized(lock) {
             if (carried.isNotEmpty() && now >= carryUntil) carried = emptyList()
-            engine.devices() to carried
+            val devices = engine.devices()
+            val new = engine.drainNotes().filter { n -> noted.size < MAX_NOTED && noted.add(n) }
+            Triple(devices, carried, new)
         }
+        for (n in notes) runCatching { journal(n) }
         val list = if (carry.isEmpty()) fresh else fresh + carry.filter { old -> fresh.none { sameDevice(it, old) } }
         _devices.value = DeviceRanker.rank(list, locale())
     }
@@ -384,6 +434,8 @@ class DiscoveryRunner(
     private companion object {
         /** Distinct other hosts kept for the network check: more says nothing more. */
         const val MAX_HEARD = 64
+        /** Distinct journal lines about Miracast TVs on the LAN written per run. */
+        const val MAX_NOTED = 300
     }
 
     private fun sameDevice(a: Device, b: Device): Boolean =

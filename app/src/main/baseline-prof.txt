@@ -1,0 +1,99 @@
+# Allcast's baseline profile, written by hand (no phone or emulator in the build environment, so no Macrobenchmark run).
+# androidx.profileinstaller installs it on the phone at the first launch of an installed or updated APK; ART then compiles
+# these classes and methods ahead of time at its next idle maintenance, instead of interpreting them at every launch.
+#
+# Syntax: a line is a class (L...;) or a method with flags first: H hot, S run at startup, P run after startup.
+# `*` matches inside one package or name, `**` across packages, nested classes and lambdas ($...) included.
+# The Compose, Activity, Lifecycle and Startup libraries ship their own profiles (baseline-prof.txt in their AARs),
+# which AGP merges in: none of them is repeated here. Kotlin's standard library, kotlinx.coroutines and DataStore
+# ship none, so their hot parts are listed at the end.
+
+# --- Startup: the application, the activity, navigation and app state ---------------------------------------------
+Lcom/allcast/*;
+HSPLcom/allcast/*;->**(**)**
+
+# The shell (page host, container transform, dock, snackbar), the theme (palettes, Txt, Sym, motion), the shared
+# components, the home screen and its search, and the first-launch onboarding.
+Lcom/allcast/ui/*;
+HSPLcom/allcast/ui/*;->**(**)**
+Lcom/allcast/ui/theme/**;
+HSPLcom/allcast/ui/theme/**;->**(**)**
+Lcom/allcast/ui/components/**;
+HSPLcom/allcast/ui/components/**;->**(**)**
+Lcom/allcast/ui/home/**;
+HSPLcom/allcast/ui/home/**;->**(**)**
+Lcom/allcast/ui/onboarding/**;
+HSPLcom/allcast/ui/onboarding/**;->**(**)**
+
+# Texts (S()/P()), formats, the app's preferences, the Wi-Fi link, the models.
+Lcom/allcast/util/**;
+HSPLcom/allcast/util/**;->**(**)**
+Lcom/allcast/data/**;
+HSPLcom/allcast/data/**;->**(**)**
+Lcom/allcast/model/**;
+HSPLcom/allcast/model/**;->**(**)**
+
+# Discovery starts with the activity (mDNS, Cast and AirPlay records, Wi-Fi Direct, merging and ranking).
+Lcom/allcast/discovery/**;
+HSPLcom/allcast/discovery/**;->**(**)**
+
+# --- Casting start: hot after startup -------------------------------------------------------------------------------
+# The device page and its connection and PIN states, then the session screen and its live preview.
+Lcom/allcast/ui/device/**;
+HPLcom/allcast/ui/device/**;->**(**)**
+Lcom/allcast/ui/session/**;
+HPLcom/allcast/ui/session/**;->**(**)**
+
+# The casting core (CastController, registry, journal, guards), the capture (ScreenCapture, VideoEncoder, audio,
+# GL relay, MirrorService), the session notification and tile, the local streams.
+Lcom/allcast/cast/**;
+HPLcom/allcast/cast/**;->**(**)**
+Lcom/allcast/capture/**;
+HPLcom/allcast/capture/**;->**(**)**
+Lcom/allcast/session/**;
+HPLcom/allcast/session/**;->**(**)**
+Lcom/allcast/stream/**;
+HPLcom/allcast/stream/**;->**(**)**
+
+# The protocols: Google Cast (TLS channel, mirroring offer, StreamSender, RTP, frame encryption) and AirPlay (pairing,
+# HAP, RTSP, mirroring stream and audio, its crypto).
+Lcom/allcast/protocol/**;
+HPLcom/allcast/protocol/**;->**(**)**
+
+# Left out on purpose (opened rarely, interpreted is fine): Help, Settings and the journal, the Miracast hand-off,
+# the updater.
+
+# --- Libraries with no profile of their own ---------------------------------------------------------------------------
+# kotlinx.coroutines: jobs, dispatchers (Main, Default, IO), flows and channels, used from the first frame.
+Lkotlinx/coroutines/*;
+HSPLkotlinx/coroutines/*;->**(**)**
+Lkotlinx/coroutines/android/**;
+HSPLkotlinx/coroutines/android/**;->**(**)**
+Lkotlinx/coroutines/internal/**;
+HSPLkotlinx/coroutines/internal/**;->**(**)**
+Lkotlinx/coroutines/scheduling/**;
+HSPLkotlinx/coroutines/scheduling/**;->**(**)**
+Lkotlinx/coroutines/flow/**;
+HSPLkotlinx/coroutines/flow/**;->**(**)**
+Lkotlinx/coroutines/channels/**;
+HSPLkotlinx/coroutines/channels/**;->**(**)**
+Lkotlinx/coroutines/intrinsics/**;
+HSPLkotlinx/coroutines/intrinsics/**;->**(**)**
+
+# Kotlin's standard library: the collections, ranges, text and coroutine machinery every screen goes through.
+Lkotlin/*;
+HSPLkotlin/*;->**(**)**
+Lkotlin/jvm/internal/**;
+HSPLkotlin/jvm/internal/**;->**(**)**
+Lkotlin/collections/**;
+HSPLkotlin/collections/**;->**(**)**
+Lkotlin/ranges/**;
+HSPLkotlin/ranges/**;->**(**)**
+Lkotlin/text/**;
+HSPLkotlin/text/**;->**(**)**
+Lkotlin/coroutines/**;
+HSPLkotlin/coroutines/**;->**(**)**
+
+# DataStore: the app's preferences (theme, colours...) are read before the first frame.
+Landroidx/datastore/**;
+HSPLandroidx/datastore/**;->**(**)**

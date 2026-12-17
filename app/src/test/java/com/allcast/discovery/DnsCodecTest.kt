@@ -201,10 +201,11 @@ class DnsCodecTest {
     @Test fun buildsTheBrowseQueryByteByByte() {
         val packets = Mdns.query(unicastResponse = true)
         assertEquals(1, packets.size)
-        val expected = Packet().header(0, 0, 3, 0, 0, 0)
+        val expected = Packet().header(0, 0, 4, 0, 0, 0)
             .labels("_googlecast", "_tcp", "local").end().u16(DnsType.PTR).u16(0x8001)
             .label("_airplay").ptr(12 + 12).u16(DnsType.PTR).u16(0x8001) // "_tcp.local" of the first question
             .label("_raop").ptr(12 + 12).u16(DnsType.PTR).u16(0x8001)
+            .label("_amzn-wplay").ptr(12 + 12).u16(DnsType.PTR).u16(0x8001)
             .bytes()
         assertArrayEquals(expected, packets[0])
         val m = DnsCodec.parse(packets[0])!!
@@ -219,7 +220,7 @@ class DnsCodecTest {
         assertTrue(packets.size > 1)
         assertTrue(packets.all { it.size <= Mdns.MAX_PACKET })
         val msgs = packets.map { DnsCodec.parse(it)!! }
-        assertEquals(3, msgs[0].questions.size)
+        assertEquals(4, msgs[0].questions.size)
         assertTrue(msgs.drop(1).all { it.questions.isEmpty() })
         assertTrue(msgs.dropLast(1).all { it.truncated })
         assertFalse(msgs.last().truncated)

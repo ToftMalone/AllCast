@@ -38,6 +38,8 @@ data class SessionStats(
     val fps: Int? = null,
     val bitrateMbps: Double? = null,
     val latencyMs: Int? = null,
+    /** The video codec the capture sends (H.264, or HEVC when the TV took it), null until it runs. */
+    val codec: VideoCodec? = null,
 )
 
 /**

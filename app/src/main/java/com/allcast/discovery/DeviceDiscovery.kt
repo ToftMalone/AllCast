@@ -37,7 +37,8 @@ import java.util.Locale
  * - follows the Wi-Fi network with a NetworkCallback, and the Wi-Fi radio's state;
  * - checks the permissions ([DiscoveryPermissions]) before any search, and again at each [refresh];
  * - with local network access and a Wi-Fi network: holds a multicast lock and runs a [DiscoveryRunner] on sockets
- *   bound to that network ([LanSockets]); a new network starts a new search from nothing;
+ *   bound to that network ([LanSockets]); a new network starts a new search from nothing; what it makes of the
+ *   Miracast TVs it finds on the LAN (Roku, Fire TV, LG, Panasonic) goes to the technical journal;
  * - with Wi-Fi Direct allowed and no cast running: a Wi-Fi Direct scan window ([WifiDirectScanner]) at each start
  *   and refresh, then every [P2P_RESCAN_MS] (a Miracast receiver such as the Xbox's Wireless Display app advertises
  *   only while it is open: one opened after the first window is found by the next), each scan written to the
@@ -60,6 +61,13 @@ class DeviceDiscovery(
     private val runner = DiscoveryRunner(
         clock = { SystemClock.elapsedRealtime() },
         locale = { app.resources.configuration.locales[0] },
+        journal = { n ->
+            journal()?.record(
+                n.device, com.allcast.model.Protocol.Miracast, com.allcast.cast.CastJournal.Step.LanTv,
+                if (n.taken) com.allcast.cast.CastJournal.Outcome.Ok else com.allcast.cast.CastJournal.Outcome.Ignored,
+                detail = n.detail,
+            )
+        },
     )
     /**
      * The Wi-Fi Direct peers seen since [start], by address, each with when it last came: not tied to the LAN, so

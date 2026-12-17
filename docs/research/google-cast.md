@@ -386,7 +386,7 @@ Sources: Open Screen `cast/common/channel/proto/cast_channel.proto`, `message_fr
   - We already do NSD.
   - Manual entry means simply `IP:8009`.
 - **Transport:**
-  - TLS to port 8009. The device presents a self-signed per-device certificate, so accept any certificate at the TLS layer and authenticate with device auth (below) if desired.
+  - TLS to port 8009. The device presents a self-signed per-device certificate, so accept any certificate at the TLS layer and authenticate with device auth (below).
   - Each frame is a **4-byte big-endian length** followed by a protobuf `CastMessage`, with body at most **65,536 bytes**.
 - **`CastMessage` (proto2, LITE):**
   - `protocol_version` (`CASTV2_1_0`=0)
@@ -409,6 +409,13 @@ Sources: Open Screen `cast/common/channel/proto/cast_channel.proto`, `message_fr
   - The sender sends `DeviceAuthMessage{challenge{sender_nonce, signature_algorithm, hash_algorithm}}` and the device returns `AuthResponse{signature, client_auth_certificate, intermediate_certificate[], crl}`.
   - The sender checks that the signature covers the TLS peer certificate and that the chain roots in Google's Cast root CAs (Open Screen `cast/sender/channel/cast_auth_util.h`, "certificate used to sign is rooted to a trusted CA").
   - This is optional for third-party senders: VLC and node-castv2 skip it, and receivers do not authenticate senders. We can implement it with the Open Screen root certificates (BSD) to resist spoofed "Chromecasts" on hostile networks.
+  - **Allcast does it (2026-12, `protocol/googlecast/DeviceAuth.kt`, `CastCertPath.kt`, `CastRoots.kt`)**, as Chrome does, on every connection right after TLS and before CONNECT:
+    - The challenge is Chrome's: a fresh 16-byte `sender_nonce` per connection, `hash_algorithm = SHA256`, `signature_algorithm` unset (PKCS#1 v1.5). Binary payload from `sender-0` to `receiver-0`.
+    - Signed data: `response.sender_nonce || DER(the receiver's TLS certificate of this connection)`, RSASSA-PKCS1-v1_5 with the response's hash (absent: SHA1). The TLS certificate must be valid now and for at most 4 days more (`kMaxSelfSignedCertLifetimeInDays`).
+    - Chain: device certificate + intermediates to one of the two roots Chrome and Open Screen trust, Cast Root CA (SHA-256 `809af147…d6ca`) and Eureka Root CA (`caf6d1e3…bc46`), with Open Screen's rules (key usage, basic constraints, path length, RSA ≥ 2048, critical extensions, SHA-1 allowed) and its long-term grace for old devices (dates only, certificates made for more than 5 years: checked at the earliest notAfter minus 7 days, up to 15 years). The audio-only policy `1.3.6.1.4.1.11129.2.5.2` is read. Name constraints and the Cast CRL are not checked (a chain with name constraints is "unverified", never refused).
+    - A nonce in the answer that is not ours is refused (stricter than Chrome, which records it); a missing nonce is accepted, as in Chrome.
+    - Policy: a positive failure ("forged") would refuse the device (`CastError.NotAuthentic`, no fallback); no answer, an `AuthError`, a reply that does not parse or a date failure is "unverified" and the cast goes on encrypted, not authenticated. After signs that the TV restarted (where the TLS certificate is no longer required), the device key proved earlier is required. **`DeviceAuth.ENFORCE` is off in the first build**: until a real receiver (the owner's Freebox Player Pop) has answered `deviceauth ok` in the technical journal, refusals are only written there as `deviceauth WOULD REFUSE`. UNVERIFIED on real hardware.
+    - **Limit, even with `ENFORCE` on: it is not protection against an impostor.** Only a receiver that answers the challenge wrongly is refused. One that never answers (5 s), answers an `AuthError`, or closes the connection after the challenge is "unverified": on a first connection the cast goes on (in the closed case the connection is reopened once with no challenge at all), so an impostor gets past the check by simply not answering. Only a reconnection after signs of a restart (a device key expected) refuses "unverified". The UI therefore says the link is "encrypted", never "authenticated", and release notes must never call this check authentication or protection. Possible later step, once real receivers are seen to always answer: refuse "unverified" when `ENFORCE` is on, or at least for a receiver that answered deviceauth earlier in the run.
 
 ### 5.2 Open-source references (checked 2026-12)
 

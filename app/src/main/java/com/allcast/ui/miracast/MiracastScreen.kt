@@ -2,6 +2,7 @@ package com.allcast.ui.miracast
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +34,7 @@ import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.HeroCard
 import com.allcast.ui.components.PillButton
 import com.allcast.ui.components.PillSize
+import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.ProtocolShape
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.TintedBanner
@@ -39,6 +42,7 @@ import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
+import com.allcast.util.P
 import com.allcast.util.S
 
 /**
@@ -60,11 +64,23 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
     val protocol = Protocol.Miracast
-    // Samsung phones mirror to Miracast TVs with Smart View; elsewhere the tool, if any, is in the cast settings.
-    val smartView = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    // Samsung phones mirror to Miracast TVs with Smart View; elsewhere the tool, if any, is in the cast settings, and a
+    // phone whose Android says it has no Wi-Fi Display (a Pixel) has none: the page says so.
+    val phone = remember { vm.phoneMiracast() }
+    val smartView = phone == PhoneMiracast.SmartView
     val action = S(if (smartView) R.string.other_miracast_open_smart_view else R.string.other_miracast_open_cast)
     val failed = S(R.string.other_miracast_open_failed)
     val smartViewFailed = S(R.string.other_miracast_smart_view_failed)
+    val handOff = {
+        haptics.confirm()
+        when (openSystemCast(context) { opened, detail -> vm.journalHandOff(device.name, opened, detail) }) {
+            HandOff.Opened -> Unit
+            HandOff.SmartViewFailed -> toaster.show(smartViewFailed)
+            HandOff.Failed -> toaster.show(failed)
+        }
+    }
+    // A TV found from its own LAN announcement whose receiver Wi-Fi Direct does not see yet: what to open on it first.
+    val tvStep = device.platform?.openStep?.takeIf { !device.receiverListening }
 
     // The status bar's space and the top bar stay put; the page scrolls under them (as the device's Écran tab).
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
@@ -86,54 +102,106 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                 .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            HeroCard {
-                ProtocolShape(protocol, size = 56.dp, color = accent.accent, glyphColor = accent.onAccent)
-                Text(
-                    S(if (device.kind == DeviceKind.Tv) R.string.other_miracast_hero_title_tv else R.string.other_miracast_hero_title_device),
-                    Modifier.padding(top = 14.dp),
-                    style = Txt.heroTitleSmall.css,
-                )
-                Text(
-                    S(if (smartView) R.string.other_miracast_body_smart_view else R.string.other_miracast_body_cast),
-                    Modifier.padding(top = 4.dp).alpha(0.85f),
-                    style = Txt.body.css,
-                )
-            }
-            NumberedStepsCard(
-                S(R.string.other_miracast_steps),
-                listOf(
+            if (phone == PhoneMiracast.None) {
+                NoMiracastOnPhone(action = S(R.string.other_miracast_open_anyway), onOpen = handOff)
+            } else {
+                HeroCard {
+                    ProtocolShape(protocol, size = 56.dp, color = accent.accent, glyphColor = accent.onAccent)
+                    Text(
+                        S(if (device.kind == DeviceKind.Tv) R.string.other_miracast_hero_title_tv else R.string.other_miracast_hero_title_device),
+                        Modifier.padding(top = 14.dp),
+                        style = Txt.heroTitleSmall.css,
+                    )
+                    Text(
+                        S(
+                            when (phone) {
+                                PhoneMiracast.SmartView -> R.string.other_miracast_body_smart_view
+                                PhoneMiracast.System -> R.string.other_miracast_body_system
+                                else -> R.string.other_miracast_body_cast
+                            },
+                        ),
+                        Modifier.padding(top = 4.dp).alpha(0.85f),
+                        style = Txt.body.css,
+                    )
+                }
+                val steps = listOfNotNull(
+                    tvStep?.let { S(it) },
                     S(R.string.other_miracast_step_open, action),
                     S(R.string.other_miracast_step_choose, device.name),
                     S(if (smartView) R.string.other_miracast_step_stop_smart_view else R.string.other_miracast_step_stop_cast),
-                ),
-            )
-            TintedBanner(
-                icon = Sym.Help,
-                title = S(R.string.other_miracast_why_title),
-                body = S(R.string.other_miracast_why_body),
-                tint = accent.accent,
-            )
-            PillButton(
-                action,
-                onClick = {
-                    haptics.confirm()
-                    when (openSystemCast(context) { opened, detail -> vm.journalHandOff(device.name, opened, detail) }) {
-                        HandOff.Opened -> Unit
-                        HandOff.SmartViewFailed -> toaster.show(smartViewFailed)
-                        HandOff.Failed -> toaster.show(failed)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                icon = Sym.OpenInNew,
-                bg = accent.accent,
-                fg = accent.onAccent,
-                size = PillSize.Large,
-            )
+                )
+                NumberedStepsCard(
+                    if (steps.size == 3) S(R.string.other_miracast_steps) else P(R.plurals.other_miracast_steps_n, steps.size, steps.size),
+                    steps,
+                )
+                if (device.platform?.alwaysListening == true) {
+                    TintedBanner(
+                        icon = Sym.Info,
+                        title = S(R.string.other_miracast_roku_title),
+                        body = S(R.string.other_miracast_roku_body),
+                        tint = accent.accent,
+                    )
+                }
+                TintedBanner(
+                    icon = Sym.Help,
+                    title = S(R.string.other_miracast_why_title),
+                    body = S(R.string.other_miracast_why_body),
+                    tint = accent.accent,
+                )
+                PillButton(
+                    action,
+                    onClick = handOff,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Sym.OpenInNew,
+                    bg = accent.accent,
+                    fg = accent.onAccent,
+                    size = PillSize.Large,
+                )
+            }
         }
     }
 }
 
+/**
+ * The page on a phone whose Android says it has no Miracast sender ([PhoneMiracast.None]): what the user can do
+ * instead, and the system's cast settings all the same, in case the phone's maker put a sender there anyway.
+ */
+@Composable
+private fun NoMiracastOnPhone(action: String, onOpen: () -> Unit) {
+    val accent = AllcastTheme.accent
+    HeroCard {
+        ProtocolShape(Protocol.Miracast, size = 56.dp, color = accent.accent, glyphColor = accent.onAccent)
+        Text(S(R.string.other_miracast_no_phone_title), Modifier.padding(top = 14.dp), style = Txt.heroTitleSmall.css)
+        Text(S(R.string.other_miracast_no_phone_body), Modifier.padding(top = 4.dp).alpha(0.85f), style = Txt.body.css)
+    }
+    // Two separate ways out, either one: no step numbers.
+    OptionsCard(
+        S(R.string.other_miracast_no_phone_options),
+        listOf(Sym.Cast to S(R.string.other_miracast_no_phone_receiver), Sym.Cable to S(R.string.other_miracast_no_phone_cable)),
+    )
+    SmallTextButton(action, onOpen, icon = Sym.OpenInNew, color = accent.accent)
+}
+
 private enum class HandOff { Opened, SmartViewFailed, Failed }
+
+/**
+ * Reads whether this phone has a Miracast sender ([SystemCast.phoneMiracast]): a Samsung or Smart View installed, else
+ * the framework's `config_enableWifiDisplay` (a resource, not a hidden API; null when it cannot be read). Returns the
+ * value and what it was read from, for the technical journal.
+ */
+@android.annotation.SuppressLint("DiscouragedApi")
+internal fun readPhoneMiracast(context: Context): Pair<PhoneMiracast, String> {
+    val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    val smartView = smartViewInstalled(context)
+    val wfd = runCatching {
+        val system = Resources.getSystem()
+        val id = system.getIdentifier("config_enableWifiDisplay", "bool", "android")
+        if (id == 0) null else system.getBoolean(id)
+    }.getOrNull()
+    val value = SystemCast.phoneMiracast(samsung || smartView, wfd)
+    return value to "maker ${Build.MANUFACTURER}, Smart View ${if (smartView) "installed" else "absent"}, " +
+        "config_enableWifiDisplay ${wfd?.toString() ?: "unreadable"}"
+}
 
 /**
  * Opens the system's mirroring tool: on a phone with Smart View, its device picker (never Android's cast settings,

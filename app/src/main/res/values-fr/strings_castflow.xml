@@ -13,6 +13,9 @@
     <string name="castflow_dnd_title">Vos notifications seront visibles</string>
     <string name="castflow_dnd_body">Activez « Ne pas déranger » pour les garder pour vous.</string>
     <string name="castflow_dnd_dismiss">Masquer ce conseil</string>
+    <string name="castflow_wifi_weak_title">Wi-Fi faible : la diffusion risque de saccader</string>
+    <string name="castflow_wifi_weak_24">Vous pouvez diffuser quand même. Pour une image plus fluide, rapprochez-vous de la box ou utilisez son réseau 5 GHz.</string>
+    <string name="castflow_wifi_weak_closer">Vous pouvez diffuser quand même. Pour une image plus fluide, rapprochez-vous de la box.</string>
     <string name="castflow_mirror">Dupliquer l’écran</string>
     <string name="castflow_mirror_footnote">Android vous demandera de confirmer le partage.</string>
     <string name="castflow_casting_title">Diffusion en cours</string>

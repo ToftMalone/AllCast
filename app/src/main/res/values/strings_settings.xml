@@ -71,7 +71,7 @@
 
     <!-- Technical log (Réglages › Technical log). Its lines are technical and untranslated (protocol, step, error),
          for the developer. -->
-    <string name="settings_journal_intro">The last steps of the connections to your devices, with the technical reason when one fails. Kept in memory only: they are gone when Allcast closes. Copy them to send them to the developer.</string>
+    <string name="settings_journal_intro">The last steps of the connections to your devices, with the technical reason when one fails. Kept in memory only: they are gone when Allcast closes (only the cause of the last crash is kept). Copy them to send them to the developer.</string>
     <string name="settings_journal_copy">Copy</string>
     <string name="settings_journal_copied">Log copied</string>
     <plurals name="settings_journal_count">
@@ -80,6 +80,17 @@
     </plurals>
     <string name="settings_journal_empty_title">Nothing yet</string>
     <string name="settings_journal_empty_body">Cast to a device: each step of the connection will show here.</string>
+    <!-- The cause of the last crash, at the top of the technical log (cast/CrashLog.kt). -->
+    <string name="settings_journal_crash_header">Last crash</string>
+    <string name="settings_journal_crash_title">Allcast stopped on %1$s</string>
+    <!-- The Allcast version that crashed, and the thread it crashed on (technical, untranslated values). -->
+    <string name="settings_journal_crash_meta">Allcast %1$s · %2$s</string>
+    <string name="settings_journal_crash_body">Kept on this phone only, until you clear it. Nothing was sent: copy the log to send it to the developer.</string>
+    <string name="settings_journal_crash_more">Full trace</string>
+    <string name="settings_journal_crash_less">Show less</string>
+    <string name="settings_journal_crash_clear">Clear</string>
+    <string name="settings_journal_crash_cleared">Crash cleared</string>
+    <string name="settings_journal_steps">Connection steps</string>
 
     <!-- Cast notification (foreground service) and Quick Settings tile. -->
     <string name="settings_notif_channel">Cast in progress</string>
