@@ -314,10 +314,16 @@ interface MirrorSource {
       in front. A gallery is an app the phone names (`CATEGORY_APP_GALLERY`, or `ACTION_VIEW` of an image type
       without being a browser; `<queries>` in the manifest) or a well-known one (Samsung, Google Photos, Xiaomi…).
     - While a gallery is in front, the readbacks go on even when the screen sends no frame. `BarDetector` looks for the
-      picture: rows and columns at least 94 % dark (luma ≤ 24), thin light bands near the edges (status bar, gesture
-      handle, the gallery's toolbars) ignored, bars on two opposite sides, even, at least 4 %; a picture at least
-      30 × 15 % of the screen and mostly light (a dark-mode list is no picture). `CropTracker`: the same rectangle
-      (±2 %) for 300 ms makes the crop; 500 ms without bars, or 1.5 s of rectangles that never settle, ends it.
+      picture's frame, not for what is dark: the bars are the gallery's flat background colour (luma ≤ 24, read at the
+      screen's edges, ±2 per channel, 98.5 % of a row or column), so a night sky or a dark scene is picture. Thin
+      light bands near the edges (status bar, gesture handle, the gallery's toolbars) are ignored; bars on two opposite
+      sides, even, at least 4 %; at least 30 × 15 % of the screen lit, mostly light (a dark-mode list is no picture).
+      An edge lost in pure black gets the other side's bar (galleries centre the picture), the short side is always
+      taken whole, and with no clear edge at all the frame goes out to the next usual aspect ratio.
+    - `CropTracker`: the same frame (±2 %) for 300 ms makes the crop. Light outside it grows it (two readbacks); black
+      never shrinks it, however long it lasts (« protected content » included). A smaller picture (the next photo)
+      takes over only with sharp, even edges: after 500 ms on a still screen, 4 s where a video plays, doubled each time
+      the video proves larger again. 500 ms of light outside with no picture (the grid, the toolbars) ends the crop.
     - `GlRelay.setCrop` draws only that part of the screen, as large as the frame allows (aspect kept), in a 350 ms
       eased move, redrawing the last frame meanwhile; a key frame follows. The encoder's size never changes, so
       neither Cast Streaming nor AirPlay sees a new format. The gallery leaving, the setting off, a rotation or a

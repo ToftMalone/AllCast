@@ -620,9 +620,10 @@ class ScreenCapture(
         // The shared app out of sight may draw black: that is not protected content.
         val prot = if (_hidden.value) { detector.reset(); false } else detector.offer(rgba, now, length)
         if (prot != _protected.value) _protected.value = prot
-        val found = if (gallery != null && !paused && !prot) {
+        // Asked whatever « protected » says: seconds of black in a gallery's video keep its crop.
+        val found = if (gallery != null && !paused) {
             val held = cropTracker.crop?.let { bars.barsHold(rgba, w, h, it) } ?: false
-            cropTracker.offer(bars.detect(rgba, w, h), now, held)
+            cropTracker.offer(bars.detect(rgba, w, h), now, held, bars.still(rgba, w, h))
         } else null
         if (found == null && gallery == null) cropTracker.reset()
         applyCrop(relay, found)
