@@ -13,6 +13,8 @@ open class AllcastApplication : Application() {
         // A session that never ended (the process died) may have left the phone muted.
         runCatching { com.allcast.capture.PhoneSilencer.restoreAfterCrash(this) }
         giveVolumeBackOnCrash()
+        // A newer release is searched for every five hours, also while the app is closed.
+        runCatching { com.allcast.update.UpdateWatch.schedule(this) }
     }
 
     /**

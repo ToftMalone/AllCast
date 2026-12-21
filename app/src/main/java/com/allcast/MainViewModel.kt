@@ -122,10 +122,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** New versions from the GitHub releases (checked at every launch, as in All Radio Tools). */
     val updater get() = g.updater
 
-    init {
+    // At every launch.
+    init { checkForUpdate() }
+
+    /**
+     * A newer GitHub release is offered in a window with its notes; offline, it stays silent. Also asked by the
+     * background search's notification: nothing more when a search already runs (the launch's own).
+     */
+    fun checkForUpdate() {
         viewModelScope.launch {
-            // At every launch: a newer GitHub release is offered in a window with its notes. A launch while offline
-            // stays silent.
             runCatching { g.updater.check(autoInstall = false, force = true) }
             g.updater.forgetFailedCheck()
         }

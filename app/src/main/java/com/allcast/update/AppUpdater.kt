@@ -173,7 +173,7 @@ open class AppUpdater(
     private val repo: String = "ToftMalone/AllCast",
     private val log: (String) -> Unit = {},
 ) {
-    private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     open val state: StateFlow<UpdateState> = _state.asStateFlow()
 
@@ -233,6 +233,26 @@ open class AppUpdater(
         }
     }
 
+    /** GitHub's latest release when it is newer than this version, else null. Throws what went wrong. */
+    private suspend fun fetchLatest(): UpdateInfo? = withContext(Dispatchers.IO) {
+        val c = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 8000
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.setRequestProperty("User-Agent", "Allcast/$currentVersion")
+        try {
+            when (c.responseCode) {
+                404 -> null // no release published yet
+                200 -> parse(c.inputStream.use { it.readTextCapped(MaxAnswerBytes) })
+                else -> throw GitHubAnswer(c.responseCode)
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** The background search ([UpdateWatch]): the newer release or null, with no window or banner. Throws on failure. */
+    open suspend fun findNewer(): UpdateInfo? = fetchLatest()
+
     /** Asks GitHub for the latest release. With [autoInstall] a newer one is downloaded and installed right away. */
     open suspend fun check(autoInstall: Boolean, force: Boolean = false) {
         val busy = _state.value
@@ -240,21 +260,7 @@ open class AppUpdater(
         if (!force && System.currentTimeMillis() - lastCheckMs < CheckEveryMs) return
         _state.value = UpdateState.Checking
         val info = try {
-            withContext(Dispatchers.IO) {
-                val c = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection
-                c.connectTimeout = 8000; c.readTimeout = 8000
-                c.setRequestProperty("Accept", "application/vnd.github+json")
-                c.setRequestProperty("User-Agent", "Allcast/$currentVersion")
-                try {
-                    when (c.responseCode) {
-                        404 -> null // no release published yet
-                        200 -> parse(c.inputStream.use { it.readTextCapped(MaxAnswerBytes) })
-                        else -> throw GitHubAnswer(c.responseCode)
-                    }
-                } finally {
-                    c.disconnect()
-                }
-            }
+            fetchLatest()
         } catch (e: CancellationException) {
             _state.value = UpdateState.Idle
             throw e
@@ -472,6 +478,7 @@ open class AppUpdater(
     }
 
     companion object {
+        const val PREFS = "updates"
         const val CheckEveryMs = 6 * 3_600_000L
         const val MaxApkBytes = 400L * 1024 * 1024
 

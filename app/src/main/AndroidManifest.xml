@@ -42,6 +42,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app update: installs the APK of a newer GitHub release once the user confirms. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- The search for a newer release every five hours (update/UpdateWatch.kt) goes on after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- « Photos en plein écran sur la TV » and « Private apps » (capture/focus/): which app is in front during a
          mirroring, to tell a gallery or a private app in front. Granted by the user in Android's usage access settings
          (Réglages explains it); nothing is kept. -->
@@ -145,6 +147,11 @@
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
         </service>
+
+        <service
+            android:name=".update.UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver
             android:name=".update.InstallResultReceiver"

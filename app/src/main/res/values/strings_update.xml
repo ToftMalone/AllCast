@@ -32,4 +32,9 @@
     <string name="update_installing">Installing version %1$s</string>
     <string name="update_confirm_in_android">Confirm in Android’s window if it asks.</string>
     <string name="update_retry">Retry</string>
+    <!-- The notification of the background search. -->
+    <string name="update_notif_channel">Updates</string>
+    <string name="update_notif_channel_desc">Says when a new version of Allcast is out.</string>
+    <string name="update_notif_title">Allcast %1$s is available</string>
+    <string name="update_notif_text">Tap to see what is new and install it</string>
 </resources>

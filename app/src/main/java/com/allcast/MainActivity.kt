@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
         when (page) {
             CastNotifications.OPEN_SESSION -> vm.openSession()
             CastNotifications.OPEN_HOME -> vm.home()
+            CastNotifications.OPEN_UPDATE -> vm.checkForUpdate()
         }
         intent?.removeExtra(CastNotifications.EXTRA_OPEN)
         intent?.removeExtra(CastNotifications.EXTRA_OPEN_TOKEN)
@@ -105,7 +106,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { AllcastApp(vm) }
         asking = savedInstanceState?.getBoolean(KEY_ASKING) == true
-        if (savedInstanceState == null) openFrom(intent)
+        if (savedInstanceState == null) {
+            com.allcast.update.UpdateWatch.clear(this)
+            openFrom(intent)
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 cast?.requests?.collect { handle(it) }

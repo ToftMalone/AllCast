@@ -48,6 +48,8 @@ object CastNotifications {
     const val EXTRA_OPEN = "com.allcast.extra.OPEN"
     const val OPEN_SESSION = "session"
     const val OPEN_HOME = "home"
+    /** The update window (update/UpdateWatch.kt). */
+    const val OPEN_UPDATE = "update"
 
     /**
      * Goes with [EXTRA_OPEN] in Allcast's own intents (the notification, the tile): another app that starts MainActivity

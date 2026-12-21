@@ -10,9 +10,13 @@ open class FakeApp : AllcastApplication() {
     /** The update checks asked for, as (autoInstall, force): none reaches GitHub. */
     val updateChecks = mutableListOf<Pair<Boolean, Boolean>>()
 
+    /** What the background search finds. */
+    var newer: () -> com.allcast.update.UpdateInfo? = { null }
+
     override val updater by lazy {
         object : AppUpdater(this@FakeApp, BuildConfig.VERSION_NAME) {
             override suspend fun check(autoInstall: Boolean, force: Boolean) { updateChecks += autoInstall to force }
+            override suspend fun findNewer() = newer()
         }
     }
 
