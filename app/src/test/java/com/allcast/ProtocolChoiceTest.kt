@@ -37,11 +37,11 @@ class ProtocolChoiceTest {
     @Test fun miracastIsTheSystemsHandOff() {
         // Allcast does not mirror over Miracast itself: a Miracast-only TV goes to the phone's cast panel.
         assertNull(device(miracast).mirrorProtocol)
-        assertTrue(device(miracast).miracastOnly)
+        assertTrue(device(miracast).mirrorsThroughSystem)
         assertTrue(device(miracast).mirrorsThroughSystem)
         // With another protocol, that one mirrors (AirPlay's delayed stream rather than nothing).
         assertEquals(Protocol.AirPlay, device(miracast, airplay).mirrorProtocol)
-        assertFalse(device(miracast, airplay).miracastOnly)
+        assertFalse(device(miracast, airplay).mirrorsThroughSystem)
     }
 
     @Test fun capabilityFiltersProtocols() {

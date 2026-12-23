@@ -59,7 +59,6 @@ import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
 import com.allcast.ui.components.groupShape
-import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
@@ -229,7 +228,7 @@ fun SettingsScreen(vm: MainViewModel) {
         SettingsDialog.About -> AboutDialog(
             vm.updater,
             // In the view model's scope, so closing the dialog does not cut the check short.
-            onCheck = { vm.viewModelScope.launch { vm.updater.check(autoInstall = false, force = true) } },
+            onCheck = { vm.viewModelScope.launch { vm.updater.check() } },
             // Its failed check goes with it: nothing else shows it.
             onDismiss = { vm.updater.forgetFailedCheck(); dialog = null },
         )

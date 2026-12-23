@@ -88,7 +88,7 @@ class VideoEncoder private constructor(
             override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
                 Log.w(TAG, "encoder error", e)
                 // H.264 again from the next cast on: an HEVC encoder that dies is not tried again in this run.
-                if (hevc) HevcMemory.encoderFailed("the HEVC encoder failed during a stream (${e.diagnosticInfo ?: e.javaClass.simpleName})")
+                if (hevc) HevcMemory.encoderFailed("the HEVC encoder failed during a stream (${e.diagnosticInfo})")
                 onFailure?.invoke(e)
             }
 

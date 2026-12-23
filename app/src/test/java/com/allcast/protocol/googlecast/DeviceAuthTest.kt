@@ -220,7 +220,7 @@ class DeviceAuthTest {
         // Unverified after a restart: no definite failure, the attempt is retried (a timeout), never ReceiverChanged.
         for (u in listOf(unverified, Verdict.Unverified("expired", clock = true), Verdict.Unverified("closed", closed = true))) {
             val d = DeviceAuth.policy(u, true, "key-a")
-            assertTrue("$u", d.error is CastError.Timeout && d.error!!.retryable)
+            assertTrue("$u", d.error is CastError.Timeout && d.error.retryable)
             assertNull(d.deviceKey)
         }
         assertTrue(DeviceAuth.policy(ok.copy(audioOnly = true), true, null).error is CastError.NotSupported)

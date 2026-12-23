@@ -131,7 +131,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun checkForUpdate() {
         viewModelScope.launch {
-            runCatching { g.updater.check(autoInstall = false, force = true) }
+            runCatching { g.updater.check() }
             g.updater.forgetFailedCheck()
         }
     }

@@ -28,7 +28,7 @@ class MiracastTvsTest {
         assertEquals("Roku Chambre", d.name)
         assertEquals(TvPlatform.Roku, d.platform)
         assertEquals(listOf(Protocol.Miracast), d.protocols)
-        assertTrue(d.miracastOnly)
+        assertTrue(d.mirrorsThroughSystem)
         assertTrue(d.mirrorsThroughSystem)
         assertNull(d.mirrorProtocol)
         assertEquals(Protocol.Miracast, d.primary)

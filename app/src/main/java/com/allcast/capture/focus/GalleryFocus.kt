@@ -5,9 +5,9 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.core.net.toUri
 
 /**
  * Which apps are galleries: those that are the phone's gallery (CATEGORY_APP_GALLERY) or open photos (ACTION_VIEW of
@@ -58,8 +58,8 @@ class GalleryApps(
                 return list.mapNotNull { it.activityInfo?.packageName }.toSet()
             }
             val gallery = query(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY))
-            val viewers = query(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://media/external/images/media/1"), "image/*"))
-            val browsers = query(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/")).addCategory(Intent.CATEGORY_BROWSABLE))
+            val viewers = query(Intent(Intent.ACTION_VIEW).setDataAndType("content://media/external/images/media/1".toUri(), "image/*"))
+            val browsers = query(Intent(Intent.ACTION_VIEW, "https://example.com/".toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
             return gallery + (viewers - browsers)
         }
     }
@@ -195,9 +195,6 @@ class GalleryFocus(
 
     /** [current] when it is a gallery, else null. */
     fun galleryIn(current: String?): String? = current?.takeIf(galleries::isGallery)
-
-    /** The gallery's package, or null (another app in front, no usage access). */
-    fun galleryInFront(): String? = galleryIn(poll()?.current)
 
     companion object {
         fun of(context: Context): GalleryFocus? {

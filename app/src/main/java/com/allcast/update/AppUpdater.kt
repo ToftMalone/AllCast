@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import java.io.File
@@ -27,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import androidx.core.net.toUri
 import com.allcast.R
 import com.allcast.util.S
 
@@ -173,15 +173,8 @@ open class AppUpdater(
     private val repo: String = "ToftMalone/AllCast",
     private val log: (String) -> Unit = {},
 ) {
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     open val state: StateFlow<UpdateState> = _state.asStateFlow()
-
-    /** Newer release found by the last check, kept after « Plus tard » so the settings can still offer it. */
-    private val _latest = MutableStateFlow<UpdateInfo?>(null)
-    open val latest: StateFlow<UpdateInfo?> = _latest.asStateFlow()
-
-    val lastCheckMs: Long get() = prefs.getLong("last_check", 0L)
 
     /** What failed ([what]: "check", "download"…) in a few words for the screen; the exception goes to the log. */
     fun failure(what: String, e: Throwable): String {
@@ -253,11 +246,10 @@ open class AppUpdater(
     /** The background search ([UpdateWatch]): the newer release or null, with no window or banner. Throws on failure. */
     open suspend fun findNewer(): UpdateInfo? = fetchLatest()
 
-    /** Asks GitHub for the latest release. With [autoInstall] a newer one is downloaded and installed right away. */
-    open suspend fun check(autoInstall: Boolean, force: Boolean = false) {
+    /** Asks GitHub for the latest release: a newer one is offered, nothing is downloaded yet. */
+    open suspend fun check() {
         val busy = _state.value
         if (busy is UpdateState.Checking || busy is UpdateState.Downloading || busy is UpdateState.Installing) return
-        if (!force && System.currentTimeMillis() - lastCheckMs < CheckEveryMs) return
         _state.value = UpdateState.Checking
         val info = try {
             fetchLatest()
@@ -268,18 +260,7 @@ open class AppUpdater(
             _state.value = UpdateState.Failed(S(R.string.update_check_failed, failure("check", e)))
             return
         }
-        prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
-        _latest.value = info
-        if (info == null) {
-            _state.value = UpdateState.UpToDate(System.currentTimeMillis())
-        } else {
-            if (autoInstall) {
-                _state.value = UpdateState.Downloading(info, 0f)
-                downloadAndInstall(info)
-            } else {
-                _state.value = UpdateState.Available(info)
-            }
-        }
+        _state.value = if (info == null) UpdateState.UpToDate(System.currentTimeMillis()) else UpdateState.Available(info)
     }
 
     /** The download running, so that « Annuler » can stop it. */
@@ -399,7 +380,7 @@ open class AppUpdater(
     /** Opens the system screen where the user allows this app to install packages. */
     fun openInstallPermissionSettings() {
         context.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 
@@ -478,8 +459,6 @@ open class AppUpdater(
     }
 
     companion object {
-        const val PREFS = "updates"
-        const val CheckEveryMs = 6 * 3_600_000L
         const val MaxApkBytes = 400L * 1024 * 1024
 
         /** A release tag: a version number (`v1.2`, `1.2.3`), nothing that could reach a path or a URL. */

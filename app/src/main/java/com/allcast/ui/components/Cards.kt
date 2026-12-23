@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -264,8 +263,3 @@ fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, unit
     }
 }
 
-/** 8 dp dot. */
-@Composable
-fun Dot(color: Color, size: Dp = 8.dp, modifier: Modifier = Modifier) {
-    Box(modifier.size(size).clip(RoundedCornerShape(50)).background(color))
-}

@@ -29,10 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allcast.BuildConfig
 import com.allcast.R
-import com.allcast.ui.components.AllcastTextField
 import com.allcast.ui.components.Badge
 import com.allcast.ui.components.CircularSpinner
-import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 import com.allcast.ui.update.ChangelogList

@@ -583,7 +583,6 @@ class GoogleCastConnection internal constructor(
             val (w, h) = if (max || settings.maxResolution.lines >= 1080) 1920 to 1080 else 1280 to 720
             return VideoMode(w, h, if (max || settings.quality == Quality.Smooth) 60 else 30)
         }
-        const val MIN_VIDEO_BITRATE = 1_000_000
         /**
          * A key frame every this many seconds, as a safety net: a key frame is a burst several times a frame's size that
          * comes late at the receiver, and receivers built on Open Screen ask for one when they need it (PLI), as a new

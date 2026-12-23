@@ -1,6 +1,5 @@
 package com.allcast.cast
 
-import com.allcast.model.SyncApply
 import java.util.Locale
 import kotlin.math.roundToInt
 

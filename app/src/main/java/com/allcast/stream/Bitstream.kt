@@ -13,6 +13,8 @@ object H264 {
 
     val START_CODE = byteArrayOf(0, 0, 0, 1)
 
+    private val HIGH_PROFILES = setOf(100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)
+
     /** An access unit delimiter NAL (any slice type), as MPEG-TS wants before each access unit. */
     val AUD = byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte())
 
@@ -257,6 +259,32 @@ object H264 {
         val bitDepthChroma: Int,
     )
 
+    /**
+     * The SPS fields only the high profiles have (chroma format, bit depths, scaling lists), read past with [r] right
+     * after seq_parameter_set_id; returns chroma_format_idc and the two bit depths (4:2:0, 8 bits for the others).
+     */
+    private fun highProfileFields(r: BitReader, profile: Int): Triple<Int, Int, Int> {
+        if (profile !in HIGH_PROFILES) return Triple(1, 8, 8)
+        val chroma = r.ue()
+        if (chroma == 3) r.bits(1)
+        val depthLuma = r.ue() + 8
+        val depthChroma = r.ue() + 8
+        r.bits(1) // qpprime_y_zero_transform_bypass_flag
+        if (r.bits(1) == 1) {
+            repeat(if (chroma != 3) 8 else 12) { i ->
+                if (r.bits(1) == 1) {
+                    var last = 8
+                    var next = 8
+                    repeat(if (i < 6) 16 else 64) {
+                        if (next != 0) next = (last + r.se() + 256) % 256
+                        last = if (next == 0) last else next
+                    }
+                }
+            }
+        }
+        return Triple(chroma, depthLuma, depthChroma)
+    }
+
     /** Parses an SPS NAL (without start code); null when it is not one or is cut short. */
     fun parseSps(sps: ByteArray): Sps? = runCatching {
         if (type(sps) != NAL_SPS) return null
@@ -265,28 +293,7 @@ object H264 {
         val constraints = r.bits(8)
         val level = r.bits(8)
         r.ue() // seq_parameter_set_id
-        var chroma = 1
-        var depthLuma = 8
-        var depthChroma = 8
-        if (profile in setOf(100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)) {
-            chroma = r.ue()
-            if (chroma == 3) r.bits(1)
-            depthLuma = r.ue() + 8
-            depthChroma = r.ue() + 8
-            r.bits(1) // qpprime_y_zero_transform_bypass_flag
-            if (r.bits(1) == 1) {
-                repeat(if (chroma != 3) 8 else 12) { i ->
-                    if (r.bits(1) == 1) {
-                        var last = 8
-                        var next = 8
-                        repeat(if (i < 6) 16 else 64) {
-                            if (next != 0) next = (last + r.se() + 256) % 256
-                            last = if (next == 0) last else next
-                        }
-                    }
-                }
-            }
-        }
+        val (chroma, depthLuma, depthChroma) = highProfileFields(r, profile)
         r.ue() // log2_max_frame_num_minus4
         when (r.ue()) {
             0 -> r.ue()
@@ -346,7 +353,6 @@ object H264 {
         val restrictionFlagBit: Int,
         val restriction: Restriction?,
         val maxNumRefFrames: Int,
-        val picOrderCntType: Int,
     )
 
     /** [SpsLayout] of an SPS NAL (without start code); null when it is not one or cannot be read whole. */
@@ -357,26 +363,9 @@ object H264 {
         val profile = r.bits(8)
         r.bits(16) // constraint flags, level_idc
         r.ue()
-        if (profile in setOf(100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)) {
-            val chroma = r.ue()
-            if (chroma == 3) r.bits(1)
-            r.ue(); r.ue(); r.bits(1)
-            if (r.bits(1) == 1) {
-                repeat(if (chroma != 3) 8 else 12) { i ->
-                    if (r.bits(1) == 1) {
-                        var last = 8
-                        var next = 8
-                        repeat(if (i < 6) 16 else 64) {
-                            if (next != 0) next = (last + r.se() + 256) % 256
-                            last = if (next == 0) last else next
-                        }
-                    }
-                }
-            }
-        }
+        highProfileFields(r, profile)
         r.ue() // log2_max_frame_num_minus4
-        val poc = r.ue()
-        when (poc) {
+        when (r.ue()) { // pic_order_cnt_type
             0 -> r.ue()
             1 -> {
                 r.bits(1); r.se(); r.se()
@@ -390,7 +379,7 @@ object H264 {
         r.bits(1) // direct_8x8_inference_flag
         if (r.bits(1) == 1) repeat(4) { r.ue() } // frame cropping
         val vuiFlagBit = r.pos
-        if (r.bits(1) == 0) return SpsLayout(rbsp, vuiFlagBit, -1, null, refs, poc)
+        if (r.bits(1) == 0) return SpsLayout(rbsp, vuiFlagBit, -1, null, refs)
         if (r.bits(1) == 1 && r.bits(8) == 255) r.bits(32) // aspect ratio, sar_width/height
         if (r.bits(1) == 1) r.bits(1) // overscan
         if (r.bits(1) == 1) { r.bits(4); if (r.bits(1) == 1) r.bits(24) } // video signal type, colour description
@@ -415,7 +404,7 @@ object H264 {
         } else null
         // What follows must be the RBSP's stop bit (else the SPS was not read right).
         if (r.bits(1) != 1) return null
-        SpsLayout(rbsp, vuiFlagBit, restrictionFlagBit, restriction, refs, poc)
+        SpsLayout(rbsp, vuiFlagBit, restrictionFlagBit, restriction, refs)
     }.getOrNull()
 
     /** The output-order limits an SPS states (VUI `bitstream_restriction`), null when it states none or is unreadable. */

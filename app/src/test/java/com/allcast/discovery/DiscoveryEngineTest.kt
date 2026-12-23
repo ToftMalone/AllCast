@@ -100,7 +100,7 @@ class DiscoveryEngineTest {
         assertEquals(listOf("Cuisine", "Samsung QN90CA 50"), devices.map { it.name })
         assertEquals(listOf(Protocol.AirPlay, Protocol.Miracast), devices[1].protocols)
         assertEquals(DeviceState.Idle, devices[1].state)
-        assertTrue(devices[0].miracastOnly)
+        assertTrue(devices[0].mirrorsThroughSystem)
         clock.advance(61_000)
         assertEquals(DeviceState.Unknown, engine.devices().first { it.name.startsWith("Samsung") }.state)
         clock.advance(300_000)

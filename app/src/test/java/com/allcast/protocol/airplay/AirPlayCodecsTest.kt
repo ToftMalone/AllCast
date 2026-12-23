@@ -364,7 +364,7 @@ class AirPlayCodecsTest {
         ) as PlaybackParser.QueueMessage.Response
         assertEquals(4L, resp.messageId)
         assertEquals(PlaybackState.Paused, resp.report!!.state)
-        assertEquals(3000L, resp.report!!.positionMs)
+        assertEquals(3000L, resp.report.positionMs)
         // An invalid CMTime (flags 0) is no time at all.
         assertNull(PlaybackParser.seconds(QueueItems.invalidTime))
     }

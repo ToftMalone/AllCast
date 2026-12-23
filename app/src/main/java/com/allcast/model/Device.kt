@@ -43,7 +43,7 @@ data class Endpoint(
  * another of the device's protocols for this selection only (MainViewModel.chosen) before the core falls back to the
  * rest of the ranking: the live protocols first (Google Cast's Cast Streaming, then AirPlay's own
  * screen mirroring on receivers that take it without FairPlay), then the delayed stream: AirPlay's HLS (15 to 20 s
- * late). A device that only answers to Miracast is handed to the phone's own cast panel (Smart View, [miracastOnly]);
+ * late). A device that only answers to Miracast is handed to the phone's own cast panel (Smart View, [mirrorsThroughSystem]);
  * Allcast does not mirror over Miracast itself. Allcast casts only the screen: a photo goes to the TV by mirroring.
  */
 data class Device(
@@ -98,9 +98,6 @@ data class Device(
 
     /** The protocol Allcast mirrors the screen with, null when Allcast cannot mirror to it itself (Miracast only). */
     val mirrorProtocol: Protocol? get() = best(Capability.Mirror)
-
-    /** Only reachable through the system's own cast panel (Smart View). */
-    val miracastOnly: Boolean get() = protocols == listOf(Protocol.Miracast)
 
     /**
      * Its screen is mirrored only through the system's own cast panel: Miracast, and no other protocol of the device

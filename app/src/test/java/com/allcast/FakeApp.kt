@@ -7,15 +7,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The application of the Robolectric tests: nothing reaches the network. */
 open class FakeApp : AllcastApplication() {
-    /** The update checks asked for, as (autoInstall, force): none reaches GitHub. */
-    val updateChecks = mutableListOf<Pair<Boolean, Boolean>>()
+    /** How many update checks were asked for: none reaches GitHub. */
+    var updateChecks = 0
 
     /** What the background search finds. */
     var newer: () -> com.allcast.update.UpdateInfo? = { null }
 
     override val updater by lazy {
         object : AppUpdater(this@FakeApp, BuildConfig.VERSION_NAME) {
-            override suspend fun check(autoInstall: Boolean, force: Boolean) { updateChecks += autoInstall to force }
+            override suspend fun check() { updateChecks++ }
             override suspend fun findNewer() = newer()
         }
     }

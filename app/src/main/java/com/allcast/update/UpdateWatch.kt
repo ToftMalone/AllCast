@@ -11,6 +11,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import com.allcast.AllcastApplication
 import com.allcast.R
 import com.allcast.session.CastNotifications
@@ -31,6 +32,7 @@ object UpdateWatch {
     const val JOB_ID = 51
     const val CHANNEL = "updates"
     const val NOTIFICATION_ID = 52
+    private const val PREFS = "updates"
     private const val NOTIFIED = "notified"
     private const val TAG = "AllcastUpdate"
 
@@ -61,10 +63,10 @@ object UpdateWatch {
             Log.i(TAG, "background check: ${e.javaClass.simpleName}: ${e.message}")
             return
         } ?: return
-        val prefs = app.getSharedPreferences(AppUpdater.PREFS, Context.MODE_PRIVATE)
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(NOTIFIED, null) == info.tag) return
         // Turned off in Android's settings: not marked as told, so that turning them on again tells it.
-        if (notify(app, info)) prefs.edit().putString(NOTIFIED, info.tag).apply()
+        if (notify(app, info)) prefs.edit { putString(NOTIFIED, info.tag) }
     }
 
     /** On screen, or kept in front by the mirroring service. */

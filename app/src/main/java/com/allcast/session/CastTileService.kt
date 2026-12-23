@@ -46,7 +46,7 @@ class CastTileService : TileService() {
             combine(app.cast.connect, app.cast.session) { c, s ->
                 val paused = s?.status == SessionStatus.Paused
                 TileView(
-                    TileMode.of(c, s), s?.deviceId ?: c?.deviceId, paused, paused && s?.pauseReason == PauseReason.Private,
+                    TileMode.of(c, s), s?.deviceId ?: c?.deviceId, paused, paused && s.pauseReason == PauseReason.Private,
                     retrying = s?.status == SessionStatus.Lost && s.retry > 0,
                 )
             }

@@ -2,10 +2,6 @@ package com.allcast
 
 import android.provider.Settings
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,16 +12,12 @@ import com.allcast.discovery.MulticastCheck
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
-import com.allcast.model.DeviceState
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
 import com.allcast.ui.AllcastApp
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

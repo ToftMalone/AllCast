@@ -50,7 +50,7 @@ class UpdateDownloadTest {
                     Thread {
                         s.use {
                             val reader = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-                            while (reader.readLine()?.isNotEmpty() == true) Unit
+                            while (reader.readLine()?.isNotEmpty() == true) { }
                             accepted.countDown()
                             runCatching { answer(it) }
                         }

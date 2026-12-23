@@ -89,7 +89,7 @@ class CastVideoLimitsTest {
         val a = (CastStreaming.parseAnswer(msg) as CastStreaming.AnswerResult.Accepted).answer
         assertEquals(CastStreaming.Display(3840, 2160, 60.0), a.display)
         assertEquals(60.0, a.constraints!!.maxFps!!, 0.0)
-        assertEquals(497664000.0, a.constraints!!.maxPixelsPerSecond!!, 0.0)
+        assertEquals(497664000.0, a.constraints.maxPixelsPerSecond!!, 0.0)
         assertEquals(uhd60, CastVideoLimits.of(a, uhd60).mode)
     }
 
@@ -112,7 +112,7 @@ class CastVideoLimitsTest {
         val a = answer(video(3840, 2160, 60.0), CastStreaming.Display(3840, 2160, 60.0))
         val hevc = CastVideoLimits.of(a, uhd60, com.allcast.model.VideoCodec.Hevc)
         assertEquals(CastVideoLimits.HEVC_UNSTATED_PIXELS_PER_SECOND, hevc.pixelsPerSecond!!, 0.0)
-        assertEquals(3840.0 * 2160 * 60, hevc.pixelsPerSecond!!, 0.0)
+        assertEquals(3840.0 * 2160 * 60, hevc.pixelsPerSecond, 0.0)
         assertTrue(hevc.why, !hevc.why.contains("no maxPixelsPerSecond"))
         val h264 = CastVideoLimits.of(a, uhd60)
         assertEquals(CastVideoLimits.H264_UNSTATED_PIXELS_PER_SECOND, h264.pixelsPerSecond!!, 0.0)

@@ -24,8 +24,8 @@ val plainJvmTests = listOf(
  * at test time with one plain HTTP request, and a dropped connection failed whole test classes on CI.
  */
 // One configuration per SDK: in one, Gradle would keep only the newest version of the module.
-val robolectricSdk35: Configuration by configurations.creating { isTransitive = false }
-val robolectricSdk33: Configuration by configurations.creating { isTransitive = false }
+val robolectricSdk35: Configuration = configurations.create("robolectricSdk35") { isTransitive = false }
+val robolectricSdk33: Configuration = configurations.create("robolectricSdk33") { isTransitive = false }
 val robolectricJars = tasks.register<Sync>("robolectricJars") {
     from(robolectricSdk35, robolectricSdk33)
     into(layout.buildDirectory.dir("robolectric-jars"))

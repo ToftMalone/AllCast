@@ -224,9 +224,6 @@ class AutoQuality(val ladder: List<Rung>, startIndex: Int, nowMs: Long) {
         lastClimb = null
     }
 
-    /** Whether a climb is held back for the heat. */
-    val heatFrozen: Boolean get() = heat > 0
-
     private fun climbTo(to: Position, nowMs: Long) {
         position = to
         lastMoveMs = nowMs

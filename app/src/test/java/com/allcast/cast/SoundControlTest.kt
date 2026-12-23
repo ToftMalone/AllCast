@@ -120,7 +120,7 @@ class SoundControlTest {
                 aacConfig = Aac.parseConfig(Aac.config(48_000, 2)), requestKeyFrame = {}, onLost = {},
                 nowUs = { 0 }, videoDelayUs = 100_000,
             )
-            fun rtp(ssrc: Long): Long = CastRtp.parse(sent.last { CastRtp.parse(it)?.ssrc == ssrc }!!)!!.rtpTimestamp
+            fun rtp(ssrc: Long): Long = CastRtp.parse(sent.last { CastRtp.parse(it)?.ssrc == ssrc })!!.rtpTimestamp
             s.onFrame(EncodedFrame(Track.Video, ByteArray(100), 1_000_000, true))
             // The first frame sets the time origin: the picture starts 100 ms (9000 ticks) in.
             assertEquals(9_000L, rtp(60_000))

@@ -511,7 +511,7 @@ class ScreenCapture(
         val r = relay
         val paced = r != null && cfg.width == enc.config.width && cfg.height == enc.config.height && cfg.fps <= enc.config.fps
         val how = if (paced) {
-            r!!.setRate(cfg.fps)
+            r.setRate(cfg.fps)
             pacedFps = cfg.fps.takeIf { it < enc.config.fps }
             // The codec's rate control still budgets per frame at its configured rate: the bitrate is scaled so that
             // each paced frame gets what the rung's own encoder would give it.

@@ -69,7 +69,7 @@ class SsdpRunnerTest {
         assertEquals(TvPlatform.Roku, d.platform)
         assertTrue(d.mirrorsThroughSystem)
         assertEquals(3, lan!!.ssdpSent.size)
-        assertEquals(listOf("http://192.168.1.61:8060/query/device-info"), lan!!.fetched.distinct())
+        assertEquals(listOf("http://192.168.1.61:8060/query/device-info"), lan.fetched.distinct())
         await("the journal") { notes.any { "description read" in it.detail } }
         assertEquals(1, notes.count { "reply taken" in it.detail })
         assertTrue(notes.none { "192.168" in it.detail || "192.168" in it.device })

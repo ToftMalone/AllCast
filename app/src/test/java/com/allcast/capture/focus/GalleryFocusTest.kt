@@ -206,9 +206,9 @@ class GalleryFocusTest {
             { granted }, GalleryApps("com.allcast") { emptySet() },
             ForegroundTracker({ _, _ -> listOf(AppEvent(front, "$front.Main", AppEvent.Type.Resumed, 1L)) }),
         )
-        assertNull(focus.galleryInFront())
+        assertNull(focus.galleryIn(focus.poll()?.current))
         granted = true
-        assertEquals("com.sec.android.gallery3d", focus.galleryInFront())
+        assertEquals("com.sec.android.gallery3d", focus.galleryIn(focus.poll()?.current))
         assertEquals("com.sec.android.gallery3d", focus.galleryIn(focus.poll()?.current))
         assertNull(focus.galleryIn("com.allcast"))
         assertNull(focus.galleryIn(null))
