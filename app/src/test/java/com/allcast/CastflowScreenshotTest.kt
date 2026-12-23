@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import java.io.File
 import java.util.concurrent.TimeUnit
 import com.allcast.model.Protocol
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +32,12 @@ class CastflowScreenshotTest {
 
     private val screenTab = NavState(selected = "tv-salon", page = Page.Device("tv-salon"))
 
-    @Test fun ecran() = compose.shot("Ecran", nav = screenTab)
+    @Test fun ecran() {
+        compose.shot("Ecran", nav = screenTab)
+        // The app's main button, whole and clear of the dock's fade (the bottom 120 dp).
+        val bottom = compose.onNode(hasText("Dupliquer l’écran") and hasClickAction()).fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("$bottom", bottom / compose.density.density <= 844 - 120)
+    }
     @Test fun ecranDark() = compose.shot("Ecran-sombre", dark = true, nav = screenTab)
 
     // No mockup: « Diffuser avec » between the mode cards and « Dupliquer l’écran », AirPlay

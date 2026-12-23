@@ -2,7 +2,8 @@ package com.allcast.model
 
 /**
  * The card the TV shows instead of the phone's screen (capture/TvCardArt.kt): while the cast is paused for a reason
- * whose frozen picture could show something private, and while a private app is in front (Settings › « Private apps »).
+ * whose frozen picture could show something private, while a private app is in front (Settings › « Private apps »), and
+ * in a cast of photos and videos until the first one is chosen.
  * Its texts never name an app, a caller or a device.
  */
 enum class TvCard {
@@ -22,7 +23,13 @@ enum class TvCard {
     Heat,
 
     /** « Private app hidden / An app marked private is open on the phone… » */
-    Private;
+    Private,
+
+    /**
+     * « Choosing a photo / A photo or video is being chosen on the phone. »: a cast of photos and videos with nothing
+     * chosen yet (ScreenSource.Media). Not a pause: [forPause] never gives it.
+     */
+    Choosing;
 
     companion object {
         /** The card that stands for the pause [reason] on the TV. */

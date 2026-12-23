@@ -7,6 +7,10 @@ import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.DeviceState
 import com.allcast.model.Endpoint
+import com.allcast.model.MediaItem
+import com.allcast.model.MediaOnTv
+import com.allcast.model.MediaType
+import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
@@ -108,8 +112,48 @@ object MockupData {
         state = DeviceState.Idle,
     )
 
+    /**
+     * The mockup's gallery (design/maquette Medias): today, December and the summer of 2025, a few videos among the
+     * photos. Dated from [today] so that the first section stays « Aujourd’hui » whatever the day the tests run.
+     */
+    val gallery: List<Pair<MediaItem, MediaArt>> by lazy {
+        val today = java.time.LocalDate.now()
+        var id = 100L
+        fun at(day: java.time.LocalDate, section: String, hour: Int, minute: Int, art: MediaArt, videoMs: Long? = null): Pair<MediaItem, MediaArt> {
+            val ms = day.atTime(hour, minute).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val type = if (videoMs == null) MediaType.Photo else MediaType.Video
+            return MediaItem(id--, type, "file", section, videoMs ?: 0, "content://test/$id", ms, section) to art
+        }
+        val day = java.time.LocalDate.of(2025, 12, 5)
+        val summer = java.time.LocalDate.of(2025, 8, 14)
+        listOf(
+            at(today, "Aujourd’hui", 0, 3, MediaArt.Tree),
+            at(today, "Aujourd’hui", 0, 2, MediaArt.Cat),
+            at(today, "Aujourd’hui", 0, 1, MediaArt.Cake, videoMs = 134_000),
+            at(day, "Décembre 2025", 18, 40, MediaArt.City),
+            at(day, "Décembre 2025", 17, 12, MediaArt.Sunset),
+            at(day, "Décembre 2025", 14, 32, MediaArt.Hills),
+            at(day, "Décembre 2025", 14, 31, MediaArt.Flowers),
+            at(day, "Décembre 2025", 11, 5, MediaArt.Puppy),
+            at(day, "Décembre 2025", 9, 20, MediaArt.Lake),
+            at(summer, "Août 2025", 16, 0, MediaArt.Beach, videoMs = 511_000),
+            at(summer, "Août 2025", 15, 0, MediaArt.Sunset),
+            at(summer, "Août 2025", 14, 0, MediaArt.Hills),
+        )
+    }
+
+    /** A gallery of [count] photos, ten a day, for its opening place and its scroll handle. */
+    fun longGallery(count: Int): List<Pair<MediaItem, MediaArt>> {
+        val arts = listOf(MediaArt.Tree, MediaArt.Cat, MediaArt.City, MediaArt.Sunset, MediaArt.Lake, MediaArt.Beach)
+        val end = java.time.LocalDateTime.of(2026, 6, 30, 20, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return List(count) { i ->
+            val ms = end - (i / 10) * 86_400_000L - (i % 10) * 60_000L
+            MediaItem(count - i.toLong(), MediaType.Photo, "file", "", 0, "content://test/$i", ms, "Jour ${i / 10 + 1}") to arts[i % arts.size]
+        }
+    }
+
     /** The mockup's mountain lake, the picture of the session's preview. */
-    val screenPicture: Bitmap by lazy { MockupArt.Lake.toBitmap() }
+    val screenPicture: Bitmap by lazy { MediaArt.Lake.toBitmap() }
 
     /**
      * The figures of the mockup's « Infos techniques », at 30 fps (the mockup's 60 predates « Auto », which the seeded
@@ -188,3 +232,39 @@ fun MainViewModel.seedMockupSession(
     )
     navigate { NavState(selected = id, page = Page.Session) }
 }
+
+/**
+ * Seeds a cast of photos and videos on [id], as the core would report it, with [gallery] on the phone, then opens the
+ * gallery's page.
+ */
+fun MainViewModel.seedMockupMedia(
+    media: MediaOnTv = MediaOnTv(),
+    id: String = "tv-salon",
+    status: SessionStatus = SessionStatus.Live,
+    pauseReason: PauseReason? = null,
+    gallery: FakeGallery = FakeGallery(MockupData.gallery),
+    preview: Bitmap? = null,
+    soundOnTv: Boolean = true,
+    elapsedMs: Long = 60_000,
+    page: Page = Page.Gallery,
+    /** The attempt under way when [status] is Lost, 0 once they are over. */
+    retry: Int = 2,
+) {
+    val d = device(id) ?: error("No device $id")
+    val protocol = d.mirrorProtocol!!
+    val now = SystemClock.elapsedRealtime()
+    seedGallery(gallery)
+    seedMediaOnTv(media)
+    seedSession(
+        ScreenSession(
+            id, protocol, ScreenSource.Media, now - elapsedMs,
+            status = status, pausedSince = if (status == SessionStatus.Paused) now else null, pauseReason = pauseReason,
+            stats = MockupData.stats, retry = if (status == SessionStatus.Lost) retry else 0, soundOnTv = soundOnTv,
+            tvCard = true, delayed = d.mirrorChoiceDelayed(),
+        ),
+        preview,
+    )
+    navigate { NavState(selected = id, page = page) }
+}
+
+private fun Device.mirrorChoiceDelayed() = endpoints.none { Capability.Mirror in it.capabilities }

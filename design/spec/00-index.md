@@ -2,14 +2,21 @@
 
 This file indexes the four implementation specs written from the mockup in `design/maquette/` (22 screens × light/dark = 44 artboards, plus the `Fondations` board) and records the completeness review that was run on them.
 
-> **Not in the app.** The owner removed DLNA, the web-browser receiver (Navigateur) and media casting (Médias, Lecteur)
-> after this spec was written; Allcast keeps no typed-IP device either (Ajout-IP), and its search results do not name
+> **Not in the app.** The owner removed DLNA, the web-browser receiver (Navigateur) and the media casting of the
+> mockup (Médias, Lecteur: files played by the TV itself) after this spec was written; Allcast keeps no typed-IP device either (Ajout-IP), and its search results do not name
 > a protocol. Réglages has neither « Protocoles » (a priority order set by the user) nor « Mes appareils » (saved
 > devices, favourites, rename, « Ajouter par adresse IP »): Allcast ranks the protocols by fixed logic, the user may
 > pick another one for the selected device only, and it keeps no device (04 §4). Those screens and sections stay in
 > the mockup and in this spec as history. The code has none of the components, text styles and icons that nothing
 > shows any more: `Tag`, `FilterChip`, `HistoryChip`/`SuggestionChip`, `MiniPlayer`, `ProtocolPriorityRow`,
-> `SavedDeviceRow`, the text styles `addressDisplay`, `mediaTitle` and `rankNumber`, the media and player glyphs.
+> `SavedDeviceRow`, the text styles `addressDisplay`, `mediaTitle` and `rankNumber`, most of the media and player glyphs.
+>
+> **« Photos et vidéos » came back since, in another form** (`ui/media/`): no dock tab, no remote player, no mini-player,
+> no music. It is a third choice on Écran, a full-width `SelectableOptionCard` under the two others. Its gallery page
+> takes from Médias (03 §2) the `SegmentedControl` (Tout, Photos, Vidéos), the day headers with their count and the
+> 3-column grid (gap 4, r12 tiles, the video's length at the bottom right); the tile on the TV has a 4 dp accent
+> border and a « Sur la TV » pill. The page has no dock: a bar of the same family holds what is on the TV, previous
+> and next, and for a video play/pause and the seek bar.
 
 - `01-foundations-home.md`: tokens (Fondations board), Accueil, Accueil-selection, Recherche, Aucun appareil trouvé, Wi-Fi désactivé.
 - `02-cast-flow.md`: Écran, Connexion, Connexion-PIN, Session, Session-infos, Connexion perdue, Contenu protégé.
@@ -36,8 +43,8 @@ Canvas band = the `title1` annotation above the artboard row. Frame is 390 × 84
 | 8 | Onboarding · bienvenue | `Onboarding-1(-sombre).dc.html` | t-1 Onboarding | `04-onboarding-settings-system.md` §1 |
 | 9 | Onboarding · autorisations | `Onboarding-2(-sombre).dc.html` | t-1 Onboarding | `04-onboarding-settings-system.md` §2 |
 | 10 | Onboarding · c’est prêt | `Onboarding-3(-sombre).dc.html` | t-1 Onboarding | `04-onboarding-settings-system.md` §3 |
-| 11 | Médias · galerie et mini-lecteur | `Medias(-sombre).dc.html` | t-2 Médias et recherche | `03-media-other.md` §2 |
-| 12 | Lecteur à distance | `Lecteur(-sombre).dc.html` | t-2 Médias et recherche | `03-media-other.md` §3 |
+| 11 | Médias · galerie et mini-lecteur | `Medias(-sombre).dc.html` | t-2 Médias et recherche | `03-media-other.md` §2 (the app's gallery: `ui/media/`, see the note above) |
+| 12 | Lecteur à distance | `Lecteur(-sombre).dc.html` | t-2 Médias et recherche | `03-media-other.md` §3 (not in the app) |
 | 13 | Recherche | `Recherche(-sombre).dc.html` | t-2 Médias et recherche | `01-foundations-home.md` §4 |
 | 14 | Appareil Miracast | `Miracast(-sombre).dc.html` | t-3 Autres façons de diffuser | `03-media-other.md` §5 |
 | 15 | Mode navigateur | `Navigateur(-sombre).dc.html` | t-3 Autres façons de diffuser | `03-media-other.md` §4 |
@@ -87,7 +94,7 @@ When two specs describe the same component, the **canonical** column says which 
 | `ProtocolIconTile` (= 03 `DeviceIconTile`, 04 `DeviceChip`) | 04 §7 | protocol container bg, on-container glyph. Presets: 36/r12/20, 40/r14/22, 44/r14/24, 48/r14/26, 48/r16/22 | Recherche, Ajout-IP, Onboarding-2, Onboarding-3, Reglages, Notification |
 | Device cards (`DeviceHeroCard`, `DeviceTile`, `BrowserEntryCard`) | 01 §8 | r28, padding 16 (browser 12/12/12/16), min-h 156 / 164 / 80; selected: scale 1.03 + 3 dp accent outline offset 3 + shadow; dimmed α .5 scale .96 | Main, Accueil-selection |
 | `HeroCard` | 02 #3 | r32, padding 20/20/16 (Navigateur 20), protocol container / onContainer | Ecran, Session, Contenu protégé, Navigateur, Miracast |
-| `SelectableOptionCard` | 02 #6 | r28, padding 16, gap 12; selected = container + 3 dp accent outline offset 3 + `check_circle`; unselected `surfaceContainerLow` + `radio_button_unchecked` in `outline` | Ecran |
+| `SelectableOptionCard` | 02 #6 | r28, padding 16, gap 8, drawing 34 × 58 (52 × 88 in the mockup, before the third choice: the button stays above the dock); selected = container + 3 dp accent outline offset 3 + `check_circle`; unselected `surfaceContainerLow` + `radio_button_unchecked` in `outline` | Ecran |
 | Content cards on `surfaceContainerLow`, r24 (`StepChecklist`, `SettingsCard`, `InfoListCard`/`InfoRow`, `NumberedStepsCard`, `StatusCard`, `VolumeCard`, `FoundDeviceCard`) | 02 #15, #20, #25; 03 #11, #17, #19, #25 | r24, `surfaceContainerLow`; row dividers 1 dp `outlineVariant` top border | Connexion, Session(-infos), Miracast, Navigateur, Lecteur, Ajout-IP |
 | `EmptyState` (= 02 `StateMessage`) | 01 §8 (status-line variant 02 #26) | 120 Cookie 9 `surfaceContainerHighest` spin 40 s + 52 icon `onSurfaceVariant`; title GSF 26/32 mt 28; body RF 15/22 max-w 300 mt 10; [status RF 13/18 500 mt 16]; primary pill mt 28; text button mt 8; bottom padding 0 / 72 / 96 | Etat-aucun-appareil, Etat-wifi, Etat-connexion-perdue |
 | `CircularSpinner` | 02 #14 | 24 or 20; r 9/24, stroke 3/24, dash 18 60, track accent @20 %, spin 1 s linear | Connexion, Etat-connexion-perdue |

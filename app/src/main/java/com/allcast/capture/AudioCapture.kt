@@ -4,9 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
-import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Process
 import android.util.Log
@@ -127,8 +124,7 @@ class AudioCapture(
 
     private fun loop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-        val encoder = if (codec == AudioCodec.Aac) openEncoder() else null
-        if (codec == AudioCodec.Pcm16) bus.setAudioFormat(AudioFormat(sampleRate, channels, AudioCodec.Pcm16, null, sampleRate * channels * 16))
+        val output = SoundOutput(bus, codec, sampleRate, channels, bitrate)
         val pcm = ByteArray(frameBytes)
         val silence = ByteArray(frameBytes)
         var samples = 0L
@@ -173,7 +169,7 @@ class AudioCapture(
                 // Nobody to hear it: the block is dropped (the format, which a protocol's start waits for, comes first).
                 val unheard = bus.audio.value != null && (bus.audioConsumers.value == 0 || (idle && data === silence))
                 if (unheard) continue
-                if (encoder != null) encode(encoder, data, pts) else bus.publish(EncodedFrame(Track.Audio, data.copyOf(), pts, true))
+                output.write(data, pts)
             }
         } catch (e: InterruptedException) {
             // Closing.
@@ -183,56 +179,7 @@ class AudioCapture(
             if (running) tell(false, "audio loop stopped: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
         } finally {
             closeRecord()
-            encoder?.let { runCatching { it.stop() }; runCatching { it.release() } }
-        }
-    }
-
-    private fun openEncoder(): MediaCodec? = runCatching {
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, frameBytes * 2)
-        }
-        MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            start()
-        }
-    }.onFailure { Log.w(TAG, "AAC encoder", it) }.getOrNull()
-
-    private val info = MediaCodec.BufferInfo()
-
-    private fun encode(encoder: MediaCodec, pcm: ByteArray, ptsUs: Long) {
-        val inIndex = encoder.dequeueInputBuffer(10_000)
-        if (inIndex >= 0) {
-            val buf = encoder.getInputBuffer(inIndex)!!
-            buf.clear()
-            buf.put(pcm)
-            encoder.queueInputBuffer(inIndex, 0, pcm.size, ptsUs, 0)
-        }
-        // An output is waited for a little (the encoder works on its own thread: polled at once, an encoder that gives
-        // each block's frame back at once would give it only with the next block, 21 ms later); once one came, the rest,
-        // already there, is taken without waiting. An AAC encoder that holds a frame or two (its own delay) has the
-        // previous block's frame ready: no wait at all, and no gain either.
-        var waitUs = if (inIndex >= 0) OUTPUT_WAIT_US else 0L
-        var turns = 0
-        while (turns++ < MAX_OUTPUT_TURNS) {
-            val out = encoder.dequeueOutputBuffer(info, waitUs)
-            if (out == MediaCodec.INFO_TRY_AGAIN_LATER) break
-            if (out < 0) continue // format or buffers changed
-            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) waitUs = 0
-            val buf = encoder.getOutputBuffer(out)
-            if (buf != null && info.size > 0) {
-                buf.position(info.offset)
-                buf.limit(info.offset + info.size)
-                val bytes = ByteArray(info.size).also { buf.get(it) }
-                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                    bus.setAudioFormat(AudioFormat(sampleRate, channels, AudioCodec.Aac, bytes, bitrate))
-                } else {
-                    if (bus.audio.value == null) bus.setAudioFormat(AudioFormat(sampleRate, channels, AudioCodec.Aac, Aac.config(sampleRate, channels), bitrate))
-                    bus.publish(EncodedFrame(Track.Audio, bytes, info.presentationTimeUs, true))
-                }
-            }
-            encoder.releaseOutputBuffer(out, false)
+            output.close()
         }
     }
 
@@ -253,9 +200,5 @@ class AudioCapture(
         const val FRAME_BYTES = 1024 * 2 * 2
         const val RETRY_NS = 2_000_000_000L
         const val MAX_TOLD = 20
-        /** How long an output is waited for once a block is queued (µs), until the first one comes. */
-        const val OUTPUT_WAIT_US = 5_000L
-        /** Outputs taken after one block at most (there are one or two). */
-        const val MAX_OUTPUT_TURNS = 8
     }
 }

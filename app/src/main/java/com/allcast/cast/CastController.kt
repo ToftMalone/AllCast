@@ -9,6 +9,8 @@ import com.allcast.data.Quality
 import com.allcast.model.Capability
 import com.allcast.model.ConnectState
 import com.allcast.model.Device
+import com.allcast.model.MediaItem
+import com.allcast.model.MediaOnTv
 import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
 import com.allcast.model.ProtocolOrigin
@@ -100,6 +102,14 @@ class CastController(
 
     private val _preview = MutableStateFlow<Bitmap?>(null)
     val preview: StateFlow<Bitmap?> = _preview.asStateFlow()
+
+    private val _media = MutableStateFlow<MediaOnTv?>(null)
+
+    /**
+     * What the TV shows in a cast of photos and videos (ScreenSource.Media), set before [session] is and gone with it;
+     * null in any other session. Drive it with [showMedia], [toggleMediaPlay] and [seekMedia].
+     */
+    val media: StateFlow<MediaOnTv?> = _media.asStateFlow()
 
     private val _pin = MutableStateFlow<PinRequest?>(null)
     val pin: StateFlow<PinRequest?> = _pin.asStateFlow()
@@ -345,6 +355,10 @@ class CastController(
         val holds = HashSet<PauseReason>()
         /** The user resumed during the call that runs: it does not pause again until the next one. */
         var callOverridden = false
+        /** A cast of photos and videos (ScreenSource.Media). */
+        val isMedia get() = source == ScreenSource.Media
+        /** A cast of photos and videos during a call: the video waits (the cast itself does not pause: nothing of the phone is sent). */
+        val mediaCall = MutableStateFlow(false)
         /** The phone is locked or its screen off, as last heard. */
         var locked = false
         /** The TV is lost (SessionStatus.Lost): nothing is encoded until it is back. */
@@ -397,6 +411,9 @@ class CastController(
      * screen, tried first; when it fails, the rest of the ranking follows (CastRegistry.mirrorOptions). Null, or a
      * protocol that cannot mirror [device]: the recommended one. False when no implemented protocol can mirror to it:
      * the caller says why (the device left, or none of its protocols receives a screen).
+     *
+     * [ScreenSource.Media]: the photos and videos chosen in Allcast. Nothing is asked: it replaces the running session
+     * and connects at once ([Event.ShowConnecting] comes before this returns).
      */
     fun startMirroring(device: Device, source: ScreenSource, preferred: Protocol? = null): Boolean =
         start(device, source, preferred, "preferred by the user", ProtocolOrigin.Picked)
@@ -413,6 +430,13 @@ class CastController(
 
     private fun begin(run: MirrorRun) {
         pending?.scope?.cancel()
+        if (run.isMedia) {
+            // No consent to ask; one still asked for another run has nobody left to answer to.
+            pending = null
+            if (_requests.value is Request.Consent) _requests.value = null
+            takeOver(run, null, audioGranted = true)
+            return
+        }
         pending = run
         scope.launch {
             // A session being torn down: the consent waits for its network teardown (a TV may serve one sender at a
@@ -453,7 +477,12 @@ class CastController(
             run.scope.cancel()
             return
         }
-        // One session at a time: the new one replaces the running one, now that the consent is given. Its capture
+        takeOver(run, grant, audioGranted)
+    }
+
+    /** [run] starts, with the consent it needs ([grant], null for photos and videos). */
+    private fun takeOver(run: MirrorRun, grant: ProjectionGrant?, audioGranted: Boolean) {
+        // One session at a time: the new one replaces the running one, now that nothing is left to ask. Its capture
         // stops at once; the new session waits for its network teardown, a few seconds at most.
         val old = mirror
         if (old != null) {
@@ -462,24 +491,36 @@ class CastController(
             scope.launch(start = CoroutineStart.UNDISPATCHED) { end(old, null) }
         }
         mirror = run
+        // The old session's pages close in this same turn: straight to « Connexion en cours », never home in between.
+        if (run.isMedia) showConnecting(run)
         run.scope.launch {
-            if (old != null) awaitReleases(old)
+            // Photos and videos start with no consent, which waits for a session stopped just before (begin).
+            if (old != null || run.isMedia) awaitReleases(old)
             if (mirror !== run) return@launch
             runMirror(run, grant, audioGranted)
         }
     }
 
-    private suspend fun runMirror(run: MirrorRun, grant: ProjectionGrant, audioGranted: Boolean) {
+    private fun showConnecting(run: MirrorRun) {
+        _connect.value = ConnectState(run.device.id, run.impl.protocol, 0)
+        emit(Event.ShowConnecting(run.device.id))
+    }
+
+    private suspend fun runMirror(run: MirrorRun, grant: ProjectionGrant?, audioGranted: Boolean) {
         val id = run.device.id
         val settings = host.settings()
-        val sound = settings.soundOnTv && audioGranted
+        // The « Son sur la TV » setting is about the phone's sound: a video chosen for the TV has its own.
+        val soundOnTv = settings.soundOnTv || run.isMedia
+        val sound = soundOnTv && audioGranted
         run.syncMs = SoundSync.clamp(settings.soundSyncMs)
-        if (settings.soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
+        if (soundOnTv && !audioGranted) emit(Event.Notice(R.string.cast_sound_needs_permission))
         log(run.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = CastJournal.endpoints(run.device))
         run.preferred?.let { log(run.device, run.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = it) }
-        _connect.value = ConnectState(id, run.impl.protocol, 0)
-        emit(Event.ShowConnecting(id))
-        val capture = when (val r = host.startCapture(grant, run.source, sound, settings.quality)) {
+        if (run.isMedia) {
+            log(run.device, run.impl.protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "photos and videos chosen in Allcast: no screen capture")
+        } else showConnecting(run)
+        val started = if (grant == null) host.startMedia(sound, settings.quality) else host.startCapture(grant, run.source, sound, settings.quality)
+        val capture = when (val r = started) {
             is CastResult.Ok -> r.value
             is CastResult.Err -> {
                 log(run.device, null, CastJournal.Step.Capture, CastJournal.Outcome.Failed, r.error)
@@ -511,9 +552,10 @@ class CastController(
         }
         _connect.update { c -> c?.copy(step = 3) }
         _connect.value = null
+        _media.value = capture.media?.state?.value
         _session.value = ScreenSession(
-            id, run.impl.protocol, run.source, host.now(), soundOnTv = settings.soundOnTv,
-            soundNeedsPermission = settings.soundOnTv && !audioGranted, soundCarried = capture.soundCarried?.value,
+            id, run.impl.protocol, run.source, host.now(), soundOnTv = soundOnTv,
+            soundNeedsPermission = soundOnTv && !audioGranted, soundCarried = capture.soundCarried?.value,
             soundSync = run.link?.connection?.setSoundSync(run.syncMs),
             delayed = run.link?.connection?.capabilities?.delayedMirror == true,
             origin = if (tried.isEmpty()) run.origin else ProtocolOrigin.Fallback(firstTried),
@@ -555,12 +597,13 @@ class CastController(
         if (mirror !== run) return
         mirror = null
         _tvVolume.value = null
+        _media.value = null
         _connect.value = null
         _pin.value = null
         release(run)
         emit(Event.LeaveCastFlow)
         if (error != CastError.PairingCancelled) {
-            emit(Event.Notice(error.message))
+            emit(Event.Notice(if (run.isMedia && error is CastError.CaptureFailed) R.string.cast_error_media else error.message))
         }
     }
 
@@ -599,6 +642,11 @@ class CastController(
             // Only while the session page shows it: the capture makes no preview picture that nobody looks at.
             _preview.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { watched ->
                 if (watched) capture.preview.collect { _preview.value = it }
+            }
+        }
+        capture.media?.let { media ->
+            run.scope.launch {
+                combine(media.state, run.mediaCall) { s, call -> s.copy(inCall = call) }.collect { if (mirror === run) _media.value = it }
             }
         }
         capture.contentHidden?.let { hidden ->
@@ -657,9 +705,17 @@ class CastController(
             // Closed by this run's own teardown: not news.
             if (mirror !== run) return@launch
             // Android 15 QPR1 and later stop the projection when the phone locks: say so, rather than a bare « stopped ».
-            val locked = run.locked || host.phone.lockedNow()
+            // Photos and videos go on when it locks: the lock is no reason there.
+            val locked = !run.isMedia && (run.locked || host.phone.lockedNow())
             log(run.device, run.impl.protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ended, e, if (locked) "the phone locked (${e?.detail})" else null)
-            end(run, if (locked) R.string.cast_stopped_locked else R.string.cast_capture_stopped)
+            end(
+                run,
+                when {
+                    run.isMedia -> R.string.cast_media_stopped
+                    locked -> R.string.cast_stopped_locked
+                    else -> R.string.cast_capture_stopped
+                },
+            )
         }
         run.scope.launch {
             // The connection changes on reconnection: follow the current one's figures.
@@ -695,12 +751,23 @@ class CastController(
 
     // What pauses or lightens a live session besides the user: a call, the lock screen, the heat, a lost TV.
 
-    /** Follows the phone's call, lock and heat for [run] (host.phone), as long as it runs. */
+    /**
+     * Follows the phone's call, lock and heat for [run] (host.phone), as long as it runs. A cast of photos and videos
+     * sends nothing of the phone: the lock screen and a call pause nothing, but a video waits for the end of the call.
+     */
     private fun guard(run: MirrorRun, capture: CaptureHandle) {
         val phone = host.phone
         run.scope.launch {
             phone.inCall.collectLatest { inCall ->
-                if (inCall) {
+                if (run.isMedia) {
+                    if (inCall) {
+                        if (!run.callOverridden) mediaCall(run, true, "a call rings or runs")
+                    } else {
+                        if (run.mediaCall.value) delay(CALL_END_GRACE_MS)
+                        run.callOverridden = false
+                        mediaCall(run, false, "the call ended")
+                    }
+                } else if (inCall) {
                     if (!run.callOverridden) hold(run, PauseReason.Call, true, "a call rings or runs")
                 } else {
                     // The dialer still shows « Call ended » and the caller's name for a moment after the hang-up (and
@@ -714,6 +781,7 @@ class CastController(
         run.scope.launch {
             phone.locked.collect { locked ->
                 run.locked = locked
+                if (run.isMedia) return@collect
                 hold(run, PauseReason.Locked, locked, if (locked) "the phone locked or its screen went off" else "the phone was unlocked")
             }
         }
@@ -754,6 +822,20 @@ class CastController(
         if (!g.critical) hold(run, PauseReason.Heat, false, "thermal status ${g.status}")
     }
 
+    /** A cast of photos and videos: a call begins or ends ([on]), and its video, if one plays, waits or goes on. */
+    private fun mediaCall(run: MirrorRun, on: Boolean, why: String) {
+        if (mirror !== run || run.mediaCall.value == on) return
+        run.mediaCall.value = on
+        log(run.device, run.impl.protocol, CastJournal.Step.Pause, if (on) CastJournal.Outcome.Started else CastJournal.Outcome.Ended,
+            detail = "${PauseReason.Call.name}: $why (a video waits; photos stay)")
+        holdMedia(run)
+    }
+
+    /** Tells [run]'s video to stand still, or to go on: a pause, a lost TV until its receiver runs again, a call. */
+    private fun holdMedia(run: MirrorRun) {
+        run.capture?.media?.setHeld(run.holds.isNotEmpty() || run.lost || run.mediaCall.value)
+    }
+
     /** Adds or lifts the pause [reason] of [run] (journalled when it changes). */
     private fun hold(run: MirrorRun, reason: PauseReason, on: Boolean, why: String) {
         if (mirror !== run || (reason in run.holds) == on) return
@@ -778,6 +860,9 @@ class CastController(
         if (mirror !== run) return
         val capture = run.capture
         val reason = PauseReason.shown(run.holds)
+        // The video stops before the card shows, and goes on once the pictures flow again (below).
+        val off = run.holds.isNotEmpty() || run.lost
+        if (off) holdMedia(run)
         if (capture != null && capture.cardsOnTv && !run.lost) {
             val want = reason?.let(TvCard::forPause)
             when {
@@ -797,6 +882,7 @@ class CastController(
             run.card = null
             holdsWithoutCard(run)
         }
+        if (!off) holdMedia(run)
         val now = host.now()
         _session.update { s ->
             if (s == null) return@update null
@@ -1202,6 +1288,7 @@ class CastController(
         // The pages first: the teardown can take seconds, and a new session may start meanwhile (its state is not
         // this one's to clear).
         _session.value = null
+        _media.value = null
         _preview.value = null
         _connect.value = null
         emit(Event.SessionEnded)
@@ -1273,6 +1360,7 @@ class CastController(
         val cancelled = cancelStarting()
         if (run == null) {
             _session.value = null
+            _media.value = null
             _preview.value = null
             if (cancelled) emit(Event.LeaveCastFlow)
             return
@@ -1282,7 +1370,7 @@ class CastController(
 
     /**
      * « Réessayer » after a loss: tries again at once with the same capture; when the capture is gone, starts over
-     * (a new consent).
+     * (a new consent; none for photos and videos, which start again on the « Choosing » card).
      */
     fun reconnect() {
         val run = mirror
@@ -1290,7 +1378,7 @@ class CastController(
         if (run == null || capture == null || capture.ended.value != null) {
             val s = _session.value ?: return
             val device = run?.device ?: return
-            // The old session ends once the new consent is given (onConsent). The protocol that mirrored goes first again.
+            // The old session ends once the new one can start (takeOver). The protocol that mirrored goes first again.
             start(device, s.source, s.protocol, "the protocol of the lost session", s.origin)
             return
         }
@@ -1298,12 +1386,68 @@ class CastController(
         run.linkJob = run.scope.launch { followLink(run, capture, retryFirst = true) }
     }
 
+    // The photos and videos of a cast (ScreenSource.Media).
+
+    /**
+     * From a session that runs, the same TV takes the photos and videos chosen in Allcast instead (« Choosing » first),
+     * through the protocol that mirrors now. The running session ends and a new one starts ([startMirroring]). False
+     * when there is none, or it is one of photos and videos already.
+     */
+    fun switchToMedia(): Boolean {
+        val s = _session.value ?: return false
+        val device = mirror?.device ?: return false
+        if (s.isMedia) return false
+        return start(device, ScreenSource.Media, s.protocol, "the protocol of the running session", s.origin)
+    }
+
+    /**
+     * Puts [item] on the TV (what comes of it: [media]). It ends the user's own pause and a call's wait (the user wants
+     * it seen now), not a pause for the heat, nor a loss: it then shows after them. False when no such cast takes it.
+     */
+    fun showMedia(item: MediaItem): Boolean {
+        val run = mirror ?: return false
+        val remote = run.capture?.media ?: return false
+        if (_session.value == null) return false
+        // First: the pause that ends next would start the video before it again.
+        remote.show(item)
+        overrideCall(run, "a photo or video was chosen during the call")
+        hold(run, PauseReason.User, false, "a photo or video was chosen")
+        return true
+    }
+
+    /** Play or pause the video on the TV; nothing while the cast is paused or the TV lost. During a call, plays it. */
+    fun toggleMediaPlay() {
+        val run = mirror ?: return
+        val remote = run.capture?.media ?: return
+        if (_session.value == null || run.holds.isNotEmpty() || run.lost) return
+        if (run.mediaCall.value) {
+            overrideCall(run, "played by the user during the call")
+            remote.play()
+        } else {
+            remote.togglePlay()
+        }
+    }
+
+    /** Moves the video on the TV to [ms]; nothing while the cast is paused or the TV lost. A call's wait goes on. */
+    fun seekMedia(ms: Long) {
+        val run = mirror ?: return
+        if (_session.value == null || run.holds.isNotEmpty() || run.lost) return
+        run.capture?.media?.seekTo(ms)
+    }
+
+    /** The video no longer waits for the call that runs, nor for what is left of it. */
+    private fun overrideCall(run: MirrorRun, why: String) {
+        if (!run.mediaCall.value) return
+        run.callOverridden = true
+        mediaCall(run, false, why)
+    }
+
     fun setQuality(q: Quality) { mirror?.capture?.setQuality(q) }
 
-    /** « Son sur la TV » during a session: RECORD_AUDIO is asked first if needed. */
+    /** « Son sur la TV » during a session: RECORD_AUDIO is asked first if needed (never for the videos' own sound). */
     fun setSoundOnTv(on: Boolean) {
         val run = mirror ?: return
-        if (on && !host.hasAudioPermission()) {
+        if (on && !run.isMedia && !host.hasAudioPermission()) {
             _requests.value = Request.AudioPermission
             return
         }
@@ -1324,6 +1468,8 @@ class CastController(
         _session.value = session
         _preview.value = preview
     }
+
+    internal fun seedMedia(media: MediaOnTv?) { _media.value = media }
 
     internal fun seedJournal(entries: List<CastJournal.Entry>) = journal.seed(entries)
 

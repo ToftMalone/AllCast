@@ -80,7 +80,7 @@ fun closedReceiver(device: Device): Boolean =
  */
 fun deviceLine(device: Device, casting: ScreenSession?): String? = when (casting?.status) {
     null -> deviceSubtitle(device)
-    SessionStatus.Paused -> S(R.string.home_state_casting_paused)
+    SessionStatus.Paused -> S(if (casting.isMedia) R.string.home_state_casting_media_paused else R.string.home_state_casting_paused)
     SessionStatus.Lost -> S(R.string.home_state_casting_lost)
-    SessionStatus.Live, SessionStatus.Protected -> S(R.string.home_state_casting)
+    SessionStatus.Live, SessionStatus.Protected -> S(if (casting.isMedia) R.string.home_state_casting_media else R.string.home_state_casting)
 }

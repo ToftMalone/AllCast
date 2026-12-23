@@ -4,6 +4,7 @@
     <string name="cast_pin_wrong">Code incorrect. Saisissez à nouveau le code affiché sur la TV.</string>
     <string name="cast_sound_needs_permission">Sans l’autorisation d’enregistrer l’audio, le son reste sur le téléphone</string>
     <string name="cast_capture_stopped">La duplication de l’écran s’est arrêtée</string>
+    <string name="cast_media_stopped">La diffusion des photos et vidéos s’est arrêtée</string>
     <string name="cast_ended_by_tv">La TV a arrêté la diffusion</string>
     <string name="cast_error_unreachable">La TV ne répond pas</string>
     <string name="cast_error_refused">La TV a refusé la connexion</string>
@@ -14,6 +15,7 @@
     <string name="cast_error_local_network">Allcast a besoin de l’accès au réseau local</string>
     <string name="cast_error_no_wifi">Connectez le téléphone au Wi-Fi</string>
     <string name="cast_error_capture">La capture de l’écran n’a pas pu démarrer</string>
+    <string name="cast_error_media">La diffusion des photos et vidéos n’a pas pu démarrer</string>
     <string name="cast_error_failed">La diffusion n’a pas fonctionné</string>
     <string name="cast_error_receiver_changed">Un autre appareil a répondu à la place de la TV. Relancez la diffusion s’il s’agit bien de votre TV.</string>
     <string name="cast_error_not_authentic">Cet appareil n’a pas pu prouver qu’il est un appareil Google Cast authentique. Rien ne lui a été envoyé.</string>
@@ -29,7 +31,8 @@
     <string name="cast_notif_paused_hidden">Sur %1$s · La TV attend l’appli partagée : revenez-y</string>
     <!-- Mise en pause par l’utilisateur, avec la durée diffusée jusque-là (le chronomètre est masqué pendant la pause) ; le titre dit « en pause ». -->
     <string name="cast_notif_paused_user">Sur %1$s · %2$s</string>
-    <!-- Le titre de la notification, selon l’état (en direct : settings_notif_title_screen). -->
+    <!-- Le titre de la notification, selon l’état (en direct : settings_notif_title_screen, ou celui des photos et vidéos). -->
+    <string name="cast_notif_title_media">Diffusion de photos et vidéos</string>
     <string name="cast_notif_title_paused">Diffusion en pause</string>
     <string name="cast_notif_title_reconnecting">Reconnexion…</string>
     <string name="cast_notif_title_lost">Diffusion interrompue</string>
@@ -48,5 +51,8 @@
     <string name="tvcard_heat_body">Le téléphone refroidit. L’image revient d’elle-même.</string>
     <string name="cast_private_hidden">Appli privée masquée</string>
     <string name="tvcard_private_body">Une appli marquée privée est ouverte sur le téléphone. L’image revient dès que vous la quittez.</string>
+    <!-- Photos et vidéos, rien de choisi encore. -->
+    <string name="tvcard_choosing_title">Choix de la photo en cours</string>
+    <string name="tvcard_choosing_body">Une photo ou une vidéo est en cours de choix sur le téléphone.</string>
     <string name="cast_notif_private">Sur %1$s · %2$s</string>
 </resources>

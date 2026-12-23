@@ -23,7 +23,7 @@ class TvCardScreenshotTest {
         TvCardArt.render(ApplicationProvider.getApplicationContext(), card, w, h)
 
     private fun all(suffix: String) {
-        for (card in listOf(TvCard.Paused, TvCard.Call, TvCard.Locked, TvCard.Hidden, TvCard.Heat, TvCard.Private)) {
+        for (card in listOf(TvCard.Paused, TvCard.Call, TvCard.Locked, TvCard.Hidden, TvCard.Heat, TvCard.Private, TvCard.Choosing)) {
             val b = render(card)
             assertEquals(1920, b.width)
             assertEquals(1080, b.height)
@@ -41,6 +41,7 @@ class TvCardScreenshotTest {
         val small = render(TvCard.Private, 1280, 720)
         assertEquals(1280, small.width)
         saveBitmap("TV-carte-private-720p", small)
+        saveBitmap("TV-carte-choosing-720p", render(TvCard.Choosing, 1280, 720))
         // A 4K frame gets a half-size card (the GL relay scales it up).
         val big = render(TvCard.Paused, 3840, 2160)
         assertEquals(1920, big.width)

@@ -4,6 +4,7 @@
     <string name="cast_pin_wrong">Wrong code. Type the code shown on the TV again.</string>
     <string name="cast_sound_needs_permission">Without the audio recording permission, the sound stays on the phone</string>
     <string name="cast_capture_stopped">The screen cast stopped</string>
+    <string name="cast_media_stopped">The photo and video cast stopped</string>
     <string name="cast_ended_by_tv">The TV stopped the cast</string>
     <string name="cast_error_unreachable">The TV does not answer</string>
     <string name="cast_error_refused">The TV refused the connection</string>
@@ -14,6 +15,7 @@
     <string name="cast_error_local_network">Allcast needs access to the local network</string>
     <string name="cast_error_no_wifi">Connect the phone to Wi-Fi</string>
     <string name="cast_error_capture">The screen capture could not start</string>
+    <string name="cast_error_media">The photo and video cast could not start</string>
     <string name="cast_error_failed">The cast did not work</string>
     <string name="cast_error_receiver_changed">Another device answered in the TV’s place. Start a new cast if this is your TV.</string>
     <string name="cast_error_not_authentic">This device could not prove it is a genuine Google Cast device. Nothing was sent to it.</string>
@@ -29,7 +31,8 @@
     <string name="cast_notif_paused_hidden">On %1$s · The TV waits for the shared app: go back to it</string>
     <!-- Paused by the user, with the time cast so far (the chronometer is hidden while paused); the title says « paused ». -->
     <string name="cast_notif_paused_user">On %1$s · %2$s</string>
-    <!-- The notification's title, after the state (live: settings_notif_title_screen). -->
+    <!-- The notification's title, after the state (live: settings_notif_title_screen, or the one for photos and videos). -->
+    <string name="cast_notif_title_media">Casting photos and videos</string>
     <string name="cast_notif_title_paused">Casting paused</string>
     <string name="cast_notif_title_reconnecting">Reconnecting…</string>
     <string name="cast_notif_title_lost">Casting interrupted</string>
@@ -48,5 +51,8 @@
     <string name="tvcard_heat_body">The phone is cooling down. The picture comes back on its own.</string>
     <string name="cast_private_hidden">Private app hidden</string>
     <string name="tvcard_private_body">An app marked private is open on the phone. The picture comes back when you leave it.</string>
+    <!-- Photos and videos, nothing chosen yet. -->
+    <string name="tvcard_choosing_title">Choosing a photo</string>
+    <string name="tvcard_choosing_body">A photo or video is being chosen on the phone.</string>
     <string name="cast_notif_private">On %1$s · %2$s</string>
 </resources>

@@ -57,6 +57,34 @@ class FrameBusTest {
         assertTrue(asked >= before)
     }
 
+    @Test fun twoOverflowsInARowStillGetTheirKeyFrame() {
+        // An encoder with no periodic key frame (a cast of photos and videos) and a reader held up for a while.
+        val bus = FrameBus()
+        var asked = 0
+        bus.keyFrameRequester = { asked++ }
+        val s = bus.subscribe("stalled", maxLatencyMs = 250)
+        var us = 0L
+        fun send(key: Boolean) { bus.publish(video(us, key)); us += 33_333 }
+        send(true)
+        // The debounce runs from the subscription's own request.
+        Thread.sleep(520)
+        while (s.resets == 0) send(false)
+        assertEquals(2, asked)
+        // The key frame asked for comes, is queued, and is lost with the queue: too soon for the bus to ask again.
+        send(true)
+        while (s.resets == 1) send(false)
+        assertEquals(2, asked)
+        // The sound alone asks nothing; the pictures lost since do, as soon as the bus lets them.
+        Thread.sleep(520)
+        bus.publish(audio(us))
+        assertEquals(2, asked)
+        send(false)
+        send(false)
+        assertEquals(3, asked)
+        send(true)
+        assertEquals(1, s.queued)
+    }
+
     @Test fun byteBudget() {
         val bus = FrameBus()
         val s = bus.subscribe("small", maxBytes = 1000)

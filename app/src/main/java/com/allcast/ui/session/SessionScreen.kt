@@ -62,6 +62,7 @@ import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
 import com.allcast.model.PauseReason
 import com.allcast.model.HelpTopic
+import com.allcast.model.MediaOnTv
 import com.allcast.model.PrivateGuard
 import com.allcast.capture.QualityPolicy
 import com.allcast.capture.VideoEncoder
@@ -120,12 +121,15 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun SessionScreen(vm: MainViewModel) {
+    val connecting by vm.connect.collectAsStateWithLifecycle()
     val current by vm.session.collectAsStateWithLifecycle()
     // The last session stays drawn while the page closes after « Arrêter ».
     var last by remember { mutableStateOf(current) }
     current?.let { last = it }
-    LaunchedEffect(current == null) {
-        if (current == null && vm.nav.value.page == Page.Session) vm.home()
+    // Not while another cast starts in its place (« Photos et vidéos » below): its connection page is on its way.
+    val over = current == null && connecting == null
+    LaunchedEffect(over) {
+        if (over && vm.nav.value.page == Page.Session) vm.home()
     }
     val session = last ?: return
     // Follows discovery's list (the device's state), but never waits for it: the cast holds its device, and a device
@@ -137,9 +141,9 @@ fun SessionScreen(vm: MainViewModel) {
     )
     val lost = session.status == SessionStatus.Lost
 
-    // Back returns to the device's Écran tab (the connection steps are not a page to go back to); once the TV is
-    // lost, to the home screen.
-    val onBack = { if (lost) vm.home() else vm.openDevice(device.id) }
+    // Back returns to the gallery for photos and videos, else to the device's Écran tab (the connection steps are not a
+    // page to go back to); once the TV that showed the screen is lost, to the home screen.
+    val onBack = { if (lost && !session.isMedia) vm.home() else vm.leaveCastPage() }
     BackHandler(enabled = current != null, onBack = onBack)
 
     Column(Modifier.fillMaxSize()) {
@@ -161,9 +165,9 @@ private fun SessionTopBar(device: Device, session: ScreenSession, onBack: () -> 
     var menu by rememberSaveable { mutableStateOf(false) }
     val subtitle = S(
         when (session.status) {
-            SessionStatus.Lost -> R.string.session_subtitle_lost
-            SessionStatus.Paused -> R.string.session_subtitle_paused
-            else -> R.string.session_subtitle_live
+            SessionStatus.Lost -> if (session.isMedia) R.string.session_lost_title else R.string.session_subtitle_lost
+            SessionStatus.Paused -> if (session.isMedia) R.string.castflow_casting_title_paused else R.string.session_subtitle_paused
+            else -> if (session.isMedia) R.string.castflow_casting_title else R.string.session_subtitle_live
         },
     )
     val lost = session.status == SessionStatus.Lost
@@ -211,7 +215,10 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PreviewCard(session, session.soundToTv(settings.soundOnTv), vm.sessionPreview.collectAsStateWithLifecycle().value, vm::openHelp)
+        PreviewCard(
+            session, session.soundToTv(settings.soundOnTv), vm.sessionPreview.collectAsStateWithLifecycle().value,
+            vm.mediaOnTv.collectAsStateWithLifecycle().value, vm::openHelp,
+        )
         if (protected) {
             TintedBanner(
                 Sym.ShieldLock,
@@ -245,10 +252,21 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 fg = accent.onAccent,
             )
         }
+        // From the screen to the photos and videos chosen in Allcast, on the same TV; and back to them once there.
+        OutlinedPillButton(
+            S(R.string.castflow_source_media),
+            onClick = {
+                haptics.tick()
+                if (session.isMedia) vm.leaveCastPage() else vm.switchToMedia()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            icon = Sym.PhotoLibrary,
+            fg = accent.accent,
+        )
         if (!protected) {
             CastSettingsCard(
                 settings.quality,
-                (session.soundOnTv ?: settings.soundOnTv) && !session.soundNeedsPermission,
+                (session.soundOnTv ?: (session.isMedia || settings.soundOnTv)) && !session.soundNeedsPermission,
                 session.soundNeedsPermission,
                 vm::setQuality,
                 vm::setSoundOnTv,
@@ -257,6 +275,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 onSync = vm::setSoundSync,
                 reach = session.reach,
                 auto = session.auto,
+                media = session.isMedia,
             )
         }
         val wifiLink by vm.wifiLink.collectAsStateWithLifecycle()
@@ -370,7 +389,7 @@ private fun PauseBanner(session: ScreenSession, quality: Quality, onHelp: (HelpT
 
 /** The hero card: live chip and « Ce que voit la TV », the picture, and what is sent (source, sound). */
 @Composable
-private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: android.graphics.Bitmap?, onHelp: (HelpTopic) -> Unit) {
+private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: android.graphics.Bitmap?, media: MediaOnTv?, onHelp: (HelpTopic) -> Unit) {
     val elapsed = rememberElapsed(session)
     val paused = session.status == SessionStatus.Paused
     HeroCard {
@@ -399,17 +418,24 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: and
             card != null -> TvCardPreview(
                 picture,
                 S(TvCardArt.texts(card).first),
-                if (card == TvCard.Private) Sym.VisibilityOff else Sym.Pause,
+                TvCardArt.glyph(card),
             )
+            session.isMedia && media?.item == null -> TvCardPreview(picture, S(TvCardArt.texts(TvCard.Choosing).first), TvCardArt.glyph(TvCard.Choosing))
+            session.isMedia -> MediaPreview(picture)
             else -> LivePreview { ScreenPicture(picture) }
         }
         Spacer(Modifier.height(14.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoChip(
-                Sym.ScreenShare,
-                S(if (session.source == ScreenSource.WholeScreen) R.string.session_source_whole else R.string.session_source_app),
-            )
-            if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_sound_tv))
+            when (session.source) {
+                ScreenSource.WholeScreen -> InfoChip(Sym.ScreenShare, S(R.string.session_source_whole))
+                ScreenSource.SingleApp -> InfoChip(Sym.ScreenShare, S(R.string.session_source_app))
+                ScreenSource.Media -> InfoChip(Sym.PhotoLibrary, S(R.string.session_source_media))
+            }
+            if (session.isMedia) {
+                // The videos' own sound: the phone plays nothing, muted or not.
+                if (session.soundOnTv != false) InfoChip(Sym.VolumeUp, S(R.string.media_sound_on))
+                else InfoChip(Sym.VolumeOff, S(R.string.media_sound_muted))
+            } else if (soundOnTv) InfoChip(Sym.VolumeUp, S(R.string.session_sound_tv))
             else InfoChip(Sym.VolumeOff, S(R.string.session_chip_sound_phone))
             if (session.privateGuard == PrivateGuard.Watching) InfoChip(Sym.VisibilityOff, S(R.string.session_chip_private))
             // A delayed stream: why the TV is behind.
@@ -454,6 +480,8 @@ private fun CastSettingsCard(
     onSync: (Int) -> Unit = {},
     reach: QualityReach? = null,
     auto: AutoLevel? = null,
+    /** A cast of photos and videos: the switch is their own sound's, never the phone's. */
+    media: Boolean = false,
 ) {
     val accent = AllcastTheme.accent
     val haptics = AllcastTheme.haptics
@@ -519,12 +547,13 @@ private fun CastSettingsCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(S(R.string.session_sound_tv), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
+                Text(S(if (media) R.string.media_sound_on else R.string.session_sound_tv), style = Txt.rowTitle.cssLineBox(), color = cs.onSurface)
                 Text(
                     S(
                         when {
                             needsPermission -> R.string.session_sound_tv_needs_permission
                             soundOnTv -> R.string.session_sound_tv_on
+                            media -> R.string.media_sound_muted
                             else -> R.string.session_sound_tv_off
                         },
                     ),

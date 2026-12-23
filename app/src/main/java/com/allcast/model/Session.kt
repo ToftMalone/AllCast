@@ -1,7 +1,12 @@
 package com.allcast.model
 
 /** What the phone sends to the TV. */
-enum class ScreenSource { WholeScreen, SingleApp }
+enum class ScreenSource {
+    WholeScreen, SingleApp,
+
+    /** The photos and videos chosen in Allcast (capture/media/): no screen capture, nothing else of the phone is sent. */
+    Media,
+}
 
 enum class SessionStatus { Live, Paused, Lost, Protected }
 
@@ -145,6 +150,9 @@ data class ScreenSession(
     /** The private app in front (its label, for the phone's texts only, never the TV's), while [PauseReason.Private] holds. */
     val privateApp: String? = null,
 ) {
+    /** A cast of photos and videos chosen in Allcast, not of the phone's screen. */
+    val isMedia: Boolean get() = source == ScreenSource.Media
+
     /** What the session page says: the phone's sound really goes to the TV. */
     fun soundToTv(setting: Boolean): Boolean = (soundOnTv ?: setting) && !soundNeedsPermission && soundCarried != false
 

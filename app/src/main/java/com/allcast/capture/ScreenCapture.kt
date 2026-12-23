@@ -12,7 +12,6 @@ import android.util.Log
 import android.view.Display
 import android.view.Surface
 import androidx.core.graphics.scale
-import com.allcast.cast.CaptureHandle
 import com.allcast.cast.CaptureStats
 import com.allcast.cast.VideoMode
 import com.allcast.cast.CastError
@@ -26,7 +25,6 @@ import com.allcast.cast.StreamRequest
 import com.allcast.data.Quality
 import com.allcast.model.AutoLevel
 import com.allcast.model.QualityReach
-import com.allcast.model.ReachLimit
 import com.allcast.model.PrivateGuard
 import com.allcast.model.ScreenSource
 import com.allcast.model.TvCard
@@ -46,7 +44,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
-import java.io.Closeable
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -75,7 +72,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * texts (the controller holds the cast as paused); the card stays [PRIVATE_RELEASE_MS] after it left. Without a GL
  * relay nothing can be drawn: the display stops feeding the encoder instead (the TV keeps the last picture).
  */
-class ScreenCapture(
+internal class ScreenCapture(
     private val context: Context,
     private val projection: MediaProjection,
     soundOnTv: Boolean,
@@ -86,7 +83,7 @@ class ScreenCapture(
     private val source: ScreenSource = ScreenSource.WholeScreen,
     /** Settings › « Private apps »: the packages hidden on the TV, as the user changes them. */
     privateApps: Flow<Set<String>> = flowOf(emptySet()),
-) : CaptureHandle, Closeable {
+) : RunningCapture {
     override val bus = FrameBus()
     private val thread = HandlerThread("allcast-capture").apply { start() }
     private val control = Handler(thread.looper)
@@ -130,6 +127,9 @@ class ScreenCapture(
     private var audioSpec: Triple<AudioCodec, Int, Int>? = null
     private var request: StreamRequest? = null
     private var generation = 0
+    /** What the running [encoder] was made as and for: a restart the phone refused took a generation too, and leaves it running. */
+    private var encoderGeneration = 0
+    private var encoderRequest: StreamRequest? = null
     private var screenW = 0
     private var screenH = 0
     private var dpi = 0
@@ -162,14 +162,11 @@ class ScreenCapture(
     }
     @Volatile private var lastSignalNs = Long.MIN_VALUE / 2
 
-    /**
-     * Called (on the capture's thread) when the capture hears sound after a second or more without: another app may
-     * have started playing, and taken the volume keys' priority ([TvVolumeKeys.reassert]).
-     */
-    @Volatile var onSoundStart: (() -> Unit)? = null
+    /** Called on the sound capture's thread. */
+    @Volatile override var onSoundStart: (() -> Unit)? = null
 
     /** A volume key went to the TV ([TvVolumeKeys]): the phone's mute does not take a volume change now for the user's. */
-    fun onTvVolumeKey() = phoneMute.onTvVolumeKey()
+    override fun onTvVolumeKey() = phoneMute.onTvVolumeKey()
     private val detector = BlackFrameDetector()
     private val previewThrottle = PreviewThrottle(PREVIEW_INTERVAL_MS)
     @Volatile private var closed = false
@@ -304,21 +301,8 @@ class ScreenCapture(
     /** The encoder's limits for the codec [req] asks for. */
     private fun capsFor(req: StreamRequest) = VideoEncoder.capsFor(req.videoCodec)
 
-    /**
-     * What « Max » reaches for [req]. When the protocol's offer was made for another quality (« Max » chosen during the
-     * session) and the receiver took all of it, the limit is that offer, not the TV: a new cast in « Max » would get more.
-     */
-    private fun reachFor(req: StreamRequest): QualityReach {
-        val caps = capsFor(req)
-        val r = QualityPolicy.reach(screenW, screenH, req, caps)
-        val o = offered ?: return r
-        if (r.by != ReachLimit.Tv && r.by != ReachLimit.Both) return r
-        // The receiver stated less than was offered: that is its own limit.
-        if (req.maxHeight < o.height || req.maxFps < o.fps) return r
-        val top = QualityPolicy.ceiling(screenW, screenH, maxLines, caps, withMax = true)
-        val more = QualityPolicy.reach(screenW, screenH, req.copy(maxWidth = top.width, maxHeight = top.height, maxFps = top.fps), caps)
-        return if (more.lines > r.lines || more.fps > r.fps) r.copy(by = ReachLimit.Offer) else r
-    }
+    /** What « Max » reaches for [req], given what the protocol offered ([offered]). */
+    private fun reachFor(req: StreamRequest): QualityReach = QualityPolicy.reach(screenW, screenH, req, capsFor(req), offered, maxLines)
 
     private fun screenSize(): Pair<Int, Int> {
         val wm = context.getSystemService(android.view.WindowManager::class.java)
@@ -331,7 +315,7 @@ class ScreenCapture(
         // capture's thread quits on close, which would drop a timeout posted on it.
         val gen = onControl(fallback = -1) {
             if (closed || _ended.value != null) return@onControl -1
-            val same = this.request == request && encoder != null
+            val same = encoderRequest == request && encoder != null
             this.request = request
             if (!same) setupAuto(request)
             if (!same && !startEncoder()) return@onControl -2
@@ -360,7 +344,7 @@ class ScreenCapture(
                 updateMute()
             }
             encoder?.requestKeyFrame()
-            generation
+            encoderGeneration
         }
         if (gen == -1) return CastResult.Err(_ended.value ?: CastError.CaptureFailed("closed"))
         if (gen == -2) return CastResult.Err(CastError.CaptureFailed("no encoder"))
@@ -555,6 +539,8 @@ class ScreenCapture(
         // A new encoder (the quality or the screen changed) while idle encodes nothing either.
         if (idle) enc.suspend(true)
         encoder = enc
+        encoderGeneration = generation
+        encoderRequest = req
         ownBitrate = enc.config.bitrate
         probeBitrate = null
         // A new encoder runs at its own rate (GlRelay.setOutput).
@@ -783,26 +769,7 @@ class ScreenCapture(
         }
         if (card == null || ns <= 0 || idle) return null
         val pictures = relay?.cardPictures ?: return null
-        // Its key frame, encoded: one of the card's own pictures, never a repeat of the screen's last picture stamped
-        // after it (the encoder may have taken the request there). Asked again (the card drawn again as a key frame)
-        // until it comes.
-        // The key frames turned down, for the log (an encoder that re-times its pictures shows here).
-        val turnedDown = java.util.concurrent.ConcurrentLinkedQueue<Long>()
-        val accept = { pts: Long -> pictures.contains(pts).also { if (!it && turnedDown.size < 8) turnedDown += pts } }
-        var left = CARD_KEY_TIMEOUT_MS
-        while (left > 0) {
-            val step = minOf(left, CARD_KEY_RETRY_MS)
-            bus.awaitKeyFrame(ns / 1000, step, accept)?.let { return it }
-            left -= step
-            if (left > 0) onControl(Unit) {
-                if (!closed && relay?.cardOn == true) {
-                    Log.i(TAG, "TV card: no key frame of the card yet (drawn at ${ns / 1000} µs, key frames turned down: $turnedDown), drawn again as one")
-                    relay?.redrawCard()
-                }
-            }
-        }
-        Log.i(TAG, "TV card: no key frame of the card in $CARD_KEY_TIMEOUT_MS ms (drawn at ${ns / 1000} µs, key frames turned down: $turnedDown)")
-        return null
+        return awaitCardKey(bus, pictures, ns) { onControl(Unit) { if (!closed) relay?.redrawCard() } }
     }
 
     /** The gallery in front changed (the capture's thread): the readbacks follow; without one, the crop goes. */
@@ -1006,9 +973,6 @@ class ScreenCapture(
         const val PRIVATE_RELEASE_MS = 500L
         /** A delay longer than this: the private app was already in sight when the watch started. */
         const val PRIVATE_LATE_MS = 10_000L
-        /** How long [showCard] waits for the card's key frame, and how often it asks again meanwhile. */
-        const val CARD_KEY_TIMEOUT_MS = 1_000L
-        const val CARD_KEY_RETRY_MS = 350L
         /** The card's copy for the session page's preview (16:9: 480 × 270). */
         const val PREVIEW_CARD_WIDTH = 480
         const val SOUND_START_GAP_NS = 1_000_000_000L

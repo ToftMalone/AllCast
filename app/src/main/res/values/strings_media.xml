@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- « Photos and videos » (ui/media/GalleryScreen.kt, MediaBar.kt): the gallery, and what is on the TV. -->
+    <string name="media_filter">Show</string>
+    <string name="media_filter_all">All</string>
+    <string name="media_tab_photos">Photos</string>
+    <string name="media_tab_videos">Videos</string>
+    <plurals name="media_count_items">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <plurals name="media_count_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="media_count_videos">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <!-- Gallery sections: today, yesterday, then one per day for a month, then one per month (java.time patterns). -->
+    <string name="media_section_today">Today</string>
+    <string name="media_section_yesterday">Yesterday</string>
+    <string name="media_section_day_pattern">EEEE, MMMM d</string>
+    <string name="media_section_month_pattern">MMMM yyyy</string>
+    <!-- A tile’s date, spoken and in the bar (java.time patterns), then its time. -->
+    <string name="media_spoken_pattern">MMMM d</string>
+    <string name="media_spoken_year_pattern">MMMM d, yyyy</string>
+    <string name="media_date_time" translatable="false">%1$s, %2$s</string>
+    <string name="media_video_line" translatable="false">%1$s · %2$s</string>
+    <!-- TalkBack: a photo or video (its date and time; a video’s length first), then where it is. -->
+    <string name="media_a11y_photo">Photo from %1$s</string>
+    <string name="media_a11y_video">Video from %1$s, length %2$s</string>
+    <string name="media_a11y_with_state" translatable="false">%1$s, %2$s</string>
+    <string name="media_show_action">Show on the TV</string>
+    <string name="media_on_tv">On the TV</string>
+    <string name="media_loading">Loading…</string>
+    <string name="media_sent">Sent</string>
+    <string name="media_sent_delayed">Sent: on the TV in 15 to 20 s</string>
+    <string name="media_playing">Playing on the TV</string>
+    <string name="media_video_paused">Paused on its picture</string>
+    <string name="media_ended">Finished: its last picture stays on the TV</string>
+    <string name="media_empty_title_all">No photos or videos</string>
+    <string name="media_empty_title_photos">No photos</string>
+    <string name="media_empty_title_videos">No videos</string>
+    <string name="media_only_phone">Only the photos and videos saved on this phone show here. Download the others from your gallery.</string>
+    <!-- Access to the phone’s photos and videos, asked when the page first opens. -->
+    <string name="media_access_title">Allow access to your photos and videos</string>
+    <string name="media_access_body">Allcast needs to see the photos and videos of this phone so that you can choose them. Only the one you tap goes to the TV, over your local network.</string>
+    <string name="media_access_allow">Allow access</string>
+    <string name="media_access_denied_body">Android no longer asks: allow “Photos and videos” for Allcast in the app’s settings.</string>
+    <string name="media_access_denied_body_storage">Android no longer asks: allow “Files and media” for Allcast in the app’s settings.</string>
+    <string name="media_access_open_settings">Open settings</string>
+    <string name="media_access_partial">Allcast only sees the photos and videos you picked.</string>
+    <string name="media_access_partial_change">Pick more</string>
+    <string name="media_access_no_photos">Allcast may not see your photos.</string>
+    <string name="media_access_no_videos">Allcast may not see your videos.</string>
+    <!-- The bar under the gallery. -->
+    <string name="media_bar_empty">Choose a photo or video</string>
+    <string name="media_bar_empty_sub">Meanwhile the TV says that you are choosing</string>
+    <string name="media_bar_lost_over">The TV is not responding. Tap “Try again”.</string>
+    <string name="media_bar_call">Paused during the call</string>
+    <string name="media_retry">Try again</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause the video</string>
+    <string name="media_seek">Playback position</string>
+    <string name="media_remaining" translatable="false">-%1$s</string>
+    <string name="media_hdr_note">HDR video: colors may look pale on the TV</string>
+    <string name="media_failed_gone">This item is no longer on the phone</string>
+    <string name="media_failed_unreadable">This file cannot be read</string>
+    <string name="media_failed_unsupported">This phone cannot play this video</string>
+    <!-- The cast’s page (ui/session/SessionScreen.kt). -->
+    <string name="media_sound_on">Video sound on the TV</string>
+    <string name="media_sound_muted">The video is muted</string>
+</resources>

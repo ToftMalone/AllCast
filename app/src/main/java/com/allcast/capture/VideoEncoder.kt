@@ -88,7 +88,7 @@ class VideoEncoder private constructor(
             override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
                 Log.w(TAG, "encoder error", e)
                 // H.264 again from the next cast on: an HEVC encoder that dies is not tried again in this run.
-                if (hevc) HevcMemory.encoderFailed("the HEVC encoder failed during a stream (${e.diagnosticInfo})")
+                if (hevc && failureCounts()) HevcMemory.encoderFailed("the HEVC encoder failed during a stream (${e.diagnosticInfo})")
                 onFailure?.invoke(e)
             }
 
@@ -108,6 +108,12 @@ class VideoEncoder private constructor(
 
     /** Set by the owner: the encoder died (the capture then stops or restarts it). */
     @Volatile var onFailure: ((Exception) -> Unit)? = null
+
+    /**
+     * Set by the owner: whether a failure now says something of the encoder, for the next casts ([HevcMemory]). Not
+     * while a video decoder shares the phone's codecs with it (capture/media/).
+     */
+    @Volatile var failureCounts: () -> Boolean = { true }
 
     /** Set by the owner: a line for the technical journal (said once per encoder). */
     @Volatile var onNote: ((String) -> Unit)? = null
@@ -595,7 +601,7 @@ class VideoEncoder private constructor(
             config: EncoderConfig, bus: FrameBus, generation: Int, screenWidth: Int, screenHeight: Int,
             onNote: ((String) -> Unit)? = null,
             codec: VideoCodec = VideoCodec.H264,
-            /** Whether a refusal at every setting and size marks HEVC as failed for the run ([HevcMemory]); not for « Auto »'s own climbs. */
+            /** Whether a refusal at every setting and size marks HEVC as failed for the run ([HevcMemory]); not for « Auto »'s own climbs, nor while a video is being decoded. */
             recordHevcFailure: Boolean = true,
         ): VideoEncoder? {
             val name = encoderName(codec) ?: run {
@@ -637,7 +643,7 @@ class VideoEncoder private constructor(
                 c = c.scaled(0.75, screenWidth, screenHeight)
             }
             if (videoCodec == VideoCodec.Hevc && !recordHevcFailure) {
-                onNote?.invoke("encoder: HEVC refused ${config.width}×${config.height}@${config.fps} and smaller sizes (« Auto »'s try): HEVC kept for the next casts")
+                onNote?.invoke("encoder: HEVC refused ${config.width}×${config.height}@${config.fps} and smaller sizes (a try that does not count): HEVC kept for the next casts")
             } else if (videoCodec == VideoCodec.Hevc) {
                 // Not tried again in this run: the next casts offer H.264 only.
                 HevcMemory.encoderFailed("the HEVC encoder $name refused ${config.width}×${config.height}@${config.fps} and smaller sizes at every setting")

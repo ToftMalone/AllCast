@@ -107,8 +107,17 @@ fun ScreenPicture(picture: Bitmap?, modifier: Modifier = Modifier) {
  * [title]: the card's title, for TalkBack.
  */
 @Composable
-fun TvCardPreview(picture: Bitmap?, title: String, glyph: String, modifier: Modifier = Modifier) {
-    val label = S(R.string.session_preview_card_a11y, title)
+fun TvCardPreview(picture: Bitmap?, title: String, glyph: String, modifier: Modifier = Modifier) =
+    TvFrame(picture, S(R.string.session_preview_card_a11y, title), glyph, modifier)
+
+/** The photo or video on the TV, whole in its 16:9 frame as the capture sends it. */
+@Composable
+fun MediaPreview(picture: Bitmap?, modifier: Modifier = Modifier) =
+    TvFrame(picture, S(R.string.session_preview_a11y), Sym.PhotoLibrary, modifier)
+
+/** The TV's whole frame, 16:9 r16 on near-black; [glyph] until its [picture] comes. */
+@Composable
+private fun TvFrame(picture: Bitmap?, label: String, glyph: String, modifier: Modifier) {
     Box(
         modifier
             .fillMaxWidth()

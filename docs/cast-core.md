@@ -1,9 +1,11 @@
 # Casting core
 
 The shared part of casting that every protocol plugs into: the protocol seam, the controller that runs sessions,
-the local HTTP server, the screen capture and its muxers, the session UX (notification, Quick Settings tile). Allcast
-casts the phone's screen only: there is no media casting (a photo or a video goes to the TV by mirroring). A
-protocol lives in its own package and touches only that package plus **one line** of `cast/Protocols.kt`.
+the local HTTP server, the captures and their muxers, the session UX (notification, Quick Settings tile). Allcast
+sends one live picture, encoded on the phone, through the protocol's mirroring: the phone's screen (whole, or one app),
+or the photos and videos chosen in Allcast (`ScreenSource.Media`, §6). No file is ever handed to the TV to play. A
+protocol does not know which of the two it carries. It lives in its own package and touches only that package plus
+**one line** of `cast/Protocols.kt`.
 
 ```
 app/src/main/java/com/allcast/
@@ -12,7 +14,12 @@ app/src/main/java/com/allcast/
 ├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LocalServer.kt),
 │              Bitstream.kt (H.264/AAC), TsMuxer.kt, Hls.kt
 ├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
-│              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt
+│              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt, RunningCapture.kt
+│              (what the service runs), SoundOutput.kt, CardKeyWait.kt (shared by both captures)
+│  └─ media/   MediaCapture.kt, MediaDeck.kt (what shows, and when), PhotoLoader.kt, MediaSound.kt,
+│              VideoPlayer.kt (the seam of the videos' player), CodecVideo.kt (that player: the files, MediaCodec),
+│              PlayerState.kt, MediaClock.kt, VideoLoop.kt, SoundLoop.kt, PcmConverter.kt, PcmQueue.kt,
+│              VideoFormats.kt (its rules, without Android)
 ├─ session/    CastNotifications.kt, CastTileService.kt
 └─ protocol/   googlecast/, airplay/   (one package per protocol, not part of the core)
 ```
@@ -245,7 +252,8 @@ interface MirrorSource {
 - `bus.subscribe(name, tracks = {Video, Audio}, maxLatencyMs = 1500, maxBytes = 8 MB): FrameSubscription`:
   - a subscription gets nothing before the next key frame, and a key frame is asked for;
   - over `maxLatencyMs` of queued video, or over `maxBytes`, the queue is cleared and the subscription waits for the
-    next key frame (`dropped`, `resets`);
+    next key frame (`dropped`, `resets`); it asks for one again with each picture lost meanwhile (the bus debounces),
+    as a request made too soon after another is dropped and a live cast of photos and videos has no periodic key frame;
   - read it with `receive()` (suspend), `poll(timeoutMs)`, or `pumpOnThread(name) { frame -> }`;
   - `close()` ends it.
 - `bus.requestKeyFrame(force = false)` is debounced to 500 ms unless forced.
@@ -350,6 +358,53 @@ interface MirrorSource {
   - `PhoneSilencer` mutes STREAM_MUSIC while the sound goes to the TV (« Le téléphone reste silencieux ») and gives it
     back at the end. The saved volume is kept in preferences until it is given back, so that a crash cannot leave the
     phone muted (`AllcastApplication.onCreate`).
+- `MediaCapture : CaptureHandle` (`capture/media/`), the photos and videos chosen in Allcast (`ScreenSource.Media`):
+  - No MediaProjection, no consent, no RECORD_AUDIO. `MirrorService.startMedia` runs it as `connectedDevice` only, with
+    a partial wake lock (whatever « Écran toujours allumé » says): it is meant to go on when the phone locks or another
+    app comes in front, and sends nothing else of the phone. Written after Android's rules, not tried on a device.
+  - A 16:9 frame whatever the phone's screen (`QualityPolicy` for a 3840 × 2160 one), a picture shown whole in it, black
+    around. The same bus, `VideoEncoder` and `GlRelay` as the screen's. Without a GL relay it does not start.
+  - What the TV shows: `TvCard.Choosing` (« Choix de la photo en cours ») until something is chosen; then always the last
+    picture, while the user looks for another one, while it is read, and when it cannot be read (`MediaOnTv.failure`: the
+    phone says it). `MediaDeck` holds these rules, without Android: the last choice wins (tickets), one video decoder at
+    a time, a photo replaces what shows once it is ready, a video with its first picture.
+  - Photos: `PhotoLoader` decodes at the size shown (never the file's full size), upright (EXIF), in sRGB, into a bitmap
+    of the encoder's size; the relay draws it as a TV card, four times a second. On a live protocol (`adaptive`), key
+    frames come only when asked for (and every ten minutes): the periodic ones would make a still photo soften and
+    sharpen again. HLS keeps its interval, its segments being cut on them.
+  - Videos: `VideoOpener` and `VideoPlayer` are the seam, `MirrorService.mediaCapture` the one line that picks the
+    implementation (`CodecVideoOpener`, below). Its pictures go to the relay's input: `GlRelay.nextInput` waits for the first one, which sets the size and the place and
+    goes as a key frame stamped where the encoder takes it; `steadyOutput` draws the last one again while it is still (a
+    paused or ended video); `guardStamps` stamps now a picture whose own time is off.
+  - Sound: `MediaSound` publishes a block of 1024 samples each time one is due, a video's (`PcmSource`, read on the
+    pictures' clock) or silence. « Son sur la TV » starts on for each cast, whatever the app's setting (which is about
+    the phone's sound), and changing it here does not change the setting. The phone is not muted: Allcast plays nothing.
+  - The videos' player (MediaExtractor and MediaCodec; Android's MediaPlayer would play the sound on the phone). Written
+    after Android's documentation and tested with fake decoders: **not tried on a device**.
+    - `PlayerState` and its `MediaClock`: one clock (`System.nanoTime()`) for the pictures and the sound. A start and a
+      seek are numbered jobs, the last wins; the clock starts once the job's picture is shown and 100 ms of sound wait
+      (500 ms at most). Ended when both ran out: the last picture stays, playing starts over. `VideoPlayback.seeking`:
+      meant to play, its position still while it looks for its picture.
+    - `VideoLoop`, the pictures' thread: each one released when due. A seek shows the picture of that moment (the last
+      one at or before it: a screen recording may keep one for seconds). More than 50 ms late it is dropped, ten in a row
+      at most; more than a second late it goes on from the next key picture ahead. A decoder that fails, or gives nothing
+      for 8 s, leaves its place to the next one, where the video is; none left: `NotSupported`. A file that ends without
+      a picture: `Unreadable`.
+    - `SoundLoop`, the sound's: decoded two seconds ahead (`PcmQueue`, found by media time), brought to the protocol's
+      format by `PcmConverter` (mixed down to stereo without clipping, windowed-sinc resampling, 16 bits). `SoundTrack`
+      gives the block due without waiting, silence while the clock stands, the cuts softened over 5 ms. Sound nobody
+      reads (turned off, or a TV that takes none) is dropped 500 ms after its time, so the video still ends. A sound that
+      cannot be decoded leaves a silent video (`hasSound` false, a line in the journal).
+    - Decoders: those that take the video, the hardware's first; then those that say its size is too much. The one just
+      freed may hold the surface a moment: tried again for 350 ms. Dolby Vision without its decoder: its HEVC track, or
+      profile 8 read as HEVC. HDR: SDR is asked for (`KEY_COLOR_TRANSFER_REQUEST`); when the decoder does not convert,
+      `hdrNotConverted`. The rotation stays in the format: the surface's transform carries it to the relay, and only
+      `VideoInfo`'s sides are swapped. Protected files: `NotSupported`.
+    - Flushed before it gave anything, a decoder gets its setup data (csd) again.
+  - A new encoder (quality, heat) while a video plays may find no codec left: the video then stops, and opens again
+    where it was. Such a refusal does not count against HEVC (`HevcMemory`).
+  - « Auto » is fixed (its first level): a still picture says nothing of the link.
+  - The journal gets sizes, codecs and durations, never a title, a path or a URI.
 - `ProjectionConsent.intent(context, source)` asks for the whole default display (« Écran entier »), or lets the user
   pick an app (« Une seule appli », Android 14+).
 
@@ -373,6 +428,18 @@ interface MirrorSource {
   - « Connexion perdue » once the TV is lost, and a tap reconnects;
   - inactive otherwise, and a tap opens Allcast on its home screen (there is no « last TV » to resume, since nothing is
     remembered).
+- Photos and videos (`ScreenSource.Media`, `ScreenSession.isMedia`):
+  - `startMirroring(device, ScreenSource.Media, preferred)` asks nothing and emits `ShowConnecting` at once, in the turn
+    that closes a running session's pages; `switchToMedia()` does it from a running screen cast, same TV and protocol.
+  - `media: StateFlow<MediaOnTv?>` (non-null for the whole of such a session, set before `session`): what is on the TV,
+    what is loading, the last failure, the video's playback. `showMedia(item)`, `toggleMediaPlay()`, `seekMedia(ms)`.
+  - The lock screen pauses nothing. A call does not pause the cast: a video waits (`waiting`, `inCall`) and goes on 3 s
+    after it, unless the user plays it or chooses something meanwhile. The user's pause and the heat's show their card
+    and hold the video; choosing something lifts the user's, not the heat's.
+  - A lost TV: the capture stays, with its last picture; the video goes on only once the new receiver takes the stream.
+    A capture that died starts over on « Choosing », with no consent.
+  - The controller alone holds the video (`MediaRemote.setHeld`); `setPaused` only stops the pictures.
+  - The notification says « Diffusion de photos et vidéos », never a title.
 - What pauses or lightens a live session (`cast/SessionGuards.kt`, `CastHost.phone`, `CastController.guard`):
   - a call (AudioManager's mode: ringing, in a call or a VoIP call; no READ_PHONE_STATE) pauses the picture
     (`PauseReason.Call`), its end resumes it 3 s later (`CALL_END_GRACE_MS`: the dialer's « Call ended » screen still
@@ -451,6 +518,15 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   - `PhotoFrameTest`: gallery photos fullscreen (the bars found in a readback, the hysteresis, where the crop goes);
   - `PreviewThrottleTest`: the session page's preview at most once per interval;
   - `FormatWaitTest`: waiting for the encoder's format answers at once when the capture ends, and times out;
+  - `media/MediaDeckTest`: what the TV shows in a cast of photos and videos, in which order (the last choice, a pause, a
+    call, a failure, one decoder at a time), with fake players; `media/PhotoLoaderTest` (Robolectric): a photo whole,
+    upright and on black, a file gone or damaged; `media/MediaSoundTest` (Robolectric): the paced blocks, as PCM.
+    `MediaCapture` itself (GL, codecs) has no test here;
+  - the videos' player: `media/PcmConverterTest` (tones compared sample by sample at the other rate, the mix-down, the
+    peaks, any block size), `PcmQueueTest`, `MediaClockTest`, `PlayerStateTest`, `VideoLoopTest` (a fake decoder and
+    clock: what shows and when, late pictures, seeks, failures), `VideoFormatsTest`, `VideoSyncTest` (its real threads:
+    each clap of the sound sent within 0.2 ms of its picture's time, through a pause, a seek and a change of format),
+    `CodecVideoPlayerTest` (Robolectric's fake MediaCodec, which decodes nothing: the calls and what is closed);
   - `focus/GalleryFocusTest` (Robolectric): which app is in front, and whether it is a gallery, only with usage
     access.
 - `cast/`: `CastControllerTest`. A fake protocol and host drive consent, PIN, cancel, failure, loss and backoff,
@@ -467,6 +543,8 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each
   kind in full, then summaries; a live body when it opens and ends. `stream/LocalServerTest`: the address picked.
+  Photos and videos: no consent nor permission, the lock and a call, what lifts a pause, a lost TV, the switch from a
+  screen cast, a cancel during it, the messages.
   `SoundControlTest`: the volume keys on each protocol's scale (AirPlay's in dB) and « Sound sync »'s offsets.
   `ThermalGovernorTest`: the heat's quality steps with hysteresis, the pause at the critical level, the call modes.
 - `session/`: `MirrorNoticeTest`: the notification posted only when what it shows changes, its actions by state, the

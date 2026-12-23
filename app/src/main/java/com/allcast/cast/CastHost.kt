@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
 import com.allcast.model.Device
+import com.allcast.model.MediaItem
+import com.allcast.model.MediaOnTv
 import com.allcast.model.PrivateGuard
 import com.allcast.model.ScreenSource
 import com.allcast.model.TvCard
@@ -17,8 +19,42 @@ import kotlinx.coroutines.flow.flowOf
 /** The user's MediaProjection consent (the result of createScreenCaptureIntent). [data] is null only in tests. */
 class ProjectionGrant(val resultCode: Int, val data: Intent?)
 
-/** The screen capture running for a session (capture/ScreenCapture.kt), as the controller drives it. */
+/**
+ * The photos and videos of a session (ScreenSource.Media, capture/media/MediaCapture.kt), as the controller drives them.
+ * Every call returns at once; [state] tells what came of it.
+ */
+interface MediaRemote {
+    val state: StateFlow<MediaOnTv>
+
+    /**
+     * Puts [item] on the TV; the TV keeps what it shows until it is ready, and for good when it cannot be read
+     * ([MediaOnTv.failure]). The one already on the TV: a paused video goes on, one that ended starts again.
+     */
+    fun show(item: MediaItem)
+
+    /** Play or pause the video on the TV; once ended, from the start. */
+    fun togglePlay()
+
+    /** Plays the video on the TV if it does not already; once ended, from the start. */
+    fun play()
+
+    fun seekTo(ms: Long)
+
+    /**
+     * The controller's own: while [held] (a pause, a lost TV until its receiver runs again, a call) the video stands
+     * still; after it, it goes on if the user left it playing. Nothing else stops or starts it for the session's sake.
+     */
+    fun setHeld(held: Boolean)
+}
+
+/**
+ * The capture running for a session, as the controller drives it: the phone's screen (capture/ScreenCapture.kt), or the
+ * photos and videos chosen in Allcast (capture/media/MediaCapture.kt).
+ */
 interface CaptureHandle : MirrorSource {
+    /** The photos and videos this capture shows, null for a capture of the screen. */
+    val media: MediaRemote? get() = null
+
     /** A small copy of what is sent, for the session page; null until the first frame. */
     val preview: StateFlow<Bitmap?>
 
@@ -142,6 +178,13 @@ interface CastHost {
 
     /** Starts capturing with [grant]; the handle once the projection runs. */
     suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle>
+
+    /**
+     * Starts a cast of the photos and videos chosen in Allcast: no consent, no projection, the service as a
+     * connected-device one. Allcast is on screen. The « Choosing » card shows until something is chosen.
+     */
+    suspend fun startMedia(soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
+        CastResult.Err(CastError.CaptureFailed("no media capture"))
 
     /**
      * Stops [capture], and the mirroring service when it runs no other capture (idempotent). Null: the run that has no

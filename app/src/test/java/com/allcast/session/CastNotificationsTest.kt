@@ -40,6 +40,14 @@ class CastNotificationsTest {
         assertEquals("Diffusion interrompue" to "Connexion à TV du salon perdue", shown(live.copy(status = SessionStatus.Lost, retry = 0)))
     }
 
+    @Test fun photosAndVideosAreSaidWithoutTheirNames() {
+        val media = live.copy(source = ScreenSource.Media)
+        assertEquals("Diffusion de photos et vidéos" to "Sur TV du salon", shown(media))
+        assertEquals("Diffusion en pause" to "Sur TV du salon · 12:47", shown(media.copy(status = SessionStatus.Paused, pauseReason = PauseReason.User, pausedSince = 768_000)))
+        val connecting = CastNotifications.connecting(app, com.allcast.capture.MirrorService::class.java, media = true)
+        assertEquals("Diffusion de photos et vidéos", connecting.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    }
+
     @Test fun aPrivateAppIsNamedOnThePhoneButNotOnTheLockScreen() {
         val private = live.copy(status = SessionStatus.Paused, pauseReason = PauseReason.Private, pausedSince = 768_000, privateApp = "Ma Banque")
         assertEquals("Appli privée masquée" to "Sur TV du salon · Ma Banque", shown(private))

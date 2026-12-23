@@ -88,7 +88,7 @@ data class AudioFormat(
  *
  * Backpressure: each [FrameSubscription] holds a bounded queue. A consumer that falls behind (more than its latency
  * or byte budget queued) loses what is queued and restarts at the next key frame, which the bus asks the encoder for
- * (debounced). A new subscriber also starts at a key frame. A slow TV never stalls another reader, nor the reverse.
+ * (debounced, and again while none comes: an encoder may have no periodic one). A new subscriber also starts at a key frame. A slow TV never stalls another reader, nor the reverse.
  */
 class FrameBus {
     private val subscriptions = CopyOnWriteArrayList<FrameSubscription>()
@@ -220,26 +220,37 @@ class FrameSubscription internal constructor(
 
     internal fun offer(f: EncodedFrame) {
         if (f.track !in tracks) return
-        var overflow = false
+        var wantsKey = false
+        var queued = false
         lock.withLock {
             if (closed) return
             if (waitingForKey) {
                 if (f.track == Track.Video && f.key) waitingForKey = false
-                else { dropped++; return }
+                else {
+                    dropped++
+                    // Asked for again with each picture lost, as often as the bus lets it: the request of an overflow
+                    // that came soon after another was dropped, and the key frame of the first is lost with the queue.
+                    wantsKey = f.track == Track.Video
+                }
             }
-            queue.addLast(f)
-            bytes += f.data.size
-            if (overflowing()) {
-                dropped += queue.size
-                queue.clear()
-                bytes = 0
-                resets++
-                waitingForKey = Track.Video in tracks
-                overflow = true
+            if (!waitingForKey) {
+                queue.addLast(f)
+                bytes += f.data.size
+                queued = true
+                if (overflowing()) {
+                    dropped += queue.size
+                    queue.clear()
+                    bytes = 0
+                    resets++
+                    waitingForKey = Track.Video in tracks
+                    wantsKey = true
+                    queued = false
+                }
+                arrived.signalAll()
             }
-            arrived.signalAll()
         }
-        if (overflow) bus.requestKeyFrame() else signal.trySend(Unit)
+        if (wantsKey) bus.requestKeyFrame()
+        if (queued) signal.trySend(Unit)
     }
 
     private fun overflowing(): Boolean {

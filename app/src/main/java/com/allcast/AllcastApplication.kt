@@ -64,6 +64,9 @@ open class AllcastApplication : Application() {
     /** The phone's own Wi-Fi link (band, signal, speed), read for the session's technical info. */
     open val wifiLink: com.allcast.data.WifiLinkSource by lazy { com.allcast.data.AndroidWifiLinkSource(this) }
 
+    /** The phone's photos and videos, for « Photos et vidéos » (read only while that page shows, nothing kept). */
+    open val gallery: com.allcast.data.MediaSource by lazy { com.allcast.data.MediaRepository(this) }
+
     /**
      * The casting core (docs/cast-core.md): connections and the mirroring session. Lives with the
      * process, so that a cast goes on when the activity is gone (notification, tile).

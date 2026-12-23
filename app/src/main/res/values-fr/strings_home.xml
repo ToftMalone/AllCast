@@ -20,6 +20,8 @@
     <string name="home_state_casting">duplication en cours</string>
     <string name="home_state_casting_paused">duplication en pause</string>
     <string name="home_state_casting_lost">connexion perdue</string>
+    <string name="home_state_casting_media">photos et vidéos en cours</string>
+    <string name="home_state_casting_media_paused">photos et vidéos en pause</string>
     <string name="home_state_unknown">état inconnu</string>
 
     <string name="home_permission_title">Allcast a besoin de l’accès au réseau local</string>

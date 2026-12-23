@@ -45,6 +45,10 @@ import java.util.concurrent.TimeUnit
  *   where the encoder takes it ([FramePacer.keptTs]), the key frame asked for right before the picture that must be
  *   one ([keyFrameRequester]), and its times kept ([cardPictures]) so that only the card's own key frame confirms it.
  *   The screen's frames are still taken (and read back) but not drawn meanwhile.
+ *
+ * For the photos and videos chosen in Allcast (capture/media/MediaCapture.kt), whose photos are cards and whose videos
+ * come through [inputSurface]: [nextInput] (the first picture of a video takes the place of what is shown),
+ * [inputKeyFrame], [steadyOutput] and [guardStamps]. ScreenCapture uses none of them.
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -129,6 +133,9 @@ class GlRelay private constructor(
     @Volatile var cardOn = false
         private set
 
+    /** The card stays when the picture waited for ([nextInput]) comes: a pause's card, not a photo. The GL thread. */
+    private var cardStays = true
+
     /** The presentation times of the card's pictures drawn since it showed (ScreenCapture waits for its key frame). */
     val cardPictures = CardPictures()
 
@@ -147,6 +154,39 @@ class GlRelay private constructor(
             handler.postDelayed(this, CARD_REPEAT_MS)
         }
     }
+
+    /** A new picture (a video's first) is waited for on the input. */
+    private class NextInput(val width: Int, val height: Int, val onShown: () -> Unit)
+
+    /** What [nextInput] waits for, null when nothing is. The GL thread. */
+    private var armed: NextInput? = null
+
+    /**
+     * The input's last picture is drawn again every [CARD_REPEAT_MS] when no new one came for [STILL_NS]: a paused or
+     * ended video, a seek, a video with few pictures. The encoder always has a picture to code (an HLS stream is cut on
+     * its key frames), as with a card. Does nothing while [paused] or a card shows.
+     */
+    @Volatile var steadyOutput = false
+        set(value) {
+            val start = value && !field
+            field = value
+            if (start) handler.post(outputTick)
+        }
+
+    /** The input's pictures come from a decoder that may not keep the times it is given: one more than half a second off is stamped now. */
+    @Volatile var guardStamps = false
+
+    private val outputTick = object : Runnable {
+        override fun run() {
+            if (closed || !steadyOutput) return
+            if (inputStill()) runCatching { drawOutput(pacer.keptTs(System.nanoTime())) }.onFailure { Log.w(TAG, "steady frame", it) }
+            handler.postDelayed(this, CARD_REPEAT_MS)
+        }
+    }
+
+    /** The input shows and no picture of it was drawn for [STILL_NS] (the GL thread). */
+    private fun inputStill(): Boolean =
+        !paused && !cardOn && frames > 0 && System.nanoTime() - pacer.lastNs >= STILL_NS
 
     /** Readbacks go on a few times a second even when the screen sends no new frame. */
     @Volatile var steadyReadback = false
@@ -281,9 +321,11 @@ class GlRelay private constructor(
     /**
      * Draws [bitmap] full frame instead of the screen from now on, at once (as a key frame), paused or not, and returns
      * its presentation time (ns, the encoder's output time × 1000); -1 when there is no encoder surface (or the GL
-     * thread did not answer). Null: the screen again (drawn at once unless [paused]); returns 0.
+     * thread did not answer). Null: the screen again (drawn at once unless [paused]); returns 0. [stays]: the picture
+     * waited for by [nextInput] does not take its place (a pause's card); false for a photo.
      */
-    fun showCard(bitmap: Bitmap?): Long = runOnGlResult(-1L) {
+    fun showCard(bitmap: Bitmap?, stays: Boolean = true): Long = runOnGlResult(-1L) {
+        cardStays = stays
         // Another picture: the times of the one before are not this one's.
         cardPictures.clear()
         if (bitmap == null) {
@@ -323,6 +365,57 @@ class GlRelay private constructor(
             if (closed || !cardOn) return@post
             runCatching { drawCard(System.nanoTime(), key = true) }.onFailure { Log.w(TAG, "card redraw", it) }
         }
+    }
+
+    /**
+     * Waits for the input's next picture, the first one of a new video ([width] × [height] as displayed): it sets the
+     * input's size, takes the place of the photo or of the video before (not of a card that [showCard] says stays), goes
+     * as a key frame, whole in the frame, black around it, and [onShown] is called (the GL thread). Until then the TV
+     * keeps what it shows. Call it once the decoder before is closed: all it gave is then behind.
+     */
+    fun nextInput(width: Int, height: Int, onShown: () -> Unit) = runOnGl { armed = NextInput(width, height, onShown) }
+
+    /** Stops waiting for [nextInput]'s picture; false when it already came (it is drawn, or behind a card that stays). */
+    fun cancelNextInput(): Boolean = runOnGlResult(true) { (armed != null).also { armed = null } }
+
+    /**
+     * A key frame of the input: its last picture drawn again as one when it is still ([STILL_NS]) or [now], else the
+     * encoder's next picture is it.
+     */
+    fun inputKeyFrame(now: Boolean = false) {
+        handler.post {
+            if (closed) return@post
+            if (inputStill() || (now && !paused && !cardOn && frames > 0)) {
+                runCatching { drawOutput(pacer.keptTs(System.nanoTime()), key = true) }.onFailure { Log.w(TAG, "input key frame", it) }
+            } else {
+                keyFrameRequester?.invoke()
+            }
+        }
+    }
+
+    /** The armed picture came ([nextInput]): the texture holds it. */
+    private fun onNextInput(next: NextInput) {
+        armed = null
+        screenWidth = next.width
+        screenHeight = next.height
+        setReadSize(next.width, next.height)
+        // Against the encoder's frame as it is now: it may have changed since the video was opened.
+        if (frameWidth > 0 && frameHeight > 0) content = QualityPolicy.fit(next.width, next.height, frameWidth, frameHeight)
+        cropFrom = NormRect.FULL
+        cropTo = NormRect.FULL
+        if (cardOn && !cardStays) {
+            cardOn = false
+            cardPictures.clear()
+            handler.removeCallbacks(cardTick)
+        }
+        if (onReadback != null) {
+            lastRead = SystemClock.elapsedRealtime()
+            readback(lastRead)
+        }
+        // Stamped where the encoder takes it, not with the video's own time: within a frame of the photo's last
+        // picture, or before a repeat of it, the codec would drop it and the key frame would be the photo's.
+        if (!paused && !cardOn) drawOutput(pacer.keptTs(System.nanoTime()), key = true)
+        next.onShown()
     }
 
     /** The display's size changed (rotation): the input buffers follow, and the picture's place in the frame. */
@@ -371,7 +464,16 @@ class GlRelay private constructor(
             // Every frame is taken, drawn or not: the display's buffers go back to it at once.
             surfaceTexture.updateTexImage()
             surfaceTexture.getTransformMatrix(matrix)
-            val ts = surfaceTexture.timestamp
+            val ts = surfaceTexture.timestamp.let {
+                val t = System.nanoTime()
+                if (guardStamps && kotlin.math.abs(it - t) > STAMP_GUARD_NS) t else it
+            }
+            armed?.let { next ->
+                frames++
+                newestTs = ts
+                onNextInput(next)
+                return
+            }
             val now = SystemClock.elapsedRealtime()
             if (now - lastRead >= (if (steadyReadback) STEADY_READ_MS else READ_MS) && onReadback != null) {
                 lastRead = now
@@ -533,6 +635,8 @@ class GlRelay private constructor(
             handler.removeCallbacks(drawNewest)
             handler.removeCallbacks(drawResumed)
             handler.removeCallbacks(cardTick)
+            handler.removeCallbacks(outputTick)
+            armed = null
             cardOn = false
             if (cardTex != 0) GLES20.glDeleteTextures(1, intArrayOf(cardTex), 0)
             runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
@@ -565,6 +669,11 @@ class GlRelay private constructor(
          * falls right on a repeat.
          */
         const val CARD_REPEAT_MS = 250L
+
+        /** The input is still once none of its pictures was drawn for this long (past the slowest usual video's rate). */
+        private const val STILL_NS = 150_000_000L
+        /** [guardStamps]: a picture's time this far from the clock is not kept. */
+        private const val STAMP_GUARD_NS = 500_000_000L
 
         private const val VERTEX = """
             attribute vec4 aPos;

@@ -35,4 +35,5 @@
     <string name="other_miracast_no_phone_receiver">Brancher sur la TV un récepteur Google Cast ou AirPlay : Allcast s’y connecte directement</string>
     <string name="other_miracast_open_anyway">Ouvrir quand même les réglages de diffusion</string>
     <string name="other_miracast_body_system">Android sait déjà y dupliquer votre écran : Allcast vous ouvre ses réglages de diffusion.</string>
+    <string name="miracast_no_media">Choisir des photos et vidéos dans Allcast demande Google Cast ou AirPlay.</string>
 </resources>

@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.map
 import kotlin.math.roundToInt
 
 /**
- * The ongoing cast notification (design/spec/04 §5.4): « Diffusion de l’écran en cours », « Sur <TV> » with the running
+ * The ongoing cast notification (design/spec/04 §5.4): « Diffusion de l’écran en cours » (or « Diffusion de photos et vidéos »), « Sur <TV> » with the running
  * time (the notification's chronometer), Pause (Reprendre) and Arrêter, and the device's glyph on its protocol's
  * container as the large icon. Its title follows the state: paused (by the user, a call, the lock screen or the heat,
  * which the text says), reconnecting, lost (Se reconnecter and Arrêter). It stays until « Arrêter ». Tapping it opens
@@ -92,12 +92,15 @@ object CastNotifications {
 
     private fun color(context: Context) = context.getColor(R.color.notification_accent)
 
-    /** While connecting (before the session is live). */
-    fun connecting(context: Context, service: Class<*>): Notification =
+    /** What is cast. A photo or a video is never named: the lock screen shows this. */
+    private fun castTitle(media: Boolean) = if (media) R.string.cast_notif_title_media else R.string.settings_notif_title_screen
+
+    /** While connecting (before the session is live). [media]: a cast of photos and videos. */
+    fun connecting(context: Context, service: Class<*>, media: Boolean = false): Notification =
         Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_cast)
             .setColor(color(context))
-            .setContentTitle(context.getString(R.string.settings_notif_title_screen))
+            .setContentTitle(context.getString(castTitle(media)))
             .setContentText(context.getString(R.string.cast_notif_connecting))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -119,7 +122,7 @@ object CastNotifications {
             notice.status == SessionStatus.Lost -> R.string.cast_notif_title_lost
             privateApp -> R.string.cast_private_hidden
             notice.status == SessionStatus.Paused -> R.string.cast_notif_title_paused
-            else -> R.string.settings_notif_title_screen
+            else -> castTitle(notice.media)
         }
         val text = when (notice.status) {
             SessionStatus.Lost -> context.getString(R.string.cast_notif_lost, name)
@@ -238,6 +241,8 @@ data class MirrorNotice(
     val privateApp: String? = null,
     /** Pause / Reprendre is offered: [ScreenSession.canTogglePause], the session page's own rule. */
     val canToggle: Boolean = false,
+    /** A cast of photos and videos, not of the screen. */
+    val media: Boolean = false,
 ) {
 
     companion object {
@@ -255,6 +260,7 @@ data class MirrorNotice(
                 protocol = session.protocol,
                 privateApp = if (status == SessionStatus.Paused && session.pauseReason == PauseReason.Private) session.privateApp else null,
                 canToggle = session.canTogglePause,
+                media = session.isMedia,
             )
         }
 

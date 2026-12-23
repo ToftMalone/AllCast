@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
+import com.allcast.ui.theme.cs
 import com.allcast.util.P
 import com.allcast.util.S
 
@@ -163,6 +165,11 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                     size = PillSize.Large,
                 )
             }
+            // The third way to cast needs a protocol Allcast speaks itself: said rather than offered.
+            Text(
+                S(R.string.miracast_no_media), Modifier.fillMaxWidth(),
+                style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
         }
     }
 }

@@ -30,7 +30,7 @@
     <string name="settings_sound">Son sur la TV</string>
     <string name="settings_sound_sub">Le son part avec l’image</string>
     <string name="settings_gallery">Photos en plein écran sur la TV</string>
-    <string name="settings_gallery_sub">Pendant la diffusion de l’écran, la photo ou la vidéo d’une galerie remplit la TV</string>
+    <string name="settings_gallery_sub">Pendant la diffusion de l’écran, la photo ou la vidéo d’une galerie remplit la TV. Pour ne montrer que des photos choisies : « Photos et vidéos », sur la page de la TV</string>
     <string name="settings_gallery_access_sub">Demande l’accès aux données d’utilisation, pour savoir quelle appli est au premier plan. Allcast ne lit rien d’autre et ne garde rien.</string>
     <string name="settings_gallery_access">Autoriser l’accès</string>
     <string name="settings_awake">Écran toujours allumé</string>

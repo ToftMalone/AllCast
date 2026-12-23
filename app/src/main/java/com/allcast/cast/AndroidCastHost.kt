@@ -53,11 +53,18 @@ class AndroidCastHost(
 
     override suspend fun startCapture(grant: ProjectionGrant, source: ScreenSource, soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> {
         val s = settings()
-        // A 4K setting on a phone that cannot make 4K (Settings then shows and means 1080p): 1080 lines at most, not
-        // whatever its encoder and screen would reach between 1080 and 2160.
-        val lines = s.maxResolution.lines.let { if (it > 1080 && !VideoEncoder.canMake4k(android)) 1080 else it }
-        return MirrorService.start(android, grant, source, soundOnTv, quality, lines, s.keepScreenOn)
+        return MirrorService.start(android, grant, source, soundOnTv, quality, lines(s), s.keepScreenOn)
     }
+
+    override suspend fun startMedia(soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
+        MirrorService.startMedia(android, soundOnTv, quality, lines(settings()))
+
+    /**
+     * The most lines to send. A 4K setting on a phone that cannot make 4K (Settings then shows and means 1080p): 1080
+     * lines at most, not whatever its encoder and screen would reach between 1080 and 2160.
+     */
+    private fun lines(s: AppSettings): Int =
+        s.maxResolution.lines.let { if (it > 1080 && !VideoEncoder.canMake4k(android)) 1080 else it }
 
     override fun stopCapture(capture: CaptureHandle?) = MirrorService.stop(android, capture)
 }

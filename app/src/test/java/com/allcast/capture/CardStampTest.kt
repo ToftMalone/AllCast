@@ -81,6 +81,18 @@ class CardStampTest {
         }
     }
 
+    @Test fun aVideosFirstPictureRightAfterThePhotoIsNotDropped() {
+        // Photos and videos: the video's own time is 5 ms after the photo's last tick. Kept as it is, the codec would
+        // drop it (and the key frame asked with it would be the photo's): stamped as GlRelay.nextInput does.
+        for (fps in listOf(15, 30, 60)) {
+            val pacer = FramePacer(1_000_000_000L / fps)
+            pacer.drawn(base)
+            val photo = pacer.drawn(pacer.keptTs(base + 500 * ms))
+            val first = pacer.drawn(pacer.keptTs(base + 505 * ms))
+            assertTrue("fps $fps", first - photo >= pacer.intervalNs)
+        }
+    }
+
     @Test fun cardPicturesAreTheKeyFramesFromItsFirstDrawThatAreNotRepeatsOfThePictureBefore() {
         val pictures = CardPictures()
         // The screen's last picture at 0.90005 s, the card first drawn at 1 s.

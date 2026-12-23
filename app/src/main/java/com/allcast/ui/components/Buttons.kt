@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,8 @@ enum class PillSize(val height: Dp, val padding: Dp, val icon: Dp) {
 /**
  * Filled pill button (`PrimaryPillButton` / `AccentButton` / `CtaPill`): primary colours on app screens, the protocol
  * accent on device screens. [icon] leads (filled), [trailingIcon] follows the label (onboarding: 22 dp, outlined). No
- * haptic of its own, as in All Radio Tools: the start actions add their confirm.
+ * haptic of its own, as in All Radio Tools: the start actions add their confirm. A label too long for the largest text
+ * sizes may take [maxLines] lines: the button grows instead of cutting it.
  */
 @Composable
 fun PillButton(
@@ -59,15 +61,16 @@ fun PillButton(
     fg: Color = cs.onPrimary,
     size: PillSize = PillSize.Large,
     enabled: Boolean = true,
+    maxLines: Int = 1,
 ) {
     val shape = RoundedCornerShape(size.height / 2)
     Row(
         modifier
-            .height(size.height)
+            .heightIn(min = size.height, max = if (maxLines == 1) size.height else Dp.Unspecified)
             .clip(shape)
             .background(if (enabled) bg else cs.onSurface.copy(alpha = 0.12f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = size.padding),
+            .padding(horizontal = size.padding, vertical = if (maxLines == 1) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -76,7 +79,8 @@ fun PillButton(
         Text(
             text,
             style = if (size == PillSize.Large) Txt.buttonLarge else Txt.buttonMedium,
-            color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            color = color, maxLines = maxLines, softWrap = maxLines > 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
         if (trailingIcon != null) Symbol(trailingIcon, size = 22.dp, tint = color, description = null)
     }

@@ -88,7 +88,7 @@ object TvCardArt {
             color = cs.onSurfaceVariant.toArgb()
         }
         // A Material Symbols glyph fills the em square above the baseline: the baseline goes half an em below the centre.
-        canvas.drawText(if (card == TvCard.Private) Sym.VisibilityOff else Sym.Pause, cx, y + cookie / 2f + glyph.textSize / 2f, glyph)
+        canvas.drawText(glyph(card), cx, y + cookie / 2f + glyph.textSize / 2f, glyph)
         y += cookie + 56 * u
 
         y = drawLines(canvas, titleLayout, title, titlePaint, cx, y, titleLine)
@@ -115,6 +115,14 @@ object TvCardArt {
         TvCard.Hidden -> R.string.tvcard_paused_title to R.string.tvcard_hidden_body
         TvCard.Heat -> R.string.tvcard_paused_title to R.string.tvcard_heat_body
         TvCard.Private -> R.string.cast_private_hidden to R.string.tvcard_private_body
+        TvCard.Choosing -> R.string.tvcard_choosing_title to R.string.tvcard_choosing_body
+    }
+
+    /** The glyph on the card's cookie (Material Symbols). */
+    fun glyph(card: TvCard): String = when (card) {
+        TvCard.Private -> Sym.VisibilityOff
+        TvCard.Choosing -> Sym.PhotoLibrary
+        else -> Sym.Pause
     }
 
     private fun font(context: Context, id: Int): Typeface =

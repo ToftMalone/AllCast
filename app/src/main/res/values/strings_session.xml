@@ -12,6 +12,7 @@
     <string name="session_preview_a11y">Preview: what the TV shows</string>
     <string name="session_source_whole">Whole screen</string>
     <string name="session_source_app">A single app</string>
+    <string name="session_source_media">Photos and videos</string>
     <string name="session_chip_sound_phone">Sound on the phone</string>
 
     <string name="session_pause">Pause</string>

@@ -10,6 +10,9 @@ import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
 import com.allcast.model.Endpoint
+import com.allcast.model.MediaItem
+import com.allcast.model.MediaOnTv
+import com.allcast.model.MediaType
 import com.allcast.model.PauseReason
 import com.allcast.model.PrivateGuard
 import com.allcast.model.TvCard
@@ -50,7 +53,26 @@ class CastControllerTest {
         listOf(Endpoint(Protocol.GoogleCast, "192.168.1.20", 8009, setOf(Capability.Mirror))),
     )
 
-    private class FakeCapture(cards: Boolean = false) : CaptureHandle {
+    /** The photos and videos of a cast: what the controller asked, in the capture's own trace. */
+    internal class FakeRemote(val trace: MutableList<String>) : MediaRemote {
+        override val state = MutableStateFlow(MediaOnTv())
+        /** The capture's thread is busy (it closes a video): what is asked waits here instead of showing at once. */
+        var late: MutableList<MediaItem>? = null
+        override fun show(item: MediaItem) {
+            trace += "show ${item.id}"
+            late?.let { it += item } ?: run { state.value = state.value.copy(item = item) }
+        }
+        override fun togglePlay() { trace += "toggle" }
+        override fun play() { trace += "play" }
+        override fun seekTo(ms: Long) { trace += "seek $ms" }
+        var heldNow = false
+        override fun setHeld(held: Boolean) {
+            if (held != heldNow) trace += if (held) "held" else "free"
+            heldNow = held
+        }
+    }
+
+    internal class FakeCapture(cards: Boolean = false, withMedia: Boolean = false) : CaptureHandle {
         override val bus = FrameBus()
         /** The GL relay can draw the TV card. */
         var cardsNow = cards
@@ -66,6 +88,8 @@ class CastControllerTest {
             cardGate?.await()
             return cardPts
         }
+        val remote = if (withMedia) FakeRemote(trace) else null
+        override val media: MediaRemote? get() = remote
         override val privateApp = MutableStateFlow<String?>(null)
         override val privateHidden = MutableStateFlow(false)
         override val privateGuard = MutableStateFlow(PrivateGuard.Off)
@@ -126,14 +150,14 @@ class CastControllerTest {
     }
 
     /** The phone's call, lock and heat, set by the test. */
-    private class FakePhone : PhoneSignals {
+    internal class FakePhone : PhoneSignals {
         override val inCall = MutableStateFlow(false)
         override val locked = MutableStateFlow(false)
         override val thermal = MutableStateFlow(ThermalGovernor.NONE)
         override fun lockedNow() = locked.value
     }
 
-    private class FakeHost(val clock: () -> Long) : CastHost {
+    internal class FakeHost(val clock: () -> Long) : CastHost {
         override val android: Context get() = error("no Android here")
         override fun now() = clock()
         override val phone = FakePhone()
@@ -164,6 +188,14 @@ class CastControllerTest {
             capture?.close()
             return CastResult.Ok(FakeCapture(cards).also { capture = it; captures += it; it.sound = soundOnTv })
         }
+        /** What startMedia answers instead of a capture. */
+        var mediaError: CastError? = null
+        override suspend fun startMedia(soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> {
+            calls += "media"
+            capture?.close()
+            mediaError?.let { return CastResult.Err(it) }
+            return CastResult.Ok(FakeCapture(cards, withMedia = true).also { capture = it; captures += it; it.sound = soundOnTv })
+        }
         override fun stopCapture(capture: CaptureHandle?) {
             stopped++
             stoppedCaptures += capture
@@ -172,7 +204,7 @@ class CastControllerTest {
         }
     }
 
-    private class FakeConnection(
+    internal class FakeConnection(
         caps: ConnectionCapabilities = ConnectionCapabilities(),
         override val protocol: Protocol = Protocol.GoogleCast,
         /** What startMirroring() answers. */
@@ -236,7 +268,7 @@ class CastControllerTest {
     }
 
     /** A protocol whose connect() runs [behaviour] (default: progress, then a new FakeConnection). */
-    private class FakeProtocol(
+    internal class FakeProtocol(
         override val protocol: Protocol = Protocol.GoogleCast,
         var behaviour: suspend (CastContext) -> CastResult<CastConnection> = { ctx ->
             ctx.progress(ConnectStep.Encrypted)
@@ -276,6 +308,15 @@ class CastControllerTest {
             cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
             test.runCurrent()
         }
+
+        /** Starts a cast of photos and videos (nothing is asked). */
+        fun media(device: Device = tv) {
+            assertTrue(cast.startMirroring(device, ScreenSource.Media))
+            assertNull(cast.requests.value)
+            test.runCurrent()
+        }
+
+        fun remote() = host.capture!!.remote!!
 
         fun conn() = proto!!.connections.last()
 
@@ -2219,6 +2260,324 @@ class CastControllerTest {
         assertTrue(w.journal.entries.value.any {
             it.step == CastJournal.Step.Pause && it.outcome == CastJournal.Outcome.Failed && it.detail!!.contains("not encoded in time")
         })
+        w.done()
+    }
+
+    // Photos and videos (ScreenSource.Media).
+
+    private val photo = MediaItem(1, MediaType.Photo, "IMG_1.jpg", "", uri = "content://media/1")
+    private val video = MediaItem(2, MediaType.Video, "VID_2.mp4", "", uri = "content://media/2")
+
+    @Test fun photosAndVideosStartWithNothingToAsk() = runTest {
+        val w = World(this)
+        // Neither the microphone nor the « Son sur la TV » setting matter: a video has its own sound.
+        w.host.audio = false
+        w.media()
+        advanceUntilIdle()
+        assertEquals(listOf("media"), w.host.calls)
+        assertEquals(0, w.host.prepared)
+        assertEquals(true, w.host.capture!!.sound)
+        val s = w.cast.session.value!!
+        assertTrue(s.isMedia)
+        assertEquals(true, s.soundOnTv)
+        assertFalse(s.soundNeedsPermission)
+        assertEquals(SessionStatus.Live, s.status)
+        assertEquals(MediaOnTv(), w.cast.media.value)
+        assertTrue(w.notices().isEmpty())
+        w.cast.showMedia(photo)
+        runCurrent()
+        assertEquals(photo, w.cast.media.value?.item)
+        // « Son » off and on for this cast: no permission asked.
+        w.cast.setSoundOnTv(false)
+        w.cast.setSoundOnTv(true)
+        assertNull(w.cast.requests.value)
+        assertEquals(true, w.host.capture!!.sound)
+        w.cast.stopSession()
+        runCurrent()
+        assertNull(w.cast.media.value)
+        assertNull(w.cast.session.value)
+        // Nothing of the photos is written anywhere.
+        assertFalse(w.journal.entries.value.any { it.detail.orEmpty().contains("IMG_1") || it.detail.orEmpty().contains("content:") })
+        w.done()
+    }
+
+    @Test fun aScreenCastHasNoMedia() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        assertNull(w.cast.media.value)
+        w.cast.showMedia(photo)
+        w.cast.toggleMediaPlay()
+        w.cast.seekMedia(1)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    @Test fun photosAndVideosGoOnWhenThePhoneLocks() = runTest {
+        val w = World(this)
+        w.host.cards = true
+        w.media()
+        w.host.phone.locked.value = true
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertTrue(w.pauses().isEmpty())
+        assertFalse(w.host.capture!!.pausedNow)
+        // A capture that dies meanwhile is not the lock's doing.
+        w.host.capture!!.ended.value = CastError.CaptureFailed("encoder")
+        advanceUntilIdle()
+        assertEquals(listOf(R.string.cast_media_stopped), w.notices())
+        assertNull(w.cast.media.value)
+        w.done()
+    }
+
+    @Test fun aVideoWaitsForTheEndOfACall() = runTest {
+        val w = World(this)
+        w.media()
+        val call = w.host.phone.inCall
+        w.cast.showMedia(video)
+        call.value = true
+        runCurrent()
+        // The cast itself is not paused: nothing of the phone is on the TV.
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertTrue(w.cast.media.value!!.inCall)
+        assertEquals(listOf("show 2", "held"), w.host.capture!!.trace.filter { it != "key" })
+        // Moving in the video does not end the wait.
+        w.cast.seekMedia(5_000)
+        assertTrue(w.remote().heldNow)
+        call.value = false
+        runCurrent()
+        assertTrue(w.remote().heldNow)
+        advanceTimeBy(CastController.CALL_END_GRACE_MS + 1)
+        runCurrent()
+        assertFalse(w.remote().heldNow)
+        assertFalse(w.cast.media.value!!.inCall)
+        assertTrue(w.pauses().any { it.startsWith("Started Call") } && w.pauses().any { it.startsWith("Ended Call") })
+        w.done()
+    }
+
+    @Test fun playingOrChoosingDuringACallLastsUntilTheNextOne() = runTest {
+        for (choose in listOf(false, true)) {
+            val w = World(this)
+            w.media()
+            w.cast.showMedia(video)
+            val call = w.host.phone.inCall
+            call.value = true
+            runCurrent()
+            if (choose) w.cast.showMedia(photo) else w.cast.toggleMediaPlay()
+            runCurrent()
+            assertFalse(w.remote().heldNow)
+            assertFalse(w.cast.media.value!!.inCall)
+            if (choose) assertEquals(listOf("show 1", "free"), w.host.capture!!.trace.takeLast(2))
+            // Play, never a toggle: the video was playing before the call and would stop.
+            else assertEquals(listOf("free", "play"), w.host.capture!!.trace.takeLast(2))
+            call.value = false
+            advanceUntilIdle()
+            call.value = true
+            runCurrent()
+            assertTrue(w.remote().heldNow)
+            w.done()
+        }
+    }
+
+    @Test fun aCallDoesNotLiftTheUsersPause() = runTest {
+        val w = World(this)
+        w.host.cards = true
+        w.media()
+        w.cast.showMedia(video)
+        w.cast.togglePause()
+        runCurrent()
+        assertEquals(PauseReason.User, w.cast.session.value?.pauseReason)
+        assertTrue(w.remote().heldNow)
+        // Paused: the video's own buttons do nothing.
+        val before = w.host.capture!!.trace.toList()
+        w.cast.toggleMediaPlay()
+        w.cast.seekMedia(3)
+        assertEquals(before, w.host.capture!!.trace)
+        w.host.phone.inCall.value = true
+        runCurrent()
+        w.host.phone.inCall.value = false
+        advanceUntilIdle()
+        assertTrue(w.remote().heldNow)
+        assertEquals(PauseReason.User, w.cast.session.value?.pauseReason)
+        // The video stops before the card shows, and goes on after the pictures flow again.
+        w.cast.togglePause()
+        runCurrent()
+        val t = w.host.capture!!.trace
+        assertTrue(t.indexOf("held") < t.indexOf("card Paused"))
+        assertTrue(t.lastIndexOf("resume") < t.lastIndexOf("free"))
+        assertFalse(w.remote().heldNow)
+        w.done()
+    }
+
+    @Test fun choosingLiftsTheUsersPauseNotTheHeats() = runTest {
+        val w = World(this)
+        w.host.cards = true
+        w.media()
+        w.cast.showMedia(video)
+        w.cast.togglePause()
+        runCurrent()
+        w.cast.showMedia(photo)
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // Told what to show before the pause ends: the video before does not start again for a moment.
+        val t = w.host.capture!!.trace
+        assertTrue(t.lastIndexOf("show 1") < t.lastIndexOf("free"))
+        w.host.phone.thermal.value = ThermalGovernor.CRITICAL
+        runCurrent()
+        assertEquals(PauseReason.Heat, w.cast.session.value?.pauseReason)
+        assertTrue("card Heat" in t)
+        w.cast.showMedia(video)
+        runCurrent()
+        assertEquals(PauseReason.Heat, w.cast.session.value?.pauseReason)
+        assertTrue(w.remote().heldNow)
+        assertEquals(video, w.cast.media.value?.item)
+        w.done()
+    }
+
+    @Test fun aLostTvComesBackOnTheSamePictureAndTheVideoWaitsForItsReceiver() = runTest {
+        var n = 0
+        val gate = CompletableDeferred<Unit>()
+        val proto = FakeProtocol(behaviour = {
+            CastResult.Ok(
+                when (n++) {
+                    0 -> FakeConnection()
+                    // The first attempt connects, and the TV refuses the stream; the second takes it after a while.
+                    1 -> FakeConnection(mirrorResult = CastResult.Err(CastError.Failed("no")))
+                    else -> FakeConnection(mirrorGate = gate)
+                },
+            )
+        })
+        val w = World(this, proto)
+        w.media()
+        w.cast.showMedia(video)
+        runCurrent()
+        val capture = w.host.capture!!
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        assertTrue(w.remote().heldNow)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(2, proto.connects)
+        assertTrue(w.remote().heldNow)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(3, proto.connects)
+        // The receiver is starting: the pictures flow for it, the video does not run on unseen.
+        assertFalse(capture.pausedNow)
+        assertTrue(w.remote().heldNow)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(w.remote().heldNow)
+        assertTrue(w.host.capture === capture)
+        assertEquals(1, capture.trace.count { it == "free" })
+        assertEquals(video, w.cast.media.value?.item)
+        w.done()
+    }
+
+    @Test fun photosAndVideosReplaceTheScreenCastAtOnce() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var n = 0
+        val w = World(this, FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(closeGate = if (n++ == 0) gate else null)) }))
+        w.mirror()
+        advanceUntilIdle()
+        val screen = w.host.capture!!
+        // A consent asked meanwhile for another screen cast is dropped.
+        w.cast.startMirroring(tv, ScreenSource.WholeScreen)
+        runCurrent()
+        assertTrue(w.cast.requests.value is CastController.Request.Consent)
+        w.events.clear()
+        assertTrue(w.cast.switchToMedia())
+        // In the same turn: « Connexion en cours » is up as the session's page closes.
+        assertNull(w.cast.requests.value)
+        assertNull(w.cast.session.value)
+        assertNotNull(w.cast.connect.value)
+        runCurrent()
+        assertEquals(listOf(CastController.Event.SessionEnded, CastController.Event.ShowConnecting("tv")), w.events)
+        // The screen's capture is the service's until the new one starts, after the TV let the old session go.
+        assertFalse(screen.closed)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(screen.closed)
+        assertTrue(w.cast.session.value!!.isMedia)
+        assertEquals(ProtocolOrigin.Recommended, w.cast.session.value?.origin)
+        assertEquals(1, w.events.count { it is CastController.Event.ShowConnecting })
+        assertFalse("already photos and videos", w.cast.switchToMedia())
+        // The consent given late starts nothing.
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertTrue(w.cast.session.value!!.isMedia)
+        assertEquals(listOf("prepare", "start", "media"), w.host.calls)
+        w.done()
+    }
+
+    @Test fun switchingKeepsTheProtocolAndWhyItWasPicked() = runTest {
+        val both = tv.copy(endpoints = tv.endpoints + Endpoint(Protocol.AirPlay, "192.168.1.20", 7000, setOf(Capability.Mirror)))
+        val air = FakeProtocol(Protocol.AirPlay, behaviour = { CastResult.Ok(FakeConnection(protocol = Protocol.AirPlay)) })
+        val w = World(this, others = listOf(air))
+        val other = CastRegistry(listOf(w.proto!!, air)).mirrorOptions(both).last().protocol
+        assertTrue(w.cast.startMirroring(both, ScreenSource.WholeScreen, other))
+        runCurrent()
+        w.cast.onConsent(ProjectionGrant(-1, null), audioGranted = true)
+        advanceUntilIdle()
+        assertEquals(other, w.cast.session.value?.protocol)
+        assertTrue(w.cast.switchToMedia())
+        advanceUntilIdle()
+        assertEquals(other, w.cast.session.value?.protocol)
+        assertEquals(ProtocolOrigin.Picked, w.cast.session.value?.origin)
+        w.done()
+    }
+
+    @Test fun cancellingWhileTheOldSessionIsTornDownLeavesNothing() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val w = World(this, FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(closeGate = gate)) }))
+        w.mirror()
+        advanceUntilIdle()
+        w.cast.switchToMedia()
+        runCurrent()
+        w.cast.cancelConnect()
+        runCurrent()
+        assertNull(w.cast.connect.value)
+        assertTrue(CastController.Event.LeaveCastFlow in w.events)
+        assertTrue(w.host.capture!!.closed)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(w.cast.session.value)
+        assertFalse("media" in w.host.calls)
+        assertFalse(w.cast.casting)
+        w.done()
+    }
+
+    @Test fun aDeadMediaCaptureIsRetriedWithoutConsent() = runTest {
+        // Lost for good, then its capture died: « Réessayer » starts over, with nothing to ask.
+        val proto = FakeProtocol()
+        val w = World(this, proto)
+        w.media()
+        w.conn().link.value = LinkState.Lost(CastError.NotSupported("over"))
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        val dead = w.host.capture!!
+        dead.ended.value = CastError.CaptureFailed("encoder")
+        w.cast.reconnect()
+        assertNull(w.cast.requests.value)
+        advanceUntilIdle()
+        assertTrue(w.cast.session.value!!.isMedia)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertTrue(w.host.capture !== dead)
+        assertEquals(MediaOnTv(), w.cast.media.value)
+        w.done()
+    }
+
+    @Test fun photosAndVideosThatCannotStartSayWhat() = runTest {
+        val w = World(this)
+        w.host.mediaError = CastError.CaptureFailed("no GL relay")
+        w.media()
+        advanceUntilIdle()
+        assertNull(w.cast.session.value)
+        assertNull(w.cast.media.value)
+        assertEquals(listOf(R.string.cast_error_media), w.notices())
+        assertTrue(CastController.Event.LeaveCastFlow in w.events)
         w.done()
     }
 }

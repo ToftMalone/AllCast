@@ -12,6 +12,7 @@
     <string name="session_preview_a11y">Aperçu : ce que voit la TV</string>
     <string name="session_source_whole">Écran entier</string>
     <string name="session_source_app">Une seule appli</string>
+    <string name="session_source_media">Photos et vidéos</string>
     <string name="session_chip_sound_phone">Son sur le téléphone</string>
 
     <string name="session_pause">Pause</string>

@@ -48,11 +48,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -96,8 +98,8 @@ import com.allcast.util.S
 private val singleAppSupported get() = Build.VERSION.SDK_INT >= 34
 
 /**
- * Écran tab of a device (design/spec/02-cast-flow.md §2), opened by a tap on its home card: what to mirror (whole
- * screen or one app), the protocol to cast with when the device has more than one ([DeviceProtocolChoice]), the « Ne
+ * Écran tab of a device (design/spec/02-cast-flow.md §2), opened by a tap on its home card: what the TV shows (the whole
+ * screen, one app, or photos and videos chosen in Allcast, which need no screen capture), the protocol to cast with when the device has more than one ([DeviceProtocolChoice]), the « Ne
  * pas déranger » tip, then « Dupliquer l’écran » ([CastingScreenTab] for the device being cast). The dock below is the
  * shell's.
  */
@@ -169,31 +171,39 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                     }
                 }
                 Text(S(R.string.castflow_screen_title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
-                Text(
-                    S(R.string.castflow_screen_body), Modifier.padding(top = 4.dp),
-                    style = Txt.body, color = accent.onContainer.copy(alpha = 0.85f),
-                )
             }
 
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            // One choice of three: the two ways to show the phone's screen side by side, then the photos and videos. Kept
+            // compact, as is the rest: « Dupliquer l’écran » stays above the dock (CastflowScreenshotTest).
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SelectableOptionCard(
+                        selected = source == ScreenSource.WholeScreen,
+                        title = S(R.string.castflow_source_whole),
+                        description = S(R.string.castflow_source_whole_desc),
+                        onClick = { haptics.segment(); vm.setSource(ScreenSource.WholeScreen) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { WholeScreenIllustration(it) }
+                    SelectableOptionCard(
+                        selected = source == ScreenSource.SingleApp,
+                        title = S(R.string.castflow_source_app),
+                        description = S(if (singleAppSupported) R.string.castflow_source_app_desc else R.string.castflow_source_app_unavailable),
+                        onClick = { haptics.segment(); vm.setSource(ScreenSource.SingleApp) },
+                        enabled = singleAppSupported,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { SingleAppIllustration(it) }
+                }
                 SelectableOptionCard(
-                    selected = source == ScreenSource.WholeScreen,
-                    title = S(R.string.castflow_source_whole),
-                    description = S(R.string.castflow_source_whole_desc),
-                    onClick = { haptics.segment(); vm.setSource(ScreenSource.WholeScreen) },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                ) { WholeScreenIllustration(it) }
-                SelectableOptionCard(
-                    selected = source == ScreenSource.SingleApp,
-                    title = S(R.string.castflow_source_app),
-                    description = S(if (singleAppSupported) R.string.castflow_source_app_desc else R.string.castflow_source_app_unavailable),
-                    onClick = { haptics.segment(); vm.setSource(ScreenSource.SingleApp) },
-                    enabled = singleAppSupported,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                ) { SingleAppIllustration(it) }
+                    selected = source == ScreenSource.Media,
+                    title = S(R.string.castflow_source_media),
+                    description = S(R.string.castflow_source_media_desc),
+                    onClick = { haptics.segment(); vm.setSource(ScreenSource.Media) },
+                    modifier = Modifier.fillMaxWidth(),
+                    wide = true,
+                ) { MediaIllustration(it) }
             }
 
             // « Diffuser avec »: Allcast's recommended protocol preselected, another of the device's for the asking
@@ -225,8 +235,9 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 // None of the device's protocols receives a screen (a renderer that only plays files): no button to
                 // promise it.
                 val canMirror = d.mirrorProtocol != null
+                val media = source == ScreenSource.Media
                 PillButton(
-                    S(R.string.castflow_mirror),
+                    S(if (media) R.string.castflow_media_start else R.string.castflow_mirror),
                     // Refused when the device has just left the list, or when none of its protocols receives a
                     // screen: the snackbar says which.
                     onClick = {
@@ -234,13 +245,20 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                         if (!vm.startMirroring(d.id)) toaster.show(if (vm.device(d.id) == null) deviceGone else notReceivable)
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    icon = Sym.Cast,
+                    icon = if (media) Sym.PhotoLibrary else Sym.Cast,
                     bg = accent.accent,
                     fg = accent.onAccent,
                     enabled = canMirror,
+                    maxLines = 2,
                 )
                 Text(
-                    S(if (canMirror) R.string.castflow_mirror_footnote else R.string.castflow_mirror_not_supported),
+                    S(
+                        when {
+                            !canMirror -> R.string.castflow_mirror_not_supported
+                            media -> R.string.castflow_media_footnote
+                            else -> R.string.castflow_mirror_footnote
+                        },
+                    ),
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
@@ -277,7 +295,8 @@ private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSessio
         ) {
             HeroCard {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (session.status) {
+                    if (session.isMedia) InfoChip(Sym.PhotoLibrary, S(R.string.castflow_source_media))
+                    else when (session.status) {
                         SessionStatus.Paused -> StatusChip(S(R.string.session_subtitle_paused), cs.outline)
                         SessionStatus.Lost -> StatusChip(S(R.string.session_subtitle_lost), AllcastTheme.protocols.warning)
                         else -> StatusChip(S(R.string.session_subtitle_live), AllcastTheme.protocols.live, blink = true)
@@ -290,7 +309,11 @@ private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSessio
                     SessionStatus.Lost -> R.string.session_lost_title
                     else -> R.string.castflow_casting_title
                 }
-                val body = if (session.status == SessionStatus.Lost) R.string.castflow_casting_body_lost else R.string.castflow_casting_body
+                val body = when {
+                    session.status == SessionStatus.Lost -> R.string.castflow_casting_body_lost
+                    session.isMedia -> R.string.castflow_casting_body_media
+                    else -> R.string.castflow_casting_body
+                }
                 Text(S(title), Modifier.padding(top = 14.dp), style = Txt.stateTitle, color = accent.onContainer)
                 Text(
                     S(body), Modifier.padding(top = 4.dp),
@@ -298,12 +321,13 @@ private fun CastingScreenTab(vm: MainViewModel, d: Device, session: ScreenSessio
                 )
             }
             PillButton(
-                S(R.string.castflow_view_cast),
+                S(if (session.isMedia) R.string.castflow_media_start else R.string.castflow_view_cast),
                 onClick = { haptics.tick(); vm.openSession() },
                 modifier = Modifier.fillMaxWidth(),
-                icon = Sym.ScreenShare,
+                icon = if (session.isMedia) Sym.PhotoLibrary else Sym.ScreenShare,
                 bg = accent.accent,
                 fg = accent.onAccent,
+                maxLines = 2,
             )
         }
     }
@@ -368,8 +392,9 @@ private fun rememberDoNotDisturb(): Boolean {
 private data class IllustrationColors(val body: Color, val screen: Color, val faint: Color, val highlight: Color)
 
 /**
- * `SelectableOptionCard`: r28, padding 16, gap 12. Selected: protocol container, a 3 dp accent ring 3 dp outside and a
+ * `SelectableOptionCard`: r28, padding 16, gap 8. Selected: protocol container, a 3 dp accent ring 3 dp outside and a
  * filled `check_circle`. Otherwise `surfaceContainerLow` and an `outline` ring. Title RF 16/22 600, description RF 13/18.
+ * [wide]: across the page, the drawing on the left, the texts beside it.
  */
 @Composable
 private fun SelectableOptionCard(
@@ -379,6 +404,7 @@ private fun SelectableOptionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    wide: Boolean = false,
     illustration: @Composable (IllustrationColors) -> Unit,
 ) {
     val accent = AllcastTheme.accent
@@ -393,31 +419,44 @@ private fun SelectableOptionCard(
         faint = (if (selected) accent.onContainer.copy(alpha = 0.22f) else cs.outlineVariant).animated(),
         highlight = (if (selected) accent.accent else cs.outline).animated(),
     )
-    Column(
-        modifier
-            .selectionRing(ring, 28.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(bg)
-            .selectable(selected, enabled, role = Role.RadioButton) { if (!selected) onClick() }
-            .padding(16.dp)
-            .alpha(if (enabled) 1f else 0.38f),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            illustration(colors)
-            Symbol(
-                if (selected) Sym.CheckCircle else Sym.RadioButtonUnchecked,
-                size = 24.dp, filled = selected, tint = if (selected) accent.accent else cs.outline, description = null,
-            )
-        }
-        Column {
+    val check: @Composable () -> Unit = {
+        Symbol(
+            if (selected) Sym.CheckCircle else Sym.RadioButtonUnchecked,
+            size = 24.dp, filled = selected, tint = if (selected) accent.accent else cs.outline, description = null,
+        )
+    }
+    val texts: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
             Text(title, style = Txt.listTitle, color = fg)
             Text(description, Modifier.padding(top = 2.dp), style = Txt.supporting, color = descColor)
         }
     }
+    val card = modifier
+        .selectionRing(ring, 28.dp)
+        .clip(RoundedCornerShape(28.dp))
+        .background(bg)
+        .selectable(selected, enabled, role = Role.RadioButton) { if (!selected) onClick() }
+        .padding(16.dp)
+        .alpha(if (enabled) 1f else 0.38f)
+    if (wide) Row(card, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        illustration(colors)
+        texts(Modifier.weight(1f))
+        check()
+    } else Column(
+        card,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            illustration(colors)
+            check()
+        }
+        texts(Modifier)
+    }
 }
 
-/** The drawings are 64 × 108 units shown at 52 × 88 dp (SVG `meet`: uniform scale, centred). */
+/** The drawings are 64 × 108 units shown at 34 × 58 dp (SVG `meet`: uniform scale, centred). */
+private val PHONE_DRAWING = DpSize(34.dp, 58.dp)
+
 private fun DrawScope.unitRect(x: Float, y: Float, w: Float, h: Float, r: Float, color: Color, alpha: Float = 1f) {
     val s = size.width / 64f
     val oy = (size.height - 108f * s) / 2f
@@ -427,7 +466,7 @@ private fun DrawScope.unitRect(x: Float, y: Float, w: Float, h: Float, r: Float,
 /** « Écran entier »: a phone whose whole screen (status bits, top bar, app grid, dock) is shared. */
 @Composable
 private fun WholeScreenIllustration(c: IllustrationColors) {
-    Canvas(Modifier.size(52.dp, 88.dp)) {
+    Canvas(Modifier.size(PHONE_DRAWING)) {
         unitRect(2f, 2f, 60f, 104f, 12f, c.body)
         unitRect(6f, 6f, 52f, 96f, 9f, c.screen)
         unitRect(12f, 12f, 16f, 3f, 1.5f, c.faint)
@@ -443,7 +482,7 @@ private fun WholeScreenIllustration(c: IllustrationColors) {
 /** « Une seule appli »: one app window shared, the rest of the phone hatched out. */
 @Composable
 private fun SingleAppIllustration(c: IllustrationColors) {
-    Canvas(Modifier.size(52.dp, 88.dp)) {
+    Canvas(Modifier.size(PHONE_DRAWING)) {
         unitRect(2f, 2f, 60f, 104f, 12f, c.body)
         unitRect(6f, 6f, 52f, 96f, 9f, c.screen)
         val s = size.width / 64f
@@ -456,5 +495,31 @@ private fun SingleAppIllustration(c: IllustrationColors) {
         unitRect(16f, 48f, 20f, 4f, 2f, c.screen)
         unitRect(16f, 58f, 32f, 20f, 4f, c.screen, alpha = 0.85f)
         unitRect(16f, 84f, 24f, 4f, 2f, c.screen)
+    }
+}
+
+/** « Photos et vidéos »: a landscape picture (sun, hills) on the TV, and the phone's gallery it comes from. */
+@Composable
+private fun MediaIllustration(c: IllustrationColors) {
+    Canvas(Modifier.size(66.dp, 48.dp)) {
+        // 88 × 64 units.
+        val u = size.width / 88f
+        fun rect(x: Float, y: Float, w: Float, h: Float, r: Float, color: Color, alpha: Float = 1f) =
+            drawRoundRect(color, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(r * u), alpha = alpha)
+        rect(0f, 2f, 78f, 48f, 8f, c.body)
+        rect(4f, 6f, 70f, 40f, 5f, c.screen)
+        drawCircle(c.highlight, 5f * u, Offset(24f * u, 18f * u), alpha = 0.55f)
+        val hills = Path().apply {
+            moveTo(8f * u, 42f * u); lineTo(28f * u, 26f * u); lineTo(38f * u, 34f * u); lineTo(50f * u, 20f * u); lineTo(70f * u, 42f * u); close()
+        }
+        drawPath(hills, c.highlight)
+        rect(26f, 53f, 26f, 4f, 2f, c.body)
+        // The phone in front, its gallery three tiles wide, one of them chosen.
+        rect(58f, 14f, 30f, 50f, 7f, c.screen)
+        rect(60f, 16f, 26f, 46f, 6f, c.body)
+        rect(62f, 18f, 22f, 42f, 4f, c.screen)
+        for (row in 0..4) for (col in 0..2) {
+            rect(64f + 6.5f * col, 21f + 7.5f * row, 5f, 6f, 1.5f, if (row == 1 && col == 1) c.highlight else c.faint)
+        }
     }
 }

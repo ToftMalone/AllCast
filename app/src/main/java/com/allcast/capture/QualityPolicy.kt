@@ -259,6 +259,21 @@ object QualityPolicy {
     }
 
     /**
+     * [reach], with what the protocol [offered] the receiver (null: not known). When that offer was made for another
+     * quality (« Max » chosen during the session) and the receiver took all of it, the limit is the offer, not the TV:
+     * a new cast in « Max » would get more ([ReachLimit.Offer]).
+     */
+    fun reach(screenWidth: Int, screenHeight: Int, request: StreamRequest, caps: EncoderCaps, offered: VideoMode?, maxLines: Int): QualityReach {
+        val r = reach(screenWidth, screenHeight, request, caps)
+        if (offered == null || (r.by != ReachLimit.Tv && r.by != ReachLimit.Both)) return r
+        // The receiver stated less than was offered: that is its own limit.
+        if (request.maxHeight < offered.height || request.maxFps < offered.fps) return r
+        val top = ceiling(screenWidth, screenHeight, maxLines, caps, withMax = true)
+        val more = reach(screenWidth, screenHeight, request.copy(maxWidth = top.width, maxHeight = top.height, maxFps = top.fps), caps)
+        return if (more.lines > r.lines || more.fps > r.fps) r.copy(by = ReachLimit.Offer) else r
+    }
+
+    /**
      * The bitrate the encoder gets when congestion control allows [share] of the running quality's own ([quality], its
      * EncoderConfig's; MirrorSource.setBitrateShare): never above it nor the receiver's maximum ([receiver]), never
      * below [MIN_BITRATE]. A share, not a figure: it holds across a quality or heat change (a new encoder gets the same

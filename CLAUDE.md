@@ -1,8 +1,8 @@
 # Allcast
 
-Android app (Kotlin, Jetpack Compose, Material 3 Expressive, minSdk 31, targetSdk 37) that casts the phone's screen
-to a TV (Google Cast, AirPlay; Miracast through the system's cast panel). It shares the design system and conventions
-of All Radio Tools (same studio).
+Android app (Kotlin, Jetpack Compose, Material 3 Expressive, minSdk 31, targetSdk 37) that casts the phone's screen,
+or the photos and videos chosen in its own gallery, to a TV (Google Cast, AirPlay; Miracast through the system's cast
+panel, screen only). It shares the design system and conventions of All Radio Tools (same studio).
 
 ## Where things are
 
@@ -13,6 +13,9 @@ of All Radio Tools (same studio).
 - `app/src/main/java/com/allcast/`:
   - `ui/theme/`: palettes (Rose, Neutral, dynamic), protocol colours, `Txt` text styles, `Sym` icon names, motion.
   - `ui/components/`: shared composables (one per spec component). Reuse them before writing a new one.
+  - `ui/media/`, `data/MediaRepository.kt`, `capture/media/`: « Photos et vidéos » (the gallery page and its bar, the
+    phone's MediaStore, the pictures sent to the TV). Everything goes through the cast core as a video stream, like the
+    screen: no file is ever served or handed to the TV to play.
   - `ui/<family>/`: screens. `ui/AllcastApp.kt`: the shell (page host, container transform, dock, snackbar).
   - `MainViewModel.kt`: navigation (`Page`, `NavState`) and app state.
 - `app/src/test/java/com/allcast/MockupData.kt`: the mockup's content, for the screenshot tests only, seeded through
@@ -35,7 +38,7 @@ of All Radio Tools (same studio).
   even across selections (amnesic); there is no user-set priority.
 - Allcast is amnesic: it keeps no device (no saved, favourite, renamed, recently used or typed-IP device). Only the
   app's own preferences (theme, colours…) and the cause of the last crash (on the phone, until cleared, never sent) are
-  stored.
+  stored. Nor does it keep which photos were shown: no title, path or URI of a media goes in the journal or a log.
 - Nothing leaves the local network except what a protocol itself requires. No analytics, no Google Play services.
 - Never simulate a feature as if it worked: the app has no demo content. A feature that is not built yet says so.
 

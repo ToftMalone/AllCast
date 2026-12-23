@@ -4,23 +4,27 @@
     <!-- Screen tab -->
     <string name="castflow_screen_subtitle">Screen · %1$s</string>
     <string name="castflow_screen_title">What should the TV show?</string>
-    <string name="castflow_screen_body">Choose, then tap “Mirror the screen”.</string>
     <string name="castflow_source_whole">Whole screen</string>
     <string name="castflow_source_whole_desc">Everything on screen, notifications included</string>
     <string name="castflow_source_app">A single app</string>
     <string name="castflow_source_app_desc">Only the chosen app, the rest stays private</string>
     <string name="castflow_source_app_unavailable">Needs Android 14 or later</string>
+    <string name="castflow_source_media">Photos and videos</string>
+    <string name="castflow_source_media_desc">Only what you choose, even with the phone locked</string>
     <string name="castflow_dnd_title">Your notifications will be visible</string>
-    <string name="castflow_dnd_body">Turn on “Do not disturb” to keep them to yourself.</string>
+    <string name="castflow_dnd_body">“Do not disturb” can hide them.</string>
     <string name="castflow_dnd_dismiss">Hide this tip</string>
     <string name="castflow_wifi_weak_title">Weak Wi-Fi: the cast may stutter</string>
     <string name="castflow_wifi_weak_24">You can still cast. For a smoother picture, move closer to the box or use its 5 GHz network.</string>
     <string name="castflow_wifi_weak_closer">You can still cast. For a smoother picture, move closer to the box.</string>
     <string name="castflow_mirror">Mirror the screen</string>
     <string name="castflow_mirror_footnote">Android will ask you to confirm the sharing.</string>
+    <string name="castflow_media_start">Choose photos and videos</string>
+    <string name="castflow_media_footnote">Nothing else on the phone is shown on the TV.</string>
     <!-- Instead of « Mirror the screen » on the page of the device being cast: opens the session's page. -->
     <string name="castflow_casting_title">Casting now</string>
     <string name="castflow_casting_body">Set the quality, pause or stop from the cast’s page.</string>
+    <string name="castflow_casting_body_media">Choose the next photo or video, or stop from the cast’s page.</string>
     <string name="castflow_casting_title_paused">Cast paused</string>
     <string name="castflow_casting_body_lost">Reconnect or stop from the cast’s page.</string>
     <string name="castflow_view_cast">View the cast</string>

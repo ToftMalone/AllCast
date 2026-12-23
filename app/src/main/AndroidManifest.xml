@@ -40,6 +40,15 @@
     <!-- The phone is muted while its sound goes to the TV (capture/PhoneSilencer.kt): a normal permission. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- « Photos et vidéos » (data/MediaRepository.kt): the phone's own photos and videos, to choose one for the TV. Asked
+         only when the user opens that page; Android 14+ may give the picked ones only. They stay on the phone and the
+         local network, and nothing of them is kept. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <!-- In-app update: installs the APK of a newer GitHub release once the user confirms. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The search for a newer release every five hours (update/UpdateWatch.kt) goes on after the phone restarts. -->

@@ -34,4 +34,5 @@
     <string name="other_miracast_no_phone_receiver">Plug a Google Cast or AirPlay receiver into the TV: Allcast mirrors to it directly</string>
     <string name="other_miracast_open_anyway">Open cast settings anyway</string>
     <string name="other_miracast_body_system">Android can already mirror your screen to it: Allcast opens its cast settings for you.</string>
+    <string name="miracast_no_media">Photos and videos chosen in Allcast need Google Cast or AirPlay.</string>
 </resources>

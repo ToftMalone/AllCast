@@ -23,6 +23,8 @@
     <string name="home_state_casting">mirroring now</string>
     <string name="home_state_casting_paused">mirroring paused</string>
     <string name="home_state_casting_lost">connection lost</string>
+    <string name="home_state_casting_media">photos and videos on the TV</string>
+    <string name="home_state_casting_media_paused">photos and videos paused</string>
     <!-- In the search results, for a device that says nothing of its state. -->
     <string name="home_state_unknown">state unknown</string>
 

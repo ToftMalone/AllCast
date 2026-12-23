@@ -91,6 +91,7 @@ import com.allcast.ui.device.nameInSentence
 import com.allcast.ui.device.shortName
 import com.allcast.ui.device.DeviceScreenTab
 import com.allcast.ui.device.PinScreen
+import com.allcast.ui.media.GalleryScreen
 import com.allcast.ui.session.SessionScreen
 import com.allcast.ui.home.HomeScreen
 import com.allcast.ui.home.SearchScreen
@@ -117,6 +118,9 @@ class Toaster {
         private set
     var serial by mutableIntStateOf(0)
         private set
+
+    /** Height of the bar a page keeps at its bottom (« Photos et vidéos »), above the navigation bar: messages show over it. */
+    var bottomBar by mutableStateOf(0.dp)
 
     fun show(text: String) {
         message = text
@@ -167,6 +171,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 val lift = when {
                     dock -> 108.dp
                     !settings.onboardingDone -> 24.dp
+                    nav.page == Page.Gallery -> toaster.bottomBar + 12.dp
                     else -> snackbarLift(nav.page)
                 }
                 Snackbar(toaster, lift, Modifier.align(Alignment.BottomCenter))
@@ -186,8 +191,9 @@ private fun MainShell(vm: MainViewModel) {
     val cardBounds = remember { mutableStateMapOf<String, Rect>() }
     val pageOpen = nav.page != Page.Home
 
-    // Keeps the phone awake while a session runs (Réglages › Écran toujours allumé).
-    val keepAwake = AllcastTheme.settings.keepScreenOn && session != null
+    // Keeps the phone awake while its screen is cast (Réglages › Écran toujours allumé). Photos and videos go on with
+    // the phone locked: nothing to keep on for them.
+    val keepAwake = AllcastTheme.settings.keepScreenOn && session?.isMedia == false
     val view = LocalView.current
     DisposableEffect(keepAwake) {
         view.keepScreenOn = keepAwake
@@ -346,7 +352,8 @@ private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
     // As the page's own title says it (« Connexion à la TV du salon… »).
     is Page.Connecting -> S(R.string.castflow_connecting_title, nameInSentence(shortName(vm.device(p.id)?.name.orEmpty())))
     is Page.Pin -> S(R.string.castflow_pin_title)
-    Page.Session -> S(R.string.session_subtitle_live)
+    Page.Session -> S(if (vm.session.collectAsStateWithLifecycle().value?.isMedia == true) R.string.castflow_casting_title else R.string.session_subtitle_live)
+    Page.Gallery -> S(R.string.castflow_source_media)
     Page.Settings -> S(R.string.settings_title)
     Page.Journal -> S(R.string.settings_journal)
     Page.PrivateApps -> S(R.string.settings_private)
@@ -376,6 +383,7 @@ private fun PageContent(vm: MainViewModel, p: Page) {
         is Page.Connecting -> ConnectingScreen(vm, p.id)
         is Page.Pin -> PinScreen(vm, p.id)
         Page.Session -> SessionScreen(vm)
+        Page.Gallery -> GalleryScreen(vm)
         Page.Settings -> SettingsScreen(vm)
         Page.Journal -> JournalScreen(vm)
         Page.PrivateApps -> PrivateAppsScreen(vm)

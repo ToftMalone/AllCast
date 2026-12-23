@@ -17,6 +17,16 @@
 > Google Cast, `/play` de fichiers et photos d'AirPlay) et ses textes sont supprimés ; le flux HLS de l'écran différé
 > d'AirPlay reste. Les colonnes Photos, Vidéos et Musique et l'étape 3 ci-dessous restent pour l'historique.
 
+> **Décision du propriétaire (décembre 2026, après la précédente) : « Photos et vidéos » revient, autrement.** Sur la
+> page de la TV, un troisième choix à côté d'« Écran entier » et d'« Une seule appli » (`ScreenSource.Media`) : la
+> galerie s'affiche dans Allcast, et ce qu'on y touche passe sur la TV. Tant que rien n'est choisi, la TV affiche
+> « Choix de la photo en cours » ; ensuite elle garde la dernière image pendant qu'on en cherche une autre. Ce n'est pas
+> l'ancien code : aucun fichier n'est servi ni lu par la TV. Le téléphone dessine la photo ou la vidéo et l'envoie par
+> la même session que l'écran (`capture/media/`, `docs/cast-core.md` §6), sans MediaProjection, donc aussi téléphone
+> verrouillé. Images et vidéos seulement, pas de musique ; `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO` (accès partiel
+> compris) demandés à l'ouverture de la galerie. Miracast n'a pas ce mode : le panneau du système ne diffuse que
+> l'écran.
+
 Sources de ce plan :
 
 - `design/spec/` : spec chiffrée de la maquette (index + 4 familles d'écrans), relue et corrigée (24 corrections listées dans `00-index.md` §5).
@@ -37,11 +47,13 @@ com.allcast
 ├─ ui/home         accueil (cartes : un appui ouvre la page de l’appareil, rien n’y est sélectionné), recherche,
 │                  accès au réseau local
 ├─ ui/device       page Écran (écran entier ou une seule appli, choix du protocole, « Dupliquer l’écran »), connexion, code AirPlay
+├─ ui/media        « Photos et vidéos » : la galerie par jour, l'accès, la barre de ce qui est sur la TV
 ├─ ui/session      session en cours, infos, aperçu en direct
 ├─ ui/miracast     relais vers le panneau de diffusion du système (Smart View sur un Samsung), autres états
 ├─ ui/onboarding · ui/settings (+ journal technique) · ui/update
 ├─ model           Device, Protocol, MirrorChoice, Session
-├─ data            SettingsRepository (DataStore : les préférences de l'appli, jamais un appareil)
+├─ data            SettingsRepository (DataStore : les préférences de l'appli, jamais un appareil),
+│                  MediaRepository (photos et vidéos du téléphone, lues dans MediaStore, rien n'est gardé)
 ├─ discovery       mDNS (requêteur maison : _googlecast, _airplay, _raop), REST Samsung, `/info` AirPlay,
 │                  Wi-Fi Direct (récepteurs Miracast), DeviceMerger (un appareil = une carte),
 │                  DeviceRanker (classement fixe des appareils)
@@ -52,7 +64,8 @@ com.allcast
 ├─ protocol        googlecast/ · airplay/ (Miracast : panneau du système, aucune API)
 ├─ capture         MirrorService (service au premier plan mediaProjection), encodeur H.264, son,
 │                  détection d'image noire, FrameBus (un encodage, plusieurs sorties), sourdine du téléphone,
-│                  touches de volume vers la TV, focus/ (photos de la galerie en plein écran)
+│                  touches de volume vers la TV, focus/ (photos de la galerie en plein écran),
+│                  media/ (photos et vidéos choisies dans Allcast)
 ├─ stream          serveur HTTP/1.1 maison (Range, jeton par session), muxeur MPEG-TS, HLS (écran différé d'AirPlay)
 ├─ session         notification, tuile Réglages rapides
 ├─ update          mise à jour depuis les releases GitHub (portée d'ART)
@@ -95,6 +108,7 @@ vidéo y a été ajoutée ensuite.
 | 1 | Squelette, thème, tous les écrans sur données fictives | navigation complète, clair/sombre, EN + FR, CLAUDE.md, README, workflows de release (sans déclencher de release), mise à jour intégrée | compilation, captures Robolectric côte à côte avec la maquette | 1 |
 | 2 | Découverte | mDNS (requêteur maison), SSDP (retiré avec DLNA, revenu après la v0.7 seulement pour repérer les TV Roku, LG webOS et Panasonic), REST Samsung, Wi-Fi Direct (Miracast), fusion, classement fixe (aucun appareil retenu), permissions, états Wi-Fi/aucun appareil | tests unitaires (fusion, choix du protocole, analyse mDNS/SSDP) | 2 |
 | 3 | Google Cast · médias (retiré, sauf le serveur HTTP local) | serveur HTTP local, galerie, CASTV2 + Default Media Receiver, lecteur, mini-lecteur, notification | tests unitaires (protocole, Range), test contre un serveur TLS simulé | 3 pour le serveur HTTP local ; le reste retiré |
+| — | Photos et vidéos (ajoutée ensuite) | galerie dans l'appli, « Choix de la photo en cours » sur la TV, dernière image gardée, vidéos (lecture, position, son), passage depuis une diffusion d'écran | tests unitaires (ordre, choix, pauses), captures Robolectric ; ni téléphone ni TV réels | 10 |
 | 4 | Capture + Google Cast · écran | MirrorService, H.264, son, image noire, Cast Streaming, session complète, notification, tuile, reconnexion | tests du paquetage RTP/chiffrement, captures | 3 (capture, session, notification, tuile, reconnexion) et 4 (Google Cast) |
 | 5 | Navigateur (retiré) | muxeur fMP4, WebSocket, page web MSE, QR + adresse | lecture réelle dans Chromium headless | — |
 | 6 | DLNA (retiré) | AVTransport, RenderingControl, écran MPEG-TS différé | muxeur TS validé par ffprobe, tests SOAP | — (le muxeur TS reste, pour l'écran différé d'AirPlay) |
