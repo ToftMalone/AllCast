@@ -44,6 +44,7 @@ Chaque étape ne livre que ce qui marche vraiment.
 | 21 | Photos et vidéos ensemble dans la galerie (à la demande du propriétaire) : plus d’onglets « Tout / Photos / Vidéos », une seule liste par jour | ✅ construit et testé sur ordinateur |
 | 22 | La recherche de TV ne s’arrête jamais tant que l’appli est ouverte (toutes les 10 s sur le Wi-Fi au lieu de chaque minute ; écrans Miracast toujours chaque minute), et un bouton sur l’accueil la relance à tout moment | ✅ construit et testé sur ordinateur |
 | 23 | Les écrans affichés sur la TV pendant une pause bougent (à la demande du propriétaire) : la forme derrière l’icône tourne et respire, de grandes formes sombres dérivent derrière le texte, et une phrase légère sous « En pause », parmi neuf, change toutes les 20 s ; immobiles au bout de 10 minutes (2 quand le téléphone est verrouillé), et jamais animés quand le téléphone est trop chaud | ✅ construit et testé sur ordinateur ; à vérifier sur les TV |
+| 24 | Une phrase légère sous « Allcast » sur l’accueil, tirée au sort parmi 24 à chaque lancement, comme dans All Radio Tools (à la demande du propriétaire), à la place du même bonjour à chaque fois | ✅ construit et testé sur ordinateur ; pas encore publié |
 
 DLNA/UPnP (ancienne étape 5) et le récepteur navigateur web (ancienne étape 7) ont été construits, puis retirés à la
 demande du propriétaire : Allcast garde Google Cast, AirPlay et Miracast. La diffusion de médias (l’onglet Médias

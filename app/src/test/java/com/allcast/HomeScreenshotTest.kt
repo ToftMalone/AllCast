@@ -18,6 +18,8 @@ class HomeScreenshotTest {
     val compose = createComposeRule()
 
     @Test fun main() = compose.shot("Main")
+    /** The longest of the launch's lines. */
+    @Test fun longGreeting() = compose.shot("Main-phrase-longue", greeting = R.string.home_joke_guests)
     @Test fun mainDark() = compose.shot("Main-sombre", dark = true)
 
     // No mockup: the living-room TV being cast (« duplication en cours »); a tap opens its page (« Voir la diffusion »).

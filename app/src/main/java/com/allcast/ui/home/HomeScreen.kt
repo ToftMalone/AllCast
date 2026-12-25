@@ -156,7 +156,7 @@ private fun DevicesHome(
     Column(Modifier.fillMaxSize()) {
         StatusBarSpace()
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-            HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+            HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
             Column(
                 Modifier
                     .padding(start = 16.dp, top = 20.dp, end = 16.dp)
@@ -261,7 +261,7 @@ private fun NoDeviceHome(
     val findings = networkFindings(discovery.vpn, discovery.lanRefused, discovery.multicast)
     var tipHidden by rememberSaveable { mutableStateOf(false) }
     FullHeightColumn {
-        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
         DiscoveryStatusRow(
             label = if (ssid != null) S(R.string.home_discovery_done, ssid) else S(R.string.home_discovery_done_unnamed),
             live = false,
@@ -380,7 +380,7 @@ private fun NetworkFindings(findings: List<Finding>, ssid: String?) {
 private fun NotConnectedHome(onSearch: () -> Unit, onSettings: () -> Unit, onRescan: () -> Unit) {
     val context = LocalContext.current
     FullHeightColumn {
-        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -408,7 +408,7 @@ private fun NotConnectedHome(onSearch: () -> Unit, onSettings: () -> Unit, onRes
 @Composable
 private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: () -> Unit) {
     FullHeightColumn {
-        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -432,7 +432,7 @@ private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: 
 private fun WifiOffHome(onSearch: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     FullHeightColumn {
-        HomeHeader(S(R.string.home_greeting), onSearch, onSettings)
+        HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
         // Raised above the centre (padding-bottom 72 in the mockup, its navigation bar included).
         Box(
             Modifier

@@ -1,7 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Accueil, its empty states and Recherche. -->
 <resources>
-    <string name="home_greeting">Hello! Which screen are we casting to today?</string>
+    <!-- The line under « Allcast », one drawn at each launch (ui/home/Greetings.kt). -->
+    <string name="home_joke_sofa">Welcome! Your couch was waiting for you.</string>
+    <string name="home_joke_dream">Your phone dreams of the big screen.</string>
+    <string name="home_joke_squint">Why squint? There is a TV right there.</string>
+    <string name="home_joke_bored">The TV was a little bored without you.</string>
+    <string name="home_joke_walks_in">A small screen walks into a living room. It comes out huge.</string>
+    <string name="home_joke_hdmi">The HDMI cable has retired. It is doing very well.</string>
+    <string name="home_joke_curtains">Close the curtains, the show is about to start.</string>
+    <string name="home_joke_popcorn">Is the popcorn ready? We are only waiting for you.</string>
+    <string name="home_joke_inches">Your vacation photos deserve better than 6 inches.</string>
+    <string name="home_joke_guests">Vacation photos are better on a big screen. Except for the guests.</string>
+    <string name="home_joke_zen">Why is the TV so relaxed? It found its channel.</string>
+    <string name="home_joke_chips">The Wi-Fi carries the picture. You carry the chips.</string>
+    <string name="home_joke_notifications">Mind your notifications: the whole living room can read.</string>
+    <string name="home_joke_tabs">Think about your open tabs. Just saying.</string>
+    <string name="home_joke_plane">Airplane mode? The TV is staying on the ground.</string>
+    <string name="home_joke_languages">Google Cast, AirPlay, Miracast: we speak fluent TV here.</string>
+    <string name="home_joke_cinema">Today, your phone is going to the movies.</string>
+    <string name="home_joke_secret">We promise: the TV will not tell anyone.</string>
+    <string name="home_joke_two">One screen is good. Two is Allcast.</string>
+    <string name="home_joke_resolution">My New Year’s resolution? 1080p.</string>
+    <string name="home_joke_silence">Quiet on set: we are casting!</string>
+    <string name="home_joke_cat">The living room is yours. Well, once the cat moves.</string>
+    <string name="home_joke_jealous">The remote is a little jealous of your phone.</string>
+    <string name="home_joke_neighbors">A bigger screen? Ask the neighbor. Or your TV.</string>
     <string name="home_discovery_searching">Searching on the “%1$s” Wi-Fi…</string>
     <string name="home_discovery_searching_unnamed">Searching on the Wi-Fi…</string>
     <string name="home_discovery_done">Still searching on “%1$s”</string>

@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.data.ThemeMode
 import com.allcast.ui.AllcastApp
+import com.allcast.ui.home.Greetings
 import java.io.File
 import kotlinx.coroutines.runBlocking
 
@@ -26,6 +27,7 @@ fun ComposeContentTestRule.shot(
     onboardingDone: Boolean = true,
     nav: NavState = NavState(),
     advanceMs: Long = 3000,
+    greeting: Int = Greetings.all.first(),
     setup: (MainViewModel) -> Unit = {},
 ) {
     val app = ApplicationProvider.getApplicationContext<FakeApp>()
@@ -33,6 +35,8 @@ fun ComposeContentTestRule.shot(
         app.settings.setOnboardingDone(onboardingDone)
         app.settings.setTheme(if (dark) ThemeMode.Dark else ThemeMode.Light)
     }
+    // The same line in every picture, not one drawn at random.
+    Greetings.ofThisLaunch = greeting
     val vm = MainViewModel(app)
     vm.seedMockup()
     vm.navigate { nav }
