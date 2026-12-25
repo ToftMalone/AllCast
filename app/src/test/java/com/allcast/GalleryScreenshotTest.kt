@@ -11,7 +11,6 @@ import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
 import com.allcast.model.TvCard
 import com.allcast.model.VideoPlayback
-import com.allcast.ui.media.GalleryFilter
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -109,11 +108,6 @@ class GalleryScreenshotTest {
 
     @Test fun empty() = gallery("Medias-aucune") { it.seedMockupMedia(gallery = FakeGallery()) }
     @Test fun emptyDark() = gallery("Medias-aucune-sombre", true) { it.seedMockupMedia(gallery = FakeGallery()) }
-
-    @Test fun videosOnly() = gallery("Medias-videos") {
-        it.galleryFilter.value = GalleryFilter.Videos
-        it.seedMockupMedia(MediaOnTv(item = photo))
-    }
 
     @Test fun long() = gallery("Medias-longue") {
         val g = FakeGallery(MockupData.longGallery(1_000))

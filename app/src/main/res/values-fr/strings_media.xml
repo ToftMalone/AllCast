@@ -1,24 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- « Photos et vidéos » (ui/media/GalleryScreen.kt, MediaBar.kt) : la galerie, et ce qui est sur la TV. -->
-    <string name="media_filter">Afficher</string>
-    <string name="media_filter_all">Tout</string>
-    <string name="media_tab_photos">Photos</string>
-    <string name="media_tab_videos">Vidéos</string>
     <plurals name="media_count_items">
         <item quantity="one">%d élément</item>
         <item quantity="many">%d éléments</item>
         <item quantity="other">%d éléments</item>
-    </plurals>
-    <plurals name="media_count_photos">
-        <item quantity="one">%d photo</item>
-        <item quantity="many">%d photos</item>
-        <item quantity="other">%d photos</item>
-    </plurals>
-    <plurals name="media_count_videos">
-        <item quantity="one">%d vidéo</item>
-        <item quantity="many">%d vidéos</item>
-        <item quantity="other">%d vidéos</item>
     </plurals>
     <!-- Sections de la galerie : aujourd’hui, hier, puis une par jour pendant un mois, puis une par mois (motifs java.time). -->
     <string name="media_section_today">Aujourd’hui</string>
@@ -39,9 +25,7 @@
     <string name="media_playing">Lecture sur la TV</string>
     <string name="media_video_paused">En pause sur son image</string>
     <string name="media_ended">Terminée : sa dernière image reste sur la TV</string>
-    <string name="media_empty_title_all">Aucune photo ni vidéo</string>
-    <string name="media_empty_title_photos">Aucune photo</string>
-    <string name="media_empty_title_videos">Aucune vidéo</string>
+    <string name="media_empty_title">Aucune photo ni vidéo</string>
     <string name="media_only_phone">Seules les photos et vidéos enregistrées sur ce téléphone apparaissent ici. Téléchargez les autres depuis votre galerie.</string>
     <!-- L’accès aux photos et vidéos du téléphone, demandé à la première ouverture de la page. -->
     <string name="media_access_title">Autorisez l’accès à vos photos et vidéos</string>

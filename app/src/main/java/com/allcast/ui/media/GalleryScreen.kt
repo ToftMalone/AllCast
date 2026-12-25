@@ -48,7 +48,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,8 +86,6 @@ import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.EmptyState
 import com.allcast.ui.components.PillButton
 import com.allcast.ui.components.SectionHeader
-import com.allcast.ui.components.Segment
-import com.allcast.ui.components.SegmentedControl
 import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
@@ -132,7 +129,6 @@ fun GalleryScreen(vm: MainViewModel) {
 private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
     val haptics = AllcastTheme.haptics
     val gallery by vm.gallery.collectAsStateWithLifecycle()
-    val filter by vm.galleryFilter.collectAsStateWithLifecycle()
     val media by vm.mediaOnTv.collectAsStateWithLifecycle()
     val delayed by vm.mediaUnderWay.collectAsStateWithLifecycle()
     val lost = session.status == SessionStatus.Lost
@@ -150,7 +146,6 @@ private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
     val asked = if (media == null) null else wanted ?: media?.asked
     // Where « Précédent » or « Suivant » went: the grid then follows, never after a tap in it.
     var follow by remember { mutableStateOf<Follow?>(null) }
-    val shown = remember(gallery, filter) { gallery.shown(filter) }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
         StatusBarSpace()
@@ -169,41 +164,26 @@ private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
             onTrailing = { haptics.tick(); vm.open(Page.Session) },
             subtitleLive = true,
         )
-        SegmentedControl(
-            options = listOf(
-                Segment(GalleryFilter.All, S(R.string.media_filter_all)),
-                Segment(GalleryFilter.Photos, S(R.string.media_tab_photos)),
-                Segment(GalleryFilter.Videos, S(R.string.media_tab_videos)),
-            ),
-            selected = filter,
-            onSelect = { vm.galleryFilter.value = it },
-            modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth(),
-            selectedColor = AllcastTheme.accent.accent,
-            onSelectedColor = AllcastTheme.accent.onAccent,
-            label = S(R.string.media_filter),
-        )
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            when (accessStep(gallery, filter, access.pending, access.refusedForGood)) {
+            when (accessStep(gallery, access.pending, access.refusedForGood)) {
                 AccessStep.Pending -> Unit
                 AccessStep.Ask -> StateBox { AccessState(false, access.ask) }
                 AccessStep.Refused -> StateBox { AccessState(true, access.ask) }
                 AccessStep.Open -> when {
                     !gallery.loaded -> StateBox { CircularSpinner(32.dp, AllcastTheme.accent.accent) }
-                    else -> key(filter) {
-                        MediaGrid(
-                            shown, accessLimit(gallery, filter), filter, media, asked, delayed, lost, session.status == SessionStatus.Paused, follow,
-                            // Android's settings when it no longer asks; else its dialog, which offers to pick more.
-                            onAccess = access.ask,
-                            onShow = { haptics.confirm(); vm.showMedia(it) },
-                        )
-                    }
+                    else -> MediaGrid(
+                        gallery.items, accessLimit(gallery), media, asked, delayed, lost, session.status == SessionStatus.Paused, follow,
+                        // Android's settings when it no longer asks; else its dialog, which offers to pick more.
+                        onAccess = access.ask,
+                        onShow = { haptics.confirm(); vm.showMedia(it) },
+                    )
                 }
             }
         }
         MediaBar(
             session, media, delayed,
-            hasPrevious = neighbour(shown, asked, older = false) != null,
-            hasNext = neighbour(shown, asked, older = true) != null,
+            hasPrevious = neighbour(gallery.items, asked, older = false) != null,
+            hasNext = neighbour(gallery.items, asked, older = true) != null,
             onPrevious = { haptics.tick(); vm.previousMedia()?.let { follow = Follow(it) } },
             onNext = { haptics.tick(); vm.nextMedia()?.let { follow = Follow(it) } },
             onTogglePlay = { haptics.tick(); vm.toggleMediaPlay() },
@@ -305,7 +285,6 @@ private class Follow(val item: MediaItem)
 private fun MediaGrid(
     items: List<MediaItem>,
     limit: AccessLimit?,
-    filter: GalleryFilter,
     media: MediaOnTv?,
     asked: MediaItem?,
     delayed: Boolean,
@@ -352,19 +331,13 @@ private fun MediaGrid(
                         Modifier.padding(top = 6.dp, bottom = 6.dp),
                         color = AllcastTheme.accent.accent,
                         padding = PaddingValues(horizontal = 4.dp),
-                        trailing = { Text(countLabel(filter, e.count), style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1) },
+                        trailing = { Text(P(R.plurals.media_count_items, e.count, e.count), style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1) },
                     )
                     is GalleryEntry.Tile -> MediaTile(e.item, words, media.stateOf(e.item, delayed, lost, paused), enabled = !lost) { onShow(e.item) }
                     GalleryEntry.OnlyPhone -> Box(Modifier.fillMaxWidth()) {
                         if (items.isEmpty()) EmptyState(
-                            icon = if (filter == GalleryFilter.Videos) Sym.Movie else Sym.PhotoLibrary,
-                            title = S(
-                                when (filter) {
-                                    GalleryFilter.All -> R.string.media_empty_title_all
-                                    GalleryFilter.Photos -> R.string.media_empty_title_photos
-                                    GalleryFilter.Videos -> R.string.media_empty_title_videos
-                                },
-                            ),
+                            icon = Sym.PhotoLibrary,
+                            title = S(R.string.media_empty_title),
                             body = S(R.string.media_only_phone),
                             modifier = Modifier.padding(top = 24.dp),
                         )
@@ -393,12 +366,6 @@ private val GalleryEntry.key: String
         is GalleryEntry.Tile -> "${item.type}:${item.id}"
         GalleryEntry.OnlyPhone -> "end"
     }
-
-private fun countLabel(filter: GalleryFilter, n: Int): String = when (filter) {
-    GalleryFilter.All -> P(R.plurals.media_count_items, n, n)
-    GalleryFilter.Photos -> P(R.plurals.media_count_photos, n, n)
-    GalleryFilter.Videos -> P(R.plurals.media_count_videos, n, n)
-}
 
 /** What Allcast may not see here, and the way to show it more. */
 @Composable

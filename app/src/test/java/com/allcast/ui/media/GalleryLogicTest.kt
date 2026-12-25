@@ -47,15 +47,6 @@ class GalleryLogicTest {
         assertEquals(b, neighbour(state.items - a, a, older = true))
     }
 
-    @Test fun theFilterIsWhatNextGoesThrough() {
-        val videos = state.shown(GalleryFilter.Videos)
-        assertEquals(listOf(b, d), videos)
-        // A photo on the TV, the videos shown: the video just older, just newer.
-        assertEquals(d, neighbour(videos, c, older = true))
-        assertEquals(b, neighbour(videos, c, older = false))
-        assertEquals(listOf(a, c, e), state.shown(GalleryFilter.Photos))
-    }
-
     @Test fun twoOfTheSameInstantAreOrderedByTheirId() {
         val x = item(9, 30)
         val items = listOf(a, b, x, c, d, e)
@@ -112,9 +103,9 @@ class GalleryLogicTest {
 
     @Test fun neverAskedItAsksAtOnceAndSaysNothingMeanwhile() {
         assertTrue(asksAtOnce(askedBefore = false, none))
-        assertEquals(AccessStep.Pending, accessStep(none, GalleryFilter.All, pending = true, refusedForGood = false))
+        assertEquals(AccessStep.Pending, accessStep(none, pending = true, refusedForGood = false))
         // Before Android was asked what is granted, nothing says « refused » either.
-        assertEquals(AccessStep.Pending, accessStep(GalleryState(), GalleryFilter.All, pending = false, refusedForGood = false))
+        assertEquals(AccessStep.Pending, accessStep(GalleryState(), pending = false, refusedForGood = false))
         assertFalse(asksAtOnce(askedBefore = false, access(MediaAccess.Partial)))
         assertFalse(asksAtOnce(askedBefore = false, access(MediaAccess.Full)))
     }
@@ -122,7 +113,7 @@ class GalleryLogicTest {
     @Test fun aClosedDialogLeavesTheButtonAsking() {
         // However many times: closed, it is not refused.
         assertFalse(refusedForGood(refusedOnce = false, rationaleBefore = false, rationaleAfter = false, tookMs = 1_500))
-        assertEquals(AccessStep.Ask, accessStep(none, GalleryFilter.All, pending = false, refusedForGood = false))
+        assertEquals(AccessStep.Ask, accessStep(none, pending = false, refusedForGood = false))
         // Reopened later: only the button asks.
         assertFalse(asksAtOnce(askedBefore = true, none))
     }
@@ -139,28 +130,26 @@ class GalleryLogicTest {
         assertTrue(refusedForGood(refusedOnce = true, rationaleBefore = false, rationaleAfter = false, tookMs = 1_500))
         // Or without Allcast knowing (Android's settings): no dialog showed.
         assertTrue(refusedForGood(refusedOnce = false, rationaleBefore = false, rationaleAfter = false, tookMs = 40))
-        assertEquals(AccessStep.Refused, accessStep(none, GalleryFilter.All, pending = false, refusedForGood = true))
+        assertEquals(AccessStep.Refused, accessStep(none, pending = false, refusedForGood = true))
     }
 
     @Test fun partialAccessShowsThePickedItemsAndOffersMore() {
         val s = access(MediaAccess.Partial)
-        assertEquals(AccessStep.Open, accessStep(s, GalleryFilter.All, pending = false, refusedForGood = false))
-        assertEquals(AccessLimit.Partial, accessLimit(s, GalleryFilter.Videos))
+        assertEquals(AccessStep.Open, accessStep(s, pending = false, refusedForGood = false))
+        assertEquals(AccessLimit.Partial, accessLimit(s))
         // The dialog up again to pick more: the grid stays.
-        assertEquals(AccessStep.Open, accessStep(s, GalleryFilter.All, pending = true, refusedForGood = false))
+        assertEquals(AccessStep.Open, accessStep(s, pending = true, refusedForGood = false))
     }
 
     @Test fun photosWithoutVideosSaysWhatIsMissing() {
         val s = access(MediaAccess.Full, MediaAccess.None)
-        assertEquals(AccessStep.Open, accessStep(s, GalleryFilter.All, pending = false, refusedForGood = false))
-        assertEquals(AccessLimit.NoVideos, accessLimit(s, GalleryFilter.All))
-        assertNull(accessLimit(s, GalleryFilter.Photos))
-        assertEquals(AccessStep.Ask, accessStep(s, GalleryFilter.Videos, pending = false, refusedForGood = false))
-        assertEquals(AccessLimit.NoPhotos, accessLimit(access(MediaAccess.None, MediaAccess.Full), GalleryFilter.All))
+        assertEquals(AccessStep.Open, accessStep(s, pending = false, refusedForGood = false))
+        assertEquals(AccessLimit.NoVideos, accessLimit(s))
+        assertEquals(AccessLimit.NoPhotos, accessLimit(access(MediaAccess.None, MediaAccess.Full)))
     }
 
     @Test fun fullAccessHasNothingToSay() {
-        assertNull(accessLimit(access(MediaAccess.Full), GalleryFilter.All))
-        assertEquals(AccessStep.Open, accessStep(access(MediaAccess.Full), GalleryFilter.All, pending = false, refusedForGood = false))
+        assertNull(accessLimit(access(MediaAccess.Full)))
+        assertEquals(AccessStep.Open, accessStep(access(MediaAccess.Full), pending = false, refusedForGood = false))
     }
 }

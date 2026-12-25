@@ -1,21 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- « Photos and videos » (ui/media/GalleryScreen.kt, MediaBar.kt): the gallery, and what is on the TV. -->
-    <string name="media_filter">Show</string>
-    <string name="media_filter_all">All</string>
-    <string name="media_tab_photos">Photos</string>
-    <string name="media_tab_videos">Videos</string>
     <plurals name="media_count_items">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
-    </plurals>
-    <plurals name="media_count_photos">
-        <item quantity="one">%d photo</item>
-        <item quantity="other">%d photos</item>
-    </plurals>
-    <plurals name="media_count_videos">
-        <item quantity="one">%d video</item>
-        <item quantity="other">%d videos</item>
     </plurals>
     <!-- Gallery sections: today, yesterday, then one per day for a month, then one per month (java.time patterns). -->
     <string name="media_section_today">Today</string>
@@ -39,9 +27,7 @@
     <string name="media_playing">Playing on the TV</string>
     <string name="media_video_paused">Paused on its picture</string>
     <string name="media_ended">Finished: its last picture stays on the TV</string>
-    <string name="media_empty_title_all">No photos or videos</string>
-    <string name="media_empty_title_photos">No photos</string>
-    <string name="media_empty_title_videos">No videos</string>
+    <string name="media_empty_title">No photos or videos</string>
     <string name="media_only_phone">Only the photos and videos saved on this phone show here. Download the others from your gallery.</string>
     <!-- Access to the phone’s photos and videos, asked when the page first opens. -->
     <string name="media_access_title">Allow access to your photos and videos</string>

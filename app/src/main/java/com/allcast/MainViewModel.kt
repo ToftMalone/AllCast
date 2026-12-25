@@ -23,7 +23,6 @@ import com.allcast.model.ScreenSession
 import com.allcast.model.ScreenSource
 import com.allcast.cast.CastController
 import com.allcast.model.SessionStatus
-import com.allcast.ui.media.GalleryFilter
 import com.allcast.ui.media.GalleryState
 import com.allcast.ui.media.neighbour
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -456,8 +455,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _gallery = MutableStateFlow(GalleryState())
     val gallery: StateFlow<GalleryState> = _gallery.asStateFlow()
 
-    val galleryFilter = MutableStateFlow(GalleryFilter.All)
-
     /** What the TV shows of the gallery, null without such a cast. */
     val mediaOnTv: StateFlow<MediaOnTv?> = g.cast.media
 
@@ -507,7 +504,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun nextMedia(): MediaItem? = neighbourOnTv(older = true)?.also(::showMedia)
 
     private fun neighbourOnTv(older: Boolean) =
-        neighbour(_gallery.value.shown(galleryFilter.value), _mediaWanted.value ?: mediaOnTv.value?.asked, older)
+        neighbour(_gallery.value.items, _mediaWanted.value ?: mediaOnTv.value?.asked, older)
 
     fun toggleMediaPlay() = cast.toggleMediaPlay()
 

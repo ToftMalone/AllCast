@@ -4,18 +4,6 @@ import com.allcast.data.MediaAccess
 import com.allcast.model.MEDIA_ORDER
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
-import com.allcast.model.MediaType
-
-/** « Tout », « Photos », « Vidéos »: what the gallery shows, and what « Précédent » and « Suivant » go through. */
-enum class GalleryFilter {
-    All, Photos, Videos;
-
-    fun takes(type: MediaType) = when (this) {
-        All -> true
-        Photos -> type == MediaType.Photo
-        Videos -> type == MediaType.Video
-    }
-}
 
 /** The phone's gallery as Allcast may read it now. In memory only, read again each time its page comes to the front. */
 data class GalleryState(
@@ -28,17 +16,14 @@ data class GalleryState(
     /** Newest first ([MEDIA_ORDER]). */
     val items: List<MediaItem> = emptyList(),
 ) {
-    /** Some of what [filter] shows may be read, if only the items the user picked. */
-    fun mayRead(filter: GalleryFilter): Boolean =
-        (filter.takes(MediaType.Photo) && photos != MediaAccess.None) || (filter.takes(MediaType.Video) && videos != MediaAccess.None)
-
-    fun shown(filter: GalleryFilter): List<MediaItem> = if (filter == GalleryFilter.All) items else items.filter { filter.takes(it.type) }
+    /** Some of it may be read, if only the items the user picked. */
+    val mayRead: Boolean get() = photos != MediaAccess.None || videos != MediaAccess.None
 }
 
 /**
  * The item after [current] in [items] (the gallery's order): the older one for [older] (« Suivant », the next tile), the
- * newer one otherwise; null at the end. [current] may not be in the list (deleted since, or of the kind the filter
- * hides): its place in the order counts then.
+ * newer one otherwise; null at the end. [current] may not be in the list (deleted since): its place in the
+ * order counts then.
  */
 fun neighbour(items: List<MediaItem>, current: MediaItem?, older: Boolean): MediaItem? {
     if (current == null) return null
@@ -61,18 +46,14 @@ sealed interface GalleryEntry {
     data object OnlyPhone : GalleryEntry
 }
 
-/** What [GalleryState] leaves out of what the filter asks for. */
+/** What Allcast may not see of the phone’s photos and videos. */
 enum class AccessLimit { Partial, NoPhotos, NoVideos }
 
-fun accessLimit(state: GalleryState, filter: GalleryFilter): AccessLimit? {
-    val photos = filter.takes(MediaType.Photo)
-    val videos = filter.takes(MediaType.Video)
-    return when {
-        (photos && state.photos == MediaAccess.Partial) || (videos && state.videos == MediaAccess.Partial) -> AccessLimit.Partial
-        photos && state.photos == MediaAccess.None -> AccessLimit.NoPhotos
-        videos && state.videos == MediaAccess.None -> AccessLimit.NoVideos
-        else -> null
-    }
+fun accessLimit(state: GalleryState): AccessLimit? = when {
+    state.photos == MediaAccess.Partial || state.videos == MediaAccess.Partial -> AccessLimit.Partial
+    state.photos == MediaAccess.None -> AccessLimit.NoPhotos
+    state.videos == MediaAccess.None -> AccessLimit.NoVideos
+    else -> null
 }
 
 fun galleryEntries(items: List<MediaItem>, limit: AccessLimit?): List<GalleryEntry> = buildList {
@@ -94,7 +75,7 @@ fun List<GalleryEntry>.sectionAt(index: Int): String? {
     return (firstOrNull { it is GalleryEntry.Header } as? GalleryEntry.Header)?.title
 }
 
-/** What stands in for the grid while what the filter shows may not be read. */
+/** What stands in for the grid while nothing may be read. */
 enum class AccessStep {
     /** Something may be read: the grid shows. */
     Open,
@@ -109,8 +90,8 @@ enum class AccessStep {
     Refused,
 }
 
-fun accessStep(state: GalleryState, filter: GalleryFilter, pending: Boolean, refusedForGood: Boolean): AccessStep = when {
-    state.mayRead(filter) -> AccessStep.Open
+fun accessStep(state: GalleryState, pending: Boolean, refusedForGood: Boolean): AccessStep = when {
+    state.mayRead -> AccessStep.Open
     pending || !state.checked -> AccessStep.Pending
     refusedForGood -> AccessStep.Refused
     else -> AccessStep.Ask

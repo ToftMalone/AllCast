@@ -13,8 +13,9 @@ This file indexes the four implementation specs written from the mockup in `desi
 >
 > **« Photos et vidéos » came back since, in another form** (`ui/media/`): no dock tab, no remote player, no mini-player,
 > no music. It is a third choice on Écran, a full-width `SelectableOptionCard` under the two others. Its gallery page
-> takes from Médias (03 §2) the `SegmentedControl` (Tout, Photos, Vidéos), the day headers with their count and the
-> 3-column grid (gap 4, r12 tiles, the video's length at the bottom right); the tile on the TV has a 4 dp accent
+> takes from Médias (03 §2) the day headers with their count and the 3-column grid (gap 4, r12 tiles, the video's
+> length at the bottom right), photos and videos together: its « Tout, Photos, Vidéos » control was removed at the
+> owner's request. The tile on the TV has a 4 dp accent
 > border and a « Sur la TV » pill. The page has no dock: a bar of the same family holds what is on the TV, previous
 > and next, and for a video play/pause and the seek bar.
 
