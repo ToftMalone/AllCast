@@ -19,6 +19,9 @@ This file indexes the four implementation specs written from the mockup in `desi
 > border and a « Sur la TV » pill. The page has no dock: a bar of the same family holds what is on the TV, previous
 > and next, and for a video play/pause and the seek bar.
 
+> **Accueil's status row** also has a 48 dp « Relancer la recherche » button after the count (it turns during the quick
+> search), its label may take two lines, and it never says the search is over: it goes on while the app is open.
+
 - `01-foundations-home.md`: tokens (Fondations board), Accueil, Accueil-selection, Recherche, Aucun appareil trouvé, Wi-Fi désactivé.
 - `02-cast-flow.md`: Écran, Connexion, Connexion-PIN, Session, Session-infos, Connexion perdue, Contenu protégé.
 - `03-media-other.md`: Médias, Lecteur, Navigateur, Miracast, Ajout-IP.

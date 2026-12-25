@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -146,16 +150,35 @@ fun HomeHeader(
  * `outline` otherwise), the label RF 13/18 500 and an optional count RF 12/16 600.
  */
 @Composable
-fun DiscoveryStatusRow(label: String, live: Boolean, modifier: Modifier = Modifier, count: String? = null) {
+fun DiscoveryStatusRow(label: String, live: Boolean, modifier: Modifier = Modifier, count: String? = null, onRescan: (() -> Unit)? = null) {
     Row(
-        modifier.fillMaxWidth().height(32.dp).padding(horizontal = 4.dp),
+        modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PulseDot(if (live) cs.primary else cs.outline, size = 10.dp, live = live)
+        PulseDot(cs.primary, size = 10.dp, live = live)
         // TalkBack says when the search starts and ends (not each device counted meanwhile).
-        Text(label, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = Txt.statusLabel, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = Txt.statusLabel, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (count != null) Text(count, style = Txt.countLabel, color = cs.onSurfaceVariant)
+        if (onRescan != null) RescanButton(live, onRescan)
+    }
+}
+
+/** « Relancer la recherche », in the status row: it turns while the quick search runs, and waits for its end. */
+@Composable
+private fun RescanButton(live: Boolean, onRescan: () -> Unit) {
+    val haptics = AllcastTheme.haptics
+    val turn = if (live) rememberInfiniteTransition(label = "rescan").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(1_200, easing = LinearEasing)), label = "turn",
+    ) else null
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !live, role = Role.Button) { haptics.tick(); onRescan() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Symbol(
+            Sym.Refresh, size = 22.dp, tint = if (live) cs.onSurfaceVariant else cs.primary, description = S(R.string.home_action_rescan),
+            modifier = Modifier.graphicsLayer { rotationZ = turn?.value ?: 0f },
+        )
     }
 }
 

@@ -3,6 +3,9 @@ package com.allcast
 import android.provider.Settings
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -86,6 +89,20 @@ class HomeWifiBehaviourTest {
         start(emptyList(), nothing.copy(wifiConnected = false))
         compose.onNodeWithText("Relancer la recherche").performClick()
         assertEquals(before + 1, app.discovery.refreshes)
+    }
+
+    /** A TV is listed, another may be missing: the search can be run again from the status row, once it is over. */
+    @Test fun rescanWithDevicesListed() {
+        val before = app.discovery.refreshes
+        val tv = Device("c:1", "TV du salon", DeviceKind.Tv, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.20", 8009, setOf(Capability.Mirror))))
+        val vm = start(listOf(tv), nothing)
+        compose.onNodeWithText("Recherche continue", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Relancer la recherche").assertIsEnabled().performClick()
+        advance(300)
+        assertEquals(before + 1, app.discovery.refreshes)
+        // The quick search runs: a second tap would change nothing.
+        assertEquals(true, vm.discovery.value.live)
+        compose.onNodeWithContentDescription("Relancer la recherche").assertIsNotEnabled()
     }
 
     @Test fun theVpnFindingOpensTheVpnSettings() {

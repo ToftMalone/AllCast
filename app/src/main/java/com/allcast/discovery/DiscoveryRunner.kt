@@ -67,9 +67,12 @@ class DiscoveryRunner(
     private val journal: (DiscoveryEngine.LanTvNote) -> Unit = {},
 ) {
     data class Timing(
-        /** mDNS queries: the first interval (RFC 6762 §5.2: at least 1 s), doubled each time up to [mdnsMaxIntervalMs]. */
+        /**
+         * mDNS queries: the first interval (RFC 6762 §5.2: at least 1 s), doubled each time up to [mdnsMaxIntervalMs].
+         * The search never stops while the app is on screen: a TV just turned on shows within about ten seconds.
+         */
         val mdnsFirstIntervalMs: Long = 1_000,
-        val mdnsMaxIntervalMs: Long = 60_000,
+        val mdnsMaxIntervalMs: Long = 10_000,
         /** Housekeeping: expiry, follow-ups, fetches, publication. */
         val tickMs: Long = 1_000,
         /** How long the home screen says « Recherche… » after a start or a refresh. */
@@ -83,7 +86,7 @@ class DiscoveryRunner(
          * one), then every [ssdpEveryMs].
          */
         val ssdpAtMs: List<Long> = listOf(0, 2_000),
-        val ssdpEveryMs: Long = 60_000,
+        val ssdpEveryMs: Long = 20_000,
     )
 
     private val lock = Any()
@@ -94,7 +97,7 @@ class DiscoveryRunner(
     val devices: StateFlow<List<Device>> = _devices.asStateFlow()
 
     private val _live = MutableStateFlow(false)
-    /** Within the first seconds after a start or a refresh: still searching. */
+    /** Within the first seconds after a start or a refresh: the quick search (it goes on after it, at a slower pace). */
     val live: StateFlow<Boolean> = _live.asStateFlow()
 
     /** The current run: a child of the caller's scope, cancelled by [stop] with everything launched in it. */
@@ -278,7 +281,7 @@ class DiscoveryRunner(
 
     private fun currentLink(): LanLink? = synchronized(lock) { link }
 
-    /** RFC 6762 §5.2: queries at 0, 1, 3, 7, 15… s, the interval doubling up to a cap, with the known answers. */
+    /** RFC 6762 §5.2: queries at 0, 1, 3, 7, 15, 25… s, the interval doubling up to a cap, with the known answers. */
     private suspend fun mdnsSchedule() {
         var interval = timing.mdnsFirstIntervalMs
         var id = 1

@@ -41,6 +41,7 @@ what really works.
 | 19 | Code clean-up (after v0.10), nothing changed for the user: unused code and imports removed (a text field left from the typed-IP devices, the updater's old throttle and automatic install), the H.264 parameter sets' reading written once instead of twice, the compiler's warnings on the app's own code fixed | ✅ done |
 | 20 | « Photos and videos » (at the owner's request, instead of cropping the gallery's screen): a third way to cast, without screen capture; an in-app gallery, the chosen photo or video sent to the TV whole (never cropped), a « choosing » card until the first one, the last picture kept while browsing; videos with sound, play, pause and seek from the phone; switching from a running mirroring; Google Cast and AirPlay | ✅ built and tested on the computer; to check on the phone and the TVs: photos, videos and their sync, phone locked, partial photo access |
 | 21 | Photos and videos together in the gallery (at the owner's request): no more « All / Photos / Videos » tabs, one list by day | ✅ built and tested on the computer |
+| 22 | The search for TVs never stops while the app is open (every 10 s on the Wi-Fi instead of every minute; Miracast screens still every minute), and a button on the home screen runs it again at any time | ✅ built and tested on the computer; not released yet |
 
 DLNA/UPnP (former step 5) and the web-browser receiver (former step 7) were built, then removed at the owner's
 request: Allcast keeps Google Cast, AirPlay and Miracast. Media casting (the Media tab with the phone's photos,

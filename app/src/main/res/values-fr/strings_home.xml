@@ -4,8 +4,8 @@
     <string name="home_greeting">Bonjour ! Sur quel écran on projette aujourd’hui ?</string>
     <string name="home_discovery_searching">Recherche sur le Wi-Fi « %1$s »…</string>
     <string name="home_discovery_searching_unnamed">Recherche sur le Wi-Fi…</string>
-    <string name="home_discovery_done">Recherche terminée sur « %1$s »</string>
-    <string name="home_discovery_done_unnamed">Recherche terminée</string>
+    <string name="home_discovery_done">Recherche continue sur « %1$s »</string>
+    <string name="home_discovery_done_unnamed">Recherche continue</string>
 
     <string name="home_badge_recommended">Recommandé</string>
     <string name="home_a11y_open">Ouvrir</string>
@@ -37,7 +37,7 @@
     <string name="home_empty_body_unnamed">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone.</string>
     <string name="home_action_rescan">Relancer la recherche</string>
     <string name="home_tip_title">Astuce</string>
-    <string name="home_tip_deep_sleep">Une TV en veille profonde ne répond pas : allumez-la avec sa télécommande, puis relancez la recherche.</string>
+    <string name="home_tip_deep_sleep">Une TV en veille profonde ne répond pas : allumez-la avec sa télécommande, elle apparaîtra ici toute seule.</string>
     <string name="home_tip_dismiss">Masquer ce conseil</string>
 
     <string name="home_wifi_off_title">Le Wi-Fi est désactivé</string>

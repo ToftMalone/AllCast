@@ -48,7 +48,7 @@ class DiscoveryEngine(
         val airplayProbeMs: Long = 30_000,
         /** How long a `GET /info` answer describes the receiver after it was read. */
         val airplayInfoTtlMs: Long = 120_000,
-        /** How long a TV that answered an SSDP search stays listed after its last reply (searched every minute). */
+        /** How long a TV that answered an SSDP search stays listed after its last reply (searched every 20 s). */
         val ssdpTtlMs: Long = 180_000,
         /** Interval between two reads of one TV's description, and how long one describes it. */
         val tvDescribeMs: Long = 120_000,

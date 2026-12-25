@@ -131,10 +131,12 @@ class MdnsCacheTest {
 
     /**
      * A responder that, like Bonjour and AOSP's, answers only by multicast and stays silent when the query's known
-     * answers hold its PTR with more than half its TTL (§7.1). The querier browses every 60 s with known answers and
+     * answers hold its PTR with more than half its TTL (§7.1). The querier browses again and again with known answers and
      * sends its follow-ups every second, as the runner does: the service must never be lost.
      */
-    @Test fun serviceSurvivesSuppressedBrowseAnswers() = survives(browseEverySeconds = 60)
+    @Test fun serviceSurvivesSuppressedBrowseAnswers() = survives(browseEverySeconds = 10)
+
+    @Test fun serviceSurvivesASlowerBrowse() = survives(browseEverySeconds = 60)
 
     /** With a single browse, the refresh questions alone keep the SRV and A alive. */
     @Test fun refreshesAloneKeepTheServiceAlive() = survives(browseEverySeconds = Int.MAX_VALUE)

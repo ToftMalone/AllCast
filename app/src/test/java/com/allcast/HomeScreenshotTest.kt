@@ -38,6 +38,12 @@ class HomeScreenshotTest {
         it.searchQuery.value = "salon"
     }
 
+    // After the quick search: it goes on, and « Relancer la recherche » is there. A long network name takes two lines.
+    @Test fun searchGoesOn() = compose.shot("Accueil-recherche-continue") { it.seedDevices(it.devices.value, DiscoveryState(ssid = MockupData.SSID, live = false)) }
+    @Test fun searchGoesOnLongName() = compose.shot("Accueil-recherche-continue-sombre", dark = true) {
+        it.seedDevices(it.devices.value, DiscoveryState(ssid = "Freebox-Salon-Etage-5GHz", live = false))
+    }
+
     private val nothingFound = DiscoveryState(ssid = MockupData.SSID, live = false)
 
     @Test fun noDevice() = compose.shot("Etat-aucun-appareil") { it.seedDevices(emptyList(), nothingFound) }

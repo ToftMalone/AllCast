@@ -174,6 +174,7 @@ private fun DevicesHome(
                     },
                     live = discovery.live,
                     count = devices.size.takeIf { it > 0 }?.let { P(R.plurals.device_count, it, it) },
+                    onRescan = { vm.refreshDiscovery() },
                 )
                 if (hero != null) Card(hero, true, Modifier.fillMaxWidth())
                 tiles.chunked(2).forEach { row ->

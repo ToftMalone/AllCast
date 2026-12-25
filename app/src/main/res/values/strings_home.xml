@@ -4,8 +4,8 @@
     <string name="home_greeting">Hello! Which screen are we casting to today?</string>
     <string name="home_discovery_searching">Searching on the “%1$s” Wi-Fi…</string>
     <string name="home_discovery_searching_unnamed">Searching on the Wi-Fi…</string>
-    <string name="home_discovery_done">Search finished on “%1$s”</string>
-    <string name="home_discovery_done_unnamed">Search finished</string>
+    <string name="home_discovery_done">Still searching on “%1$s”</string>
+    <string name="home_discovery_done_unnamed">Still searching</string>
 
     <string name="home_badge_recommended">Recommended</string>
     <string name="home_a11y_open">Open</string>
@@ -43,7 +43,7 @@
     <string name="home_empty_body_unnamed">Check that the TV is on and connected to the same Wi-Fi as this phone.</string>
     <string name="home_action_rescan">Search again</string>
     <string name="home_tip_title">Tip</string>
-    <string name="home_tip_deep_sleep">A TV in deep standby does not answer: turn it on with its remote, then search again.</string>
+    <string name="home_tip_deep_sleep">A TV in deep standby does not answer: turn it on with its remote and it will appear here by itself.</string>
     <string name="home_tip_dismiss">Hide this tip</string>
 
     <string name="home_wifi_off_title">Wi-Fi is off</string>
