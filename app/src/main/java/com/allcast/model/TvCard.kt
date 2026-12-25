@@ -5,8 +5,11 @@ package com.allcast.model
  * whose frozen picture could show something private, while a private app is in front (Settings › « Private apps »), and
  * in a cast of photos and videos until the first one is chosen.
  * Its texts never name an app, a caller or a device.
+ *
+ * [moveMs]: how long it moves on the TV (capture/CardScene.kt) before it stands still. A receiver that keeps the last
+ * picture by itself (Google Cast) is then sent nothing more: a phone left paused does not encode all night.
  */
-enum class TvCard {
+enum class TvCard(val moveMs: Long = 10 * 60_000L) {
     /** « Paused / Resume from your phone. »: the user's own pause. */
     Paused,
 
@@ -14,13 +17,13 @@ enum class TvCard {
     Call,
 
     /** « Paused / Unlock your phone to resume. » */
-    Locked,
+    Locked(moveMs = 2 * 60_000L),
 
     /** « Paused / Go back to the shared app on your phone to resume. » (single app out of sight). */
     Hidden,
 
-    /** « Paused / The phone is cooling down. The picture comes back on its own. » */
-    Heat,
+    /** « Paused / The phone is cooling down. The picture comes back on its own. »: it never moves, the phone must rest. */
+    Heat(moveMs = 0),
 
     /** « Private app hidden / An app marked private is open on the phone… » */
     Private,

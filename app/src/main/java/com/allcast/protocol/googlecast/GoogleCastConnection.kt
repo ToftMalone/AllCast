@@ -444,9 +444,9 @@ class GoogleCastConnection internal constructor(
                 CastJournal.Step.Status,
                 if (received) CastJournal.Outcome.Ok else CastJournal.Outcome.Failed,
                 when {
-                    received -> "the receiver received the « Paused » card's key frame: its pictures and silence go on for a few seconds, then the TV keeps it"
-                    card.keyFrameUs == null -> "the « Paused » card's key frame was not seen in time: its pictures go on for a few seconds all the same"
-                    else -> "the receiver did not acknowledge the « Paused » card's key frame within ${MirrorSession.PAUSE_DEADLINE_US / 1000} ms: its pictures go on for a few seconds all the same"
+                    received -> "the receiver received the « Paused » card's key frame: its pictures and silence go on for a while, then the TV keeps it"
+                    card.keyFrameUs == null -> "the « Paused » card's key frame was not seen in time: its pictures go on for a while all the same"
+                    else -> "the receiver did not acknowledge the « Paused » card's key frame within ${MirrorSession.PAUSE_DEADLINE_US / 1000} ms: its pictures go on for a while all the same"
                 },
             )
         }

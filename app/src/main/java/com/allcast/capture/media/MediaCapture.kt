@@ -17,7 +17,8 @@ import com.allcast.capture.GlRelay
 import com.allcast.capture.PreviewThrottle
 import com.allcast.capture.QualityPolicy
 import com.allcast.capture.RunningCapture
-import com.allcast.capture.TvCardArt
+import com.allcast.capture.CardMotion
+import com.allcast.capture.TvCards
 import com.allcast.capture.VideoEncoder
 import com.allcast.capture.awaitCardKey
 import com.allcast.capture.awaitStreamFormat
@@ -128,7 +129,7 @@ internal class MediaCapture(
 
     /** The card a pause shows over everything, null for none. */
     private var overlay: TvCard? = null
-    private val cardArt = HashMap<Triple<TvCard, Int, Int>, Bitmap>()
+    private val cards = TvCards(context)
 
     private val previewThrottle = PreviewThrottle(PREVIEW_INTERVAL_MS)
     /** The session page shows the preview. */
@@ -150,7 +151,7 @@ internal class MediaCapture(
     private val stage = object : MediaDeck.Stage<Bitmap> {
         override fun load(ticket: Int, item: MediaItem) { loads.trySend(Load(ticket, item)) }
 
-        override fun showChoosing() { art(TvCard.Choosing)?.let { showPicture(it, stays = false) } }
+        override fun showChoosing() { art(TvCard.Choosing)?.let { showPicture(it.still, stays = false, it.motion) } }
 
         override fun showPhoto(photo: Bitmap) { showPicture(photo, stays = false) }
 
@@ -277,30 +278,24 @@ internal class MediaCapture(
     private fun place(info: VideoInfo): ContentRect = frame.let { (w, h) -> QualityPolicy.fit(info.width, info.height, w, h) }
 
     /** Puts [picture] on the relay, at once, and in the session page's preview. */
-    private fun showPicture(picture: Bitmap, stays: Boolean): Long {
-        val ns = relay?.showCard(picture, stays) ?: return -1L
+    private fun showPicture(picture: Bitmap, stays: Boolean, moves: CardMotion? = null): Long {
+        val ns = relay?.showCard(picture, stays, moves) ?: return -1L
         _preview.value = runCatching {
             picture.scale(PREVIEW_WIDTH, maxOf(1, PREVIEW_WIDTH * picture.height / picture.width))
         }.getOrNull()
         return ns
     }
 
-    /** [card] drawn for the encoder's frame (cached), null when it cannot be. */
-    private fun art(card: TvCard): Bitmap? {
-        val (w, h) = frame
-        val key = Triple(card, w, h)
-        cardArt[key]?.let { return it }
-        return runCatching { TvCardArt.render(context, card, w, h) }
-            .onFailure { Log.w(TAG, "TV card", it) }.getOrNull()?.also { cardArt[key] = it }
-    }
+    /** [card] ready for the encoder's frame, null when it cannot be drawn. */
+    private fun art(card: TvCard): TvCards.Shown? = cards.get(card, frame.first, frame.second)
 
     override suspend fun showCard(card: TvCard?): Long? {
         val ns = onControl(fallback = -1L) {
             if (closed) return@onControl -1L
             overlay = card
-            val bmp = card?.let(::art)
-            deck.setOverlay(bmp != null)
-            if (bmp == null) 0L else showPicture(bmp, stays = true)
+            val shown = card?.let(::art)
+            deck.setOverlay(shown != null)
+            if (shown == null) 0L else showPicture(shown.still, stays = true, shown.motion)
         }
         if (card == null || ns <= 0 || idle) return null
         val pictures = relay?.cardPictures ?: return null
@@ -420,12 +415,12 @@ internal class MediaCapture(
         encoderRequest = req
         if (bitrateShare < 1.0) applyShare(enc)
         frame = enc.config.width to enc.config.height
-        cardArt.keys.removeAll { it.second != frame.first || it.third != frame.second }
+        cards.keep(frame.first, frame.second)
         // The video's place in the new frame from its first picture on (never stretched to the whole of it).
         val rect = deck.video?.let(::place) ?: ContentRect(0, 0, frame.first, frame.second)
         r.setOutput(enc.inputSurface, frame.first, frame.second, rect, enc.config.fps)
         val card = overlay?.let(::art)
-        if (card != null) showPicture(card, stays = true) else deck.redraw()
+        if (card != null) showPicture(card.still, stays = true, card.motion) else deck.redraw()
         if (!r.cardOn) r.inputKeyFrame(now = true)
         old?.close()
         // The photo made for the other size shows meanwhile, scaled.
@@ -470,6 +465,7 @@ internal class MediaCapture(
             if (closed || idle == this.idle) return@post
             this.idle = idle
             encoder?.suspend(idle)
+            relay?.idle = idle
             sound?.idle = idle
             Log.i(TAG, "encoder: ${if (idle) "suspended" else "running"}")
         }
@@ -556,6 +552,7 @@ internal class MediaCapture(
             encoder = null
             relay?.close()
             relay = null
+            cards.clear()
             bus.close()
             if (_ended.value == null) _ended.value = CastError.CaptureFailed("closed")
             thread.quitSafely()

@@ -40,8 +40,8 @@ import java.util.concurrent.TimeUnit
  *   with a short eased move from the full screen and back. The frame's size never changes: the encoder, its parameter
  *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike;
  * - [showCard]: a picture (the TV card, TvCardArt.kt) is drawn full frame instead of the screen, paused or not, at once
- *   and again every [CARD_REPEAT_MS] for as long as it shows (a steady stream of the card: a receiver shows a frame
- *   only once later ones follow it), and on every key frame asked for ([redrawCard]); each card picture is stamped
+ *   and again every [CARD_REPEAT_MS] ([CARD_MOVE_MS] while it moves, [CardMotion]) for as long as it shows (a steady
+ *   stream of the card: a receiver shows a frame only once later ones follow it), and on every key frame asked for ([redrawCard]); each card picture is stamped
  *   where the encoder takes it ([FramePacer.keptTs]), the key frame asked for right before the picture that must be
  *   one ([keyFrameRequester]), and its times kept ([cardPictures]) so that only the card's own key frame confirms it.
  *   The screen's frames are still taken (and read back) but not drawn meanwhile.
@@ -68,6 +68,20 @@ class GlRelay private constructor(
     private var cAPos = 0
     private var cATex = 0
     private var cUTex = 0
+    // A card that moves (CardScene): each of its pictures is a texture, drawn in its place by a program with an opacity.
+    private var motion: CardMotion? = null
+    /** Every texture made for it, and the one of each of its pictures. */
+    private var motionTex = IntArray(0)
+    private var spriteTex = IntArray(0)
+    /** The presentation time of its first picture (ns), 0 before. */
+    private var motionStart = 0L
+    private var spriteProgram = 0
+    private var sAPos = 0
+    private var sATex = 0
+    private var sUTex = 0
+    private var sUAlpha = 0
+    private val corners = FloatArray(8)
+    private val cornerBuf = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private lateinit var surfaceTexture: SurfaceTexture
     lateinit var inputSurface: Surface
         private set
@@ -145,15 +159,31 @@ class GlRelay private constructor(
      */
     @Volatile var keyFrameRequester: (() -> Unit)? = null
 
-    /** Draws the card again, a few times a second while it shows: the receiver keeps getting decodable pictures. */
+    /** Nothing is encoded: a card that moves is drawn no more often than a still one meanwhile. */
+    @Volatile var idle = false
+
+    /**
+     * Draws the card again, a few times a second while it shows: the receiver keeps getting decodable pictures. More often
+     * while it moves, at the encoder's rate at most.
+     */
     private val cardTick = object : Runnable {
         override fun run() {
             if (closed || !cardOn) return
             runCatching { drawCard(System.nanoTime(), key = false) }.onFailure { Log.w(TAG, "card frame", it) }
             handler.removeCallbacks(this)
-            handler.postDelayed(this, CARD_REPEAT_MS)
+            handler.postDelayed(this, cardDelay())
         }
     }
+
+    private fun cardDelay(): Long {
+        val m = motion ?: return CARD_REPEAT_MS
+        if (idle || motionMs(m, System.nanoTime()) >= m.fromMs + m.runMs) return CARD_REPEAT_MS
+        return maxOf(CARD_MOVE_MS, pacer.intervalNs / 1_000_000 + 1)
+    }
+
+    /** Where [m] is at [ns]: it runs from its first picture, and stands still once its time is over. */
+    private fun motionMs(m: CardMotion, ns: Long): Long =
+        m.fromMs + if (motionStart == 0L) 0L else ((ns - motionStart) / 1_000_000).coerceIn(0, m.runMs)
 
     /** A new picture (a video's first) is waited for on the input. */
     private class NextInput(val width: Int, val height: Int, val onShown: () -> Unit)
@@ -322,10 +352,12 @@ class GlRelay private constructor(
      * Draws [bitmap] full frame instead of the screen from now on, at once (as a key frame), paused or not, and returns
      * its presentation time (ns, the encoder's output time × 1000); -1 when there is no encoder surface (or the GL
      * thread did not answer). Null: the screen again (drawn at once unless [paused]); returns 0. [stays]: the picture
-     * waited for by [nextInput] does not take its place (a pause's card); false for a photo.
+     * waited for by [nextInput] does not take its place (a pause's card); false for a photo. [moves]: how the card goes on
+     * from [bitmap], its first picture; it stays still when null, or when this phone's GL cannot draw it.
      */
-    fun showCard(bitmap: Bitmap?, stays: Boolean = true): Long = runOnGlResult(-1L) {
+    internal fun showCard(bitmap: Bitmap?, stays: Boolean = true, moves: CardMotion? = null): Long = runOnGlResult(-1L) {
         cardStays = stays
+        dropMotion()
         // Another picture: the times of the one before are not this one's.
         cardPictures.clear()
         if (bitmap == null) {
@@ -347,6 +379,7 @@ class GlRelay private constructor(
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        if (moves != null) loadMotion(moves)
         cardOn = true
         if (pending) {
             pending = false
@@ -355,8 +388,87 @@ class GlRelay private constructor(
         handler.removeCallbacks(drawResumed)
         val pts = if (encoderSurface == EGL14.EGL_NO_SURFACE) -1L else drawCard(System.nanoTime(), key = true)
         handler.removeCallbacks(cardTick)
-        handler.postDelayed(cardTick, CARD_REPEAT_MS)
+        handler.postDelayed(cardTick, cardDelay())
         pts
+    }
+
+    /** Makes [m]'s textures (and the program, the first time); on any failure the card stays the still picture it has. */
+    private fun loadMotion(m: CardMotion) {
+        try {
+            // Errors of before are not this one's.
+            repeat(8) { GLES20.glGetError() }
+            if (spriteProgram == 0) {
+                val p = buildProgram(VERTEX_2D, FRAGMENT_SPRITE)
+                sAPos = GLES20.glGetAttribLocation(p, "aPos")
+                sATex = GLES20.glGetAttribLocation(p, "aTex")
+                sUTex = GLES20.glGetUniformLocation(p, "sTex")
+                sUAlpha = GLES20.glGetUniformLocation(p, "uAlpha")
+                spriteProgram = p
+            }
+            // A picture used twice is one texture.
+            val pictures = m.scene.sprites.map { it.bitmap }
+            val made = java.util.IdentityHashMap<Bitmap, Int>()
+            for (b in pictures) if (b !in made) {
+                val t = IntArray(1)
+                GLES20.glGenTextures(1, t, 0)
+                made[b] = t[0]
+                motionTex += t[0]
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0)
+            }
+            val error = GLES20.glGetError()
+            check(error == GLES20.GL_NO_ERROR) { "GL error $error" }
+            spriteTex = IntArray(pictures.size) { made.getValue(pictures[it]) }
+            motion = m
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "the card stays still", e)
+            dropMotion()
+        }
+    }
+
+    /** The card moves no more: its textures go, the still picture stays (the GL thread, a context current or not). */
+    private fun dropMotion() {
+        motion = null
+        motionStart = 0L
+        spriteTex = IntArray(0)
+        if (motionTex.isEmpty()) return
+        EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
+        GLES20.glDeleteTextures(motionTex.size, motionTex, 0)
+        motionTex = IntArray(0)
+    }
+
+    /** Draws [m] as it is at [ms] into the current surface; false when GL refused. */
+    private fun drawMotion(m: CardMotion, ms: Long): Boolean {
+        val bg = m.scene.background
+        GLES20.glClearColor((bg shr 16 and 0xFF) / 255f, (bg shr 8 and 0xFF) / 255f, (bg and 0xFF) / 255f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glUseProgram(spriteProgram)
+        // Android's bitmaps have their colours multiplied by their opacity already.
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glUniform1i(sUTex, 0)
+        GLES20.glEnableVertexAttribArray(sATex)
+        GLES20.glVertexAttribPointer(sATex, 2, GLES20.GL_FLOAT, false, 0, TEX_BITMAP)
+        GLES20.glEnableVertexAttribArray(sAPos)
+        m.scene.sprites.forEachIndexed { i, s ->
+            val pose = s.pose(ms)
+            if (pose.alpha <= 0f) return@forEachIndexed
+            CardMoves.corners(s.bitmap.width, s.bitmap.height, pose, m.scene.width, m.scene.height, corners)
+            cornerBuf.clear()
+            cornerBuf.put(corners)
+            cornerBuf.position(0)
+            GLES20.glVertexAttribPointer(sAPos, 2, GLES20.GL_FLOAT, false, 0, cornerBuf)
+            GLES20.glUniform1f(sUAlpha, pose.alpha)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, spriteTex[i])
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        }
+        GLES20.glDisable(GLES20.GL_BLEND)
+        return GLES20.glGetError() == GLES20.GL_NO_ERROR
     }
 
     /** Draws the card again now, as a key frame (one was asked for: it is the card's picture that must be it). */
@@ -407,6 +519,7 @@ class GlRelay private constructor(
             cardOn = false
             cardPictures.clear()
             handler.removeCallbacks(cardTick)
+            dropMotion()
         }
         if (onReadback != null) {
             lastRead = SystemClock.elapsedRealtime()
@@ -538,6 +651,30 @@ class GlRelay private constructor(
         if (encoderSurface == EGL14.EGL_NO_SURFACE || cardTex == 0) return -1L
         EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
         GLES20.glViewport(0, 0, frameWidth, frameHeight)
+        val before = pacer.lastNs
+        val pts = pacer.drawn(pacer.keptTs(ts))
+        val moving = motion
+        if (moving != null) {
+            val ms = motionMs(moving, pts)
+            if (motionStart == 0L) motionStart = pts
+            if (!drawMotion(moving, ms)) {
+                Log.w(TAG, "the card stays still: GL refused to draw it")
+                dropMotion()
+                EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)
+            }
+        }
+        if (motion == null) drawStill()
+        cardPictures.drawn(pts, before)
+        // Asked right before the picture goes, not before it is drawn: the codec's repeat of the screen's last picture
+        // cannot take it meanwhile.
+        if (key) keyFrameRequester?.invoke()
+        EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
+        EGL14.eglSwapBuffers(display, encoderSurface)
+        return pts
+    }
+
+    /** The card's (or the photo's) one picture, full frame. */
+    private fun drawStill() {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(cardProgram)
@@ -549,15 +686,6 @@ class GlRelay private constructor(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cardTex)
         GLES20.glUniform1i(cUTex, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        val before = pacer.lastNs
-        val pts = pacer.drawn(pacer.keptTs(ts))
-        cardPictures.drawn(pts, before)
-        // Asked right before the picture goes, not before it is drawn: the codec's repeat of the screen's last picture
-        // cannot take it meanwhile.
-        if (key) keyFrameRequester?.invoke()
-        EGLExt.eglPresentationTimeANDROID(display, encoderSurface, pts)
-        EGL14.eglSwapBuffers(display, encoderSurface)
-        return pts
     }
 
     private fun readback(now: Long) {
@@ -638,6 +766,7 @@ class GlRelay private constructor(
             handler.removeCallbacks(outputTick)
             armed = null
             cardOn = false
+            dropMotion()
             if (cardTex != 0) GLES20.glDeleteTextures(1, intArrayOf(cardTex), 0)
             runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
             runCatching { inputSurface.release() }
@@ -669,6 +798,8 @@ class GlRelay private constructor(
          * falls right on a repeat.
          */
         const val CARD_REPEAT_MS = 250L
+        /** A card that moves: 30 pictures a second at most (it moves slowly), a little over the interval so that its times never run ahead. */
+        const val CARD_MOVE_MS = 34L
 
         /** The input is still once none of its pictures was drawn for this long (past the slowest usual video's rate). */
         private const val STILL_NS = 150_000_000L
@@ -700,6 +831,14 @@ class GlRelay private constructor(
             varying vec2 vTex;
             uniform sampler2D sTex;
             void main() { gl_FragColor = texture2D(sTex, vTex); }
+        """
+
+        private const val FRAGMENT_SPRITE = """
+            precision mediump float;
+            varying vec2 vTex;
+            uniform sampler2D sTex;
+            uniform float uAlpha;
+            void main() { gl_FragColor = texture2D(sTex, vTex) * uAlpha; }
         """
 
         private fun floats(vararg v: Float): FloatBuffer =

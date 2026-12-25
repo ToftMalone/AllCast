@@ -218,8 +218,7 @@ internal class ScreenCapture(
     @Volatile private var pauseCard: TvCard? = null
     /** The card the relay shows now. */
     private var shownCard: TvCard? = null
-    /** The cards drawn, by card and frame size. */
-    private val cardArt = HashMap<Triple<TvCard, Int, Int>, Bitmap>()
+    private val cards = TvCards(context)
     private var privateSet: Set<String> = emptySet()
     private val privateWatch = PrivateWatch(context.packageName, PRIVATE_RELEASE_MS)
     /** A private app is hidden on the TV now (the card, or without a relay the display stopped). */
@@ -561,7 +560,7 @@ internal class ScreenCapture(
             r.setOutput(enc.inputSurface, enc.config.width, enc.config.height, enc.config.content, enc.config.fps)
             if (display == null) display = createDisplay(screenW, screenH, r.inputSurface)
             // The card at the new frame size, at once: a restart while it shows (quality, rotation) keeps it.
-            cardArt.keys.removeAll { it.second != enc.config.width || it.third != enc.config.height }
+            cards.keep(enc.config.width, enc.config.height)
             // Also the first start, when a private app came in sight before the encoder (the cast still connecting).
             if (shownCard != null || privateCardOn || pauseCard != null) applyCard()
             // Ready before a private app comes: the card goes up without drawing it first.
@@ -726,14 +725,8 @@ internal class ScreenCapture(
         }.getOrDefault(pkg)
     }
 
-    /** [card] drawn for the encoder's frame (cached), or null without an encoder. */
-    private fun art(card: TvCard): Bitmap? {
-        val enc = encoder ?: return null
-        val key = Triple(card, enc.config.width, enc.config.height)
-        cardArt[key]?.let { return it }
-        return runCatching { TvCardArt.render(context, card, enc.config.width, enc.config.height) }
-            .onFailure { Log.w(TAG, "TV card", it) }.getOrNull()?.also { cardArt[key] = it }
-    }
+    /** [card] ready for the encoder's frame, or null without an encoder. */
+    private fun art(card: TvCard): TvCards.Shown? = encoder?.let { cards.get(card, it.config.width, it.config.height) }
 
     /**
      * Puts the card that should show now on the relay (the capture's thread): the Private card while a private app is in
@@ -751,10 +744,11 @@ internal class ScreenCapture(
             }
             return 0L
         }
-        val bmp = art(want) ?: return -1L
+        val shown = art(want) ?: return -1L
+        val bmp = shown.still
         shownCard = want
         // The card's picture is the key frame: the relay asks for it right before that picture goes.
-        val ns = r.showCard(bmp)
+        val ns = r.showCard(bmp, moves = shown.motion)
         // What the TV shows, for the session page.
         val pw = PREVIEW_CARD_WIDTH
         _preview.value = runCatching { bmp.scale(pw, maxOf(1, pw * bmp.height / bmp.width)) }.getOrNull()
@@ -893,6 +887,7 @@ internal class ScreenCapture(
             if (closed || idle == this.idle) return@post
             this.idle = idle
             encoder?.suspend(idle)
+            relay?.idle = idle
             audio?.idle = idle
             Log.i(TAG, "encoder: ${if (idle) "suspended" else "running"}")
         }
@@ -952,6 +947,7 @@ internal class ScreenCapture(
             encoder = null
             relay?.close()
             relay = null
+            cards.clear()
             runCatching { projection.unregisterCallback(projectionCallback) }
             runCatching { projection.stop() }
             bus.close()

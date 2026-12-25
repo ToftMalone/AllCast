@@ -178,6 +178,12 @@ interface MirrorSource {
      hot, or `framesWhilePaused` false), the capture is also told `setIdle(true)`: the encoder is suspended
      (`PARAMETER_KEY_SUSPEND`) and the sound is not encoded. A reconnection lifts it while the new link starts (it
      waits for a first frame); a resume lifts it before the pictures flow again, from a key frame.
+     With the TV card (`cardsOnTv`, `TvCard`, drawn by `TvCardArt`), the TV shows the card instead of the frozen screen,
+     and it moves: `CardScene` is a list of pictures with a place, a size, a turn and an opacity at each time; `GlRelay`
+     draws them, 30 pictures a second at most, on from the still card (its first picture and key frame, and what stays
+     if GL refuses the rest). It moves for `TvCard.moveMs` (10 min, 2 min locked, never for the heat), then stands still;
+     only then, or as soon as the phone is too hot, is a capture that must go idle told so (`CARD_SETTLE_MS` first).
+     Only the user's own pause has the light lines (`TvCardArt.lines`).
   7. Stop: the run's own capture first (`CastHost.stopCapture(capture)`, local and instant), then `stopMirroring()`
      and `close()` (which can take seconds on a TV slow to answer its TEARDOWN), then the run's coroutines; the
      pages leave before the network teardown. The service stops and the volume is given back once it runs no other

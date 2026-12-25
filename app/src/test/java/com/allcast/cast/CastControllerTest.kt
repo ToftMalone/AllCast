@@ -2019,7 +2019,8 @@ class CastControllerTest {
         // while (a receiver given one key frame then nothing keeps the last picture of the screen)…
         assertEquals(listOf("pause", "card Paused", "receiver true 5000"), capture.trace)
         assertFalse(capture.idleNow)
-        advanceTimeBy(CastController.CARD_SETTLE_MS - 1)
+        // (and as long as it moves)…
+        advanceTimeBy(CastController.CARD_SETTLE_MS + TvCard.Paused.moveMs - 1)
         runCurrent()
         assertFalse(capture.idleNow)
         // …then nothing is encoded for the rest of the pause (a phone locked overnight): the TV keeps the card.
@@ -2096,6 +2097,22 @@ class CastControllerTest {
         assertFalse(capture.idleNow)
         assertEquals("active", capture.trace.first())
         w.done()
+    }
+
+    @Test fun aPhoneTooHotDuringACardThatMovesStopsEncodingSoon() = runTest {
+        for (locked in listOf(false, true)) {
+            val (w, capture) = cardWorld(castLike)
+            // The lock's card, or the user's, which the heat may take the place of or not.
+            if (locked) w.host.phone.locked.value = true else w.cast.togglePause()
+            advanceTimeBy(20_000)
+            runCurrent()
+            assertFalse(capture.idleNow)
+            w.host.phone.thermal.value = ThermalGovernor.CRITICAL
+            advanceTimeBy(CastController.CARD_SETTLE_MS + CastController.CARD_MOVE_CHECK_MS + 1)
+            runCurrent()
+            assertTrue("locked $locked: ${capture.trace}", capture.idleNow)
+            w.done()
+        }
     }
 
     @Test fun theHeatEndingWhileTheUserPausesBringsTheCardBack() = runTest {

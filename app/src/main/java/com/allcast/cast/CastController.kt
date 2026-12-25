@@ -852,7 +852,8 @@ class CastController(
      * With the TV card (CaptureHandle.cardsOnTv), a pause shows its card ([TvCard.forPause]) instead of the frozen
      * screen: the capture stops drawing the screen, draws the card (again and again while it shows) and waits for its
      * key frame, then the receiver is told (PauseCard): the card's pictures and the silence keep going to it, whatever
-     * the protocol, so that it shows the card. Once the card went for [CARD_SETTLE_MS], a hot phone, or a receiver that
+     * the protocol, so that it shows the card. Once the card went for [CARD_SETTLE_MS] and
+     * finished moving ([TvCard.moveMs]: minutes, none on a hot phone), a hot phone, or a receiver that
      * takes nothing while paused (Google Cast: it keeps the card it shows), stops encoding until the pause ends. A lost
      * TV gets no card (it is gone).
      */
@@ -905,7 +906,7 @@ class CastController(
 
     /**
      * Nothing at all is encoded when nobody takes the paused stream: the TV lost, the phone too hot, or a receiver that
-     * takes nothing while paused. With a card, only once it went for [CARD_SETTLE_MS] ([showCard]).
+     * takes nothing while paused. With a card, only once it went for [CARD_SETTLE_MS] and finished moving ([showCard]).
      */
     private fun idleWanted(run: MirrorRun): Boolean =
         (run.holds.isNotEmpty() || run.lost) && (run.lost || PauseReason.Heat in run.holds ||
@@ -915,7 +916,7 @@ class CastController(
      * Shows [card] on the TV for the pause that holds (entering a pause, or its reason changed): the idle lifted, the
      * screen stopped, the card drawn and its key frame awaited, the receiver told after it (the card's pictures keep
      * going), then idle if wanted (a hot phone, a receiver that takes nothing while paused), once the card went for
-     * [CARD_SETTLE_MS] unchanged: the encoder does not run for the whole pause (a locked phone overnight).
+     * [CARD_SETTLE_MS] and as long as it moves, unchanged: the encoder does not run for the whole pause (a locked phone overnight).
      */
     private fun showCard(run: MirrorRun, capture: CaptureHandle, card: TvCard) {
         run.cardJob?.cancel()
@@ -946,6 +947,12 @@ class CastController(
                 // The card's pictures go on a while first: a receiver shows a frame once later ones pushed it through
                 // its decoder and its clock (the sound's) reached it. Stopped at once, the TV would keep the screen.
                 delay(CARD_SETTLE_MS)
+                // A card that moves goes on as long as it does, unless the phone is too hot: the TV then keeps it as it is.
+                var left = card.moveMs
+                while (left > 0 && PauseReason.Heat !in run.holds) {
+                    delay(CARD_MOVE_CHECK_MS)
+                    left -= CARD_MOVE_CHECK_MS
+                }
                 if (mirror === run && run.card == card && idleWanted(run)) setIdle(run, true)
             }
         }
@@ -1512,6 +1519,9 @@ class CastController(
          * Android TV box), so that it shows the card and keeps it.
          */
         const val CARD_SETTLE_MS = 5_000L
+
+        /** How often a card that moves looks whether the phone became too hot for it. */
+        const val CARD_MOVE_CHECK_MS = 1_000L
     }
 }
 

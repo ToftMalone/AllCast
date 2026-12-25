@@ -45,6 +45,10 @@
     <string name="cast_tile_paused_on">Paused · %1$s</string>
     <string name="tvcard_paused_title">Paused</string>
     <string name="tvcard_paused_body">Resume from your phone.</string>
+    <!-- Light lines under the user’s own pause, one at a time. -->
+    <string name="tvcard_line_snack">A good time to go and find a snack.</string>
+    <string name="tvcard_line_remote">The remote is probably under the cushion.</string>
+    <string name="tvcard_line_promise">We promise: nobody watched anything without you.</string>
     <string name="tvcard_auto_body">The picture comes back on its own.</string>
     <string name="tvcard_locked_body">Unlock your phone to resume.</string>
     <string name="tvcard_hidden_body">Go back to the shared app on your phone to resume.</string>

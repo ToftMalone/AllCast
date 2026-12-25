@@ -45,6 +45,10 @@
     <string name="cast_tile_paused_on">En pause · %1$s</string>
     <string name="tvcard_paused_title">En pause</string>
     <string name="tvcard_paused_body">Reprenez depuis votre téléphone.</string>
+    <!-- Phrases légères sous la pause de l’utilisateur, une à la fois. -->
+    <string name="tvcard_line_snack">C’est le moment d’aller chercher à grignoter.</string>
+    <string name="tvcard_line_remote">La télécommande est sûrement sous le coussin.</string>
+    <string name="tvcard_line_promise">Promis, on n’a rien regardé sans vous.</string>
     <string name="tvcard_auto_body">L’image revient d’elle-même.</string>
     <string name="tvcard_locked_body">Déverrouillez votre téléphone pour reprendre.</string>
     <string name="tvcard_hidden_body">Revenez à l’appli partagée sur votre téléphone pour reprendre.</string>
