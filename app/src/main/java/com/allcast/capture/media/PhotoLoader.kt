@@ -29,31 +29,14 @@ internal class PhotoLoader(private val source: (Uri) -> ImageDecoder.Source) {
 
     /** The photo at [uri] in a [frameW] × [frameH] picture (ARGB_8888, sRGB, opaque: the GL relay's texture). Blocking. */
     fun load(uri: Uri, frameW: Int, frameH: Int): Result = try {
-        var size = 0 to 0
-        val photo = ImageDecoder.decodeBitmap(source(uri)) { decoder, info, _ ->
-            size = info.size.width to info.size.height
-            // A texture needs a software bitmap.
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-            val (w, h) = photoTarget(info.size.width, info.size.height, frameW, frameH)
-            // Decoded smaller at once: a 200-megapixel photo never takes its full size in memory.
-            decoder.setTargetSize(w, h)
-        }
         try {
-            val frame = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888)
-            val place = QualityPolicy.fit(size.first, size.second, frameW, frameH)
-            Canvas(frame).apply {
-                drawColor(Color.BLACK)
-                // The only step that enlarges a small photo, and only up to the frame.
-                drawBitmap(
-                    photo, null,
-                    RectF(place.x.toFloat(), place.y.toFloat(), (place.x + place.width).toFloat(), (place.y + place.height).toFloat()),
-                    Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG),
-                )
-            }
-            Result.Ok(frame, "${size.first}×${size.second}, ${place.width}×${place.height} in the ${frameW}×$frameH frame")
-        } finally {
-            photo.recycle()
+            read(uri, frameW, frameH, averaged = true)
+        } catch (e: OutOfMemoryError) {
+            read(uri, frameW, frameH, averaged = false)
+        } catch (e: ImageDecoder.DecodeException) {
+            // The memory that could not be had may come out as this too: tried smaller. A damaged file fails again.
+            if (e.error == ImageDecoder.DecodeException.SOURCE_EXCEPTION) throw e
+            read(uri, frameW, frameH, averaged = false)
         }
     } catch (e: FileNotFoundException) {
         Result.Failed(MediaFailure.Gone, name(e))
@@ -72,14 +55,83 @@ internal class PhotoLoader(private val source: (Uri) -> ImageDecoder.Source) {
         Result.Failed(MediaFailure.Unreadable, name(e))
     }
 
+    /**
+     * [averaged]: every pixel of the photo counts in the picture. ImageDecoder's own resizing (setTargetSize) keeps one
+     * pixel out of N and drops the others for most formats and sizes, which turns fine detail and the sensor's noise
+     * into grain on the TV: the photo is decoded larger, then [areaShrink] makes it the size shown. Not [averaged]: that
+     * resizing, which takes less memory.
+     */
+    private fun read(uri: Uri, frameW: Int, frameH: Int, averaged: Boolean): Result {
+        var size = 0 to 0
+        var how = ""
+        val photo = ImageDecoder.decodeBitmap(source(uri)) { decoder, info, _ ->
+            size = info.size.width to info.size.height
+            // A texture needs a software bitmap.
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+            val (w, h) = photoTarget(size.first, size.second, frameW, frameH)
+            // Decoded smaller at once: a 200-megapixel photo never takes its full size in memory.
+            val type = info.mimeType.substringAfter('/')
+            if (!averaged || type == "webp") {
+                // WebP's decoder averages by itself, whatever the size.
+                decoder.setTargetSize(w, h)
+                how = "$type resized by its decoder"
+            } else {
+                val sample = photoSample(size.first, size.second, w, h, averagedByDecoder = type == "jpeg")
+                if (sample > 1) decoder.setTargetSampleSize(sample)
+                how = "$type, 1 in $sample"
+            }
+        }
+        try {
+            val frame = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888)
+            val place = QualityPolicy.fit(size.first, size.second, frameW, frameH)
+            // A strip's short side never rounds to nothing.
+            val pw = place.width.coerceAtLeast(1)
+            val ph = place.height.coerceAtLeast(1)
+            val canvas = Canvas(frame).apply { drawColor(Color.BLACK) }
+            if (photo.width >= pw && photo.height >= ph && (photo.width > pw || photo.height > ph)) {
+                val small = areaShrink(photo.width, photo.height, pw, ph) { y, into -> photo.getPixels(into, 0, photo.width, 0, y, photo.width, 1) }
+                frame.setPixels(small, 0, pw, place.x.coerceAtMost(frameW - pw), place.y.coerceAtMost(frameH - ph), pw, ph)
+            } else {
+                // The only step that enlarges a small photo, and only up to the frame.
+                canvas.drawBitmap(
+                    photo, null,
+                    RectF(place.x.toFloat(), place.y.toFloat(), (place.x + place.width).toFloat(), (place.y + place.height).toFloat()),
+                    Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG),
+                )
+            }
+            return Result.Ok(frame, "${size.first}×${size.second} ($how), ${place.width}×${place.height} in the ${frameW}×$frameH frame")
+        } finally {
+            photo.recycle()
+        }
+    }
+
     /** The error's class only: its message may hold the file's path. */
     private fun name(e: Throwable) = e.javaClass.simpleName
 }
 
-/** The size to decode a [srcW] × [srcH] photo at: what it takes in the frame, never more than its own. */
+/** The size a [srcW] × [srcH] photo needs: what it takes in the frame, never more than its own. */
 internal fun photoTarget(srcW: Int, srcH: Int, frameW: Int, frameH: Int): Pair<Int, Int> {
     val fit = QualityPolicy.fit(srcW, srcH, frameW, frameH)
     return if (fit.width >= srcW || fit.height >= srcH) srcW to srcH
     // A side of a very long panorama may round down to nothing.
     else fit.width.coerceAtLeast(1) to fit.height.coerceAtLeast(1)
+}
+
+/**
+ * The most pixels decoded where the decoder does not average: 67 MB, twice that while an EXIF turn is applied. More
+ * only for a large frame, up to four times the pixels of the size shown (130 MB in a 4K one).
+ */
+private const val MAX_DECODED = 16_800_000L
+
+/**
+ * The power of two a [srcW] × [srcH] photo is decoded at, never under [w] × [h]. A JPEG's decoder averages at 2, 4 and 8
+ * ([averagedByDecoder]): the most of them. The others drop pixels: only as much as [MAX_DECODED] asks for.
+ */
+internal fun photoSample(srcW: Int, srcH: Int, w: Int, h: Int, averagedByDecoder: Boolean): Int {
+    var s = 1
+    while (srcW / (s * 2) >= w && srcH / (s * 2) >= h &&
+        (if (averagedByDecoder) s < 8 else srcW.toLong() * srcH / (s.toLong() * s) > MAX_DECODED)
+    ) s *= 2
+    return s
 }

@@ -376,4 +376,17 @@ class QualityPolicyTest {
         assertEquals("5.1", VideoEncoder.levelName(CodecProfileLevel.HEVCMainTierLevel51))
         assertEquals("5.1", VideoEncoder.levelName(CodecProfileLevel.HEVCHighTierLevel51))
     }
+
+    @Test fun aStillPhotoGetsMoreBitsWithinTheReceiversMaximum() {
+        for (codec in listOf(VideoCodec.H264, VideoCodec.Hevc)) for (quality in Quality.entries) {
+            val r = StreamRequest(maxWidth = 1920, maxHeight = 1080, maxFps = 60, maxBitrate = 10_000_000, videoCodec = codec)
+            val c = QualityPolicy.config(2160, 3840, r, quality, 1080)
+            val still = QualityPolicy.stillBitrate(c, r.maxBitrate)
+            assertTrue("$codec $quality", still in c.bitrate..10_000_000)
+            if (c.height == 1080) assertEquals("$codec $quality", 10_000_000, still)
+        }
+        val auto = QualityPolicy.config(2160, 3840, StreamRequest(maxWidth = 1920, maxHeight = 1080), Quality.Auto, 1080)
+        // Under what HEVC's level 4 takes (12 Mbit/s).
+        assertTrue(QualityPolicy.stillBitrate(auto, null) in 10_000_000..12_000_000)
+    }
 }

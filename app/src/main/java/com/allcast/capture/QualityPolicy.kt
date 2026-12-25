@@ -85,6 +85,11 @@ object QualityPolicy {
      * content, to be checked by eye and with the journal's measured kbit/s).
      */
     const val HEVC_BPP_FACTOR = 0.75
+    /**
+     * A still photo's bits per second for each pixel of its frame (10.4 Mbit/s at 1080 lines): fine detail everywhere,
+     * that a phone's screen seldom has, and only the first pictures of it take them. HEVC gets as many as H.264.
+     */
+    const val STILL_BITS_PER_PIXEL = 5
     /** The lowest frame rate the heat steps down to. */
     const val HEAT_MIN_FPS = 15
     private val STEPS = intArrayOf(1440, 1080, 720, 540)
@@ -272,6 +277,10 @@ object QualityPolicy {
         val more = reach(screenWidth, screenHeight, request.copy(maxWidth = top.width, maxHeight = top.height, maxFps = top.fps), caps)
         return if (more.lines > r.lines || more.fps > r.fps) r.copy(by = ReachLimit.Offer) else r
     }
+
+    /** The bitrate for a still photo in [c]'s frame: never below the quality's own, nor above the [receiver]'s maximum. */
+    fun stillBitrate(c: EncoderConfig, receiver: Int?): Int =
+        maxOf(c.bitrate, minOf(c.width * c.height * STILL_BITS_PER_PIXEL, receiver ?: Int.MAX_VALUE))
 
     /**
      * The bitrate the encoder gets when congestion control allows [share] of the running quality's own ([quality], its

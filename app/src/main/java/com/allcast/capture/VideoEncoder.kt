@@ -115,6 +115,9 @@ class VideoEncoder private constructor(
      */
     @Volatile var failureCounts: () -> Boolean = { true }
 
+    /** Set by the owner: each picture made (its time in µs, whether it is a key frame, its bytes), on the encoder's thread. */
+    @Volatile var onPicture: ((ptsUs: Long, key: Boolean, bytes: Int) -> Unit)? = null
+
     /** Set by the owner: a line for the technical journal (said once per encoder). */
     @Volatile var onNote: ((String) -> Unit)? = null
     private var spsNoted = false
@@ -255,6 +258,7 @@ class VideoEncoder private constructor(
         }
         bus.publish(EncodedFrame(Track.Video, au, info.presentationTimeUs, key, generation))
         rate.add(System.nanoTime() / 1_000_000, size)
+        onPicture?.invoke(info.presentationTimeUs, key, size)
     }
 
     /** One output buffer ([buf] at [info]'s offset): copied once, into the access unit the bus gets. */
@@ -288,6 +292,7 @@ class VideoEncoder private constructor(
         }
         bus.publish(EncodedFrame(Track.Video, au, info.presentationTimeUs, key, generation))
         rate.add(System.nanoTime() / 1_000_000, size)
+        onPicture?.invoke(info.presentationTimeUs, key, size)
     }
 
     /**

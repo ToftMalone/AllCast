@@ -21,7 +21,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.Random
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** A chosen photo in the TV's frame: whole, upright, black around it; and what is said of a file that cannot be read. */
 @RunWith(RobolectricTestRunner::class)
@@ -110,6 +112,74 @@ class PhotoLoaderTest {
         // A strip's short side never rounds to nothing.
         val (w, h) = photoTarget(20_000, 4, 1920, 1080)
         assertTrue("$w×$h", w in 1..1920 && h >= 1)
+    }
+
+    /** How far the grey levels of [b] spread around their mean, in a square of its middle. */
+    private fun spread(b: Bitmap): Double {
+        val px = IntArray(200 * 200).also { b.getPixels(it, 0, 200, b.width / 2 - 100, b.height / 2 - 100, 200, 200) }.map { Color.green(it) }
+        val mean = px.average()
+        return sqrt(px.sumOf { (it - mean) * (it - mean) } / px.size)
+    }
+
+    /** A grey photo with the noise of a sensor. */
+    private fun noisy(w: Int, h: Int): Bitmap {
+        val r = Random(7)
+        val px = IntArray(w * h) { (128 + r.nextGaussian() * 20).toInt().coerceIn(0, 255).let { v -> Color.rgb(v, v, v) } }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun file(name: String, b: Bitmap, format: Bitmap.CompressFormat) =
+        folder.newFile(name).also { f -> f.outputStream().use { b.compress(format, 98, it) } }
+
+    @Test fun everyPixelOfThePhotoCounts() {
+        // One black pixel, one white, everywhere: grey on the TV, never the black and white grain of some of them.
+        val w = 3000
+        val h = 4000
+        val board = Bitmap.createBitmap(IntArray(w * h) { if ((it % w + it / w) % 2 == 0) Color.BLACK else Color.WHITE }, w, h, Bitmap.Config.ARGB_8888)
+        val b = load(file("board", board, Bitmap.CompressFormat.PNG))
+        near(0xFF7F7F7F.toInt(), b, 960, 540)
+        assertTrue("${spread(b)}", spread(b) < 2)
+    }
+
+    @Test fun theSensorsNoiseIsAveragedNotKept() {
+        val photo = noisy(3000, 4000)
+        val before = spread(photo)
+        for ((name, format) in listOf("jpeg" to Bitmap.CompressFormat.JPEG, "png" to Bitmap.CompressFormat.PNG)) {
+            val after = spread(load(file("noisy$name", photo, format)))
+            // 3.7 pixels a side for one: a little over a quarter is left. Dropping pixels keeps most of it.
+            assertTrue("$name: $before then $after", after < before * 0.4)
+        }
+        // Turned by its orientation too.
+        val turned = file("noisyturned", noisy(4000, 3000), Bitmap.CompressFormat.JPEG)
+        ExifInterface(turned.path).apply { setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString()); saveAttributes() }
+        val b = load(turned)
+        near(Color.BLACK, b, 500, 540)
+        assertTrue(spread(b) < before * 0.4)
+    }
+
+    @Test fun transparencyIsOnBlackAndAPhotoOfTheFramesSizeIsKept() {
+        val half = Bitmap.createBitmap(3840, 2160, Bitmap.Config.ARGB_8888).apply { eraseColor(0x80FFFFFF.toInt()) }
+        near(0xFF808080.toInt(), load(file("half", half, Bitmap.CompressFormat.PNG)), 960, 540)
+        val same = noisy(1920, 1080)
+        assertTrue(load(file("same", same, Bitmap.CompressFormat.PNG)).sameAs(same))
+    }
+
+    @Test fun aHugePhotoIsDecodedSmaller() {
+        fun at(w: Int, h: Int, jpeg: Boolean) = photoTarget(w, h, 1920, 1080).let { (tw, th) -> photoSample(w, h, tw, th, jpeg) }
+        assertEquals(listOf(2, 1), listOf(at(4000, 3000, true), at(4000, 3000, false)))
+        assertEquals(listOf(2, 1), listOf(at(3000, 4000, true), at(3000, 4000, false)))
+        assertEquals(listOf(4, 2), listOf(at(8160, 6120, true), at(8160, 6120, false)))
+        assertEquals(listOf(8, 4), listOf(at(16320, 12240, true), at(16320, 12240, false)))
+        assertEquals(listOf(1, 1), listOf(at(1600, 1200, true), at(1600, 1200, false)))
+    }
+
+    @Test fun shrinkingKeepsTheMean() {
+        val r = Random(3)
+        val px = IntArray(101 * 67) { val v = r.nextInt(256); Color.rgb(v, v, v) }
+        val out = areaShrink(101, 67, 40, 23) { y, into -> px.copyInto(into, 0, y * 101, (y + 1) * 101) }
+        assertEquals(px.map { Color.red(it) }.average(), out.map { Color.red(it) }.average(), 0.5)
+        val flat = areaShrink(101, 67, 40, 23) { _, into -> into.fill(0xFF123456.toInt()) }
+        assertTrue(flat.all { it == 0xFF123456.toInt() })
     }
 
     @Test fun aFileThatIsGoneOrDamagedIsSaid() {

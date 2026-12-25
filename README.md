@@ -44,6 +44,7 @@ what really works.
 | 22 | The search for TVs never stops while the app is open (every 10 s on the Wi-Fi instead of every minute; Miracast screens still every minute), and a button on the home screen runs it again at any time | ✅ built and tested on the computer |
 | 23 | The screens shown on the TV during a pause move (at the owner's request): the shape behind the icon turns and breathes, large dark shapes drift behind the text, and a light line under « Paused », one of nine, changes every 20 s; still again after 10 minutes (2 when the phone is locked), never moving when the phone is too hot | ✅ built and tested on the computer; to check on the TVs |
 | 24 | A light line under « Allcast » on the home screen, one of 24 drawn at each launch, as in All Radio Tools (at the owner's request), instead of the same greeting every time | ✅ built and tested on the computer; not released yet |
+| 25 | Photos without grain on the TV (at the owner's request): the photo is averaged down to the TV's size instead of keeping one pixel out of several, and gets more bitrate, sent at once; the technical log says what was sent | ✅ built and measured on the computer; to check on the phone and the TVs; not released yet |
 
 DLNA/UPnP (former step 5) and the web-browser receiver (former step 7) were built, then removed at the owner's
 request: Allcast keeps Google Cast, AirPlay and Miracast. Media casting (the Media tab with the phone's photos,

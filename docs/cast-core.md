@@ -16,7 +16,7 @@ app/src/main/java/com/allcast/
 ├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
 │              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt, RunningCapture.kt
 │              (what the service runs), SoundOutput.kt, CardKeyWait.kt (shared by both captures)
-│  └─ media/   MediaCapture.kt, MediaDeck.kt (what shows, and when), PhotoLoader.kt, MediaSound.kt,
+│  └─ media/   MediaCapture.kt, MediaDeck.kt (what shows, and when), PhotoLoader.kt, PhotoShrink.kt, StillSizes.kt, MediaSound.kt,
 │              VideoPlayer.kt (the seam of the videos' player), CodecVideo.kt (that player: the files, MediaCodec),
 │              PlayerState.kt, MediaClock.kt, VideoLoop.kt, SoundLoop.kt, PcmConverter.kt, PcmQueue.kt,
 │              VideoFormats.kt (its rules, without Android)
@@ -374,8 +374,14 @@ interface MirrorSource {
     picture, while the user looks for another one, while it is read, and when it cannot be read (`MediaOnTv.failure`: the
     phone says it). `MediaDeck` holds these rules, without Android: the last choice wins (tickets), one video decoder at
     a time, a photo replaces what shows once it is ready, a video with its first picture.
-  - Photos: `PhotoLoader` decodes at the size shown (never the file's full size), upright (EXIF), in sRGB, into a bitmap
-    of the encoder's size; the relay draws it as a TV card, four times a second. On a live protocol (`adaptive`), key
+  - Photos: `PhotoLoader` makes a bitmap of the encoder's size, upright (EXIF), in sRGB. Every pixel of the photo counts
+    in it: `ImageDecoder.setTargetSize` keeps one pixel out of N for most formats and sizes, which gave a strong grain on
+    the TV; the photo is decoded larger (`photoSample`: 67 MB at most, or four times the size shown when that is more; a JPEG by its decoder's own averaging), then
+    `areaShrink` averages it. A decode short of memory falls back to `setTargetSize`.
+  - The relay draws the photo as a TV card, up to 30 times a second for 2 s on a live protocol (the encoder counts its bits
+    by picture: they sharpen it at once), then four times a second. There a photo gets `QualityPolicy.stillBitrate`
+    (10 Mbit/s at 1080 lines, at most the receiver's), of which congestion control takes its share as for a video. The
+    journal's « Photo sent » line gives the key frame's size and what refined it. On a live protocol (`adaptive`), key
     frames come only when asked for (and every ten minutes): the periodic ones would make a still photo soften and
     sharpen again. HLS keeps its interval, its segments being cut on them.
   - Videos: `VideoOpener` and `VideoPlayer` are the seam, `MirrorService.mediaCapture` the one line that picks the
@@ -525,7 +531,7 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   - `PreviewThrottleTest`: the session page's preview at most once per interval;
   - `FormatWaitTest`: waiting for the encoder's format answers at once when the capture ends, and times out;
   - `media/MediaDeckTest`: what the TV shows in a cast of photos and videos, in which order (the last choice, a pause, a
-    call, a failure, one decoder at a time), with fake players; `media/PhotoLoaderTest` (Robolectric): a photo whole,
+    call, a failure, one decoder at a time), with fake players; `media/StillSizesTest`; `media/PhotoLoaderTest` (Robolectric): a photo averaged (no grain), whole,
     upright and on black, a file gone or damaged; `media/MediaSoundTest` (Robolectric): the paced blocks, as PCM.
     `MediaCapture` itself (GL, codecs) has no test here;
   - the videos' player: `media/PcmConverterTest` (tones compared sample by sample at the other rate, the mix-down, the

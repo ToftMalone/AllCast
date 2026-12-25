@@ -51,6 +51,19 @@ class CardStampTest {
         }
     }
 
+    @Test fun aNewPhotoDrawnOftenIsNeitherDroppedNorAheadOfItsTime() {
+        val pacer = FramePacer(1_000_000_000L / 30)
+        pacer.drawn(base)
+        var last = pacer.drawn(pacer.keptTs(base + 3 * ms))
+        for (i in 1..200) {
+            val now = base + 40 * ms + i * GlRelay.CARD_MOVE_MS * ms
+            val pts = pacer.drawn(pacer.keptTs(now))
+            assertTrue("draw $i", pts - last >= pacer.intervalNs)
+            if (i > 10) assertEquals("draw $i", now, pts)
+            last = pts
+        }
+    }
+
     @Test fun theCardsTicksAreNeverDroppedNorBehindTheCodecsRepeats() {
         // Ticks every CARD_REPEAT_MS, from any phase against the screen's last picture; the codec repeats the last
         // picture every 100 ms until the next one: each tick is a frame or more after the picture before and after

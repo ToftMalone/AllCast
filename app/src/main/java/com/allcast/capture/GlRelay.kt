@@ -40,8 +40,8 @@ import java.util.concurrent.TimeUnit
  *   with a short eased move from the full screen and back. The frame's size never changes: the encoder, its parameter
  *   sets and the receivers' decoders go on as they are, for Cast Streaming and AirPlay alike;
  * - [showCard]: a picture (the TV card, TvCardArt.kt) is drawn full frame instead of the screen, paused or not, at once
- *   and again every [CARD_REPEAT_MS] ([CARD_MOVE_MS] while it moves, [CardMotion]) for as long as it shows (a steady
- *   stream of the card: a receiver shows a frame only once later ones follow it), and on every key frame asked for ([redrawCard]); each card picture is stamped
+ *   and again every [CARD_REPEAT_MS] ([CARD_MOVE_MS] while it moves, [CardMotion], and for [SHARPEN_NS] after a new photo) for as long as
+ *   it shows (a steady stream of the card: a receiver shows a frame only once later ones follow it), and on every key frame asked for ([redrawCard]); each card picture is stamped
  *   where the encoder takes it ([FramePacer.keptTs]), the key frame asked for right before the picture that must be
  *   one ([keyFrameRequester]), and its times kept ([cardPictures]) so that only the card's own key frame confirms it.
  *   The screen's frames are still taken (and read back) but not drawn meanwhile.
@@ -159,6 +159,9 @@ class GlRelay private constructor(
      */
     @Volatile var keyFrameRequester: (() -> Unit)? = null
 
+    /** Until when a new photo is drawn as often as a card that moves ([showCard]'s sharpens; ns, 0 for not). The GL thread. */
+    private var sharpenUntil = 0L
+
     /** Nothing is encoded: a card that moves is drawn no more often than a still one meanwhile. */
     @Volatile var idle = false
 
@@ -176,9 +179,10 @@ class GlRelay private constructor(
     }
 
     private fun cardDelay(): Long {
-        val m = motion ?: return CARD_REPEAT_MS
-        if (idle || motionMs(m, System.nanoTime()) >= m.fromMs + m.runMs) return CARD_REPEAT_MS
-        return maxOf(CARD_MOVE_MS, pacer.intervalNs / 1_000_000 + 1)
+        val now = System.nanoTime()
+        val m = motion
+        val often = !idle && if (m == null) now < sharpenUntil else motionMs(m, now) < m.fromMs + m.runMs
+        return if (often) maxOf(CARD_MOVE_MS, pacer.intervalNs / 1_000_000 + 1) else CARD_REPEAT_MS
     }
 
     /** Where [m] is at [ns]: it runs from its first picture, and stands still once its time is over. */
@@ -354,9 +358,12 @@ class GlRelay private constructor(
      * thread did not answer). Null: the screen again (drawn at once unless [paused]); returns 0. [stays]: the picture
      * waited for by [nextInput] does not take its place (a pause's card); false for a photo. [moves]: how the card goes on
      * from [bitmap], its first picture; it stays still when null, or when this phone's GL cannot draw it.
+     * [sharpens]: a still picture full of detail (a photo): drawn every [CARD_MOVE_MS] for [SHARPEN_NS], so that the bits
+     * the encoder counts for each picture sharpen it at once, not over several seconds.
      */
-    internal fun showCard(bitmap: Bitmap?, stays: Boolean = true, moves: CardMotion? = null): Long = runOnGlResult(-1L) {
+    internal fun showCard(bitmap: Bitmap?, stays: Boolean = true, moves: CardMotion? = null, sharpens: Boolean = false): Long = runOnGlResult(-1L) {
         cardStays = stays
+        sharpenUntil = 0L
         dropMotion()
         // Another picture: the times of the one before are not this one's.
         cardPictures.clear()
@@ -386,6 +393,8 @@ class GlRelay private constructor(
             handler.removeCallbacks(drawNewest)
         }
         handler.removeCallbacks(drawResumed)
+        // Not again on a key frame asked for later: on a weak link each loss would bring another burst.
+        if (sharpens) sharpenUntil = System.nanoTime() + SHARPEN_NS
         val pts = if (encoderSurface == EGL14.EGL_NO_SURFACE) -1L else drawCard(System.nanoTime(), key = true)
         handler.removeCallbacks(cardTick)
         handler.postDelayed(cardTick, cardDelay())
@@ -800,6 +809,8 @@ class GlRelay private constructor(
         const val CARD_REPEAT_MS = 250L
         /** A card that moves: 30 pictures a second at most (it moves slowly), a little over the interval so that its times never run ahead. */
         const val CARD_MOVE_MS = 34L
+        /** How long a new photo is drawn at that rate. */
+        const val SHARPEN_NS = 2_000_000_000L
 
         /** The input is still once none of its pictures was drawn for this long (past the slowest usual video's rate). */
         private const val STILL_NS = 150_000_000L
@@ -813,10 +824,16 @@ class GlRelay private constructor(
             varying vec2 vTex;
             void main() { gl_Position = aPos; vTex = (uTex * aTex).xy; }
         """
+        // The place read in the texture needs highp: in mediump (16 bits on many phones), it is off by up to half a pixel
+        // on the right of a 1080p picture, which softens it unevenly.
         private const val FRAGMENT = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            varying highp vec2 vTex;
+            #else
             varying vec2 vTex;
+            #endif
             uniform samplerExternalOES sTex;
             void main() { gl_FragColor = texture2D(sTex, vTex); }
         """
@@ -828,14 +845,22 @@ class GlRelay private constructor(
         """
         private const val FRAGMENT_2D = """
             precision mediump float;
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            varying highp vec2 vTex;
+            #else
             varying vec2 vTex;
+            #endif
             uniform sampler2D sTex;
             void main() { gl_FragColor = texture2D(sTex, vTex); }
         """
 
         private const val FRAGMENT_SPRITE = """
             precision mediump float;
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            varying highp vec2 vTex;
+            #else
             varying vec2 vTex;
+            #endif
             uniform sampler2D sTex;
             uniform float uAlpha;
             void main() { gl_FragColor = texture2D(sTex, vTex) * uAlpha; }

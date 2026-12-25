@@ -139,6 +139,10 @@ internal class MediaCapture(
 
     /** What the relay's input shows is a video (the control thread), for the preview. */
     private var videoOn = false
+    /** What the TV shows is a photo (the control thread). */
+    private var photoOn = false
+    /** What the encoder made of the photo just shown, for the journal. */
+    @Volatile private var still: StillSizes? = null
     /** A video decoder shares the phone's codecs with the encoder. */
     @Volatile private var decoding = false
     private var playbackJob: Job? = null
@@ -151,11 +155,21 @@ internal class MediaCapture(
     private val stage = object : MediaDeck.Stage<Bitmap> {
         override fun load(ticket: Int, item: MediaItem) { loads.trySend(Load(ticket, item)) }
 
-        override fun showChoosing() { art(TvCard.Choosing)?.let { showPicture(it.still, stays = false, it.motion) } }
+        override fun showChoosing() {
+            setPhotoOn(false)
+            art(TvCard.Choosing)?.let { showPicture(it.still, stays = false, it.motion) }
+        }
 
-        override fun showPhoto(photo: Bitmap) { showPicture(photo, stays = false) }
+        override fun showPhoto(photo: Bitmap) {
+            // The bitrate first: the photo's key frame is made with it.
+            setPhotoOn(true)
+            val live = request?.adaptive == true
+            if (live) weigh()
+            showPicture(photo, stays = false, sharpens = live)
+        }
 
         override fun showVideo(info: VideoInfo) {
+            setPhotoOn(false)
             val r = relay ?: return
             r.setInputSize(info.width, info.height, place(info))
             r.showCard(null)
@@ -278,8 +292,8 @@ internal class MediaCapture(
     private fun place(info: VideoInfo): ContentRect = frame.let { (w, h) -> QualityPolicy.fit(info.width, info.height, w, h) }
 
     /** Puts [picture] on the relay, at once, and in the session page's preview. */
-    private fun showPicture(picture: Bitmap, stays: Boolean, moves: CardMotion? = null): Long {
-        val ns = relay?.showCard(picture, stays, moves) ?: return -1L
+    private fun showPicture(picture: Bitmap, stays: Boolean, moves: CardMotion? = null, sharpens: Boolean = false): Long {
+        val ns = relay?.showCard(picture, stays, moves, sharpens) ?: return -1L
         _preview.value = runCatching {
             picture.scale(PREVIEW_WIDTH, maxOf(1, PREVIEW_WIDTH * picture.height / picture.width))
         }.getOrNull()
@@ -295,7 +309,11 @@ internal class MediaCapture(
             overlay = card
             val shown = card?.let(::art)
             deck.setOverlay(shown != null)
-            if (shown == null) 0L else showPicture(shown.still, stays = true, shown.motion)
+            if (shown == null) 0L else {
+                // The card's pictures are not the photo's.
+                still = null
+                showPicture(shown.still, stays = true, shown.motion)
+            }
         }
         if (card == null || ns <= 0 || idle) return null
         val pictures = relay?.cardPictures ?: return null
@@ -333,6 +351,8 @@ internal class MediaCapture(
             this.request = request
             if (!same && !startEncoder()) return@onControl NO_ENCODER
             startSound(request)
+            // A TV that comes back starts from a new key frame of the photo: it sharpens at once, as a new photo.
+            if (same && deck.photo != null) deck.redraw()
             bus.requestKeyFrame(force = true)
             encoderGeneration
         }
@@ -413,7 +433,8 @@ internal class MediaCapture(
         encoder = enc
         encoderGeneration = generation
         encoderRequest = req
-        if (bitrateShare < 1.0) applyShare(enc)
+        enc.onPicture = { pts, key, bytes -> still?.add(pts, key, bytes) }
+        applyShare(enc)
         frame = enc.config.width to enc.config.height
         cards.keep(frame.first, frame.second)
         // The video's place in the new frame from its first picture on (never stretched to the whole of it).
@@ -436,8 +457,31 @@ internal class MediaCapture(
         if (shown.width != frame.first || shown.height != frame.second) refreshPhoto()
     }
 
-    private fun applyShare(enc: VideoEncoder) =
-        enc.setBitrate(QualityPolicy.sharedBitrate(bitrateShare, enc.config.bitrate, request?.maxBitrate))
+    /** The bitrate [enc] gets now: the quality's own, more for a photo on a live path, less when the link asks for it. */
+    private fun applyShare(enc: VideoEncoder) {
+        val photo = photoOn && request?.adaptive == true
+        val own = if (photo) QualityPolicy.stillBitrate(enc.config, request?.maxBitrate) else enc.config.bitrate
+        val want = QualityPolicy.sharedBitrate(bitrateShare, own, request?.maxBitrate)
+        if (want != enc.bitrate) enc.setBitrate(want)
+    }
+
+    private fun setPhotoOn(on: Boolean) {
+        photoOn = on
+        if (!on) still = null
+        encoder?.let(::applyShare)
+    }
+
+    /** Notes what the encoder makes of the photo drawn from now on: whether it comes out sharp, and stays so. */
+    private fun weigh() {
+        val s = StillSizes(System.nanoTime() / 1_000)
+        still = s
+        control.postDelayed({
+            if (!closed && still === s) {
+                still = null
+                s.words()?.let { noteSome("photo sizes", "Photo sent: $it, ${(encoder?.bitrate ?: 0) / 1000} kbit/s asked for") }
+            }
+        }, STILL_WATCH_MS)
+    }
 
     override fun setBitrateShare(share: Double) {
         control.post {
@@ -570,6 +614,8 @@ internal class MediaCapture(
         const val PREVIEW_WIDTH = 480
         /** No periodic key frame for ten minutes: long for a still photo, and still a GOP every encoder can count (36 000 pictures at 60 fps). */
         const val LIVE_KEY_INTERVAL_S = 600
+        /** When a photo's pictures are counted, after it was drawn: its first two seconds are out. */
+        const val STILL_WATCH_MS = 3_000L
         const val MAX_NOTES = 6
         const val CLOSED = -1
         const val NO_ENCODER = -2
