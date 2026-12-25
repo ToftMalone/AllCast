@@ -49,6 +49,12 @@
     <string name="tvcard_line_snack">C’est le moment d’aller chercher à grignoter.</string>
     <string name="tvcard_line_remote">La télécommande est sûrement sous le coussin.</string>
     <string name="tvcard_line_promise">Promis, on n’a rien regardé sans vous.</string>
+    <string name="tvcard_line_sofa">Ne perdez pas votre place sur le canapé.</string>
+    <string name="tvcard_line_pizza">Il reste de la pizza, non ?</string>
+    <string name="tvcard_line_water">Un verre d’eau, ça ne fait jamais de mal.</string>
+    <string name="tvcard_line_stretch">Profitez-en pour vous étirer un peu.</string>
+    <string name="tvcard_line_rest">La TV en profite pour souffler.</string>
+    <string name="tvcard_line_drinks">Celui qui a mis en pause ramène à boire.</string>
     <string name="tvcard_auto_body">L’image revient d’elle-même.</string>
     <string name="tvcard_locked_body">Déverrouillez votre téléphone pour reprendre.</string>
     <string name="tvcard_hidden_body">Revenez à l’appli partagée sur votre téléphone pour reprendre.</string>

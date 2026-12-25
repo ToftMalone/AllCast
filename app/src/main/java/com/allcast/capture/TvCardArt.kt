@@ -52,7 +52,12 @@ object TvCardArt {
 
     /** The light lines under [card], one at a time. */
     fun lines(card: TvCard): List<Int> =
-        if (card == TvCard.Paused) listOf(R.string.tvcard_line_snack, R.string.tvcard_line_remote, R.string.tvcard_line_promise) else emptyList()
+        if (card != TvCard.Paused) emptyList()
+        else listOf(
+            R.string.tvcard_line_snack, R.string.tvcard_line_remote, R.string.tvcard_line_promise,
+            R.string.tvcard_line_sofa, R.string.tvcard_line_pizza, R.string.tvcard_line_water,
+            R.string.tvcard_line_stretch, R.string.tvcard_line_rest, R.string.tvcard_line_drinks,
+        )
 
     /** [card] in its parts, for a [width] × [height] frame (at most [MAX_WIDTH] wide, same aspect). */
     internal fun scene(context: Context, card: TvCard, width: Int, height: Int): CardScene {

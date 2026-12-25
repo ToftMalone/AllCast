@@ -79,9 +79,9 @@ class CardSceneTest {
         assertTrue(cards.get(TvCard.Private, 640, 360)!!.still === cards.get(TvCard.Private, 640, 360)!!.still)
     }
 
-    /** To look at: the pause at four moments. */
+    /** To look at: the pause with each of its light lines. */
     @Test fun pictures() {
         val s = scene(TvCard.Paused)
-        for ((i, ms) in listOf(1_000L, 25_000L, 47_000L, 80_350L).withIndex()) saveBitmap("TV-carte-anim-${i + 1}", s.compose(ms))
+        for (i in TvCardArt.lines(TvCard.Paused).indices) saveBitmap("TV-carte-anim-${i + 1}", s.compose(i * TvCardArt.LINE_MS + 5_000))
     }
 }
