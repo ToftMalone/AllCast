@@ -73,7 +73,7 @@ import kotlinx.coroutines.delay
 /**
  * What is on the TV, under the gallery (design/spec/03-media-other.md §2's mini-player): the picture chosen and its
  * date, how it stands, « Précédent » and « Suivant »; for a video, play and pause and its position. Nothing chosen: what
- * to do. The cast paused: « Reprendre » when the user may; the TV lost: « Réessayer ».
+ * to do. The cast paused: « Reprendre » when the user may; the TV lost: « Se reconnecter ».
  */
 @Composable
 fun MediaBar(
@@ -146,7 +146,7 @@ fun MediaBar(
         val playback = media?.playback
         when {
             lost -> PillButton(
-                S(R.string.media_retry), onReconnect, Modifier.fillMaxWidth(),
+                S(R.string.session_reconnect), onReconnect, Modifier.fillMaxWidth(),
                 icon = Sym.Refresh, bg = accent.accent, fg = accent.onAccent, size = PillSize.Medium,
             )
             paused -> if (session.canTogglePause) PillButton(
@@ -167,7 +167,7 @@ private fun barStatus(session: ScreenSession, media: MediaOnTv?, delayed: Boolea
     return S(
         when {
             session.status == SessionStatus.Lost ->
-                // Once the attempts are over nothing happens by itself: « Réessayer » is the way.
+                // Once the attempts are over nothing happens by itself: « Se reconnecter » is the way.
                 if (session.retry > 0) R.string.session_lost_retrying else R.string.media_bar_lost_over
             session.pauseReason == PauseReason.Heat -> R.string.session_paused_heat_title
             session.pauseReason == PauseReason.Call -> R.string.media_bar_call
@@ -218,7 +218,8 @@ private fun SeekBar(positionMs: Long, durationMs: Long, enabled: Boolean, onSeek
     val seek by rememberUpdatedState(onSeek)
     val known = durationMs > 0
     val active = known && enabled
-    var drag by remember { mutableStateOf<Float?>(null) }
+    // Keyed as the gestures below: one cut short (the bar goes inactive under the finger) leaves no place behind it.
+    var drag by remember(durationMs, active) { mutableStateOf<Float?>(null) }
     val fraction = drag ?: if (known) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val at = drag?.let { (it * durationMs).toLong() } ?: positionMs
     val handleH by animateFloatAsState(if (drag != null) 28f else 24f, spring(0.6f, 600f), label = "handle")

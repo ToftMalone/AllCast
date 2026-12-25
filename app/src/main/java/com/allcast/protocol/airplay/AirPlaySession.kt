@@ -287,8 +287,8 @@ class AirPlaySession private constructor(
             ),
         )
         if (!setup.ok) throw AirPlayFailure(AirPlayErrors.forStatus(setup.status, "SETUP"))
-        val eventPort = (setup.plistDict()?.get("eventPort") as? Number)?.toInt() ?: 0
-        if (eventPort > 0) events = connectEvents(eventPort, shared, local, sockets)
+        val eventPort = (setup.plistDict()?.get("eventPort") as? Number)?.toInt()?.takeIf { it in 1..65535 }
+        if (eventPort != null) events = connectEvents(eventPort, shared, local, sockets)
         startFeedback()
         val record = control.request("RECORD")
         if (!record.ok) throw AirPlayFailure(AirPlayErrors.forStatus(record.status, "RECORD"))
@@ -384,7 +384,7 @@ class AirPlaySession private constructor(
     internal suspend fun streamAnswer(d: Map<String, Any?>?): String {
         if (d == null) return ""
         val parts = ArrayList<String>()
-        (d["eventPort"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { port ->
+        (d["eventPort"] as? Number)?.toInt()?.takeIf { it in 1..65535 }?.let { port ->
             parts += "eventPort $port"
             val key = shared
             if (events == null && key != null) events = connectEvents(port, key, local, sockets)
@@ -573,7 +573,7 @@ class AirPlaySession private constructor(
         const val TEARDOWN_WAIT_MS = 4000L
         /** Pair-verify is two quick messages: a receiver silent this long is busy, not slow. */
         const val VERIFY_TIMEOUT_MS = 5000
-        /** The pause before the one retry of a pair-verify that timed out or was reset. */
+        /** The pause before the one retry of a pair-verify that timed out, was reset or was answered « later ». */
         const val VERIFY_RETRY_DELAY_MS = 1500L
         const val READ_TIMEOUT_MS = 10_000
         const val VERIFY_ATTEMPTS = 2
@@ -721,9 +721,10 @@ class AirPlaySession private constructor(
         }
 
         /**
-         * Pair-verify with the keys of this app run. A timeout or a reset is retried once on a fresh connection after
-         * [VERIFY_RETRY_DELAY_MS]: the receiver may still be busy closing the previous session. Null when the TV says
-         * it no longer knows us (a TLV error or an HTTP status of its own: then a new code is needed). A receiver whose
+         * Pair-verify with the keys of this app run. A timeout, a reset or an answer that only says « later »
+         * ([PairingException.temporary]) is retried once on a fresh connection after [VERIFY_RETRY_DELAY_MS]: the
+         * receiver may still be busy closing the previous session; the second one fails, the pin kept. Null when the TV
+         * says it no longer knows us (another TLV error or HTTP status: then a new code is needed). A receiver whose
          * answer does not verify against the key pinned for it (another accessory id, a bad signature) is not the TV
          * paired: on a [reconnecting] cast, [CastError.ReceiverChanged], the pin kept, no new code and no transient
          * pairing; on a cast the user starts (a TV reset or re-keyed since), null too: a new code is asked, which only
@@ -731,6 +732,16 @@ class AirPlaySession private constructor(
          */
         private suspend fun verifyKnown(acc: AccessoryKeys): Pair<ControlChannel, ByteArray>? {
             var attempt = 1
+            // Waits for the next attempt after [e]; fails with [error] when there is none left.
+            suspend fun again(e: Exception, error: CastError) {
+                if (attempt >= VERIFY_ATTEMPTS) throw AirPlayFailure(error)
+                log.line(
+                    CastJournal.Step.Connect, CastJournal.Outcome.Failed,
+                    "pair-verify: ${e.javaClass.simpleName} ${e.message ?: ""}; again in ${VERIFY_RETRY_DELAY_MS} ms",
+                )
+                attempt++
+                delay(VERIFY_RETRY_DELAY_MS)
+            }
             while (true) {
                 val ch = connect()
                 ch.readTimeoutMs = VERIFY_TIMEOUT_MS
@@ -740,6 +751,10 @@ class AirPlaySession private constructor(
                     return ch to shared
                 } catch (e: PairingException) {
                     ch.close()
+                    if (e.temporary) {
+                        again(e, AirPlayErrors.forPairing(e))
+                        continue
+                    }
                     when (e) {
                         // The TV forgot us (reset, too many controllers) or refuses: a new code is needed.
                         is PairingException.NotPaired, is PairingException.Refused, is PairingException.Status -> {
@@ -759,13 +774,7 @@ class AirPlaySession private constructor(
                     }
                 } catch (e: IOException) {
                     ch.close()
-                    if (attempt >= VERIFY_ATTEMPTS) throw AirPlayFailure(AirPlayErrors.forIo(e, "pair-verify"))
-                    log.line(
-                        CastJournal.Step.Connect, CastJournal.Outcome.Failed,
-                        "pair-verify: ${e.javaClass.simpleName} ${e.message ?: ""}; again in ${VERIFY_RETRY_DELAY_MS} ms",
-                    )
-                    attempt++
-                    delay(VERIFY_RETRY_DELAY_MS)
+                    again(e, AirPlayErrors.forIo(e, "pair-verify"))
                 } catch (t: Throwable) {
                     // Cancelled: the connection is not left open on the TV.
                     ch.close()

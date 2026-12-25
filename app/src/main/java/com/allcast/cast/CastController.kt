@@ -335,6 +335,8 @@ class CastController(
         var link: Link?
             get() = links.value
             set(v) { links.value = v }
+        /** The coroutine that starts it ([runMirror]), over once it is live. */
+        var startJob: Job? = null
         var linkJob: Job? = null
         /** « Synchro du son » (ms) for this run's streams: the setting when it started, then what the user sets. */
         var syncMs = 0
@@ -376,6 +378,8 @@ class CastController(
         var heatStep = 0
         /** Its teardown started ([release]); [released] once it is over (the TV told, the sockets closed). */
         var releasing = false
+        /** Cut short while it was starting ([cancelStarting]): only a new cast to the same TV waits for its teardown. */
+        var cancelled = false
         val released = CompletableDeferred<Unit>()
         /**
          * The capture of the session this run replaces, still running until this run's own capture starts (the
@@ -441,8 +445,9 @@ class CastController(
         scope.launch {
             // A session being torn down: the consent waits for its network teardown (a TV may serve one sender at a
             // time), a few seconds at most. A session that runs goes on until the consent is given ([onConsent]): a
-            // consent declined or cancelled leaves it untouched.
-            awaitReleases()
+            // consent declined or cancelled leaves it untouched. A start just cancelled is waited for after the
+            // consent ([takeOver]): the dialog comes at once.
+            awaitReleases { !it.cancelled }
             if (pending !== run) return@launch
             // A session whose capture runs keeps the service in the foreground (with its own notification): no
             // preparing then.
@@ -452,11 +457,11 @@ class CastController(
     }
 
     /**
-     * Waits until the sessions being torn down are, [RELEASE_WAIT_MS] at most (then they finish on their own).
-     * [also]: one whose teardown is starting.
+     * Waits until the sessions being torn down that [which] picks are, [RELEASE_WAIT_MS] at most (then they finish on
+     * their own). [also]: one whose teardown is starting.
      */
-    private suspend fun awaitReleases(also: MirrorRun? = null) {
-        val runs = (releasing.toList() + listOfNotNull(also)).distinct().filter { !it.released.isCompleted }
+    private suspend fun awaitReleases(also: MirrorRun? = null, which: (MirrorRun) -> Boolean) {
+        val runs = (releasing.toList() + listOfNotNull(also)).distinct().filter { !it.released.isCompleted && which(it) }
         if (runs.isEmpty()) return
         val done = withTimeoutOrNull(RELEASE_WAIT_MS) { runs.forEach { it.released.await() } }
         if (done == null) runs.filter { !it.released.isCompleted }.forEach { r ->
@@ -465,7 +470,8 @@ class CastController(
     }
 
     /**
-     * The consent dialog's answer: [grant] null when the user declined (nothing happens then). [audioGranted]: whether
+     * The consent dialog's answer: [grant] null when the user declined, or when it went with the app swiped away
+     * (nothing happens then, and a session that runs or connects goes on). [audioGranted]: whether
      * RECORD_AUDIO is granted (when refused, the session runs without the phone's sound).
      */
     fun onConsent(grant: ProjectionGrant?, audioGranted: Boolean = host.hasAudioPermission()) {
@@ -493,9 +499,11 @@ class CastController(
         mirror = run
         // The old session's pages close in this same turn: straight to « Connexion en cours », never home in between.
         if (run.isMedia) showConnecting(run)
-        run.scope.launch {
-            // Photos and videos start with no consent, which waits for a session stopped just before (begin).
-            if (old != null || run.isMedia) awaitReleases(old)
+        run.startJob = run.scope.launch {
+            // The session replaced, one stopped just before (photos and videos have no consent to wait for it, [begin]),
+            // and a start cancelled just before on this TV, which may still be undone there. On another TV that does not
+            // matter: a TV that does not answer holds nobody else.
+            awaitReleases(old) { !it.cancelled || it.device.id == run.device.id }
             if (mirror !== run) return@launch
             runMirror(run, grant, audioGranted)
         }
@@ -611,6 +619,11 @@ class CastController(
      * Ends [run]: its own capture first (local and instant: the next session never finds it running, and no later
      * step of this teardown can touch the next session's capture), then the connection (the TV told, which can take
      * seconds), then its coroutines.
+     *
+     * Cut short while it was starting ([MirrorRun.cancelled], never from within its own coroutines, which would wait for
+     * themselves), it is released only once its start has ended, [RELEASE_WAIT_MS] at most: the
+     * protocol may still have to undo it on the TV (Google Cast stops the app it was launching), which must come before
+     * a new cast to that TV, or it would end that one.
      */
     private suspend fun release(run: MirrorRun) {
         if (run.releasing) return
@@ -629,6 +642,7 @@ class CastController(
                 }
                 run.link = null
                 run.scope.cancel()
+                if (run.cancelled) withTimeoutOrNull(RELEASE_WAIT_MS) { run.startJob?.join() }
             } finally {
                 releasing -= run
                 run.released.complete(Unit)
@@ -763,7 +777,7 @@ class CastController(
                     if (inCall) {
                         if (!run.callOverridden) mediaCall(run, true, "a call rings or runs")
                     } else {
-                        if (run.mediaCall.value) delay(CALL_END_GRACE_MS)
+                        if (run.mediaCall.value || run.callOverridden) delay(CALL_END_GRACE_MS)
                         run.callOverridden = false
                         mediaCall(run, false, "the call ended")
                     }
@@ -771,8 +785,9 @@ class CastController(
                     if (!run.callOverridden) hold(run, PauseReason.Call, true, "a call rings or runs")
                 } else {
                     // The dialer still shows « Call ended » and the caller's name for a moment after the hang-up (and
-                    // some phones pass through the normal mode between ringing and the call): resume a little later.
-                    if (PauseReason.Call in run.holds) delay(CALL_END_GRACE_MS)
+                    // some phones pass through the normal mode between ringing and the call): resume a little later. The
+                    // user's own resume is forgotten no sooner: it holds through that passage.
+                    if (PauseReason.Call in run.holds || run.callOverridden) delay(CALL_END_GRACE_MS)
                     run.callOverridden = false
                     hold(run, PauseReason.Call, false, "the call ended")
                 }
@@ -1234,10 +1249,18 @@ class CastController(
                     capture.setHeatStep(run.heatStep)
                     capture.setPaused(false)
                 }
+                // A pause that began while the TV was lost has no card yet, and a paused screen gives no picture at all:
+                // the card is the first one the receiver waits for.
+                val card = if (run.cardOnCapture || !capture.cardsOnTv) null else PauseReason.shown(run.holds)?.let(TvCard::forPause)
+                if (card != null) {
+                    run.cardOnCapture = true
+                    capture.showCard(card)
+                }
                 if (link.connection.startMirroring(capture) is CastResult.Ok) {
                     run.link = link
                     val sync = link.connection.setSoundSync(run.syncMs)
-                    _session.update { it?.copy(soundSync = sync) }
+                    // AirPlay may be back in its other mode, live or delayed.
+                    _session.update { it?.copy(soundSync = sync, delayed = link.connection.capabilities.delayedMirror) }
                     // The new link is told about a pause that holds (applyHolds), and the session leaves Lost.
                     setLost(run, false, 0)
                     capture.requestKeyFrame()
@@ -1327,6 +1350,7 @@ class CastController(
         val runs = listOfNotNull(asked, connecting)
         runs.forEach { run ->
             run.scope.cancel()
+            run.cancelled = true
             scope.launch { release(run) }
         }
         return runs.isNotEmpty()
@@ -1503,7 +1527,10 @@ class CastController(
          * a TV may make anew at boot, is then no longer required of the reconnection.
          */
         const val REBOOT_HINT_MS = 20_000L
-        /** How long a new mirroring session waits for the previous one's teardown. */
+        /**
+         * How long a new mirroring session waits for the previous one's teardown, and a cancelled one for its start to
+         * end ([release]).
+         */
         const val RELEASE_WAIT_MS = 5_000L
         /** A volume key after this long re-reads the TV's volume first. */
         const val VOLUME_REFRESH_MS = 10_000L

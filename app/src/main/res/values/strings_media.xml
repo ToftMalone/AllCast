@@ -43,9 +43,8 @@
     <!-- The bar under the gallery. -->
     <string name="media_bar_empty">Choose a photo or video</string>
     <string name="media_bar_empty_sub">Meanwhile the TV says that you are choosing</string>
-    <string name="media_bar_lost_over">The TV is not responding. Tap “Try again”.</string>
+    <string name="media_bar_lost_over">The TV is not responding. Tap “Reconnect”.</string>
     <string name="media_bar_call">Paused during the call</string>
-    <string name="media_retry">Try again</string>
     <string name="media_play">Play</string>
     <string name="media_pause">Pause the video</string>
     <string name="media_seek">Playback position</string>

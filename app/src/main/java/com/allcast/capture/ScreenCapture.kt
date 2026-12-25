@@ -132,6 +132,8 @@ internal class ScreenCapture(
     private var encoderRequest: StreamRequest? = null
     private var screenW = 0
     private var screenH = 0
+    /** The phone's display, as last seen: [screenW] × [screenH] is the shared app's window when Android gave its size. */
+    private var displaySize = 0 to 0
     private var dpi = 0
     @Volatile private var paused = false
     /** Nothing at all is encoded ([setIdle]): the video encoder suspended, the sound not encoded. */
@@ -246,7 +248,11 @@ internal class ScreenCapture(
         override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY) return
-            val (w, h) = screenSize()
+            // Only a new size of the display itself (a rotation): another refresh rate leaves the shared app its own size.
+            val size = screenSize()
+            if (size == displaySize) return
+            displaySize = size
+            val (w, h) = size
             if (w != screenW || h != screenH) resize(w, h)
         }
     }
@@ -254,16 +260,21 @@ internal class ScreenCapture(
     init {
         try {
             projection.registerCallback(projectionCallback, control)
-            val (w, h) = screenSize()
-            screenW = w; screenH = h
+            displaySize = screenSize()
+            screenW = displaySize.first; screenH = displaySize.second
             dpi = context.resources.displayMetrics.densityDpi
-            // A key frame asked for while the card shows and stays: the card is drawn again as one (the screen sends
-            // nothing), the request made right before its picture goes (GlRelay.keyFrameRequester). Decided on the card
+            // A key frame asked for: a still screen sends no picture to be it, so its last one is drawn again as one
+            // (GlRelay.inputKeyFrame; the next picture is it when the screen moves). While the card shows and stays, the
+            // card is, the request made right before its picture goes (GlRelay.keyFrameRequester). Decided on the card
             // wanted, not only on the relay's: a card about to go is not drawn again (the screen's first picture after
             // it asks for its own key frame).
             bus.keyFrameRequester = {
                 val r = relay
-                if (r != null && r.cardOn && (privateCardOn || pauseCard != null)) r.redrawCard() else encoder?.requestKeyFrame()
+                when {
+                    r == null -> encoder?.requestKeyFrame()
+                    r.cardOn && (privateCardOn || pauseCard != null) -> r.redrawCard()
+                    else -> r.inputKeyFrame()
+                }
             }
             scope.launch {
                 // A protocol starts or stops carrying the sound: the phone's mute follows.
@@ -557,12 +568,16 @@ internal class ScreenCapture(
         }
         val r = relay
         if (r != null) {
+            // AirPlay's delayed stream is cut on its pictures: they go on while the screen is still. The live ones rest.
+            r.steadyOutput = !req.adaptive
             r.setOutput(enc.inputSurface, enc.config.width, enc.config.height, enc.config.content, enc.config.fps)
             if (display == null) display = createDisplay(screenW, screenH, r.inputSurface)
             // The card at the new frame size, at once: a restart while it shows (quality, rotation) keeps it.
             cards.keep(enc.config.width, enc.config.height)
             // Also the first start, when a private app came in sight before the encoder (the cast still connecting).
             if (shownCard != null || privateCardOn || pauseCard != null) applyCard()
+            // A still screen sends the new encoder nothing: its last picture is drawn again (none yet on the first start).
+            if (!r.cardOn) r.inputKeyFrame(now = true)
             // Ready before a private app comes: the card goes up without drawing it first.
             if (guardWanted()) control.post { art(TvCard.Private) }
         } else {

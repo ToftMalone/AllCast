@@ -1,8 +1,8 @@
 # Allcast · plan de développement
 
-> Statut : **validé, puis construit.** La v0.5 est publiée (décembre 2026). Où en est chaque étape : le tableau d'état
-> du README (11 étapes), qui fait foi ; la correspondance avec les étapes de ce plan est au §4. Ce plan garde
-> l'architecture et les principes ; ce qui a changé depuis sa validation est dit ci-dessous.
+> Statut : **validé, puis construit et publié.** Où en est chaque étape : le tableau d'état du README, qui fait foi ; la
+> correspondance avec les étapes de ce plan est au §4. Ce plan garde l'architecture et les principes ; ce qui a changé
+> depuis sa validation est dit ci-dessous.
 
 > **Décision du propriétaire (décembre 2026) : DLNA/UPnP et le mode navigateur sont retirés de l'appli.** Allcast garde
 > Google Cast, AirPlay et Miracast (relais vers le panneau de diffusion du système). DLNA gardait 6 à 7 s de retard sur
@@ -99,16 +99,16 @@ Principes :
 
 ## 4. Étapes
 
-La colonne README donne l'étape correspondante du tableau d'état du README : il en compte 11 (les étapes 9 à 11, l'Aide, les retraits et l'audit, sont venues ensuite) et dit où en est chacune
-(ce qui est fait, ce qui reste à vérifier sur le vrai matériel). Les étapes retirées n'y figurent pas, et la qualité
-vidéo y a été ajoutée ensuite.
+La colonne README donne l'étape correspondante du tableau d'état du README, qui dit où en est chacune (ce qui est fait,
+ce qui reste à vérifier sur le vrai matériel) ; ses autres étapes (aide, retraits, audits, ajouts) sont venues ensuite.
+Les étapes retirées n'y figurent pas ; la qualité vidéo et « Photos et vidéos » y ont été ajoutées ensuite.
 
 | # | Étape | Livrable | Vérifié ici | README |
 |---|---|---|---|---|
 | 1 | Squelette, thème, tous les écrans sur données fictives | navigation complète, clair/sombre, EN + FR, CLAUDE.md, README, workflows de release (sans déclencher de release), mise à jour intégrée | compilation, captures Robolectric côte à côte avec la maquette | 1 |
 | 2 | Découverte | mDNS (requêteur maison), SSDP (retiré avec DLNA, revenu après la v0.7 seulement pour repérer les TV Roku, LG webOS et Panasonic), REST Samsung, Wi-Fi Direct (Miracast), fusion, classement fixe (aucun appareil retenu), permissions, états Wi-Fi/aucun appareil | tests unitaires (fusion, choix du protocole, analyse mDNS/SSDP) | 2 |
 | 3 | Google Cast · médias (retiré, sauf le serveur HTTP local) | serveur HTTP local, galerie, CASTV2 + Default Media Receiver, lecteur, mini-lecteur, notification | tests unitaires (protocole, Range), test contre un serveur TLS simulé | 3 pour le serveur HTTP local ; le reste retiré |
-| — | Photos et vidéos (ajoutée ensuite) | galerie dans l'appli, « Choix de la photo en cours » sur la TV, dernière image gardée, vidéos (lecture, position, son), passage depuis une diffusion d'écran | tests unitaires (ordre, choix, pauses), captures Robolectric ; ni téléphone ni TV réels | 10 |
+| — | Photos et vidéos (ajoutée ensuite) | galerie dans l'appli, « Choix de la photo en cours » sur la TV, dernière image gardée, vidéos (lecture, position, son), passage depuis une diffusion d'écran | tests unitaires (ordre, choix, pauses), captures Robolectric ; ni téléphone ni TV réels | 20 |
 | 4 | Capture + Google Cast · écran | MirrorService, H.264, son, image noire, Cast Streaming, session complète, notification, tuile, reconnexion | tests du paquetage RTP/chiffrement, captures | 3 (capture, session, notification, tuile, reconnexion) et 4 (Google Cast) |
 | 5 | Navigateur (retiré) | muxeur fMP4, WebSocket, page web MSE, QR + adresse | lecture réelle dans Chromium headless | — |
 | 6 | DLNA (retiré) | AVTransport, RenderingControl, écran MPEG-TS différé | muxeur TS validé par ffprobe, tests SOAP | — (le muxeur TS reste, pour l'écran différé d'AirPlay) |

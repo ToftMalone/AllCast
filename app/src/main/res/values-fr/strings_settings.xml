@@ -77,7 +77,7 @@
     <string name="settings_changelog_installed">Installée</string>
     <string name="settings_retry">Réessayer</string>
 
-    <string name="settings_about_body">Diffuse l’écran du téléphone sur une TV du même réseau Wi-Fi. Les écrans Miracast à proximité passent par le panneau de diffusion d’Android.</string>
+    <string name="settings_about_body">Diffuse l’écran du téléphone, ou les photos et vidéos que vous choisissez, sur une TV du même réseau Wi-Fi. Les écrans Miracast à proximité passent par le panneau de diffusion d’Android.</string>
     <string name="settings_about_privacy">Rien ne quitte votre réseau local : pas de compte, pas de statistiques, pas de services Google Play, et aucun appareil retenu. Seules la recherche de mises à jour et les notes de version viennent de GitHub.</string>
     <string name="settings_about_license">Logiciel libre sous licence GNU GPL v3.</string>
     <string name="settings_about_check">Rechercher une mise à jour</string>

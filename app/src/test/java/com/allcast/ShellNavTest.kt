@@ -6,11 +6,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -41,9 +44,10 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * The shell's navigation: the way back to a running cast (home card, device page), Back from the page of a device
- * that left the list, the state a page or the home screen keeps while another page covers it, the code screen's wrong code, and the
- * Wi-Fi link read only while the app is seen.
+ * The shell's navigation: the way back to a running cast (home card, device page) and to a connection under way (the
+ * notification), Back from the page of a device that left the list, the state a page or the home screen keeps while
+ * another page covers it, a page that opens under a double tap, the code screen's wrong code, and the Wi-Fi link read
+ * only while the app is seen.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -114,6 +118,70 @@ class ShellNavTest {
         val vm = start(casting(NavState(selected = "tv-salon", page = Page.Device("tv-salon"))))
         assertTrue(vm.startMirroring("tv-salon"))
         assertEquals(Page.Session, vm.nav.value.page)
+    }
+
+    // connection-lost-from-the-notification
+
+    private val connecting = ConnectState("appletv-chambre", Protocol.AirPlay, step = 1)
+
+    /** The notification tapped while a cast starts: back on « Connexion en cours », never on the home screen. */
+    @Test fun theNotificationLeadsBackToTheConnection() {
+        val vm = start { it.seedConnection(connecting) }
+        vm.openSession()
+        advance(1000)
+        val page = NavState(selected = "appletv-chambre", page = Page.Connecting("appletv-chambre"))
+        assertEquals(page, vm.nav.value)
+        compose.onNodeWithText("Annuler").assertIsDisplayed()
+        // Tapped again from there: nothing moves.
+        vm.openSession()
+        assertEquals(page, vm.nav.value)
+        assertEquals(listOf(Page.Home), vm.backTrail())
+        // Nothing runs nor starts any more: the home screen.
+        vm.seedConnection(null)
+        vm.openSession()
+        assertEquals(NavState(), vm.nav.value)
+    }
+
+    /** The same while the TV waits for its code: the code screen, « Connexion en cours » under it, the digits typed kept. */
+    @Test fun theNotificationLeadsBackToTheCodeTheTvWaitsFor() {
+        val vm = start {
+            it.seedConnection(connecting)
+            it.seedPin(CastController.PinRequest("appletv-chambre", Protocol.AirPlay, attempt = 1))
+        }
+        vm.openSession()
+        advance(1000)
+        val page = NavState(selected = "appletv-chambre", page = Page.Pin("appletv-chambre"))
+        assertEquals(page, vm.nav.value)
+        assertEquals(listOf(Page.Home, Page.Connecting("appletv-chambre")), vm.backTrail())
+        click("4")
+        vm.openSession()
+        advance(1000)
+        assertEquals(page, vm.nav.value)
+        assertEquals(listOf(Page.Home, Page.Connecting("appletv-chambre")), vm.backTrail())
+        compose.onNodeWithContentDescription("Code à 4\u00a0chiffres")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "1 chiffre saisi sur 4"))
+    }
+
+    // unseen-page-takes-touches
+
+    /** A double tap on a card opens the TV's page and nothing more: the second tap presses nothing on it before it shows. */
+    @Test fun aDoubleTapOnACardPressesNothingOnThePageThatOpens() {
+        val vm = start { it.openDevice("tv-salon") }
+        val option = compose.onNodeWithText("Une seule appli").fetchSemanticsNode().boundsInRoot.center
+        vm.home()
+        advance(1500)
+        // The option will be right under the finger that taps the card.
+        assertTrue(compose.onNodeWithText("TV du salon – Philips").fetchSemanticsNode().boundsInRoot.contains(option))
+        compose.onRoot().performTouchInput { click(option) }
+        advance(100)
+        compose.onRoot().performTouchInput { click(option) }
+        advance(1500)
+        assertEquals(NavState(selected = "tv-salon", page = Page.Device("tv-salon")), vm.nav.value)
+        assertEquals(ScreenSource.WholeScreen, vm.source.value)
+        // Once the page shows, the same tap counts.
+        compose.onRoot().performTouchInput { click(option) }
+        advance(300)
+        assertEquals(ScreenSource.SingleApp, vm.source.value)
     }
 
     // dock-for-vanished-device

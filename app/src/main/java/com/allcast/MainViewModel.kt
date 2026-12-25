@@ -11,8 +11,10 @@ import com.allcast.discovery.DeviceRanker
 import com.allcast.discovery.DiscoverySnapshot
 import com.allcast.discovery.MulticastCheck
 import com.allcast.discovery.WifiDirectAccess
+import com.allcast.discovery.sameDevice
 import com.allcast.data.MediaSource
 import com.allcast.model.Device
+import com.allcast.model.DeviceState
 import com.allcast.model.MediaFailure
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
@@ -281,6 +283,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _devices.value.firstOrNull { it.id == id } ?: g.cast.castDevice(id)
 
     /**
+     * [devices] (discovery's list) as the home screen and Recherche show it: the TV [castId] of the cast that runs, a
+     * lost one included, keeps its card, the way back to the cast, while discovery does not find it. Found under
+     * another id (only one of its protocols heard so far), it is listed once, as the cast holds it, and ranked as the
+     * busy TV it is: an idle one stays recommended. In memory only: it goes with the cast.
+     */
+    fun withCastDevice(devices: List<Device>, castId: String?): List<Device> {
+        if (castId == null || devices.any { it.id == castId }) return devices
+        val held = g.cast.castDevice(castId) ?: return devices
+        return rank(devices.filterNot { sameDevice(it, held) } + held.copy(state = DeviceState.Busy))
+    }
+
+    /**
      * The device of the home screen's « Recommandé » card: the top-ranked one (idle first, then unknown, busy and in
      * standby; then the one that mirrors best; then by name), even when none can mirror; null only for an empty list.
      * Nothing is remembered: no last used device, no favourite.
@@ -370,9 +384,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Whether the session running (lost included) is the one on the device [id]. */
     fun isCasting(id: String?): Boolean = id != null && session.value?.deviceId == id
 
-    /** From the notification, the home card or the device page: the cast's page when one runs, else the home screen. */
+    /**
+     * From the notification or the device page: the cast's page when one runs; « Connexion en cours » while one starts,
+     * with the code screen over it when the TV waits for its code; else the home screen.
+     */
     fun openSession() {
-        if (session.value != null) open(castPage()) else home()
+        if (session.value != null) return open(castPage())
+        val code = pin.value
+        val id = code?.deviceId ?: connect.value?.deviceId ?: return home()
+        navigate { NavState(selected = id, page = Page.Connecting(id)) }
+        // In the same turn: from the code screen itself, nothing moves, and the digits typed stay.
+        if (code != null) open(Page.Pin(id))
     }
 
     // Screen mirroring.
@@ -431,10 +453,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cast.setQuality(q)
     }
 
-    /** « Son sur la TV »: the app's setting, but for a cast of photos and videos, whose sound is that cast's own. */
+    /**
+     * « Son sur la TV » on the cast's page: the app's setting too, but for a cast of photos and videos, whose sound is
+     * that cast's own.
+     */
     fun setSoundOnTv(on: Boolean) {
         if (cast.session.value?.isMedia != true) updateSettings { setSoundOnTv(on) }
         cast.setSoundOnTv(on)
+    }
+
+    /** « Son sur la TV » in Réglages: always the app's setting, given to the running cast but one of photos and videos. */
+    fun setSoundSetting(on: Boolean) {
+        updateSettings { setSoundOnTv(on) }
+        if (cast.session.value?.isMedia != true) cast.setSoundOnTv(on)
     }
 
     /** « Synchro du son » (ms): kept as the app's setting, and given to the running cast. */
@@ -466,8 +497,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val source = mediaSource
         val photos = source.access(MediaType.Photo)
         val videos = source.access(MediaType.Video)
-        // What may be read shows at once; its items follow.
-        _gallery.update { it.copy(checked = true, photos = photos, videos = videos) }
+        // What may be read shows at once; its items follow. A reading made while nothing could be read says nothing of
+        // the gallery: until the next one ends, it is not empty but not loaded.
+        _gallery.update { it.copy(checked = true, photos = photos, videos = videos, loaded = it.loaded && it.mayRead) }
         galleryLoad?.cancel()
         galleryLoad = viewModelScope.launch {
             val items = source.load(getApplication<Application>().resources.configuration.locales[0])

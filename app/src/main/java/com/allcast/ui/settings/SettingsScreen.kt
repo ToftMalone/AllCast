@@ -192,7 +192,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     },
                 )
                 SwitchRow(2, 6, Sym.VolumeUp, S(R.string.settings_sound), S(R.string.settings_sound_sub), settings.soundOnTv) { v ->
-                    vm.setSoundOnTv(v)
+                    vm.setSoundSetting(v)
                 }
                 GalleryRow(3, 6, settings.galleryFullscreen) { v -> vm.updateSettings { setGalleryFullscreen(v) } }
                 PrivateAppsRow(4, 6, settings.privateApps) { vm.open(Page.PrivateApps) }

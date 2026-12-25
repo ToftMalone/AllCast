@@ -3,6 +3,7 @@ package com.allcast
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -34,14 +36,17 @@ import com.allcast.cast.CastRegistry
 import com.allcast.cast.CastResult
 import com.allcast.cast.ProjectionGrant
 import com.allcast.data.MediaAccess
+import com.allcast.data.MediaSource
 import com.allcast.data.ThemeMode
 import com.allcast.model.MediaFailure
+import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
 import com.allcast.model.PauseReason
 import com.allcast.model.ScreenSource
 import com.allcast.model.SessionStatus
 import com.allcast.model.VideoPlayback
 import com.allcast.ui.AllcastApp
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -313,7 +318,7 @@ class GalleryBehaviourTest {
         compose.onNodeWithContentDescription("Connexion perdue, reconnexion…").assertIsDisplayed()
         vm.seedMockupMedia(status = SessionStatus.Lost, gallery = gallery, retry = 0)
         advance(500)
-        compose.onNodeWithContentDescription("Connexion perdue, la TV ne répond plus. Touchez «\u00a0Réessayer\u00a0».").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Connexion perdue, la TV ne répond plus. Touchez «\u00a0Se reconnecter\u00a0».").assertIsDisplayed()
     }
 
     /** The tile (a button that can be selected), not the bar's text. */
@@ -342,7 +347,7 @@ class GalleryBehaviourTest {
 
     @Test fun aLostTvHasNothingOnItAndTakesNothing() {
         start { it.seedMockupMedia(MediaOnTv(item = items[4]), status = SessionStatus.Lost, gallery = gallery) }
-        compose.onNodeWithText("Réessayer").assertIsDisplayed()
+        compose.onNodeWithText("Se reconnecter").assertIsDisplayed()
         compose.onNodeWithText("Sur la TV").assertDoesNotExist()
         compose.onNode(sel("Photo du 5 décembre 2025, 17:12")).assertIsNotEnabled()
     }
@@ -389,6 +394,35 @@ class GalleryBehaviourTest {
         assertEquals(video, vm.mediaOnTv.value?.item)
     }
 
+    @Test fun aDragCutShortLeavesTheVideosBarOnItsPosition() {
+        castMedia(start())
+        val video = items[2]
+        val remote = app.host.capture!!.remote!!
+        remote.state.value = MediaOnTv(
+            item = video,
+            playback = VideoPlayback(false, positionMs = 30_000, at = SystemClock.elapsedRealtime(), durationMs = video.durationMs, hasSound = true),
+        )
+        advance(500)
+        val bar = compose.onNodeWithContentDescription("Position de lecture")
+        fun assertAt(time: String) = bar.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$time / 2:14"))
+        bar.performTouchInput {
+            down(Offset(width * 0.2f, centerY))
+            moveTo(Offset(width * 0.75f, centerY))
+        }
+        // The frame that shows it may be the one after.
+        advance(300)
+        assertAt("1:40")
+        // Another item was asked for with a second finger, and failed: the bar went inactive meanwhile.
+        remote.state.value = remote.state.value.copy(loading = items[1])
+        advance(200)
+        remote.state.value = remote.state.value.copy(loading = null)
+        advance(200)
+        bar.performTouchInput { up() }
+        advance(200)
+        assertAt("0:30")
+        assertTrue(app.host.capture!!.trace.none { it.startsWith("seek") })
+    }
+
     @Test fun aDelayedTvSaysThePhotoIsOnItsWay() {
         val vm = start { vm ->
             vm.seedDevices(MockupData.devices() + MockupData.delayedTv, MockupData.discovery)
@@ -401,13 +435,16 @@ class GalleryBehaviourTest {
         compose.onNode(sel("Photo du 5 décembre 2025, 17:12, sur la TV")).assertExists()
     }
 
+    /** The tile of what the TV shows. */
+    private fun tileOnTv() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and SemanticsMatcher("photo") { n ->
+        n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.endsWith("sur la TV") == true
+    })
+
     @Test fun aLongGalleryOpensOnWhatTheTvShowsAndFollowsNext() {
         val long = FakeGallery(MockupData.longGallery(1_000))
         val at = long.items[500].first
         val vm = start { it.seedMockupMedia(MediaOnTv(item = at), gallery = long) }
-        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and SemanticsMatcher("photo") { n ->
-            n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.endsWith("sur la TV") == true
-        }).assertIsDisplayed()
+        tileOnTv().assertIsDisplayed()
         // The first photos are far out of sight, and never composed.
         compose.onNodeWithText("Jour 1").assertDoesNotExist()
         // « Suivant » lands further down: the grid goes after it.
@@ -511,9 +548,13 @@ class GalleryBehaviourTest {
         click("Autoriser l’accès")
         rationale(false)
         answer(false)
-        compose.onNodeWithText("Ouvrir les paramètres").assertIsDisplayed()
+        compose.onNodeWithText("Ouvrir les réglages").assertIsDisplayed()
         saveBitmap(shot, compose.onRoot().captureToImage().asAndroidBitmap())
-        runBlocking { app.settings.setTheme(ThemeMode.Light) }
+        // Not with runBlocking: the app may still be writing that answer, a write that needs this very thread.
+        val light = CoroutineScope(Dispatchers.IO).launch { app.settings.setTheme(ThemeMode.Light) }
+        tries = 0
+        while (!light.isCompleted && tries++ < 250) { Thread.sleep(20); advance(100) }
+        assertTrue(light.isCompleted)
     }
 
     private fun rationale(show: Boolean) = com.allcast.data.MediaRepository.permissions().forEach {
@@ -530,7 +571,7 @@ class GalleryBehaviourTest {
             click("Autoriser l’accès")
             answer(false)
         }
-        compose.onNodeWithText("Ouvrir les paramètres").assertDoesNotExist()
+        compose.onNodeWithText("Ouvrir les réglages").assertDoesNotExist()
         compose.onNodeWithText("Autoriser l’accès").assertIsDisplayed()
     }
 
@@ -546,6 +587,32 @@ class GalleryBehaviourTest {
         compose.onNodeWithContentDescription("Photo du 5 décembre 2025, 14:32").assertExists()
     }
 
+    /**
+     * The gallery is read before the permission too, and finds nothing: once granted, it is not said to be empty while
+     * the photos are read, and it opens on the newest ones.
+     */
+    @Test fun grantedTheGalleryIsNotSaidToBeEmptyWhileItIsRead() {
+        val phone = FakeGallery(MockupData.longGallery(60), MediaAccess.None, MediaAccess.None)
+        val read = CompletableDeferred<Unit>()
+        val slow = object : MediaSource by phone {
+            override suspend fun load(locale: Locale): List<MediaItem> {
+                if (phone.photos != MediaAccess.None) read.await()
+                return phone.load(locale)
+            }
+        }
+        val vm = start(asked = false) { it.seedGallery(slow) }
+        castMedia(vm)
+        phone.photos = MediaAccess.Full
+        phone.videos = MediaAccess.Full
+        answer(true)
+        assertFalse(vm.gallery.value.loaded)
+        compose.onNodeWithText("Aucune photo ni vidéo").assertDoesNotExist()
+        read.complete(Unit)
+        advance(500)
+        assertEquals(60, vm.gallery.value.items.size)
+        compose.onNodeWithText("Jour 1").assertIsDisplayed()
+    }
+
     @Test fun aPhotoTakenMeanwhileShows() {
         val vm = start()
         castMedia(vm)
@@ -554,5 +621,36 @@ class GalleryBehaviourTest {
         advance(300)
         assertEquals(reads + 1, gallery.reads)
         assertEquals(12, vm.gallery.value.items.size)
+    }
+
+    @Test fun theFirstPhotoOfANewDayShowsAtTheTop() {
+        val all = MockupData.longGallery(1_000)
+        val long = FakeGallery(all.drop(10))
+        castMedia(start { it.seedGallery(long) })
+        compose.onNodeWithText("Jour 2").assertIsDisplayed()
+        // Taken meanwhile: its section comes first, and the page was at its top.
+        long.items = all
+        long.changes.tryEmit(Unit)
+        advance(300)
+        compose.onNodeWithText("Jour 1").assertIsDisplayed()
+    }
+
+    @Test fun aNewDayLeavesAGalleryFurtherDownInItsPlace() {
+        val all = MockupData.longGallery(1_000)
+        val long = FakeGallery(all.drop(10))
+        start { it.seedMockupMedia(MediaOnTv(item = all[500].first), gallery = long) }
+        tileOnTv().assertIsDisplayed()
+        long.items = all
+        long.changes.tryEmit(Unit)
+        advance(300)
+        tileOnTv().assertIsDisplayed()
+        compose.onNodeWithText("Jour 1").assertDoesNotExist()
+    }
+
+    @Test fun anEmptyGalleryIsSaidInTheMiddleUnderWhatAllcastMayNotSee() {
+        start { it.seedMockupMedia(gallery = FakeGallery(photos = MediaAccess.Partial, videos = MediaAccess.Partial)) }
+        compose.onNodeWithText("En choisir d’autres").assertIsDisplayed()
+        val title = compose.onNodeWithText("Aucune photo ni vidéo").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("${title.top}", title.top / compose.density.density > 844 * 0.45f)
     }
 }

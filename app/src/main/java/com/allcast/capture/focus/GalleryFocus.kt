@@ -65,8 +65,11 @@ class GalleryApps(
     }
 }
 
-/** One of Android's usage events about an activity: resumed, paused (still visible) or stopped (out of sight). */
-data class AppEvent(val pkg: String, val cls: String, val type: Type, val timeMs: Long) {
+/**
+ * One of Android's usage events about an activity: resumed, paused (still visible) or stopped (out of sight).
+ * [instance]: which one of its class, 0 when Android does not say ([ForegroundTracker.usageEvents]).
+ */
+data class AppEvent(val pkg: String, val cls: String, val type: Type, val timeMs: Long, val instance: Int = 0) {
     enum class Type { Resumed, Paused, Stopped }
 }
 
@@ -76,9 +79,11 @@ data class Focus(val current: String?, val visible: Set<String>)
 /**
  * The apps in sight, from the usage events: ACTIVITY_RESUMED and ACTIVITY_PAUSED keep an activity visible (a paused
  * activity is still drawn: split screen, picture-in-picture, the moment between two apps), ACTIVITY_STOPPED removes
- * it. Activities are told apart by (package, class); a package is visible while any of its activities is. Each
- * [poll] reads the events since the one before (with a little overlap; an event applies only when it is not older than
- * the last one applied to its activity, so reading one twice changes nothing). The first poll looks [lookBackMs] back
+ * it. Activities are told apart by (package, class, instance); a package is visible while any of its activities is.
+ * On a phone that does not name the instances, when an app opens a second screen of the same class (or comes back from
+ * it), the STOPPED of the one covered comes after the RESUMED of the one in front, and is left out ([Last.covered]).
+ * Each [poll] reads the events since the one before (with a little overlap: those already read are skipped); an event
+ * applies only when it is not older than the last one applied to its activity. The first poll looks [lookBackMs] back
  * and keeps only the last resumed activity and the activities paused in the last [FIRST_PAUSED_MS] (an activity whose
  * STOPPED was never written would otherwise stay in sight for ever).
  * [events] gives the events between two times (ms since the epoch), in order.
@@ -96,13 +101,21 @@ class ForegroundTracker(
     var currentAt: Long = Long.MIN_VALUE
         private set
 
-    private data class Key(val pkg: String, val cls: String)
-    private class Last(val type: AppEvent.Type, val timeMs: Long)
+    private data class Key(val pkg: String, val cls: String, val instance: Int)
+
+    /**
+     * [covered]: how many times it was resumed after a pause without a stop in between, the last time at [coveredAt]:
+     * each may be another instance of the class (never counted when Android names them), whose predecessor's STOPPED is
+     * still to come, within [LATE_STOP_MS].
+     */
+    private class Last(val type: AppEvent.Type, val timeMs: Long, val covered: Int, val coveredAt: Long)
 
     /** Each activity's last event applied. */
     private val last = HashMap<Key, Last>()
     private var lastResumed: Key? = null
     private var since = -1L
+    /** What the last poll read: the next one reads its end again. */
+    private var read = HashSet<AppEvent>()
 
     /** The time of the newest event that made [pkg] visible (resumed or paused), or null when it is not visible. */
     fun visibleSince(pkg: String): Long? =
@@ -113,7 +126,9 @@ class ForegroundTracker(
         val first = since < 0
         // A little overlap: an event written late (the system flushes them in batches) is not missed.
         val from = if (first) now - lookBackMs else since - OVERLAP_MS
-        for (e in events(from, now)) apply(e)
+        val new = events(from, now)
+        for (e in new) if (e !in read) apply(e)
+        read = HashSet(new)
         if (first) {
             last.entries.removeAll { (k, v) ->
                 v.type != AppEvent.Type.Stopped && k != lastResumed && !(v.type == AppEvent.Type.Paused && v.timeMs >= now - FIRST_PAUSED_MS)
@@ -124,10 +139,23 @@ class ForegroundTracker(
     }
 
     private fun apply(e: AppEvent) {
-        val key = Key(e.pkg, e.cls)
+        val key = Key(e.pkg, e.cls, e.instance)
         val was = last[key]
         if (was != null && e.timeMs < was.timeMs) return
-        last[key] = Last(e.type, e.timeMs)
+        if (e.type == AppEvent.Type.Stopped && was != null && was.type == AppEvent.Type.Resumed &&
+            was.covered > 0 && e.timeMs - was.coveredAt <= LATE_STOP_MS
+        ) {
+            // The late STOPPED of the instance before: the one resumed since is in front. Once for each, and not for
+            // ever: an app that dies in front says STOPPED alone, and must not stay in sight.
+            last[key] = Last(was.type, was.timeMs, was.covered - 1, was.coveredAt)
+            return
+        }
+        val again = e.instance == 0 && e.type == AppEvent.Type.Resumed && was?.type == AppEvent.Type.Paused
+        last[key] = when {
+            e.type == AppEvent.Type.Stopped || was == null -> Last(e.type, e.timeMs, 0, 0)
+            again -> Last(e.type, e.timeMs, was.covered + 1, e.timeMs)
+            else -> Last(e.type, e.timeMs, was.covered, was.coveredAt)
+        }
         if (e.type == AppEvent.Type.Resumed && e.timeMs >= currentAt) {
             current = e.pkg
             currentAt = e.timeMs
@@ -143,6 +171,7 @@ class ForegroundTracker(
         currentAt = Long.MIN_VALUE
         lastResumed = null
         last.clear()
+        read.clear()
         since = -1
     }
 
@@ -150,6 +179,17 @@ class ForegroundTracker(
         private const val OVERLAP_MS = 2_000L
         /** The first poll keeps the activities paused this recently (the others' STOPPED may never have come). */
         const val FIRST_PAUSED_MS = 10_000L
+        /** The STOPPED of an activity that another one covers comes this long after at most (Android waits 10 s for idle). */
+        const val LATE_STOP_MS = 15_000L
+
+        /**
+         * The event's instance: a system API, not in the public SDK, that apps may read; 0 where a phone's build refuses
+         * it. It only tells the instances of one class apart.
+         */
+        private val instanceOf: (UsageEvents.Event) -> Int = runCatching {
+            val get = UsageEvents.Event::class.java.getMethod("getInstanceId");
+            { e: UsageEvents.Event -> runCatching { get.invoke(e) as Int }.getOrDefault(0) }
+        }.getOrDefault { 0 }
 
         /** The activities' resumed, paused and stopped events between two times, from Android's usage events. */
         fun usageEvents(usm: UsageStatsManager): (Long, Long) -> List<AppEvent> = { from, to ->
@@ -164,7 +204,7 @@ class ForegroundTracker(
                     UsageEvents.Event.ACTIVITY_STOPPED -> AppEvent.Type.Stopped
                     else -> null
                 } ?: continue
-                out += AppEvent(e.packageName, e.className.orEmpty(), type, e.timeStamp)
+                out += AppEvent(e.packageName, e.className.orEmpty(), type, e.timeStamp, instanceOf(e))
             }
             out
         }

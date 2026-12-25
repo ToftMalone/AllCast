@@ -17,9 +17,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * replaces it.
  *
  * Only the last crash, capped at [MAX_BYTES]: the time, the app's version, the thread's name, the exception's class,
- * its message and the stack trace (its causes included). Dotted IPv4 addresses, MAC-looking strings and IPv6
- * addresses are scrubbed from the message and the trace ([scrub]). A TV's name or a network's name inside an
- * exception's message cannot be told apart from other words and may remain: the journal's copy is marked sensitive.
+ * its message and the stack trace (its causes included). Dotted IPv4 addresses, MAC-looking strings, IPv6 addresses
+ * and what names a file of the phone (a photo, a video) are scrubbed from the message and the trace ([scrub]). A TV's
+ * name or a network's name inside an exception's message cannot be told apart from other words and may remain: the
+ * journal's copy is marked sensitive.
  *
  * Coroutines: an exception no CoroutineExceptionHandler takes goes to the thread's uncaught-exception handler, which
  * ends in the default one ([handler]), so a coroutine's crash is written like any other.
@@ -142,10 +143,23 @@ class CrashLog(
         private val IPV6 = Regex("""(?<![0-9A-Za-z:])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(?:%[\w.]+)?(?![0-9A-Za-z:])""")
 
         /**
-         * Takes the local addresses out of [text]: dotted IPv4 (« <ip> »), MAC-looking strings (« <mac> ») and IPv6
-         * (« <ip6> »). A stack frame's « (File.kt:123) » and a clock's « 21:04:19 » are left alone.
+         * A file's path in the phone's storage, `file://` or not. A name may hold spaces (« WhatsApp Image 2024-12-25 at
+         * 10.00.00 (2).jpeg »): it goes to the line's last extension before a « : » or a quote, else to the next space.
+         */
+        private val PATH = Regex(
+            """(?<![\w.])(?:file://)?/(?:storage|sdcard|data)/(?:[^\r\n":]{0,512}\.(?=\d*[A-Za-z])[A-Za-z0-9]{2,5}(?![\w.]))?[^\s":)\]]*""",
+        )
+        /** Any other `content://` or `file://` URI. */
+        private val URI = Regex("""\b(?:content|file)://[^\s")\]]*(?<![:,;.])""")
+
+        /**
+         * Takes out of [text] the files of the phone (paths, « <path> », and URIs, « <uri> ») and the local addresses:
+         * dotted IPv4 (« <ip> »), MAC-looking strings (« <mac> ») and IPv6 (« <ip6> »). A stack frame's
+         * « (File.kt:123) » and a clock's « 21:04:19 » are left alone.
          */
         fun scrub(text: String): String = text
+            .replace(PATH, "<path>")
+            .replace(URI, "<uri>")
             .replace(MAC, "<mac>")
             .replace(IPV4, "<ip>")
             .replace(IPV6) { m ->

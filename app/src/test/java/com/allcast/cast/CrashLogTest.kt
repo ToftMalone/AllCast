@@ -13,7 +13,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The last crash: written atomically and capped, scrubbed of local addresses, read back next launch, cleared, chained. */
+/** The last crash: written atomically and capped, scrubbed of local addresses and files, read back next launch, cleared, chained. */
 class CrashLogTest {
     private val dir: File = Files.createTempDirectory("crashlog").toFile()
     private val file = File(dir, "no_backup/last_crash.txt")
@@ -91,8 +91,32 @@ class CrashLogTest {
         assertTrue(Regex("""\(CrashLogTest\.kt:\d+\)""").containsMatchIn(c.trace))
     }
 
+    /** No path, name or URI of a photo or a video, nor of the app's own files, in the message or the trace. */
+    @Test fun filesAreScrubbed() {
+        log().write(
+            Thread("main"),
+            IllegalStateException(
+                "No item at content://media/external/images/media/1234: gone",
+                java.io.FileNotFoundException("/storage/emulated/0/DCIM/Camera/IMG_2024.jpg: open failed: ENOENT (No such file or directory)"),
+            ),
+        )
+        assertEquals("No item at <uri>: gone", log().last.value!!.message)
+        val text = file.readText()
+        listOf("content://", "1234", "/storage", "IMG_2024").forEach { assertFalse("$it in $text", it in text) }
+        assertTrue("<path>: open failed: ENOENT (No such file or directory)" in text)
+
+        // Names with spaces, dots and brackets go whole.
+        assertEquals("<path> (No such file)", CrashLog.scrub("/sdcard/WhatsApp Images/WhatsApp Image 2024-12-25 at 10.00.00 (2).jpeg (No such file)"))
+        assertEquals("<path>: EACCES", CrashLog.scrub("/storage/1A2B-3C4D/Vacances d’été/[Rome] plage.3gp: EACCES"))
+        assertEquals("cannot open <path>", CrashLog.scrub("cannot open file:///storage/emulated/0/Movies/My film.mp4"))
+        assertEquals("dlopen failed: library \"<path>\" not found", CrashLog.scrub("dlopen failed: library \"/data/app/~~a1==/com.allcast-b2==/lib/arm64/liba.so\" not found"))
+        assertEquals("<path> is a directory", CrashLog.scrub("/data/user/0/com.allcast/cache is a directory"))
+        assertEquals("(<path>) [<uri>]", CrashLog.scrub("(/data/data/com.allcast/files) [file:///android_asset/x]"))
+    }
+
     @Test fun scrubLeavesTheRestAlone() {
         assertEquals("Foo.kt:123 at 21:04:19, v0.7 Foo::bar", CrashLog.scrub("Foo.kt:123 at 21:04:19, v0.7 Foo::bar"))
+        assertEquals("at com.allcast.data.Repo.load(Repo.kt:12) https://tv/data/x /database", CrashLog.scrub("at com.allcast.data.Repo.load(Repo.kt:12) https://tv/data/x /database"))
         assertEquals("<ip>", CrashLog.scrub("255.255.255.0"))
         assertEquals("[<ip6>]:7000", CrashLog.scrub("[::1]:7000"))
     }

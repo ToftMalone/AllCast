@@ -85,9 +85,14 @@ private enum class HomeMode { Devices, NoDevice, NoAccess, WifiOff, NotConnected
  */
 @Composable
 fun HomeScreen(vm: MainViewModel) {
-    val devices by vm.devices.collectAsStateWithLifecycle()
+    val found by vm.devices.collectAsStateWithLifecycle()
     val discovery by vm.discovery.collectAsStateWithLifecycle()
+    val session by vm.session.collectAsStateWithLifecycle()
+    val castId = session?.deviceId
+    val devices = remember(found, castId) { vm.withCastDevice(found, castId) }
     val mode = when {
+        // The TV being cast keeps its card whatever becomes of the Wi-Fi (« connexion perdue »): the way back to the cast.
+        castId != null && devices.any { it.id == castId } -> HomeMode.Devices
         !discovery.wifiOn -> HomeMode.WifiOff
         // Once the search window is over (no flash at launch, before Android names the network): Miracast screens
         // found over Wi-Fi Direct without a network keep their cards.
@@ -97,6 +102,9 @@ fun HomeScreen(vm: MainViewModel) {
         devices.isEmpty() && !discovery.live -> HomeMode.NoDevice
         else -> HomeMode.Devices
     }
+    // The notices closed, above the states that show them: a new search goes through another state and back.
+    var miracastNoticeHidden by rememberSaveable { mutableStateOf(false) }
+    var sleepTipHidden by rememberSaveable { mutableStateOf(false) }
     val requestAccess = rememberNetworkAccessRequest(vm)
     val onSearch = { vm.open(Page.Search) }
     val onSettings = { vm.open(Page.Settings) }
@@ -106,12 +114,20 @@ fun HomeScreen(vm: MainViewModel) {
         label = "home",
     ) { m ->
         when (m) {
-            HomeMode.Devices -> DevicesHome(vm, devices, discovery, onSearch, onSettings, requestAccess)
+            HomeMode.Devices -> DevicesHome(
+                vm, devices, discovery, onSearch, onSettings, requestAccess,
+                noticeHidden = miracastNoticeHidden,
+                onHideNotice = { miracastNoticeHidden = true },
+            )
             HomeMode.NoDevice -> NoDeviceHome(
                 discovery, onSearch, onSettings,
                 onRescan = { vm.refreshDiscovery() },
                 onAllowNearby = requestAccess,
                 onHelp = vm::openHelp,
+                noticeHidden = miracastNoticeHidden,
+                onHideNotice = { miracastNoticeHidden = true },
+                tipHidden = sleepTipHidden,
+                onHideTip = { sleepTipHidden = true },
             )
             HomeMode.NoAccess -> NoAccessHome(onSearch, onSettings, requestAccess)
             HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
@@ -128,6 +144,9 @@ private fun DevicesHome(
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onAllowNearby: () -> Unit,
+    /** The Miracast notice was closed ([onHideNotice]). */
+    noticeHidden: Boolean,
+    onHideNotice: () -> Unit,
 ) {
     // The recommended device (MainViewModel.recommended: the top-ranked one); the others are tiles, two per row, in
     // the ranking's order.
@@ -167,6 +186,10 @@ private fun DevicesHome(
                 val ssid = discovery.ssid
                 DiscoveryStatusRow(
                     label = when {
+                        // This state shows then for the TV being cast alone.
+                        !discovery.wifiOn -> S(R.string.home_wifi_off_title)
+                        !discovery.live && !discovery.wifiConnected && devices.size == 1 && vm.isCasting(devices[0].id) ->
+                            S(R.string.home_wifi_disconnected_title)
                         discovery.live && ssid != null -> S(R.string.home_discovery_searching, ssid)
                         discovery.live -> S(R.string.home_discovery_searching_unnamed)
                         ssid != null -> S(R.string.home_discovery_done, ssid)
@@ -193,7 +216,6 @@ private fun DevicesHome(
                     WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
                     else -> null
                 }
-                var noticeHidden by rememberSaveable { mutableStateOf(false) }
                 // All Radio Tools' AdviceCard: it unfolds and folds away on the default springs.
                 AnimatedVisibility(
                     miracastOff != null && !noticeHidden,
@@ -205,7 +227,7 @@ private fun DevicesHome(
                         title = S(R.string.home_miracast_off_title),
                         body = miracastOff.orEmpty(),
                         tint = cs.primary,
-                        onDismiss = { noticeHidden = true },
+                        onDismiss = onHideNotice,
                         dismissLabel = S(R.string.home_tip_dismiss),
                         // Its action in the banner, like every other banner's.
                         action = miracastAllow(discovery.wifiDirect, onAllowNearby),
@@ -254,12 +276,17 @@ private fun NoDeviceHome(
     onRescan: () -> Unit,
     onAllowNearby: () -> Unit,
     onHelp: (HelpTopic) -> Unit,
+    /** The Miracast notice was closed ([onHideNotice]). */
+    noticeHidden: Boolean,
+    onHideNotice: () -> Unit,
+    /** The deep-sleep tip was closed ([onHideTip]). */
+    tipHidden: Boolean,
+    onHideTip: () -> Unit,
 ) {
     val ssid = discovery.ssid
     val wifiDirect = discovery.wifiDirect
     // What the network check found (discovery/NetworkCheck.kt): named only with evidence.
     val findings = networkFindings(discovery.vpn, discovery.lanRefused, discovery.multicast)
-    var tipHidden by rememberSaveable { mutableStateOf(false) }
     FullHeightColumn {
         HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
         DiscoveryStatusRow(
@@ -305,15 +332,15 @@ private fun NoDeviceHome(
         }
         // With findings, the deep-sleep tip goes (« Your Wi-Fi looks fine » carries its advice); the Miracast notice
         // stays, after them.
-        val tip = findings.isEmpty() || miracastOff != null
-        AnimatedVisibility(tip && !tipHidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        val shown = if (miracastOff != null) !noticeHidden else findings.isEmpty() && !tipHidden
+        AnimatedVisibility(shown, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             TintedBanner(
                 icon = if (miracastOff != null) Sym.Info else Sym.Lightbulb,
                 title = S(if (miracastOff != null) R.string.home_miracast_off_title else R.string.home_tip_title),
                 body = miracastOff ?: S(R.string.home_tip_deep_sleep),
                 tint = cs.primary,
                 modifier = Modifier.padding(start = 16.dp, top = if (findings.isNotEmpty()) 8.dp else 0.dp, end = 16.dp),
-                onDismiss = { tipHidden = true },
+                onDismiss = if (miracastOff != null) onHideNotice else onHideTip,
                 dismissLabel = S(R.string.home_tip_dismiss),
                 action = if (miracastOff != null) miracastAllow(wifiDirect, onAllowNearby) else null,
             )
@@ -335,6 +362,7 @@ private fun NetworkFindings(findings: List<Finding>, ssid: String?) {
             S(R.string.home_check_vpn_action),
             onClick = { context.openSettings(Settings.ACTION_VPN_SETTINGS) },
             modifier = Modifier.offset(x = (-12).dp),
+            color = warning,
             icon = Sym.OpenInNew,
         )
     }

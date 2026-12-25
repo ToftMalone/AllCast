@@ -599,11 +599,12 @@ internal class LiveScreen(
         "timestampInfo" to listOf("SubSu", "BePxT", "AfPxT", "BefEn", "EmEnc").map { mapOf("name" to it) },
     )
 
+    /** The screen stream's `dataPort`; null when the answer has none, or one no connection can have. */
     private fun dataPort(d: Map<String, Any?>?): Int? {
-        val streams = d?.get("streams") as? List<*> ?: return (d?.get("dataPort") as? Number)?.toInt()?.takeIf { it > 0 }
+        val streams = d?.get("streams") as? List<*> ?: return (d?.get("dataPort") as? Number)?.toInt()?.takeIf { it in 1..65535 }
         val maps = streams.filterIsInstance<Map<*, *>>()
         val screen = maps.firstOrNull { (it["type"] as? Number)?.toInt() == SCREEN_STREAM } ?: maps.firstOrNull()
-        return (screen?.get("dataPort") as? Number)?.toInt()?.takeIf { it > 0 }
+        return (screen?.get("dataPort") as? Number)?.toInt()?.takeIf { it in 1..65535 }
     }
 
     private fun seconds(ms: Long) = "%.1f".format(Locale.ROOT, ms / 1000.0)

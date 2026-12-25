@@ -127,7 +127,9 @@ sealed interface UpdateState {
 
     /** The APK is downloaded; Android must be allowed to install apps from this one. */
     data class NeedsPermission(val info: UpdateInfo) : UpdateState
-    data class Installing(val info: UpdateInfo) : UpdateState
+
+    /** Handed to Android's installer. [confirm]: the window where the user confirms, once Android asked for it. */
+    data class Installing(val info: UpdateInfo, val confirm: Intent? = null) : UpdateState
     data class Failed(val message: String, val info: UpdateInfo? = null) : UpdateState
 }
 
@@ -352,7 +354,20 @@ open class AppUpdater(
         }
     }
 
+    /** The APK downloaded and not handed to the installer yet. */
     private var pending: Pair<File, UpdateInfo>? = null
+
+    /** The installer's session not finished yet: the status of any other (abandoned, an earlier try) is ignored. */
+    @Volatile private var session: Int? = null
+
+    /** Leaves nothing behind: the downloaded APK is deleted, the installer's session abandoned. */
+    private fun discard() {
+        pending = null
+        runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+        val id = session ?: return
+        session = null
+        runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+    }
 
     /** What the downloaded [apk] is ([apkMayUpdate]): this app, newer, from the same signer. */
     @Suppress("DEPRECATION")
@@ -399,24 +414,55 @@ open class AppUpdater(
                     setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
                 val id = installer.createSession(params)
-                installer.openSession(id).use { session ->
+                session = id
+                installer.openSession(id).use { s ->
                     file.inputStream().use { input ->
-                        session.openWrite("update.apk", 0, file.length()).use { out ->
-                            input.copyTo(out); session.fsync(out)
+                        s.openWrite("update.apk", 0, file.length()).use { out ->
+                            input.copyTo(out); s.fsync(out)
                         }
                     }
+                    // The session has its own copy, and « Réessayer » downloads the APK anew.
+                    pending = null
+                    file.delete()
                     val intent = Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName)
                     val pi = PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-                    session.commit(pi.intentSender)
+                    s.commit(pi.intentSender)
                 }
             }
+        } catch (e: CancellationException) {
+            // The app was left for good meanwhile: not a failure, and no banner waits for the next time.
+            dismiss()
+            throw e
         } catch (e: Exception) {
+            discard()
             _state.value = UpdateState.Failed(S(R.string.update_install_failed, failure("install", e)), info)
         }
     }
 
-    internal fun onInstallStatus(status: Int, message: String?) {
-        val info = pending?.second
+    /**
+     * Android asks the user to confirm the install of session [id] in its window [confirm]: opened at once, and kept
+     * for the banner, since Android does not open it while Allcast is in the background (and says nothing of it).
+     */
+    internal fun onConfirmationNeeded(id: Int, confirm: Intent) {
+        val s = _state.value
+        if (id != session || s !is UpdateState.Installing) return
+        _state.value = s.copy(confirm = confirm)
+        openConfirmation()
+    }
+
+    /** « Ouvrir la fenêtre »: Android's confirmation again. */
+    fun openConfirmation() {
+        val confirm = (_state.value as? UpdateState.Installing)?.confirm ?: return
+        runCatching { context.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    /** How the install of session [id] ended. */
+    internal fun onInstallStatus(id: Int, status: Int, message: String?) {
+        val s = _state.value
+        // The session abandoned with « Plus tard » says it was aborted: nobody waits for it any more.
+        if (id != session || s !is UpdateState.Installing) return
+        session = null
+        val info = s.info
         _state.value = when (status) {
             PackageInstaller.STATUS_SUCCESS -> UpdateState.Idle
             PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateState.Failed(S(R.string.update_install_cancelled), info)
@@ -443,12 +489,16 @@ open class AppUpdater(
     }
 
     /**
-     * « Fermer » on a failure, « Plus tard » on « Autoriser l’installation »: the banner goes. The update is offered
-     * again at the next launch or the next manual check.
+     * « Fermer » on a failure, « Plus tard » on « Autoriser l’installation » or while Android waits for the
+     * confirmation: the banner goes, with the downloaded APK and the install under way. The update is offered again at
+     * the next launch or the next manual check.
      */
     fun dismiss() {
         val s = _state.value
-        if (s is UpdateState.Failed || s is UpdateState.UpToDate || s is UpdateState.NeedsPermission) _state.value = UpdateState.Idle
+        if (s is UpdateState.Failed || s is UpdateState.UpToDate || s is UpdateState.NeedsPermission || s is UpdateState.Installing) {
+            _state.value = UpdateState.Idle
+            discard()
+        }
     }
 
     /** « Annuler » while the APK downloads: the download stops and its file is deleted. */
@@ -476,12 +526,13 @@ class InstallResultReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val app = context.applicationContext as? com.allcast.AllcastApplication ?: return
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-            confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            confirm?.let { app.updater.onConfirmationNeeded(session, it) }
             return
         }
-        app.updater.onInstallStatus(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+        app.updater.onInstallStatus(session, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
     }
 }

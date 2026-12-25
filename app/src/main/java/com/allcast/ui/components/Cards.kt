@@ -118,8 +118,9 @@ fun HeroCard(
 }
 
 /**
- * Banner tinted at 12 % (`TintedBanner` / `TipCard` / `InfoNote`): r24, padding 12/4/12/16, icon 22 in [tint], title
- * RF 14/20 600, body RF 13/18, optional 36 dp dismiss button (All Radio Tools' AdviceCard).
+ * Banner tinted at 12 % (`TintedBanner` / `TipCard` / `InfoNote`): r24, padding 12/16 (4 at the end beside the dismiss
+ * button), icon 22 in [tint], title RF 14/20 600, body RF 13/18, optional 36 dp dismiss button (All Radio Tools'
+ * AdviceCard).
  */
 @Composable
 fun TintedBanner(
@@ -139,7 +140,7 @@ fun TintedBanner(
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(tint.copy(alpha = 0.12f))
-            .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
+            .padding(start = 16.dp, top = 12.dp, end = if (onDismiss != null) 4.dp else 16.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {

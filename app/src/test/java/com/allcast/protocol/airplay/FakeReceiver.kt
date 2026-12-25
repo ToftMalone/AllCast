@@ -41,6 +41,13 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     /** The next this many pair-verify M1 are answered by closing the connection (a TV still busy with a session). */
     @Volatile var resetVerifies = 0
     /**
+     * The next this many pair-verify M1 are answered with [refusedVerifyStatus] and, unless 0, the TLV error
+     * [refusedVerifyError], as a busy TV may.
+     */
+    @Volatile var refusedVerifies = 0
+    @Volatile var refusedVerifyStatus = 503
+    @Volatile var refusedVerifyError = 0
+    /**
      * The next this many pair-setup messages in state [resetSetupState] (1: M1, before the code is tried; 3: M3, the
      * SRP proof made with the code) are answered by closing the connection.
      */
@@ -65,6 +72,10 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var unhandledOnPlay = false
     /** The position the play queue reports (`playbackInfo`, `setRate`); null: none (a queue that only loads). */
     @Volatile var queuePosition: Double? = 7.0
+    /** Reports [stopped] for the queue's `stop`: at once (before `/play` is answered), and again a moment after it. */
+    @Volatile var reportsQueueStop = false
+    /** The play queue's `playbackState` once it stopped, whoever asked for it. */
+    val stopped: Map<String, Any?> = mapOf("type" to "playbackState", "name" to "stopped", "params" to mapOf("playbackState" to "stopped"))
     /** The status `/play` gets (a TV without `/play` says 404). */
     @Volatile var playStatus = 200
     /** Status of a screen-mirroring session's control SETUP (455: wants the media-first order; 403: refused). */
@@ -161,6 +172,13 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
     @Volatile var resetOnScreenSetup = false
     /** The screen stream's SETUP names a data port nothing listens on. */
     @Volatile var screenDataPortClosed = false
+    /** The data port the screen stream's SETUP names instead of a real one (0: a real one). */
+    @Volatile var screenDataPort = 0
+    /** The event port the session's SETUP names instead of a real one (0: a real one). */
+    @Volatile var eventPort = 0
+    /** The screen stream's SETUP closes the event connection (the TV drops the whole session), then answers 503. */
+    @Volatile var closeEventsOnScreenSetup = false
+    @Volatile private var eventSocket: Socket? = null
 
     private fun serve(s: Socket) {
         val stream = MessageStream(s.getInputStream(), s.getOutputStream())
@@ -196,6 +214,12 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                             Triple(200, out, "application/octet-stream")
                         }
                     }
+                    req.uri == "/pair-verify" && refusedVerifies > 0 -> {
+                        refusedVerifies--
+                        val error = refusedVerifyError
+                        val out = if (error == 0) ByteArray(0) else Tlv8.encode(Tlv8.STATE to Tlv8.byte(2), Tlv8.ERROR to Tlv8.byte(error))
+                        Triple(refusedVerifyStatus, out, "application/octet-stream")
+                    }
                     req.uri == "/pair-verify" -> {
                         val out = acc.pairVerify(req.body)
                         encryptAfter = acc.consumeEstablished()
@@ -214,6 +238,11 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                         if (unhandledLateOnPlay) queueUnhandled?.let { events.execute { Thread.sleep(100) }; sendEvent(it) }
                         if (unhandledOnPlay) url?.let { events.execute { Thread.sleep(200) }; sendEvent(unhandledUrlRequest(it, id = 2)) }
                         else if (fetchOnPlay) fetchPlayUrl(req.body)
+                        if (reportsQueueStop) {
+                            Thread.sleep(200) // The report of the queue's stop gets there first.
+                            events.execute { Thread.sleep(300) }
+                            sendEvent(stopped)
+                        }
                         Triple(200, ByteArray(0), null)
                     }
                     req.uri.startsWith("/rate") -> { rate = req.uri.substringAfter("value=").toDouble(); Triple(200, ByteArray(0), null) }
@@ -272,8 +301,14 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                 110 -> {
                     if (screenSetupDelayMs > 0) Thread.sleep(screenSetupDelayMs)
                     if (resetOnScreenSetup) { reset(); throw IOException("reset by the test") }
+                    if (closeEventsOnScreenSetup) {
+                        eventSocket?.close()
+                        Thread.sleep(300)
+                        return Triple(503, ByteArray(0), null)
+                    }
                     if (screenSetupStatus != 200) return Triple(screenSetupStatus, ByteArray(0), null)
-                    val port = if (screenDataPortClosed) ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+                    val port = if (screenDataPort != 0) screenDataPort
+                    else if (screenDataPortClosed) ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
                     else screen((desc["streamConnectionID"] as Number).toLong())
                     mapOf("streams" to listOf(mapOf("type" to 110L, "dataPort" to port.toLong())))
                 }
@@ -298,10 +333,12 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
             val c = runCatching { es.accept() }.getOrNull() ?: return@thread
             sockets += c
             es.close()
+            eventSocket = c
             eventStream = MessageStream(c.getInputStream(), c.getOutputStream()).also { it.cipher = HapCipher.eventsAccessory(shared) }
         }
         val timingPort = if (mirror) timing((body["timingPort"] as? Number)?.toInt() ?: 0) else 0
-        val answer = mapOf("eventPort" to es.localPort.toLong(), "timingPort" to timingPort.toLong()) +
+        val announced = if (eventPort != 0) eventPort.also { es.close() } else es.localPort
+        val answer = mapOf("eventPort" to announced.toLong(), "timingPort" to timingPort.toLong()) +
             (controlInfo?.takeIf { mirror && body["combinedGetInfoWithControlSetup"] == true }?.let { mapOf("info" to it) } ?: emptyMap())
         return Triple(200, Plist.encodeBinary(answer), ControlChannel.BPLIST)
     }
@@ -564,6 +601,7 @@ class FakeReceiver(val acc: FakeAccessory = FakeAccessory()) : Closeable {
                     put("duration", 120.0)
                 },
             )
+            "stop" -> if (reportsQueueStop) sendEvent(stopped)
         }
         return Triple(200, ByteArray(0), null)
     }

@@ -22,6 +22,7 @@ import com.allcast.cast.CastResult
 import com.allcast.cast.ProjectionGrant
 import com.allcast.data.Quality
 import com.allcast.model.ScreenSource
+import com.allcast.session.Awake
 import com.allcast.session.CastNotifications
 import com.allcast.session.MirrorNotice
 import kotlinx.coroutines.CancellationException
@@ -32,7 +33,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -45,7 +48,7 @@ import kotlinx.coroutines.launch
  * - [startMedia]: the photos and videos chosen in Allcast ([MediaCapture]), with no projection: `connectedDevice` only,
  *   the screen left free to go off;
  * - keeps the screen on (the « Écran toujours allumé » setting), else the processor, and the Wi-Fi awake (low
- *   latency, and high performance before Android 14);
+ *   latency, and high performance before Android 14), until the TV is lost for good;
  * - shows the ongoing notification, whose Pause, Arrêter and Se reconnecter drive the session through the controller;
  * - [stop]: a capture ends; the service, with the volume given back, once it runs no other capture.
  *
@@ -57,11 +60,13 @@ class MirrorService : Service() {
     private var capture: RunningCapture? = null
     /** The session's notification as last posted. */
     private var shown: Notification? = null
+    /** What [wake] keeps awake now ([stayAwake]). */
+    private var awake = Awake.Nothing
+    // All held while the session sends; let go once the TV is lost and the attempts to reach it are over ([follow]).
     private var wake: PowerManager.WakeLock? = null
     private var lowLatency: WifiManager.WifiLock? = null
-    /** Held while the session sends; let go once the TV is lost and the attempts to reach it are over. */
     private var highPerf: WifiManager.WifiLock? = null
-    private var wifiJob: Job? = null
+    private var locksJob: Job? = null
     private var notifJob: Job? = null
     private var volumeJob: Job? = null
     /** The phone's volume keys on the TV while the cast carries its sound ([TvVolumeKeys]). */
@@ -155,7 +160,7 @@ class MirrorService : Service() {
         // Another app starting to play takes the keys' priority: they come back to the TV's session.
         c.onSoundStart = { scope.launch { keys.reassert() } }
         locks(req.keepScreenOn)
-        follow()
+        follow(media = req.grant == null)
         followVolume()
         if (!req.result.complete(CastResult.Ok(c))) {
             // Given up while the capture started.
@@ -201,19 +206,28 @@ class MirrorService : Service() {
         return c
     }
 
-    private fun locks(keepScreenOn: Boolean) {
+    /** Keeps [what] awake: its wake lock is taken before the one held until now is let go. */
+    @Suppress("DEPRECATION")
+    private fun stayAwake(what: Awake) {
+        if (what == awake) return
+        val old = wake
         val pm = getSystemService(PowerManager::class.java)
+        awake = what
         wake = runCatching {
-            if (keepScreenOn) {
+            when (what) {
+                Awake.Nothing -> null
                 // A dim wake lock is the only way a service keeps the screen on (the capture stops when the screen locks).
-                @Suppress("DEPRECATION")
-                pm?.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "allcast:mirror")
-            } else {
+                Awake.Screen -> pm?.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "allcast:mirror")
                 // The screen may go off: the processor still runs the session (the sound, the TV's link, the attempts
                 // to reach a lost TV), capped like the screen's lock.
-                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "allcast:mirror:cpu")
+                Awake.Processor -> pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "allcast:mirror:cpu")
             }?.apply { setReferenceCounted(false); acquire(MAX_WAKE_MS) }
         }.onFailure { Log.w(TAG, "wake lock", it) }.getOrNull()
+        old?.let { runCatching { if (it.isHeld) it.release() } }
+    }
+
+    private fun locks(keepScreenOn: Boolean) {
+        stayAwake(if (keepScreenOn) Awake.Screen else Awake.Processor)
         val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
         lowLatency = runCatching {
             wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "allcast:mirror:low-latency").apply { setReferenceCounted(false); acquire() }
@@ -229,10 +243,12 @@ class MirrorService : Service() {
 
     /**
      * Keeps the notification in step with the session: posted when what it shows changes (MirrorNotice), its running
-     * time being the notification's own chronometer. The Wi-Fi high-performance lock is let go while the TV is lost
-     * for good (no attempt running), and taken again once the user reconnects.
+     * time being the notification's own chronometer. The locks follow the session too: all let go while the TV is lost
+     * for good (no attempt running), and taken again once the user reconnects; the screen's becomes the processor's, or
+     * the reverse, when « Écran toujours allumé » changes. [media]: photos and videos, which go on with the screen off
+     * whatever that setting says.
      */
-    private fun follow() {
+    private fun follow(media: Boolean) {
         notifJob?.cancel()
         notifJob = scope.launch {
             val nm = getSystemService(android.app.NotificationManager::class.java)
@@ -246,14 +262,17 @@ class MirrorService : Service() {
                 nm?.notify(CastNotifications.ID_MIRROR, note)
             }
         }
-        wifiJob?.cancel()
-        wifiJob = scope.launch {
-            app.cast.session.map { MirrorNotice.wifiHighPerf(it) }.distinctUntilChanged().collect { on ->
+        locksJob?.cancel()
+        locksJob = scope.launch {
+            val keepScreenOn = if (media) flowOf(false) else app.settings.settings.map { it.keepScreenOn }
+            combine(app.cast.session, keepScreenOn) { s, on -> MirrorNotice.awake(s, on) }.distinctUntilChanged().collect { what ->
+                stayAwake(what)
                 // Every Wi-Fi lock: the low-latency one keeps the radio as busy as the high-performance one did.
-                val held = listOfNotNull(lowLatency, highPerf)
-                if (held.isEmpty()) return@collect
-                held.forEach { lock -> runCatching { if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release() } }
-                Log.i(TAG, "Wi-Fi locks ${if (on) "held" else "let go (TV lost)"}")
+                val on = what != Awake.Nothing
+                listOfNotNull(lowLatency, highPerf).forEach { lock ->
+                    runCatching { if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release() }
+                }
+                Log.i(TAG, "kept awake: $what; Wi-Fi locks ${if (on) "held" else "let go (TV lost)"}")
             }
         }
     }
@@ -265,8 +284,7 @@ class MirrorService : Service() {
     }
 
     private fun releaseLocks() {
-        wake?.let { if (it.isHeld) it.release() }
-        wake = null
+        stayAwake(Awake.Nothing)
         listOfNotNull(lowLatency, highPerf).forEach { runCatching { if (it.isHeld) it.release() } }
         lowLatency = null
         highPerf = null
@@ -274,7 +292,7 @@ class MirrorService : Service() {
 
     private fun shutdown() {
         notifJob?.cancel()
-        wifiJob?.cancel()
+        locksJob?.cancel()
         volumeJob?.cancel()
         keys.release()
         capture?.close()
@@ -292,6 +310,9 @@ class MirrorService : Service() {
      * the system ends the process next.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The consent (or the sound's permission) being asked went with the task: nobody answers it any more, and the
+        // next opening would ask it again by itself. First, while the service is in the foreground.
+        app.cast.onConsent(null)
         if (capture == null && pending == null) {
             shutdown()
             PhoneSilencer.restoreNow()
@@ -301,7 +322,7 @@ class MirrorService : Service() {
 
     override fun onDestroy() {
         notifJob?.cancel()
-        wifiJob?.cancel()
+        locksJob?.cancel()
         volumeJob?.cancel()
         keys.release()
         capture?.close()

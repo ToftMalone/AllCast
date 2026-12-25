@@ -27,6 +27,7 @@ import com.allcast.model.VideoCodec
 import com.allcast.stream.Aac
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -40,8 +41,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * A connection to one Cast receiver with Google's mirroring receiver running (Cast Streaming).
  *
- * Link: Lost when the TLS channel drops or the heartbeat stops (or, while mirroring, the receiver's RTCP stops);
- * Closed when the receiver ends the app (its own remote, another sender's app) or closes our virtual connection.
+ * Link: Lost when the TLS channel drops or the heartbeat stops (or, while mirroring, the receiver's RTCP stops or its
+ * UDP port stays closed); Closed when the receiver ends the app (its own remote, another sender's app) or closes our
+ * virtual connection.
  */
 class GoogleCastConnection internal constructor(
     private val channel: CastChannel,
@@ -342,6 +344,7 @@ class GoogleCastConnection internal constructor(
                 it.sampleRate == audioOffer.timebase && it.channels == audioOffer.channels
         }?.let { Aac.parseConfig(it.config!!) }
 
+        var made: MirrorSession? = null
         val session = try {
             withContext(Dispatchers.IO) {
                 val socket = MirrorSession.openSocket(
@@ -363,7 +366,9 @@ class GoogleCastConnection internal constructor(
                 ) else null
                 // A share of what the capture's quality sends, not a figure: the first loss report lowers what is really
                 // sent, a calm link brings it back to the quality's own and no further, and a quality or heat change
-                // mid-session keeps the share (ScreenCapture.setBitrateShare).
+                // mid-session keeps the share (ScreenCapture.setBitrateShare). The capture survives a reconnection: back
+                // to all of it here, where the new stream's control starts, or the share of the lost link would stay.
+                source.setBitrateShare(1.0)
                 val rate = RateControl(source::setBitrateShare)
                 videoDelayMs = SoundSync.videoDelayMs(syncOffsetMs)
                 val sync = SoundSync.plan(syncOffsetMs, videoDelayMs)
@@ -375,11 +380,17 @@ class GoogleCastConnection internal constructor(
                     onBitrateHint = rate::onLoss,
                     videoDelayUs = sync.videoDelayMs * 1000L,
                 ).also {
+                    made = it
                     it.setAudioDelayUs(sync.audioDelayMs * 1000L)
                     it.start()
                 }
             }
+        } catch (e: CancellationException) {
+            // Cancelled while the session started: withContext drops it, and nobody else would close it.
+            made?.close()
+            throw e
         } catch (e: Exception) {
+            made?.close()
             return Attempt.Failed(CastError.Unreachable("UDP: ${e.message}"))
         }
         mirror = session

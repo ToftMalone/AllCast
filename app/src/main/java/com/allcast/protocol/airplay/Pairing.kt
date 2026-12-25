@@ -66,6 +66,17 @@ sealed class PairingException(message: String) : Exception(message) {
     class Protocol(detail: String) : PairingException(detail)
     /** The receiver answered the HTTP request itself with an error status (470: pairing needed, 404…). */
     class Status(val status: Int) : PairingException("status $status")
+
+    /**
+     * The receiver only says « later »: busy (HTTP 453 or 503, TLV error busy), an HTTP timeout (408) or a TLV back-off.
+     * Nothing about the pairing itself, which may still stand.
+     */
+    val temporary: Boolean
+        get() = when (this) {
+            is Refused -> code == Tlv8.ERROR_BACK_OFF || code == Tlv8.ERROR_BUSY
+            is Status -> status == 408 || status == 453 || status == 503
+            else -> false
+        }
 }
 
 /** Sends one pairing request (`POST <path>`, TLV8 body, `X-Apple-HKP: <hkp>`) and returns the response. */

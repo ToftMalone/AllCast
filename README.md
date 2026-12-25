@@ -2,9 +2,9 @@
 
 **Your phone's screen on the TV, in two taps.**
 
-Allcast finds the TVs and boxes on your Wi-Fi and sends them your phone's screen: the whole screen or a single app. A
-photo or a video goes to the TV the same way, on the mirrored screen. You pick a TV: Allcast knows what each device understands (Google Cast,
-AirPlay, Miracast) and picks the best way by itself, and you can still choose another of that TV's protocols.
+Allcast finds the TVs and boxes on your Wi-Fi and sends them what you choose: your phone's whole screen, a single app,
+or photos and videos picked in Allcast's own gallery. You pick a TV: Allcast knows what each device understands (Google
+Cast, AirPlay, Miracast) and picks the best way by itself, and you can still choose another of that TV's protocols.
 
 > 🇫🇷 [Version française](README.fr.md)
 >
@@ -45,14 +45,17 @@ what really works.
 | 23 | The screens shown on the TV during a pause move (at the owner's request): the shape behind the icon turns and breathes, large dark shapes drift behind the text, and a light line under « Paused », one of nine, changes every 20 s; still again after 10 minutes (2 when the phone is locked), never moving when the phone is too hot | ✅ built and tested on the computer; to check on the TVs |
 | 24 | A light line under « Allcast » on the home screen, one of 24 drawn at each launch, as in All Radio Tools (at the owner's request), instead of the same greeting every time | ✅ built and tested on the computer; not released yet |
 | 25 | Photos without grain on the TV (at the owner's request): the photo is averaged down to the TV's size instead of keeping one pixel out of several, and gets more bitrate, sent at once; the technical log says what was sent | ✅ built and measured on the computer; to check on the phone and the TVs; not released yet |
+| 26 | Full pass over the app (at the owner's request): about 40 faults found, checked and fixed. Among them: the picture stayed in low quality after a Google Cast reconnection, AirPlay's delayed stream could stop as it started, a private app's second screen could show on the TV, nothing was sent while the phone's screen stayed still, the phone's screen stayed on all night for a TV turned off, the AirPlay code page was lost from the notification, an update could stay stuck on "Installing" | ✅ built and tested on the computer; to check on the phone and the TVs; not released yet |
 
 DLNA/UPnP (former step 5) and the web-browser receiver (former step 7) were built, then removed at the owner's
-request: Allcast keeps Google Cast, AirPlay and Miracast. Media casting (the Media tab with the phone's photos,
-videos and music, and the remote player) was removed too, at the owner's request: Allcast casts the screen only, and
-no longer asks for access to your photos and videos.
+request: Allcast keeps Google Cast, AirPlay and Miracast. The former media casting (the Media tab with the phone's
+photos, videos and music, and the remote player) was removed too, at the owner's request. « Photos and videos » came
+back differently (step 20): the phone draws the photo or video you choose and sends it like the screen. Access to your
+photos and videos is asked only when you open that gallery, and only what you choose there goes to the TV.
 
-Today the app finds the screens around it and mirrors the phone's screen to them. It keeps no device in memory: no
-saved devices, no history, no user-set priority. The protocol picked for a TV is kept only while it is selected.
+Today the app finds the screens around it and mirrors the phone's screen to them, or shows them the photos and videos
+you choose (Miracast, through Android's own cast panel, takes the screen only). It keeps no device in memory: no saved
+devices, no history, no user-set priority. The protocol picked for a TV is kept only while it is selected.
 
 ---
 

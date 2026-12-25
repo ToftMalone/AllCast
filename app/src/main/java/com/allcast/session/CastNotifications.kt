@@ -218,6 +218,9 @@ object CastNotifications {
     }.getOrNull()
 }
 
+/** What a cast keeps awake on the phone ([MirrorNotice.awake]). */
+enum class Awake { Nothing, Processor, Screen }
+
 /**
  * What the mirroring notification shows of a session, and nothing else: the service posts it again only when this
  * changes (a pause, a loss, the attempts to reconnect starting or ending, the TV's name), not when the figures or the
@@ -269,9 +272,17 @@ data class MirrorNotice(
             sessions.filterNotNull().map { of(it, name(it)) }.distinctUntilChanged()
 
         /**
-         * Whether the Wi-Fi high-performance lock is worth holding for [session]: not once the reconnection attempts
-         * after a loss are over (nothing is encoded or sent until the user reconnects).
+         * Whether [session] sends, or is about to (null: it is being connected): not once the reconnection attempts
+         * after a loss are over (nothing is encoded or sent until the user reconnects). The phone and its Wi-Fi are then
+         * left free to sleep.
          */
-        fun wifiHighPerf(session: ScreenSession?): Boolean = !(session?.status == SessionStatus.Lost && session.retry == 0)
+        fun sending(session: ScreenSession?): Boolean = !(session?.status == SessionStatus.Lost && session.retry == 0)
+
+        /** What [session] keeps awake while it sends: the screen when [keepScreenOn], else the processor only. */
+        fun awake(session: ScreenSession?, keepScreenOn: Boolean): Awake = when {
+            !sending(session) -> Awake.Nothing
+            keepScreenOn -> Awake.Screen
+            else -> Awake.Processor
+        }
     }
 }

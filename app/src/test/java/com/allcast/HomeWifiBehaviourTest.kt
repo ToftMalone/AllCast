@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.discovery.MulticastCheck
+import com.allcast.discovery.WifiDirectAccess
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.DeviceKind
@@ -119,6 +120,40 @@ class HomeWifiBehaviourTest {
         start(emptyList(), nothing.copy(multicast = MulticastCheck.Heard))
         compose.onNodeWithText("Votre Wi-Fi semble en ordre").assertExists()
         compose.onNodeWithText("Astuce").assertDoesNotExist()
+    }
+
+    /** The search run again passes by the list, then finds nothing again: the tip closed does not come back. */
+    @Test fun aTipClosedStaysClosedAfterANewSearch() {
+        val vm = start(emptyList(), nothing)
+        compose.onNodeWithContentDescription("Masquer ce conseil").performScrollTo().performClick()
+        advance(1000)
+        compose.onNodeWithText("Astuce").assertDoesNotExist()
+        compose.onNodeWithText("Relancer la recherche").performScrollTo().performClick()
+        advance(1000)
+        compose.onNodeWithText("Aucun appareil trouvé").assertDoesNotExist()
+        vm.seedDevices(emptyList(), nothing)
+        advance(1000)
+        compose.onNodeWithText("Aucun appareil trouvé").assertExists()
+        compose.onNodeWithText("Astuce").assertDoesNotExist()
+    }
+
+    /** The Miracast notice is one, whichever state shows it: closed with devices listed, it stays closed without any. */
+    @Test fun theMiracastNoticeClosedInOneStateIsClosedInTheOther() {
+        val title = "Écrans Miracast non cherchés"
+        val off = nothing.copy(wifiDirect = WifiDirectAccess.NeedsNearbyPermission)
+        val tv = Device("c:1", "TV du salon", DeviceKind.Tv, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.20", 8009, setOf(Capability.Mirror))))
+        val vm = start(listOf(tv), off)
+        compose.onNodeWithText(title).assertExists()
+        compose.onNodeWithContentDescription("Masquer ce conseil").performScrollTo().performClick()
+        advance(1000)
+        vm.seedDevices(emptyList(), off)
+        advance(1000)
+        compose.onNodeWithText("Aucun appareil trouvé").assertExists()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        // The other advice of that state has its own cross.
+        vm.seedDevices(emptyList(), nothing)
+        advance(1000)
+        compose.onNodeWithText("Astuce").assertExists()
     }
 
     @Test fun nothingMeasuredKeepsTheTip() {

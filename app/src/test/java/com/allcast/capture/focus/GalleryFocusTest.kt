@@ -55,7 +55,8 @@ class GalleryFocusTest {
         assertEquals(setOf("org.example.gallery", "org.example.viewer"), GalleryApps.handlers(context.packageManager))
     }
 
-    private fun ev(pkg: String, type: AppEvent.Type, at: Long, cls: String = "$pkg.Main") = AppEvent(pkg, cls, type, at)
+    private fun ev(pkg: String, type: AppEvent.Type, at: Long, cls: String = "$pkg.Main", instance: Int = 0) =
+        AppEvent(pkg, cls, type, at, instance)
 
     /** A tracker over [events] (filtered by time as Android's query is), at [now]'s time. */
     private class World(val now: LongArray = longArrayOf(10_000_000L)) {
@@ -132,6 +133,108 @@ class GalleryFocusTest {
         w.events += ev("a", AppEvent.Type.Paused, 10_000_110L, "a.Detail")
         w.events += ev("b", AppEvent.Type.Resumed, 10_000_120L)
         w.events += ev("a", AppEvent.Type.Stopped, 10_000_130L, "a.Detail")
+        assertEquals(Focus("b", setOf("b")), w.tracker.poll())
+    }
+
+    @Test fun theLateStopOfTheInstanceBeforeLeavesTheOneInFrontInSight() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.tracker.poll()
+        // A second screen of the same activity class: the first one stops once the second is resumed.
+        w.at(10_000_100L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_010L)
+        w.events += ev("a", AppEvent.Type.Resumed, 10_000_020L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        w.at(10_000_700L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_600L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        assertEquals(10_000_020L, w.tracker.visibleSince("a"))
+        // The same events read again (2 s of overlap).
+        w.at(10_000_800L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        // Back to the first one: the second one's STOPPED is as late.
+        w.at(10_001_000L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_000_910L)
+        w.events += ev("a", AppEvent.Type.Resumed, 10_000_920L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_950L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        // Then the app leaves: its own PAUSED and STOPPED.
+        w.at(10_001_200L)
+        w.events += ev("a", AppEvent.Type.Paused, 10_001_110L)
+        w.events += ev("b", AppEvent.Type.Resumed, 10_001_120L)
+        assertEquals(Focus("b", setOf("a", "b")), w.tracker.poll())
+        w.at(10_001_300L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_001_210L)
+        assertEquals(Focus("b", setOf("b")), w.tracker.poll())
+        w.at(10_001_400L)
+        assertEquals(Focus("b", setOf("b")), w.tracker.poll())
+    }
+
+    @Test fun theFirstLookSeesTheSecondInstanceToo() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_990_000L)
+        w.events += ev("a", AppEvent.Type.Paused, 9_995_000L)
+        w.events += ev("a", AppEvent.Type.Resumed, 9_995_010L)
+        w.events += ev("a", AppEvent.Type.Stopped, 9_995_500L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+    }
+
+    /** A look at the recent apps, then much later the app dies in front: a STOPPED alone, which must count. */
+    @Test fun anAppThatDiesInFrontLeavesTheScreen() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.events += ev("a", AppEvent.Type.Paused, 9_999_500L)
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_900L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        w.at(10_060_000L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_059_000L)
+        w.events += ev("home", AppEvent.Type.Resumed, 10_059_100L)
+        assertEquals(Focus("home", setOf("home")), w.tracker.poll())
+    }
+
+    /** Only one STOPPED is owed for each screen covered. */
+    @Test fun aSecondLateStopCounts() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.events += ev("a", AppEvent.Type.Paused, 9_999_100L)
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_110L)
+        w.events += ev("a", AppEvent.Type.Stopped, 9_999_700L)
+        assertEquals(Focus("a", setOf("a")), w.tracker.poll())
+        w.at(10_001_000L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_900L)
+        assertEquals(emptySet<String>(), w.tracker.poll().visible)
+    }
+
+    /** Where Android names the instances: also under another app's dialog, which pauses the second screen. */
+    @Test fun namedInstancesAreToldApart() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L, instance = 1)
+        w.events += ev("a", AppEvent.Type.Paused, 9_999_100L, instance = 1)
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_110L, instance = 2)
+        w.events += ev("a", AppEvent.Type.Paused, 9_999_200L, instance = 2)
+        w.events += ev("dialog", AppEvent.Type.Resumed, 9_999_210L, instance = 3)
+        w.events += ev("a", AppEvent.Type.Stopped, 9_999_700L, instance = 1)
+        assertEquals(Focus("dialog", setOf("a", "dialog")), w.tracker.poll())
+        w.at(10_001_000L)
+        w.events += ev("dialog", AppEvent.Type.Stopped, 10_000_500L, instance = 3)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_600L, instance = 2)
+        assertEquals(emptySet<String>(), w.tracker.poll().visible)
+    }
+
+    @Test fun aStopWithoutAPauseTakesTheActivityOutOfSight() {
+        val w = World()
+        w.events += ev("a", AppEvent.Type.Resumed, 9_999_000L)
+        w.tracker.poll()
+        // Up to Android 15, an activity that stops at once reports no PAUSED.
+        w.at(10_000_100L)
+        w.events += ev("b", AppEvent.Type.Resumed, 10_000_010L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_020L)
+        assertEquals(Focus("b", setOf("b")), w.tracker.poll())
+        // Seen again after its stop: a new start, not a second instance.
+        w.at(10_000_300L)
+        w.events += ev("a", AppEvent.Type.Resumed, 10_000_210L)
+        w.events += ev("b", AppEvent.Type.Resumed, 10_000_220L)
+        w.events += ev("a", AppEvent.Type.Stopped, 10_000_230L)
         assertEquals(Focus("b", setOf("b")), w.tracker.poll())
     }
 

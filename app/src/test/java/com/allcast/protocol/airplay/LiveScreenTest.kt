@@ -349,6 +349,31 @@ class LiveScreenTest {
         }
     }
 
+    /**
+     * A port no connection can have in the receiver's answers counts as none: without a screen `dataPort`, the HLS
+     * stream next (here without Wi-Fi to serve it); without an `eventPort` (in the first stream's answer, media first),
+     * the live screen goes on.
+     */
+    @Test fun portsOutOfRangeCountAsNone() = runBlocking {
+        val r = receiver()
+        r.screenDataPort = 70_000
+        val c = ctx()
+        val conn = (connect(device(r, withCast = true), c) as CastResult.Ok).value as AirPlayConnection
+        val result = conn.startMirroring(source())
+        assertTrue(result.toString(), (result as CastResult.Err).error is CastError.NoWifi)
+        assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Failed live screen: ") && it.contains("no dataPort") })
+        conn.close()
+
+        val r2 = receiver()
+        r2.mirrorSetupStatus = 455
+        r2.eventPort = 70_000
+        val conn2 = (connect(device(r2), ctx()) as CastResult.Ok).value as AirPlayConnection
+        conn2.liveProofMs = 500
+        val result2 = conn2.startMirroring(source())
+        assertTrue(result2.toString(), result2 is CastResult.Ok)
+        conn2.close()
+    }
+
     /** A receiver that refuses the control SETUP outright (403) is remembered, as one that refuses the screen stream. */
     @Test fun refusedControlSetupIsRemembered() = runBlocking {
         val r = receiver()

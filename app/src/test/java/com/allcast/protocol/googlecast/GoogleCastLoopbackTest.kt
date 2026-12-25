@@ -44,12 +44,16 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -67,11 +71,13 @@ class GoogleCastLoopbackTest {
     private val fastTiming = GoogleCastProtocol.Timing(
         channel = CastChannel.Timing(pingIntervalMs = 100, lostAfterMs = 600, requestTimeoutMs = 2_000),
         availabilityTimeoutMs = 300, launchTimeoutMs = 2_000, authorizationTimeoutMs = 6_000, answerTimeoutMs = 2_000, firstFrameTimeoutMs = 3_000,
-        rtcpTimeoutMs = 2_000,
+        rtcpTimeoutMs = 2_000, cancelledLaunchMs = 1_500,
     )
-    private val protocol = GoogleCastProtocol(
+    private val protocol = protocol(fastTiming)
+
+    private fun protocol(timing: GoogleCastProtocol.Timing) = GoogleCastProtocol(
         opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
-        timing = fastTiming,
+        timing = timing,
         onReceiverStatus = { id, st -> statuses += id to st },
     )
 
@@ -92,9 +98,9 @@ class GoogleCastLoopbackTest {
         endpoints = listOf(Endpoint(Protocol.GoogleCast, "127.0.0.1", port, setOf(Capability.Mirror), attributes = mapOf("castId" to "abc"))),
     )
 
-    private suspend fun connect(ctx: Ctx = Ctx()): CastConnection {
+    private suspend fun connect(ctx: Ctx = Ctx(), with: GoogleCastProtocol = protocol): CastConnection {
         val d = device(receiver.listen())
-        val r = protocol.connect(d, d.endpoints[0], ctx)
+        val r = with.connect(d, d.endpoints[0], ctx)
         assertTrue("connect: $r", r is CastResult.Ok)
         return (r as CastResult.Ok).value
     }
@@ -281,6 +287,60 @@ class GoogleCastLoopbackTest {
         c.close()
     }
 
+    // « Annuler » while the TV launches the app.
+
+    /** Connects and cancels once the receiver got LAUNCH ([then]: right after); how long the cancelled connect took to end (ms). */
+    private suspend fun cancelDuringLaunch(then: (launch: JsonObject) -> Unit = {}): Long {
+        val d = device(receiver.listen())
+        val call = scope.async { protocol.connect(d, d.endpoints[0], Ctx()) }
+        val launch = receiver.next { parseJsonObject(it.payloadUtf8)?.str("type") == "LAUNCH" }
+        assertNotNull(launch)
+        val from = System.nanoTime()
+        call.cancel()
+        then(parseJsonObject(launch!!.payloadUtf8)!!)
+        call.join()
+        return (System.nanoTime() - from) / 1_000_000
+    }
+
+    /** The app comes up after the user gave up: it is stopped, not left on the TV with nobody behind it. */
+    @Test fun aCancelledLaunchIsStoppedOnceTheAppComesUp() = runBlocking {
+        receiver.launchDelayMs = 400
+        cancelDuringLaunch()
+        assertEquals(listOf("session-1"), sent("STOP").map { it.str("sessionId") })
+        assertEquals(emptyList<Any>(), receiver.receiverStatus().obj("status")!!.objects("applications"))
+    }
+
+    /** The mirroring app ran before LAUNCH (another sender's), which joined it: not Allcast's to stop, nor to wait for. */
+    @Test fun aCancelledLaunchThatJoinedARunningSessionLeavesIt() = runBlocking {
+        receiver.otherApp = CastApps.MIRRORING to "Chrome Mirroring"
+        receiver.ignoreLaunch = true
+        val ms = cancelDuringLaunch { launch -> receiver.send("receiver-0", "sender-0", Ns.RECEIVER, receiver.receiverStatus(launch.int("requestId"))) }
+        assertTrue("$ms ms", ms < fastTiming.cancelledLaunchMs)
+        assertEquals(emptyList<Any>(), sent("STOP"))
+    }
+
+    @Test fun aCancelledLaunchNeverAnsweredIsWaitedForBriefly() = runBlocking {
+        receiver.ignoreLaunch = true
+        val ms = cancelDuringLaunch()
+        assertTrue("$ms ms", ms in fastTiming.cancelledLaunchMs - 100..fastTiming.cancelledLaunchMs + 1_500)
+        assertEquals(emptyList<Any>(), sent("STOP"))
+    }
+
+    /** Started again at once: the new LAUNCH waits for the cancelled one's STOP, which would end the app it joins. */
+    @Test fun aNewLaunchWaitsUntilTheCancelledOneIsStopped() = runBlocking {
+        receiver.launchDelayMs = 700
+        FakeCastReceiver().use { second ->
+            val d = device(second.listen())
+            var stoppedFirst = false
+            cancelDuringLaunch {
+                scope.launch { protocol.connect(d, d.endpoints[0], Ctx()) }
+                assertNotNull(second.next(5_000) { parseJsonObject(it.payloadUtf8)?.str("type") == "LAUNCH" })
+                stoppedFirst = sent("STOP").isNotEmpty()
+            }
+            assertTrue(stoppedFirst)
+        }
+    }
+
     @Test fun launchErrorMapping() {
         fun e(type: String?, reason: String?, ext: String? = null, err: String? = null) =
             GoogleCastProtocol.launchError(type, reason, ext, err, "0F5096E8")
@@ -327,7 +387,13 @@ class GoogleCastLoopbackTest {
 
     @Test fun theReceiverEndingTheAppClosesTheLink() = runBlocking {
         val c = connect()
-        // Another sender (or the TV's remote) stops the app: RECEIVER_STATUS without our session.
+        anotherAppRuns()
+        withTimeout(2_000) { c.link.first { it == LinkState.Closed } }
+        c.close()
+    }
+
+    /** Another sender (or the TV's remote) stops the app: RECEIVER_STATUS without our session. */
+    private fun anotherAppRuns() {
         receiver.otherApp = "233637DE" to "YouTube"
         receiver.send("receiver-0", "*", Ns.RECEIVER, receiver.receiverStatus(0).let { m ->
             @Suppress("UNCHECKED_CAST")
@@ -335,8 +401,6 @@ class GoogleCastLoopbackTest {
             status["applications"] = listOf(mapOf("appId" to "233637DE", "sessionId" to "other", "transportId" to "other"))
             m + ("status" to status)
         })
-        withTimeout(2_000) { c.link.first { it == LinkState.Closed } }
-        c.close()
     }
 
     // Mirroring.
@@ -410,7 +474,9 @@ class GoogleCastLoopbackTest {
         }
 
         override fun requestKeyFrame() { keyRequests.incrementAndGet(); wantKey = true }
-        override fun setBitrateShare(share: Double) { shares += share }
+        /** Called with each share, on the caller's thread. */
+        @Volatile var onShare: (Double) -> Unit = {}
+        override fun setBitrateShare(share: Double) { shares += share; onShare(share) }
         val healths = CopyOnWriteArrayList<LinkHealth>()
         override fun reportLinkHealth(health: LinkHealth) { healths += health }
         fun stop() { running.set(false) }
@@ -723,6 +789,108 @@ class GoogleCastLoopbackTest {
             assertEquals(CastResult.Done, c.startMirroring(source))
             val st = withTimeout(5_000) { c.link.first { it is LinkState.Lost } }
             assertTrue((st as LinkState.Lost).error is CastError.LinkLost)
+            c.close()
+        } finally {
+            source.stop()
+            udp.close()
+        }
+    }
+
+    /**
+     * The TV's remote quits the mirroring app: its UDP port closes (every packet comes back « port unreachable ») a
+     * moment before the receiver says so. The cast ends, rather than being lost, relaunched over what the user just
+     * opened, and held against HEVC.
+     */
+    @Test fun aPortClosedJustBeforeTheReceiverSaysTheAppEndedClosesTheLink() = runBlocking {
+        receiver.answerResult = { o -> receiver.answerPreferring(o, "hevc", "h264") }
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        val source = FakeSource(ceiling = hd60, sends = hd60, hevcCeiling = hd60)
+        try {
+            val c = connect(with = protocol(fastTiming.copy(rtcpTimeoutMs = 15_000)))
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            assertEquals(VideoCodec.Hevc, source.request!!.videoCodec)
+            udp.close()
+            delay(300)
+            assertEquals(LinkState.Connected, c.link.value)
+            anotherAppRuns()
+            assertEquals(LinkState.Closed, withTimeout(2_000) { c.link.first { it != LinkState.Connected } })
+            assertEquals(null, HevcMemory.receiverFailure("127.0.0.1"))
+            c.close()
+        } finally {
+            source.stop()
+            udp.close()
+        }
+    }
+
+    /** The port closed and nothing said on the channel (the app crashed): lost, long before the RTCP timeout. */
+    @Test fun aPortThatStaysClosedLosesTheLink() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        val source = FakeSource()
+        try {
+            val c = connect(with = protocol(fastTiming.copy(rtcpTimeoutMs = 15_000)))
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            udp.close()
+            val st = withTimeout(8_000) { c.link.first { it != LinkState.Connected } }
+            val e = (st as LinkState.Lost).error
+            assertTrue("$e", e is CastError.LinkLost && e.detail!!.contains("port has been closed"))
+            c.close()
+        } finally {
+            source.stop()
+            udp.close()
+        }
+    }
+
+    /**
+     * The capture outlives a lost link, with the share of the bitrate congestion control had left it: the next stream,
+     * whose control starts from all of it, gives it back.
+     */
+    @Test fun aReconnectionGivesTheCaptureItsWholeBitrateBack() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        val source = FakeSource()
+        try {
+            val c = connect()
+            assertEquals(CastResult.Done, c.startMirroring(source))
+            assertEquals(listOf(1.0), source.shares)
+            val videoSsrc = videoStreams(receiver.offer!!).first().long("ssrc")!!
+            // A Receiver Report that lost 80/256 (31 %) of the pictures.
+            val rr = ArrayList<Int>().apply {
+                addAll(listOf(0x81, 201, 0, 7))
+                for (x in listOf(videoSsrc + 1, videoSsrc)) for (sh in listOf(24, 16, 8, 0)) add(((x ushr sh) and 0xFF).toInt())
+                addAll(listOf(80, 0, 0, 9, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+            }
+            waitFor(what = "a packet of the stream") { udp.sender != null }
+            udp.reply(ByteArray(rr.size) { rr[it].toByte() })
+            waitFor(what = "a lower share") { source.shares.last() < 1.0 }
+            c.close()
+
+            val c2 = connect()
+            assertEquals(CastResult.Done, c2.startMirroring(source))
+            assertEquals(1.0, source.shares.last(), 0.0)
+            c2.close()
+        } finally {
+            source.stop()
+            udp.close()
+        }
+    }
+
+    /** Cancelled at the very moment the stream's session starts: it is closed, and the cancellation is not a failure. */
+    @Test fun aSessionStartedAsTheCallIsCancelledIsClosed() = runBlocking {
+        val udp = UdpReceiver { receiver.offer }
+        receiver.udpPort = udp.socket.localPort
+        val source = FakeSource()
+        try {
+            val c = connect()
+            var result: CastResult<Unit>? = null
+            val call = scope.launch(start = CoroutineStart.LAZY) { result = c.startMirroring(source) }
+            // The share is set while the session is being made, just before it starts.
+            source.onShare = { call.cancel() }
+            withTimeout(5_000) { call.join() }
+            assertEquals(listOf(1.0), source.shares)
+            assertEquals(null, result)
+            assertEquals("readers of the capture", 0, source.bus.subscriberCount)
             c.close()
         } finally {
             source.stop()

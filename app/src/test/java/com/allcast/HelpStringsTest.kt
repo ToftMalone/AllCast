@@ -61,7 +61,7 @@ class HelpStringsTest {
             "help_locked_1" to listOf("castflow_source_media"),
             "help_single_app_2" to listOf("castflow_source_app", "castflow_source_media", "tvcard_paused_title"),
             "help_locked_2_new" to listOf("settings_awake"),
-            "help_slow_1" to listOf("settings_quality_smooth", "settings_quality_high", "settings_quality_max", "settings_quality_auto"),
+            "help_slow_1" to listOf("settings_quality_smooth", "settings_quality_high", "settings_quality_max", "settings_quality_auto", "castflow_source_media"),
             "help_no_sound_1" to listOf("settings_sound"),
             "help_lost_1" to listOf("session_reconnect"),
             "help_private_apps_1" to listOf("cast_private_hidden"),

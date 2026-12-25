@@ -88,7 +88,7 @@ class AccessibilityTest {
 
     @Test fun aProtocolPickedByTheUserIsSaidSo() {
         session(ProtocolOrigin.Picked, Protocol.AirPlay)
-        compose.onNodeWithText("Choisi par vous sur la carte de l’appareil.").assertExists()
+        compose.onNodeWithText("Choisi par vous sur la page de l’appareil.").assertExists()
         compose.onNodeWithText("Recommandé par Allcast : c’est le plus fluide pour cet appareil.").assertDoesNotExist()
     }
 

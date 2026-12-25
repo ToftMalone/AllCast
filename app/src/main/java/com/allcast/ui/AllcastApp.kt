@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import com.allcast.MainViewModel
 import com.allcast.NavState
 import com.allcast.Page
@@ -91,6 +93,7 @@ import com.allcast.ui.device.nameInSentence
 import com.allcast.ui.device.shortName
 import com.allcast.ui.device.DeviceScreenTab
 import com.allcast.ui.device.PinScreen
+import com.allcast.session.MirrorNotice
 import com.allcast.ui.media.GalleryScreen
 import com.allcast.ui.session.SessionScreen
 import com.allcast.ui.home.HomeScreen
@@ -162,8 +165,9 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 } else {
                     MainShell(vm)
                 }
-                com.allcast.ui.update.UpdateBanner(vm.updater, Modifier.align(Alignment.TopCenter))
-                if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater)
+                // In the view model's scope: a recreated activity (dark mode, rotation) does not cut an update short.
+                com.allcast.ui.update.UpdateBanner(vm.updater, vm.viewModelScope, Modifier.align(Alignment.TopCenter))
+                if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater, vm.viewModelScope)
                 val nav = vm.nav.collectAsStateWithLifecycle().value
                 vm.devices.collectAsStateWithLifecycle().value
                 val dock = settings.onboardingDone && dockVisible(nav)
@@ -191,9 +195,9 @@ private fun MainShell(vm: MainViewModel) {
     val cardBounds = remember { mutableStateMapOf<String, Rect>() }
     val pageOpen = nav.page != Page.Home
 
-    // Keeps the phone awake while its screen is cast (Réglages › Écran toujours allumé). Photos and videos go on with
-    // the phone locked: nothing to keep on for them.
-    val keepAwake = AllcastTheme.settings.keepScreenOn && session?.isMedia == false
+    // Keeps the phone awake while its screen is cast (Réglages › Écran toujours allumé), not once the TV is lost for
+    // good. Photos and videos go on with the phone locked: nothing to keep on for them.
+    val keepAwake = AllcastTheme.settings.keepScreenOn && session?.isMedia == false && MirrorNotice.sending(session)
     val view = LocalView.current
     DisposableEffect(keepAwake) {
         view.keepScreenOn = keepAwake
@@ -290,7 +294,21 @@ private fun MainShell(vm: MainViewModel) {
                             }
                             .background(lerp(startBg, cs.surface, p)),
                     ) {
-                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = contentAlpha.value }) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = contentAlpha.value }
+                                // The page takes no touches while it is barely seen (opening or closing): the second tap
+                                // of a double tap on a card would press what is under the finger on the page.
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (contentAlpha.value < 0.5f) event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                },
+                        ) {
                             PageHost(vm, s.page)
                         }
                     }

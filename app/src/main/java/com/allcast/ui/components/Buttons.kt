@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,7 +46,8 @@ enum class PillSize(val height: Dp, val padding: Dp, val icon: Dp) {
  * Filled pill button (`PrimaryPillButton` / `AccentButton` / `CtaPill`): primary colours on app screens, the protocol
  * accent on device screens. [icon] leads (filled), [trailingIcon] follows the label (onboarding: 22 dp, outlined). No
  * haptic of its own, as in All Radio Tools: the start actions add their confirm. A label too long for the largest text
- * sizes may take [maxLines] lines: the button grows instead of cutting it.
+ * sizes may take [maxLines] lines: the button grows instead of cutting it. A single word cannot: in a row, less
+ * [padding] at its sides leaves it more room.
  */
 @Composable
 fun PillButton(
@@ -62,6 +62,7 @@ fun PillButton(
     size: PillSize = PillSize.Large,
     enabled: Boolean = true,
     maxLines: Int = 1,
+    padding: Dp = size.padding,
 ) {
     val shape = RoundedCornerShape(size.height / 2)
     Row(
@@ -70,7 +71,7 @@ fun PillButton(
             .clip(shape)
             .background(if (enabled) bg else cs.onSurface.copy(alpha = 0.12f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = size.padding, vertical = if (maxLines == 1) 0.dp else 8.dp),
+            .padding(horizontal = padding, vertical = if (maxLines == 1) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -88,7 +89,7 @@ fun PillButton(
 
 /**
  * Outlined pill (`AccentOutlinedButton`): 1 dp inset stroke in `outline` (or [stroke]), transparent, content in [fg]
- * (the accent, or the hero's on-container for `OnContainerOutlinedButton`).
+ * (the accent, or the hero's on-container for `OnContainerOutlinedButton`). [maxLines] and [padding] as in [PillButton].
  */
 @Composable
 fun OutlinedPillButton(
@@ -100,15 +101,17 @@ fun OutlinedPillButton(
     fg: Color = AllcastTheme.accent.accent,
     stroke: Color = cs.outline,
     size: PillSize = PillSize.Large,
+    maxLines: Int = 1,
+    padding: Dp = size.padding,
 ) {
     val shape = RoundedCornerShape(size.height / 2)
     Row(
         modifier
-            .height(size.height)
+            .heightIn(min = size.height, max = if (maxLines == 1) size.height else Dp.Unspecified)
             .clip(shape)
             .border(1.dp, stroke, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = size.padding),
+            .padding(horizontal = padding, vertical = if (maxLines == 1) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -116,7 +119,8 @@ fun OutlinedPillButton(
         Text(
             text,
             style = if (size == PillSize.Large) Txt.buttonLarge else Txt.buttonMedium,
-            color = fg, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            color = fg, maxLines = maxLines, softWrap = maxLines > 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }

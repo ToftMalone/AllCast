@@ -40,9 +40,9 @@ import java.util.Locale
  *   bound to that network ([LanSockets]); a new network starts a new search from nothing; what it makes of the
  *   Miracast TVs it finds on the LAN (Roku, Fire TV, LG, Panasonic) goes to the technical journal;
  * - with Wi-Fi Direct allowed and no cast running: a Wi-Fi Direct scan window ([WifiDirectScanner]) at each start
- *   and refresh, then every [P2P_RESCAN_MS] (a Miracast receiver such as the Xbox's Wireless Display app advertises
- *   only while it is open: one opened after the first window is found by the next), each scan written to the
- *   technical journal ([WifiDirectJournal]).
+ *   and refresh and soon after a cast ends ([AFTER_CAST_MS]), then every [P2P_RESCAN_MS] (a Miracast receiver such as
+ *   the Xbox's Wireless Display app advertises only while it is open: one opened after the first window is found by
+ *   the next), each scan written to the technical journal ([WifiDirectJournal]).
  * Nothing is kept: nothing is ever written to storage. When the app comes back to the foreground on the same network,
  * the devices of the last run stay listed (in memory) until the new run finds them again or its live window ends, so
  * that the page of a running cast never goes blank while the network answers again.
@@ -52,6 +52,8 @@ class DeviceDiscovery(
     context: Context,
     /** The technical journal (CastController's), where the Wi-Fi Direct scans are written; null: none. */
     private val journal: () -> com.allcast.cast.CastJournal? = { null },
+    /** Opens discovery's sockets on a Wi-Fi network, given its link (the tests: a fake). Blocking, on an IO thread. */
+    private val openLan: (Network, LinkProperties?, LanSink) -> LanLink? = ::openLanSockets,
 ) : Discovery {
     private val app = context.applicationContext
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
@@ -205,7 +207,14 @@ class DeviceDiscovery(
     override fun setCasting(casting: Boolean) {
         if (this.casting == casting) return
         this.casting = casting
-        if (casting) p2p.stop()
+        if (casting) {
+            p2p.stop()
+        } else if (started) {
+            // A long cast outlives the Wi-Fi Direct peers (DiscoveryEngine): look for them again without waiting for
+            // the next periodic scan.
+            main.removeCallbacks(rescan)
+            main.postDelayed(rescan, AFTER_CAST_MS)
+        }
     }
 
     private fun checkPermissions() {
@@ -322,6 +331,9 @@ class DeviceDiscovery(
         selectNetwork()
         val ssid = (caps?.transportInfo as? WifiInfo)?.ssid?.let(::cleanSsid)
         platform.update { it.copy(ssid = ssid, wifiConnected = network != null) }
+        // Its link comes in the same burst (onAvailable, onCapabilitiesChanged, onLinkPropertiesChanged): a search
+        // without it could not tell a return to the same network by its gateway, and would forget the devices.
+        if (network != null && link == null) return
         if (searchKey() != searched) restartLan()
     }
 
@@ -342,15 +354,7 @@ class DeviceDiscovery(
             resuming = false
             lastGateway = gateway
         }
-        val open: ((LanSink) -> LanLink?)? = if (n == null) null else { sink ->
-            val http = LanHttp(open = { url -> n.openConnection(url, Proxy.NO_PROXY) })
-            LanSockets.open(
-                lp?.interfaceName, bind = { socket -> n.bindSocket(socket) }, http = http, sink = sink,
-                tcp = { n.socketFactory.createSocket() },
-                // The Wi-Fi network's on-link prefixes: mDNS is read only from its own link (RFC 6762 §11).
-                linkAddresses = lp?.linkAddresses.orEmpty().map { it.address to it.prefixLength },
-            )
-        }
+        val open: ((LanSink) -> LanLink?)? = if (n == null) null else { sink -> openLan(n, lp, sink) }
         runner.start(s, gateway, carry, open)
         lastPeers.values.groupBy({ it.second }, { it.first }).forEach { (at, peers) -> runner.onMiracastPeers(peers, at) }
     }
@@ -374,6 +378,11 @@ class DeviceDiscovery(
         const val TAG = "AllcastDiscovery"
         /** Interval between two Wi-Fi Direct scans (each a 15 s window) while the app is in the foreground. */
         const val P2P_RESCAN_MS = 60_000L
+        /**
+         * From a cast's end to the Wi-Fi Direct scan: not at once, as a cast that starts (or moves to another TV) may
+         * be said ended for an instant, and a scan takes the radio off the Wi-Fi channel.
+         */
+        const val AFTER_CAST_MS = 2_000L
         /** How long a Wi-Fi Direct peer is kept to hand to a new run (DiscoveryEngine drops it sooner). */
         const val PEERS_KEPT_MS = 600_000L
 
@@ -384,3 +393,12 @@ class DeviceDiscovery(
         }
     }
 }
+
+/** Discovery's sockets ([LanSockets]) bound to the Wi-Fi network [n], whose link is [lp]. */
+private fun openLanSockets(n: Network, lp: LinkProperties?, sink: LanSink): LanLink = LanSockets.open(
+    lp?.interfaceName, bind = { socket -> n.bindSocket(socket) }, sink = sink,
+    http = LanHttp(open = { url -> n.openConnection(url, Proxy.NO_PROXY) }),
+    tcp = { n.socketFactory.createSocket() },
+    // The Wi-Fi network's on-link prefixes: mDNS is read only from its own link (RFC 6762 §11).
+    linkAddresses = lp?.linkAddresses.orEmpty().map { it.address to it.prefixLength },
+)

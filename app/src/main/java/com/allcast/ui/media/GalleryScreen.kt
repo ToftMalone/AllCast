@@ -35,7 +35,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -171,6 +171,7 @@ private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
                 AccessStep.Refused -> StateBox { AccessState(true, access.ask) }
                 AccessStep.Open -> when {
                     !gallery.loaded -> StateBox { CircularSpinner(32.dp, AllcastTheme.accent.accent) }
+                    gallery.items.isEmpty() -> NothingToShow(accessLimit(gallery), access.ask)
                     else -> MediaGrid(
                         gallery.items, accessLimit(gallery), media, asked, delayed, lost, session.status == SessionStatus.Paused, follow,
                         // Android's settings when it no longer asks; else its dialog, which offers to pick more.
@@ -277,6 +278,18 @@ private fun AccessState(refused: Boolean, onAsk: () -> Unit) {
     )
 }
 
+/** Nothing to choose from: the centred state, under what Allcast may not see when Android limits it. */
+@Composable
+private fun NothingToShow(limit: AccessLimit?, onAccess: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        // Where the grid has it.
+        if (limit != null) Box(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)) { AccessLine(limit, onAccess) }
+        Box(Modifier.weight(1f)) {
+            StateBox { EmptyState(Sym.PhotoLibrary, S(R.string.media_empty_title), S(R.string.media_only_phone)) }
+        }
+    }
+}
+
 /** A move of « Précédent » or « Suivant » to [item]: each one is new, even to the same item. */
 private class Follow(val item: MediaItem)
 
@@ -318,12 +331,14 @@ private fun MediaGrid(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(
+            itemsIndexed(
                 entries,
-                key = { it.key },
-                span = { GridItemSpan(if (it is GalleryEntry.Tile) 1 else maxLineSpan) },
-                contentType = { it::class },
-            ) { e ->
+                // The first keeps one key, whatever it is: the grid holds its place by the key of the first one in
+                // sight, so at its top it stays there, and a new day's section shows instead of coming in above it.
+                key = { i, e -> if (i == 0) "top" else e.key },
+                span = { _, e -> GridItemSpan(if (e is GalleryEntry.Tile) 1 else maxLineSpan) },
+                contentType = { _, e -> e::class },
+            ) { _, e ->
                 when (e) {
                     is GalleryEntry.Access -> AccessLine(e.limit, onAccess)
                     is GalleryEntry.Header -> SectionHeader(
@@ -334,19 +349,11 @@ private fun MediaGrid(
                         trailing = { Text(P(R.plurals.media_count_items, e.count, e.count), style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1) },
                     )
                     is GalleryEntry.Tile -> MediaTile(e.item, words, media.stateOf(e.item, delayed, lost, paused), enabled = !lost) { onShow(e.item) }
-                    GalleryEntry.OnlyPhone -> Box(Modifier.fillMaxWidth()) {
-                        if (items.isEmpty()) EmptyState(
-                            icon = Sym.PhotoLibrary,
-                            title = S(R.string.media_empty_title),
-                            body = S(R.string.media_only_phone),
-                            modifier = Modifier.padding(top = 24.dp),
-                        )
-                        else Text(
-                            S(R.string.media_only_phone),
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                            style = Txt.supporting, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-                        )
-                    }
+                    GalleryEntry.OnlyPhone -> Text(
+                        S(R.string.media_only_phone),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                        style = Txt.supporting, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+                    )
                 }
             }
         }

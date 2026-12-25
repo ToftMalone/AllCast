@@ -31,10 +31,11 @@
     <string name="update_open_setting">Ouvrir le réglage</string>
     <string name="update_installing">Installation de la version %1$s</string>
     <string name="update_confirm_in_android">Confirmez dans la fenêtre d’Android si elle le demande.</string>
+    <string name="update_open_window">Ouvrir la fenêtre</string>
     <string name="update_retry">Réessayer</string>
     <!-- La notification de la recherche en arrière-plan. -->
     <string name="update_notif_channel">Mises à jour</string>
     <string name="update_notif_channel_desc">Prévient quand une nouvelle version d’Allcast est sortie.</string>
     <string name="update_notif_title">Allcast %1$s est disponible</string>
-    <string name="update_notif_text">Appuyez pour voir les nouveautés et l’installer</string>
+    <string name="update_notif_text">Touchez pour voir les nouveautés et l’installer</string>
 </resources>

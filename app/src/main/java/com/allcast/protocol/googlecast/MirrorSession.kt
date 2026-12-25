@@ -10,6 +10,7 @@ import com.allcast.stream.Aac
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.PortUnreachableException
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -46,7 +47,7 @@ class MirrorSession(
     /** AAC config of the audio track (ADTS headers are added to each frame); null when audio is not sent. */
     private val aacConfig: Aac.Config?,
     private val requestKeyFrame: () -> Unit,
-    /** Called once when the receiver stops answering (no RTCP for [rtcpTimeoutUs]). */
+    /** Called once when the receiver stops answering (no RTCP for [rtcpTimeoutUs], its port closed for [REFUSED_US]). */
     private val onLost: (String) -> Unit,
     private val nowUs: () -> Long = { System.nanoTime() / 1000 },
     private val rtcpTimeoutUs: Long = 15_000_000,
@@ -308,16 +309,26 @@ class MirrorSession(
     private fun rtcpLoop() {
         val buf = ByteArray(2048)
         runCatching { socket.soTimeout = 250 }
+        var refusedSinceUs: Long? = null
         while (running.get()) {
             val packet = DatagramPacket(buf, buf.size)
             try {
                 socket.receive(packet)
             } catch (_: SocketTimeoutException) {
                 continue
+            } catch (_: PortUnreachableException) {
+                // The receiver's port is closed, and this answers one packet sent. A TV that quits the mirroring app
+                // closes the port first and says so on the channel right after: that word ends the cast, not this.
+                val now = nowUs()
+                val since = refusedSinceUs ?: now.also { refusedSinceUs = it }
+                if (now - since < REFUSED_US) continue
+                if (running.get()) reportLost("UDP socket: the receiver's port has been closed for ${(now - since) / 1000} ms")
+                return
             } catch (e: Exception) {
                 if (running.get()) reportLost("UDP socket: ${e.message}")
                 return
             }
+            refusedSinceUs = null
             onRtcp(buf.copyOf(packet.length))
         }
     }
@@ -495,6 +506,11 @@ class MirrorSession(
         const val SR_INTERVAL_US = 500_000L
         /** How long the journal waits for the receiver to acknowledge the TV card's key frame. */
         const val PAUSE_DEADLINE_US = 1_500_000L
+        /**
+         * The receiver's port refusing packets for this long, with no RTCP meanwhile, loses the link: past the time its
+         * channel needs to say that the app was closed (the cast ends then, rather than reconnecting).
+         */
+        const val REFUSED_US = 2_000_000L
         /** The clock thread's shortest sleep (a kickstart already due is sent on the next turn). */
         const val MIN_CLOCK_SLEEP_US = 2_000L
         /** A sound frame stamped more than 1/50 s before the last one sent (the sound moved sooner) is skipped. */

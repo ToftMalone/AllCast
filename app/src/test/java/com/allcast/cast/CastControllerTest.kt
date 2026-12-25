@@ -27,9 +27,11 @@ import com.allcast.stream.MuxFixtures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -38,6 +40,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -466,6 +469,69 @@ class CastControllerTest {
         w.done()
     }
 
+    /** A TV that starts Google's receiver: a connection cut short stops it, [undo], before it ends. */
+    private fun launching(undo: suspend () -> Unit): suspend (CastContext) -> CastResult<CastConnection> = {
+        try { awaitCancellation() } finally { withContext(NonCancellable) { undo() } }
+    }
+
+    @Test fun aCancelledConnectionIsUndoneOnTheTvBeforeANewCast() = runTest {
+        var undone = false
+        val proto = FakeProtocol(behaviour = launching { delay(2_000); undone = true })
+        val w = World(this, proto)
+        w.mirror()
+        w.cast.cancelConnect()
+        runCurrent()
+        // At once for the user and the phone, while the TV is still told.
+        assertNull(w.cast.connect.value)
+        assertTrue(CastController.Event.LeaveCastFlow in w.events)
+        assertTrue(w.host.captures.single().closed)
+        assertFalse(undone)
+        // Cast again at once: the consent is asked, but the late stop must not reach the new session's receiver.
+        proto.behaviour = { CastResult.Ok(FakeConnection()) }
+        w.mirror()
+        advanceTimeBy(1_999)
+        runCurrent()
+        assertEquals(1, proto.connects)
+        advanceTimeBy(1)
+        advanceUntilIdle()
+        assertTrue(undone)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(2, proto.connects)
+        w.done()
+    }
+
+    @Test fun aCancelledConnectionThatHangsOnlyDelaysTheNextCastToThatTv() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val proto = FakeProtocol(behaviour = launching { gate.await() })
+        val w = World(this, proto)
+        w.mirror()
+        w.cast.cancelConnect()
+        runCurrent()
+        assertTrue(w.host.captures.single().closed)
+        proto.behaviour = { CastResult.Ok(FakeConnection()) }
+        w.mirror()
+        assertEquals(1, proto.connects)
+        advanceTimeBy(CastController.RELEASE_WAIT_MS + 1)
+        runCurrent()
+        assertEquals(2, proto.connects)
+        gate.complete(Unit)
+        w.done()
+    }
+
+    @Test fun aCancelledConnectionDoesNotDelayACastToAnotherTv() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val proto = FakeProtocol(behaviour = launching { gate.await() })
+        val w = World(this, proto)
+        w.mirror()
+        w.cast.cancelConnect()
+        runCurrent()
+        proto.behaviour = { CastResult.Ok(FakeConnection()) }
+        w.mirror(tv.copy(id = "tv-other"))
+        assertEquals(2, proto.connects)
+        gate.complete(Unit)
+        w.done()
+    }
+
     @Test fun failedConnectionSaysWhy() = runTest {
         val w = World(this, FakeProtocol(behaviour = { CastResult.Err(CastError.Unreachable("timeout")) }))
         w.mirror()
@@ -498,6 +564,24 @@ class CastControllerTest {
         w.conn().link.value = LinkState.Lost(CastError.LinkLost())
         runCurrent()
         assertEquals(SessionStatus.Lost, w.cast.session.value?.status)
+        w.done()
+    }
+
+    @Test fun aReconnectionInTheOtherModeSaysWhetherItIsDelayed() = runTest {
+        // AirPlay: live, back delayed (the TV refused the live screen this time), then live again.
+        val delayed = ArrayDeque(listOf(false, true, false))
+        val w = World(this, FakeProtocol(behaviour = {
+            CastResult.Ok(FakeConnection(ConnectionCapabilities(delayedMirror = delayed.removeFirst())))
+        }))
+        w.mirror()
+        assertEquals(false, w.cast.session.value?.delayed)
+        for (now in listOf(true, false)) {
+            w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+            assertEquals(now, w.cast.session.value?.delayed)
+        }
         w.done()
     }
 
@@ -1380,6 +1464,38 @@ class CastControllerTest {
         w.done()
     }
 
+    /** Allcast swiped away while the system's dialog shows (MirrorService.onTaskRemoved): nothing asks it again. */
+    @Test fun aConsentNobodyAnswersAnyMoreIsDropped() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val w = World(this, FakeProtocol(behaviour = { gate.await(); CastResult.Ok(FakeConnection()) }))
+        w.mirror()
+        // A cast that connects goes on.
+        w.cast.onConsent(null)
+        runCurrent()
+        assertNotNull(w.cast.connect.value)
+        assertEquals(0, w.host.stopped)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // So does one that runs, while a new one was asking.
+        assertTrue(w.cast.startMirroring(tv, ScreenSource.WholeScreen))
+        runCurrent()
+        assertTrue(w.cast.requests.value is CastController.Request.Consent)
+        w.cast.onConsent(null)
+        advanceUntilIdle()
+        assertNull(w.cast.requests.value)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(w.host.captures.single().closed)
+        // The sound's permission, asked during the cast.
+        w.host.audio = false
+        w.cast.setSoundOnTv(true)
+        assertEquals(CastController.Request.AudioPermission, w.cast.requests.value)
+        w.cast.onConsent(null)
+        assertNull(w.cast.requests.value)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
     @Test fun aTeardownThatHangsOnlyDelaysTheNextSession() = runTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         var n = 0
@@ -1703,7 +1819,36 @@ class CastControllerTest {
         w.host.phone.inCall.value = false
         runCurrent()
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        advanceTimeBy(CastController.CALL_END_GRACE_MS + 1)
         w.host.phone.inCall.value = true
+        runCurrent()
+        assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
+        w.done()
+    }
+
+    @Test fun resumingWhileItRingsHoldsThroughAModeThatFlickers() = runTest {
+        val w = World(this)
+        w.mirror()
+        advanceUntilIdle()
+        val capture = w.host.capture!!
+        val call = w.host.phone.inCall
+        call.value = true
+        runCurrent()
+        w.cast.togglePause()
+        runCurrent()
+        // Answered: the normal mode for a moment, then the call. The picture stays, as the user asked.
+        call.value = false
+        runCurrent()
+        advanceTimeBy(500)
+        call.value = true
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(listOf("pause", "resume"), capture.ops)
+        // The next call pauses it again.
+        call.value = false
+        advanceTimeBy(CastController.CALL_END_GRACE_MS + 1)
+        runCurrent()
+        call.value = true
         runCurrent()
         assertEquals(PauseReason.Call, w.cast.session.value?.pauseReason)
         w.done()
@@ -2162,6 +2307,31 @@ class CastControllerTest {
         w.done()
     }
 
+    /** Paused while the TV is lost: the capture gives no picture, so the card goes before the new link waits for one. */
+    @Test fun aPauseThatBeginsWhileLostHasItsCardBeforeTheNewLinkStarts() = runTest {
+        val (w, capture) = cardWorld(castLike)
+        w.proto!!.behaviour = {
+            CastResult.Ok(FakeConnection(castLike, onMirror = { capture.trace += "mirror" }).also { it.trace = capture.trace })
+        }
+        w.conn().link.value = LinkState.Lost(CastError.LinkLost())
+        runCurrent()
+        w.host.phone.inCall.value = true
+        runCurrent()
+        assertFalse(capture.trace.toString(), capture.trace.any { it.startsWith("card") })
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Paused, w.cast.session.value?.status)
+        val card = capture.trace.indexOfFirst { it.startsWith("card ") && it != "card null" }
+        assertTrue(capture.trace.toString(), card >= 0 && card < capture.trace.indexOf("mirror"))
+        assertTrue(capture.pausedNow)
+        // The call over, the screen is back.
+        w.host.phone.inCall.value = false
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertFalse(capture.pausedNow)
+        assertEquals("card null", capture.trace.last { it.startsWith("card") })
+        w.done()
+    }
+
     @Test fun anotherReasonChangesTheCard() = runTest {
         val (w, capture) = cardWorld(castLike)
         w.cast.togglePause()
@@ -2394,6 +2564,24 @@ class CastControllerTest {
             assertTrue(w.remote().heldNow)
             w.done()
         }
+    }
+
+    @Test fun playingWhileItRingsHoldsThroughAModeThatFlickers() = runTest {
+        val w = World(this)
+        w.media()
+        w.cast.showMedia(video)
+        val call = w.host.phone.inCall
+        call.value = true
+        runCurrent()
+        w.cast.toggleMediaPlay()
+        call.value = false
+        runCurrent()
+        advanceTimeBy(500)
+        call.value = true
+        runCurrent()
+        assertFalse(w.remote().heldNow)
+        assertFalse(w.cast.media.value!!.inCall)
+        w.done()
     }
 
     @Test fun aCallDoesNotLiftTheUsersPause() = runTest {

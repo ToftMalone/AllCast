@@ -31,9 +31,9 @@
     <string name="media_access_title">Autorisez l’accès à vos photos et vidéos</string>
     <string name="media_access_body">Allcast doit voir les photos et vidéos de ce téléphone pour que vous puissiez les choisir. Seule celle que vous touchez part sur la TV, par votre réseau local.</string>
     <string name="media_access_allow">Autoriser l’accès</string>
-    <string name="media_access_denied_body">Android ne le demande plus : autorisez « Photos et vidéos » pour Allcast dans les paramètres de l’appli.</string>
-    <string name="media_access_denied_body_storage">Android ne le demande plus : autorisez « Fichiers et contenus multimédias » pour Allcast dans les paramètres de l’appli.</string>
-    <string name="media_access_open_settings">Ouvrir les paramètres</string>
+    <string name="media_access_denied_body">Android ne le demande plus : autorisez « Photos et vidéos » pour Allcast dans les réglages d’Android.</string>
+    <string name="media_access_denied_body_storage">Android ne le demande plus : autorisez « Fichiers et contenus multimédias » pour Allcast dans les réglages d’Android.</string>
+    <string name="media_access_open_settings">Ouvrir les réglages</string>
     <string name="media_access_partial">Allcast ne voit que les photos et vidéos que vous avez choisies.</string>
     <string name="media_access_partial_change">En choisir d’autres</string>
     <string name="media_access_no_photos">Allcast ne peut pas voir vos photos.</string>
@@ -41,9 +41,8 @@
     <!-- La barre sous la galerie. -->
     <string name="media_bar_empty">Choisissez une photo ou une vidéo</string>
     <string name="media_bar_empty_sub">En attendant, la TV indique que vous choisissez</string>
-    <string name="media_bar_lost_over">La TV ne répond plus. Touchez « Réessayer ».</string>
+    <string name="media_bar_lost_over">La TV ne répond plus. Touchez « Se reconnecter ».</string>
     <string name="media_bar_call">En pause pendant l’appel</string>
-    <string name="media_retry">Réessayer</string>
     <string name="media_play">Lire</string>
     <string name="media_pause">Mettre la vidéo en pause</string>
     <string name="media_seek">Position de lecture</string>

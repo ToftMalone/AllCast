@@ -2,10 +2,10 @@
 
 **L’écran du téléphone sur la TV, en deux gestes.**
 
-Allcast trouve les TV et les box de votre Wi-Fi et leur envoie l’écran du téléphone : tout l’écran ou une seule
-appli. Une photo ou une vidéo passe sur la TV de la même façon, sur l’écran dupliqué. Vous choisissez une TV : Allcast sait ce que comprend
-chaque appareil (Google Cast, AirPlay, Miracast) et choisit seul le meilleur chemin, et vous pouvez quand même prendre un
-autre protocole de cette TV.
+Allcast trouve les TV et les box de votre Wi-Fi et leur envoie ce que vous choisissez : tout l’écran du téléphone, une
+seule appli, ou des photos et vidéos prises dans la galerie d’Allcast. Vous choisissez une TV : Allcast sait ce que
+comprend chaque appareil (Google Cast, AirPlay, Miracast) et choisit seul le meilleur chemin, et vous pouvez quand même
+prendre un autre protocole de cette TV.
 
 > 🇬🇧 [English version](README.md)
 >
@@ -46,14 +46,19 @@ Chaque étape ne livre que ce qui marche vraiment.
 | 23 | Les écrans affichés sur la TV pendant une pause bougent (à la demande du propriétaire) : la forme derrière l’icône tourne et respire, de grandes formes sombres dérivent derrière le texte, et une phrase légère sous « En pause », parmi neuf, change toutes les 20 s ; immobiles au bout de 10 minutes (2 quand le téléphone est verrouillé), et jamais animés quand le téléphone est trop chaud | ✅ construit et testé sur ordinateur ; à vérifier sur les TV |
 | 24 | Une phrase légère sous « Allcast » sur l’accueil, tirée au sort parmi 24 à chaque lancement, comme dans All Radio Tools (à la demande du propriétaire), à la place du même bonjour à chaque fois | ✅ construit et testé sur ordinateur ; pas encore publié |
 | 25 | Des photos sans grain sur la TV (à la demande du propriétaire) : la photo est réduite en faisant la moyenne de ses pixels au lieu d’en garder un sur plusieurs, et reçoit plus de débit, envoyé tout de suite ; le journal technique dit ce qui a été envoyé | ✅ construit et mesuré sur ordinateur ; à vérifier sur le téléphone et les TV ; pas encore publié |
+| 26 | Repasse complète de l’appli (à la demande du propriétaire) : une quarantaine de défauts trouvés, vérifiés et corrigés. Entre autres : l’image restait en basse qualité après une reconnexion Google Cast, le flux différé d’AirPlay pouvait s’arrêter dès son départ, le deuxième écran d’une appli privée pouvait apparaître sur la TV, plus rien n’était envoyé quand l’écran du téléphone ne bougeait pas, l’écran du téléphone restait allumé toute la nuit pour une TV éteinte, la page du code AirPlay se perdait depuis la notification, une mise à jour pouvait rester bloquée sur « Installation » | ✅ construit et testé sur ordinateur ; à vérifier sur le téléphone et les TV ; pas encore publié |
 
 DLNA/UPnP (ancienne étape 5) et le récepteur navigateur web (ancienne étape 7) ont été construits, puis retirés à la
-demande du propriétaire : Allcast garde Google Cast, AirPlay et Miracast. La diffusion de médias (l’onglet Médias
-avec les photos, vidéos et musiques du téléphone, et le lecteur à distance) a été retirée aussi, à la demande du
-propriétaire : Allcast diffuse seulement l’écran et ne demande plus l’accès à vos photos et vidéos.
+demande du propriétaire : Allcast garde Google Cast, AirPlay et Miracast. L’ancienne diffusion de médias (l’onglet
+Médias avec les photos, vidéos et musiques du téléphone, et le lecteur à distance) a été retirée aussi, à la demande du
+propriétaire. « Photos et vidéos » est revenu autrement (étape 20) : le téléphone dessine la photo ou la vidéo que vous
+choisissez et l’envoie comme l’écran. L’accès à vos photos et vidéos n’est demandé qu’à l’ouverture de cette galerie, et
+seul ce que vous y choisissez part sur la TV.
 
-Aujourd’hui, l’appli trouve les écrans autour d’elle et y duplique l’écran du téléphone. Elle ne garde aucun appareil
-en mémoire : pas d’appareils enregistrés, pas d’historique, pas de priorité à régler. Le protocole choisi pour une TV n’est gardé que tant qu’elle est sélectionnée.
+Aujourd’hui, l’appli trouve les écrans autour d’elle et y duplique l’écran du téléphone, ou y montre les photos et vidéos
+que vous choisissez (Miracast, qui passe par le panneau de diffusion d’Android, ne prend que l’écran). Elle ne garde aucun
+appareil en mémoire : pas d’appareils enregistrés, pas d’historique, pas de priorité à régler. Le protocole choisi pour
+une TV n’est gardé que tant qu’elle est sélectionnée.
 
 ---
 

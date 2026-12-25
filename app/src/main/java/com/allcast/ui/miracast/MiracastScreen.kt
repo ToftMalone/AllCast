@@ -141,6 +141,17 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                     if (steps.size == 3) S(R.string.other_miracast_steps) else P(R.plurals.other_miracast_steps_n, steps.size, steps.size),
                     steps,
                 )
+                // Right after the steps, which name it: the notes below may go under the dock, not the page's one action.
+                PillButton(
+                    action,
+                    onClick = handOff,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Sym.OpenInNew,
+                    bg = accent.accent,
+                    fg = accent.onAccent,
+                    size = PillSize.Large,
+                    maxLines = 2,
+                )
                 if (device.platform?.alwaysListening == true) {
                     TintedBanner(
                         icon = Sym.Info,
@@ -154,15 +165,6 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
                     title = S(R.string.other_miracast_why_title),
                     body = S(R.string.other_miracast_why_body),
                     tint = accent.accent,
-                )
-                PillButton(
-                    action,
-                    onClick = handOff,
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = Sym.OpenInNew,
-                    bg = accent.accent,
-                    fg = accent.onAccent,
-                    size = PillSize.Large,
                 )
             }
             // The third way to cast needs a protocol Allcast speaks itself: said rather than offered.

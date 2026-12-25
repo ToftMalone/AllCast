@@ -15,12 +15,22 @@ import com.allcast.model.Protocol
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Google Cast without any Google SDK (docs/research/google-cast.md): Allcast's own CASTV2 client over TLS to port
@@ -75,6 +85,12 @@ class GoogleCastProtocol(
          * USER_PENDING_AUTHORIZATION): Chromium kLaunchMaxTimeout.
          */
         val authorizationTimeoutMs: Long = 120_000,
+        /**
+         * A connection cancelled after LAUNCH stays open this long at most, in the background, for the app to come up
+         * and be stopped ([stopLaunched]). Not after a launch that timed out: it had its [launchTimeoutMs] already, and
+         * the core waits there to go on with the device's next protocol, which this would only delay.
+         */
+        val cancelledLaunchMs: Long = 3_000,
         val answerTimeoutMs: Long = 15_000,
         val firstFrameTimeoutMs: Long = 8_000,
         /** No RTCP for this long while mirroring: the receiver is gone. */
@@ -90,6 +106,7 @@ class GoogleCastProtocol(
             is CastResult.Err -> return o
         }
         var channel = CastChannel(streams, timing.channel)
+        var watch: LaunchWatch? = null
         try {
             channel.start()
             // Device authentication first, as Chrome: nothing else is sent before it.
@@ -122,7 +139,12 @@ class GoogleCastProtocol(
             endpoint.attributes["castId"]?.let { id -> runCatching { onReceiverStatus?.invoke(id, status.toDiscovery()) } }
             context.progress(ConnectStep.Found)
 
-            val app = when (val l = launchFor(channel, status)) {
+            // A launch cancelled just before on this TV (a new attempt right after « Annuler », « Réessayer » during one)
+            // is stopped first: its STOP would end the app this LAUNCH joins. Bounded by [Timing.cancelledLaunchMs].
+            launchStops[endpoint.host]?.await()
+            val launch = LaunchWatch(status).also { watch = it }
+            channel.addListener(launch)
+            val app = when (val l = launchFor(channel, status, launch)) {
                 is CastResult.Ok -> l.value
                 is CastResult.Err -> return fail(channel, l.error)
             }
@@ -138,8 +160,10 @@ class GoogleCastProtocol(
                 deviceIdentity = decision.deviceKey,
             )
             connection.start()
+            channel.removeListener(launch) // The app is the connection's to stop from here on.
             return CastResult.Ok(connection)
         } catch (e: CancellationException) {
+            watch?.let { stopLaunched(channel, it, context, endpoint.host) }
             channel.close()
             throw e
         } catch (e: Throwable) {
@@ -183,6 +207,88 @@ class GoogleCastProtocol(
         return CastResult.Err(e)
     }
 
+    /** The receivers (their address) where a cancelled launch is being stopped ([stopLaunched]), until it is. */
+    private val launchStops = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    /**
+     * « Annuler » while the TV launches the app: closing the socket does not undo a LAUNCH the receiver accepted, and
+     * the app would come up with nobody behind it. Waits for its session, [Timing.cancelledLaunchMs] at most, and stops
+     * it; a session that ran before LAUNCH (another sender's mirroring, which this one joined) is left alone.
+     */
+    private suspend fun stopLaunched(channel: CastChannel, watch: LaunchWatch, context: CastContext, receiver: String) {
+        if (watch.found.value == LaunchWatch.Found.None) return
+        val done = CompletableDeferred<Unit>()
+        launchStops[receiver] = done
+        withContext(NonCancellable) {
+            val stopped = try {
+                withTimeoutOrNull(timing.cancelledLaunchMs) {
+                    // The channel down: the receiver cannot be told any more.
+                    val found = combine(watch.found, channel.state) { f, s -> if (s == CastChannel.State.Open) f else LaunchWatch.Found.None }
+                        .first { it !is LaunchWatch.Found.Awaited }
+                    found is LaunchWatch.Found.Started && channel.request(
+                        CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "STOP", "sessionId" to found.sessionId),
+                    ) is CastChannel.Reply.Got
+                }
+            } finally {
+                launchStops.remove(receiver, done)
+                done.complete(Unit)
+            }
+            context.journal(
+                CastJournal.Step.Connect, CastJournal.Outcome.Cancelled,
+                when (stopped) {
+                    true -> "cancelled during LAUNCH: the app was stopped on the TV"
+                    false -> "cancelled during LAUNCH: nothing of Allcast's to stop on the TV"
+                    null -> "cancelled during LAUNCH: no answer from the TV in ${timing.cancelledLaunchMs} ms, the app may still come up"
+                },
+            )
+        }
+    }
+
+    /**
+     * What a connection's LAUNCH put on the receiver, from the receiver's messages: what a cancellation takes off the TV
+     * ([stopLaunched]). A listener of its own, from before LAUNCH until the connection owns the app: a wait that is
+     * cancelled may lose the very message that names the session. [status]: the receiver's, before LAUNCH.
+     */
+    private class LaunchWatch(status: ReceiverStatus) : (Inbound) -> Unit {
+        sealed interface Found {
+            /** Nothing to stop: no LAUNCH sent, or it was turned down, or it joined a session that ran before it. */
+            data object None : Found
+            /** LAUNCH sent, the app not listed yet. */
+            data class Awaited(val requestId: Int, val appId: String) : Found
+            /** The app came up for this LAUNCH. */
+            data class Started(val sessionId: String) : Found
+        }
+
+        private val _found = MutableStateFlow<Found>(Found.None)
+        val found: StateFlow<Found> = _found.asStateFlow()
+
+        /** The sessions the receiver ran before LAUNCH. */
+        private var earlier = sessions(status)
+
+        private fun sessions(status: ReceiverStatus): Set<String> = status.applications.mapNotNullTo(HashSet()) { it.sessionId }
+
+        /** LAUNCH is about to leave. */
+        @Synchronized fun launching(requestId: Int, appId: String) { _found.value = Found.Awaited(requestId, appId) }
+
+        @Synchronized override fun invoke(m: Inbound) {
+            if (m.namespace != Ns.RECEIVER) return
+            val status = ReceiverStatus.of(m)
+            val f = _found.value
+            if (f !is Found.Awaited) {
+                if (f == Found.None && status != null) earlier = sessions(status)
+                return
+            }
+            val session = status?.app(f.appId)?.sessionId
+            val answers = (m.requestId ?: m.json?.int("launchRequestId")) == f.requestId
+            when {
+                session != null && session !in earlier -> _found.value = Found.Started(session)
+                session != null -> if (answers) _found.value = Found.None // Joined.
+                status != null || m.type == "LAUNCH_STATUS" -> Unit // Not listed yet, or the TV asks its user.
+                answers -> _found.value = Found.None // Turned down.
+            }
+        }
+    }
+
     /**
      * Launches the first mirroring receiver app the receiver offers ([CastApps.candidates]), asking it first with
      * GET_APP_AVAILABILITY as Chrome does. An app called APP_UNAVAILABLE is still launched once, with the ordinary
@@ -191,11 +297,11 @@ class GoogleCastProtocol(
      * the device's next protocol). The detail keeps both answers (`0F5096E8 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR
      * NOT_FOUND`) and, on failure, a summary of the receiver's own [status] (standby, input, running apps).
      */
-    internal suspend fun launchFor(channel: CastChannel, status: ReceiverStatus? = null): CastResult<ReceiverApp> {
+    private suspend fun launchFor(channel: CastChannel, status: ReceiverStatus, watch: LaunchWatch): CastResult<ReceiverApp> {
         val notes = ArrayList<String>()
         for (appId in CastApps.candidates) {
             if (availability(channel, appId) == AppAvailability.Unavailable) {
-                when (val r = launch(channel, appId)) {
+                when (val r = launch(channel, appId, watch)) {
                     is CastResult.Ok -> {
                         CastLog.w("$appId APP_UNAVAILABLE; LAUNCH -> ok")
                         return r
@@ -206,14 +312,14 @@ class GoogleCastProtocol(
                     }
                 }
             }
-            when (val r = launch(channel, appId)) {
+            when (val r = launch(channel, appId, watch)) {
                 is CastResult.Ok -> return r
                 is CastResult.Err -> if (r.error is CastError.NotSupported) notes += r.error.detail.orEmpty() else return r
             }
         }
         // None offered: say what the receiver has of the other known receivers, without launching them.
         for (probe in CastApps.probes) notes += "$probe ${availability(channel, probe).wire}"
-        status?.let { notes += it.summary() }
+        notes += status.summary()
         return CastResult.Err(CastError.NotSupported(notes.joinToString("; ")))
     }
 
@@ -241,11 +347,11 @@ class GoogleCastProtocol(
      * receiver cancels the launch (pychromecast does), and once in the bare form (no language, no app types) when
      * it calls the request invalid.
      */
-    private suspend fun launch(channel: CastChannel, appId: String): CastResult<ReceiverApp> {
+    private suspend fun launch(channel: CastChannel, appId: String, watch: LaunchWatch): CastResult<ReceiverApp> {
         var bare = false
         var cancelled = false
         while (true) {
-            val r = launchOnce(channel, appId, bare)
+            val r = launchOnce(channel, appId, bare, watch)
             if (r !is LaunchReply.Error) return when (r) {
                 is LaunchReply.Launched -> CastResult.Ok(r.app)
                 is LaunchReply.TimedOut -> CastResult.Err(
@@ -269,12 +375,13 @@ class GoogleCastProtocol(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // select onTimeout
-    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean): LaunchReply {
+    private suspend fun launchOnce(channel: CastChannel, appId: String, bare: Boolean, watch: LaunchWatch): LaunchReply {
         val id = channel.nextRequestId()
         val inbox = Channel<Inbound>(Channel.UNLIMITED)
         val listener: (Inbound) -> Unit = { if (it.namespace == Ns.RECEIVER) inbox.trySend(it) }
         channel.addListener(listener)
         try {
+            watch.launching(id, appId)
             if (!channel.send(CastChannel.RECEIVER_0, Ns.RECEIVER, launchMessage(id, appId, bare))) return LaunchReply.Down
             val start = System.nanoTime() / 1_000_000
             var deadline = start + timing.launchTimeoutMs

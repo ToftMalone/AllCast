@@ -105,6 +105,7 @@ import com.allcast.ui.components.Symbol
 import com.allcast.ui.components.TintedBanner
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.Motion
+import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
@@ -146,16 +147,19 @@ fun SessionScreen(vm: MainViewModel) {
     val onBack = { if (lost && !session.isMedia) vm.home() else vm.leaveCastPage() }
     BackHandler(enabled = current != null, onBack = onBack)
 
-    Column(Modifier.fillMaxSize()) {
-        StatusBarSpace()
-        SessionTopBar(device, session, onBack, vm)
-        AnimatedContent(
-            targetState = lost,
-            transitionSpec = { fadeIn(tween(300, 90, Motion.Emphasized)).togetherWith(fadeOut(tween(90))) },
-            modifier = Modifier.weight(1f),
-            label = "sessionState",
-        ) { isLost ->
-            if (isLost) LostState(vm, session, device) else LiveSession(vm, session, device)
+    // The cast's own protocol's accent, also when the page opens with no device selected (from the notification).
+    ProvideAccent(session.protocol) {
+        Column(Modifier.fillMaxSize()) {
+            StatusBarSpace()
+            SessionTopBar(device, session, onBack, vm)
+            AnimatedContent(
+                targetState = lost,
+                transitionSpec = { fadeIn(tween(300, 90, Motion.Emphasized)).togetherWith(fadeOut(tween(90))) },
+                modifier = Modifier.weight(1f),
+                label = "sessionState",
+            ) { isLost ->
+                if (isLost) LostState(vm, session, device) else LiveSession(vm, session, device)
+            }
         }
     }
 }
@@ -235,6 +239,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
         }
         PauseBanner(session, settings.quality, vm::openHelp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Room at the sides for « Reprendre » whole on a narrow phone or with a larger text.
             if (session.canTogglePause) OutlinedPillButton(
                 S(if (paused) R.string.session_resume else R.string.session_pause),
                 onClick = { haptics.tick(); vm.togglePause() },
@@ -242,6 +247,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 icon = if (paused) Sym.PlayArrow else Sym.Pause,
                 iconFilled = paused,
                 fg = accent.accent,
+                padding = 16.dp,
             )
             PillButton(
                 S(R.string.session_stop),
@@ -250,6 +256,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
                 icon = Sym.Stop,
                 bg = accent.accent,
                 fg = accent.onAccent,
+                padding = 16.dp,
             )
         }
         // From the screen to the photos and videos chosen in Allcast, on the same TV; and back to them once there.

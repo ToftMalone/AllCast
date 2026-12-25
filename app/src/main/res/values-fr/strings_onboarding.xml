@@ -4,7 +4,7 @@
     <string name="onboarding_skip">Passer</string>
 
     <string name="onboarding_welcome_title">Votre téléphone sur le grand écran</string>
-    <string name="onboarding_welcome_body">L’écran entier de votre téléphone, vers n’importe quelle TV. Vous choisissez l’appareil, Allcast s’occupe du reste.</string>
+    <string name="onboarding_welcome_body">Votre écran, une seule appli, ou vos photos et vidéos, sur la TV. Vous choisissez l’appareil, Allcast s’occupe du reste.</string>
     <string name="onboarding_start">Commencer</string>
 
     <string name="onboarding_permissions_title">Autorisations</string>

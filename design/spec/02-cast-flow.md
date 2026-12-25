@@ -370,6 +370,7 @@ Screen bg surface
 **Buttons (56)**
 - OutlinedButton (56) « Pause »: height **56**, radius **28**, transparent, inset stroke **1 dp** `outline` `#847375 / #9F8C8F`, content accent `#3A5BA9 / #B1C5FF`, padding h **28**, gap **8**, **RF 16/20 600**, icon **`pause`** (Rounded, FILL 0: two hollow bars) **22 dp** accent.
 - PrimaryButton (56) « Arrêter »: same metrics, bg accent, content onAccent `#FFFFFF / #002C71`, icon **`stop`** FILL 1 (solid square) **22 dp**.
+- In the app both have a side padding of **16** instead of 28: « Reprendre » (the paused session) then shows whole on a 360 dp phone and at Android's 1.3 text size. The content is centred, so nothing moves at the normal size.
 - Both are `weight(1)` with an 8 gap, so each is 175 wide.
 
 **SegmentedRow (quality)**
@@ -568,7 +569,7 @@ Identified by rendering every path and reading its aria context, then re-checked
 4. **`StatusChip(dotColor, label, blinking = false)`**: h 28, padding h 10, radius 14, bg `surface`, gap 6, dot 8 dp, label RF 12/16 500 `onSurface`. Variants: « Prête » (success dot, static) and « En direct · mm:ss » (error dot, `blink` 1.2 s).
 5. **`InfoChip(icon, label)`**: h 32, padding h 12, radius 10, bg `surface`, gap 6, icon 18 accent, label RF 13/18 500 `onSurface`.
 6. **`SelectableOptionCard(selected, illustration, title, description, onClick)`**: radius 28, padding 16, gap 12. Selected: container bg + 3-dp accent outline with 3-dp gap + `check_circle` FILL 1. Unselected: `surfaceContainerLow` + `outline`-colored radio ring. Title RF 16/22 600, desc RF 13/18 400 (alpha .85 on container, or `onSurfaceVariant`). Illustration 52 × 88.
-7. **`TintedBanner(icon, title, body, tint, onDismiss: (() -> Unit)?)`**: radius 24, bg tint @12 %, padding 12/4/12/16, gap 12, icon 22 tint (2-dp top offset), title RF 14/20 600 `onSurface`, body RF 13/18 400 `onSurfaceVariant`, optional 44-dp `close` 22 dismiss. Used for the DND advice (warning) and Contenu protégé (warning, no dismiss).
+7. **`TintedBanner(icon, title, body, tint, onDismiss: (() -> Unit)?)`**: radius 24, bg tint @12 %, padding 12/4/12/16 (in the app 12/16/12/16 without `onDismiss`), gap 12, icon 22 tint (2-dp top offset), title RF 14/20 600 `onSurface`, body RF 13/18 400 `onSurfaceVariant`, optional 44-dp `close` 22 dismiss. Used for the DND advice (warning) and Contenu protégé (warning, no dismiss).
 8. **`AccentButton(size = Large56 | …, icon?, label, fillWidth)`**: Large: h 56, radius 28, padding h 28, gap 8, RF 16/20 600, icon 22, bg accent / content onAccent.
 9. **`AccentOutlinedButton(height 56 | 48, icon?, label)`**: 56: radius 28, padding h 28, RF 16/20 600, icon 22. 48: radius 24, padding h 18, RF 15/20 600. Both have a 1 dp `outline` inset stroke, transparent bg, accent content.
 10. **`AccentTextButton(label)`**: h 44, radius 22, padding h 12, gap 2, RF 13/18 600 accent, transparent.

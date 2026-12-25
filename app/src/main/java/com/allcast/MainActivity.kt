@@ -71,7 +71,10 @@ class MainActivity : ComponentActivity() {
         openFrom(intent)
     }
 
-    /** Opened from the notification or the tile: the session or the home screen. Another app's page is ignored. */
+    /**
+     * Opened from the notification or the tile: the cast (its connection while it starts) or the home screen. Another
+     * app's page is ignored.
+     */
     private fun openFrom(intent: Intent?) {
         val page = CastNotifications.pageToOpen(
             intent?.getStringExtra(CastNotifications.EXTRA_OPEN),

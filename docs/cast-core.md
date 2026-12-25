@@ -30,7 +30,7 @@ app/src/main/java/com/allcast/
   it, best first: the fixed ranking of `model/Device.kt` (`Device.Ranking.Mirror`), every live one before any
   delayed one, where « live » is `CastProtocol.live(device, endpoint)` (by default discovery's `Capability.Mirror`;
   AirPlay says delayed for a receiver that refused its live screen earlier in this run, `LiveScreenMemory`). The first
-  is recommended and preselected on the selected home card, which also offers the others (and Miracast, through the
+  is recommended and preselected on the TV's page, which also offers the others (and Miracast, through the
   phone's own cast panel); the user may pick another one. The pick lives in `MainViewModel` for the selected device
   only, forgotten on any other selection (amnesic). `CastController.startMirroring(device, source, preferred)` tries
   the picked protocol first and journals it (`Begin · Started`, « preferred by the user (recommended: …) »); a
@@ -70,7 +70,7 @@ object Protocols {
 
 To register, replace your own `null` with your protocol's instance, and change nothing else in the file. Each
 protocol has its own line, so protocols can land in parallel without merge conflicts. A slot left `null` keeps the
-app's honest message (« La duplication de l’écran arrive dans une prochaine version »). The pages show it when
+app's honest message (« Aucun protocole de cet appareil ne peut recevoir l’écran »). The TV's page shows it when
 `CastController.startMirroring` returns false. Both protocols are registered now; the message remains for a device
 none of them can serve (tested with an empty registry, `NoProtocolApp`). A mirroring stream a TV takes but cannot
 play (`StreamNotSupported`) says « La TV n’accepte pas ce flux ».
@@ -99,7 +99,7 @@ sealed class CastError(val retryable: Boolean, open val detail: String?) {
     Failed(detail)
 }
 
-enum class ConnectStep { Found, Secured, Sending }   // « TV trouvée », « Connexion sécurisée », « Envoi de l’image »
+enum class ConnectStep { Found, Encrypted, Sending }   // « TV trouvée », « Connexion chiffrée », « Envoi de l’image »
 
 interface CastProtocol {
     val protocol: Protocol
@@ -145,6 +145,8 @@ data class StreamRequest(
     val maxWidth: Int = 1920, val maxHeight: Int = 1080, val maxFps: Int = 60,
     val maxBitrate: Int = 20_000_000, val keyFrameIntervalS: Int = 2, val canvas: Canvas = Canvas.Landscape,
     val audio: AudioCodec? = AudioCodec.Aac, val audioSampleRate: Int = 48_000, val audioChannels: Int = 2,
+    val videoCodec: VideoCodec = VideoCodec.H264,   // or Hevc, when the protocol negotiated it
+    val adaptive: Boolean = true,                   // false: « Auto » does not follow the link (AirPlay's HLS stream)
 )
 data class StreamFormat(val video: VideoFormat, val audio: AudioFormat?)
 data class CaptureStats(val width: Int?, val height: Int?, val fps: Int?, val bitrate: Int?)
@@ -153,7 +155,7 @@ interface MirrorSource {
     val bus: FrameBus
     suspend fun open(request: StreamRequest): CastResult<StreamFormat>
     fun requestKeyFrame()
-    fun setBitrate(bitsPerSecond: Int)
+    fun setBitrateShare(share: Double)   // of what the quality sends, 1.0 at most
     val stats: StateFlow<CaptureStats>
 }
 ```
@@ -165,14 +167,14 @@ interface MirrorSource {
      `Request.Consent`, `MainActivity` shows RECORD_AUDIO (only when « Son sur la TV » is on) and the system dialog,
      then calls `onConsent(grant)`.
   2. « Connexion en cours » opens at step 0. The capture starts (`MirrorService` → `ScreenCapture`).
-  3. `protocol.connect(device, endpoint, ctx)` runs. Call `ctx.progress(Secured)` when the
+  3. `protocol.connect(device, endpoint, ctx)` runs. Call `ctx.progress(Encrypted)` when the
      session is set up (TLS, pairing, the receiver app launched). Call `ctx.requestPin(n)` if the TV shows a code.
   4. The controller moves to step 2 and calls `connection.startMirroring(source)`. It should return once the first
      picture is on its way. Then the session is `Live` and the session page opens.
   5. While live, the controller follows `link`. On `Lost(e)` with `e.retryable`, it retries with a backoff of 1, 2, 4,
      8 and 15 s (`ScreenSession.retry`, « Reconnexion… »). Each retry closes the old connection, calls
      `connect()` again (no progress shown) and `startMirroring()` again with the **same** capture. `Closed` ends the
-     session (« La TV a arrêté la diffusion »). « Réessayer » on the lost page restarts the retries.
+     session (« La TV a arrêté la diffusion »). « Se reconnecter » on the lost page restarts the retries.
   6. Pause: the capture stops drawing new frames (the encoder repeats the last one), and audio turns to silence. The
      controller then calls `setMirrorPaused(true)`. When nobody takes the paused stream (the TV lost, the phone too
      hot, or `framesWhilePaused` false), the capture is also told `setIdle(true)`: the encoder is suspended
@@ -190,11 +192,15 @@ interface MirrorSource {
      capture. A new session waits for the previous one's teardown (5 s at most, `RELEASE_WAIT_MS`) before its
      consent: a TV may serve one sender at a time. A stop names its capture, so a late teardown never closes the
      capture of the session that replaced it.
+  8. « Annuler » while connecting: the capture stops at once and the run is cancelled, before there is a connection to
+     close. What `connect()` already started on the TV is the protocol's to undo as it is cancelled: Google Cast stops
+     the receiver app that its LAUNCH brings up (`stopLaunched`, a few seconds at most, in the background; not an app
+     that ran before). A new cast to that TV waits for it, once the consent is given; one to another TV does not.
 - **Fallback to the next protocol.** A device often speaks several protocols (a Philips TV: Google Cast and
   AirPlay). When the protocol tried (the user's pick, else the recommended one) fails at connection time, the
   controller tries the device's next protocol that can mirror, in the same fixed ranking:
   `CastRegistry.best(device, need, except = tried)` (the first of `mirrorOptions` not tried yet). Each protocol is
-  tried once per cast, so it never loops. A « Réessayer » that needs a new capture starts with the protocol of the
+  tried once per cast, so it never loops. A « Se reconnecter » that needs a new capture starts with the protocol of the
   lost session.
   - It falls back after `Refused`, `NotSupported`, `StreamNotSupported`, `Failed`, `Unreachable` and `Timeout`
     (`CastError.fallsBack`): this protocol will not work with this device now, or did not answer on its port while
@@ -213,8 +219,8 @@ interface MirrorSource {
 | | Google Cast | AirPlay |
 |---|---|---|
 | mirroring | live | live on CoreUtils receivers, else delayed (HLS) |
-| connect | TLS 8009, CASTV2, launch receiver; `progress(Secured)` | pairing (`requestPin`), FairPlay-free; on a receiver with `liveScreen`, a screen-mirroring session, else a play-queue or `/play` session; `progress(Secured)` |
-| mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 1))`, then subscribe to `bus` for RTP | live: streams 96 and 110, then `MirrorStream` subscribes to `bus` (H.264, ChaCha20-Poly1305 per picture); else `HlsLiveStream(container = Ts)`, `playlistUrl` to the play queue or `/play` |
+| connect | TLS 8009, CASTV2, launch receiver; `progress(Encrypted)` | pairing (`requestPin`), FairPlay-free; on a receiver with `liveScreen`, a screen-mirroring session, else a play-queue or `/play` session; `progress(Encrypted)` |
+| mirror | Cast Streaming: `open(StreamRequest(canvas = Landscape, audio = Aac, keyFrameIntervalS = 2))`, then subscribe to `bus` for RTP | live: streams 96 and 110, then `MirrorStream` subscribes to `bus` (H.264 or HEVC, ChaCha20-Poly1305 per picture); else `HlsLiveStream(container = Ts)`, `playlistUrl` to the play queue or `/play` |
 | measured stats | latency from RTCP → `mirrorStats` | none (null) |
 
 ## 4. Local HTTP server (`stream/`)
@@ -248,12 +254,13 @@ interface MirrorSource {
 `capture/FrameBus.kt`, one encode for many consumers:
 
 - `EncodedFrame(track: Track, data: ByteArray, ptsUs: Long, key: Boolean, generation: Int)`:
-  - video is an H.264 Annex-B access unit, and a key frame starts with SPS and PPS;
+  - video is an H.264 or HEVC Annex-B access unit, and a key frame starts with its parameter sets (SPS and PPS, HEVC's
+    VPS before them);
   - audio is a raw AAC-LC frame (no ADTS) or PCM 16-bit;
   - `ptsUs` is CLOCK_MONOTONIC µs (`System.nanoTime() / 1000`);
   - `generation` goes up when the encoder restarts with a new format (quality change, rotation on a native canvas).
-- `bus.video: StateFlow<VideoFormat?>`, with `VideoFormat(width, height, fps, bitrate, sps, pps, generation)` and
-  `codecString`.
+- `bus.video: StateFlow<VideoFormat?>`, with `VideoFormat(width, height, fps, bitrate, sps, pps, generation, codec, vps)`
+  and `codecString`.
 - `bus.audio: StateFlow<AudioFormat?>`, with `AudioFormat(sampleRate, channels, codec, config /* ASC */, bitrate)`.
 - `bus.subscribe(name, tracks = {Video, Audio}, maxLatencyMs = 1500, maxBytes = 8 MB): FrameSubscription`:
   - a subscription gets nothing before the next key frame, and a key frame is asked for;
@@ -293,8 +300,9 @@ interface MirrorSource {
   - `prepare()` starts it as `connectedDevice` before the consent;
   - `start(grant, …)` promotes it to `mediaProjection|connectedDevice`, then calls `getMediaProjection`, then creates
     the `ScreenCapture`;
-  - it holds a dim wake lock when « Écran toujours allumé » is on, and Wi-Fi low-latency and high-performance locks
-    (the high-performance one let go while the TV is lost and no attempt runs, taken again on reconnection);
+  - it holds a wake lock, dim (the screen stays on) when « Écran toujours allumé » is on, else partial (the processor
+    alone), and Wi-Fi low-latency and high-performance locks. All are let go while the TV is lost and no attempt runs,
+    and taken again on reconnection. During a screen cast the wake lock follows the setting as it changes;
   - the notification's Pause, Arrêter and Se reconnecter call the controller; the notification is posted again only
     when what it shows changes (`MirrorNotice`), its running time being the notification's own chronometer;
   - one capture at a time: a new `start` closes the capture before it; `stop(capture)` closes that capture, and stops
@@ -317,6 +325,10 @@ interface MirrorSource {
     picture always goes and none is drawn a frame late. The end of a pause
     draws the screen at once. Without EGL, the display feeds the encoder directly (no preview, no protected
     detection).
+  - A screen kept still sends no frame, and the codec stops repeating the last one after about a second. The relay then
+    draws the screen's last picture again: as a key frame each time one is asked for (a picture lost on the way, a TV
+    that has just joined, a new encoder; `GlRelay.inputKeyFrame`), and four times a second on a stream that does not
+    adapt (`GlRelay.steadyOutput`): AirPlay's delayed one, whose HLS segments are cut on their key frames.
   - The relay also takes a 240 px readback once a second (four times with a gallery in front), into one of two reused
     arrays. It feeds `BlackFrameDetector` (at least 97 % of pixels at or below 2/255 for 2 s means
     `SessionStatus.Protected`) and, only while the session page shows it, its preview (1 per second); the controller
@@ -343,9 +355,10 @@ interface MirrorSource {
       neither Cast Streaming nor AirPlay sees a new format. The gallery leaving, the setting off, a rotation or a
       pause bring the whole screen back. The technical journal gets one line per change (gallery in front or left,
       crop on with its rectangle, off).
-  - `VideoEncoder` is the hardware H.264 encoder fed by a Surface. Settings: priority 0, no B-frames, CBR when
-    supported, previous frame repeated after 100 ms (ten times at most, as Android does), IDR every
-    `keyFrameIntervalS`, SPS and PPS before every IDR. It falls back to simpler settings, then to 3/4 of the size.
+  - `VideoEncoder` is the hardware H.264 or HEVC encoder (`StreamRequest.videoCodec`) fed by a Surface. Settings:
+    priority 0, no B-frames, CBR when supported, previous frame repeated after 100 ms (ten times at most, as Android
+    does), IDR every `keyFrameIntervalS`, the parameter sets before every IDR. It falls back to simpler settings, then
+    to 3/4 of the size.
     `requestKeyFrame`, `setBitrate` and `suspend` act at once. Each output buffer is copied once, straight into the
     access unit (the parameter sets in front of a key frame included); a key frame is told by its flag or its first
     units. Its figures (`stats()`) come from a ring of the last 2 s, worked out when the capture reads them.
@@ -355,9 +368,14 @@ interface MirrorSource {
     |---|---|---|---|
     | « Fluide » | 720 | up to 60 fps | 0.08 |
     | « Haute qualité » | up to « Résolution maximale » | 30 fps | 0.16 |
-    | « Auto » | 1080 | 30 fps | 0.10 |
+    | « Auto » | from 720 up to « Résolution maximale », from 1080 at the start | 30 fps, up to 60 on the top step | 0.10 (0.07 above 30 fps) |
+    | « Max » | up to 2160, whatever « Résolution maximale » says | up to 60 fps | 0.16 (0.10 above 30 fps) |
 
-    Everything is capped by the `StreamRequest`.
+    Everything is capped by the `StreamRequest`, the encoder and, above 1080 lines, the screen's long side. HEVC gets
+    three quarters of these bits. « Auto » climbs its ladder (`autoLadder`: the lines first, then the frame rate) while
+    the link stays healthy, and steps down as soon as it weakens (`AutoQuality`). Where it does not adapt
+    (`StreamRequest.adaptive` false, and photos and videos), it stays at 1080 lines (fewer if « Résolution maximale » or
+    the receiver says so) and 30 fps.
   - `AudioCapture` uses AudioPlaybackCapture (USAGE_MEDIA, GAME, UNKNOWN) at 48 kHz stereo, encoded to AAC-LC or kept
     as PCM. The track always runs: silence when « Son sur la TV » is off, when paused, or without RECORD_AUDIO. Once
     its format is known, nothing is encoded while no protocol takes the sound or while the capture is idle.
@@ -415,7 +433,7 @@ interface MirrorSource {
     - Flushed before it gave anything, a decoder gets its setup data (csd) again.
   - A new encoder (quality, heat) while a video plays may find no codec left: the video then stops, and opens again
     where it was. Such a refusal does not count against HEVC (`HevcMemory`).
-  - « Auto » is fixed (its first level): a still picture says nothing of the link.
+  - « Auto » is fixed (at most 1080 lines at 30 fps): a still picture says nothing of the link.
   - The journal gets sizes, codecs and durations, never a title, a path or a URI.
 - `ProjectionConsent.intent(context, source)` asks for the whole default display (« Écran entier »), or lets the user
   pick an app (« Une seule appli », Android 14+).
@@ -433,7 +451,8 @@ interface MirrorSource {
   - « Diffusion de l’écran en cours », « Sur <TV> » with the running time, with Pause or Reprendre, and Arrêter; paused
     by a call, the lock screen, the heat or the shared app out of sight, it says so (no Reprendre for the lock screen,
     the heat and the hidden app); the TV lost:
-    Se reconnecter and Arrêter; a tap opens the session page.
+    Se reconnecter and Arrêter; a tap opens the session page. While connecting, a tap goes back to « Connexion en
+    cours », or to the code page when the TV waits for its code.
 - Quick Settings tile (`session/CastTileService.kt`, « Allcast »):
   - « Connexion… » while connecting, and a tap cancels;
   - active with the TV's short name during a cast, and a tap stops the cast;
@@ -518,9 +537,9 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
 
 - `stream/`:
   - `HttpServerTest`: ranges, HEAD, tokens, CORS, keep-alive, HTTP/1.0, LAN filter, root forbidden;
-  - `BitstreamTest`, `TsMuxerTest`, `Fmp4MuxerTest`, `HlsTest` (structure, packet by packet and box by box);
-  - `FfprobeValidationTest`: real x264 and AAC streams made by ffmpeg at test time, muxed to TS, fMP4 and HLS (TS and
-    fMP4 segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.
+  - `BitstreamTest`, `TsMuxerTest`, `HlsTest` (structure, packet by packet);
+  - `FfprobeValidationTest`: real x264 and AAC streams made by ffmpeg at test time, muxed to TS and to HLS (TS
+    segments), then decoded by ffmpeg and counted by ffprobe. It is skipped when ffmpeg is missing.
 - `capture/`: `FrameBusTest`, `QualityPolicyTest`, `BlackFrameDetectorTest`;
   - `PhoneMuteTest`: the phone's mute while its sound goes to the TV (`VolumeKeeper`, `PhoneMute`): saved then given
     back, muted only once the capture hears real sound and a protocol carries it, the lowest step when a mute
@@ -548,9 +567,8 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol; the user's
   pick goes first (journalled as preferred), falls back to the rest of the ranking when it fails, and the
   recommended pick is not journalled as preferred. `ProtocolsTest` checks `mirrorOptions` (live first, a live screen
-  refused this run counted as delayed). `HomeSelectionTest`: a tapped card brings the dock with no tab selected, its
-  close button and back deselect, the recommended protocol is preselected, a pick is kept for the selected device
-  only and the screen page starts with it. The capture survives a
+  refused this run counted as delayed). `HomeCardTapTest`: a tap on a card opens the TV's page, back leaves nothing
+  selected, the recommended protocol is preselected, a pick is kept for this page only. The capture survives a
   fallback, a capture that died is reported rather than fallen back from, an old session's slow (or hanging) teardown
   never stops the new one, and the lease's address and URLs reach the journal. `CastJournalTest`: bounded,
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each
@@ -560,7 +578,7 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   `SoundControlTest`: the volume keys on each protocol's scale (AirPlay's in dB) and « Sound sync »'s offsets.
   `ThermalGovernorTest`: the heat's quality steps with hysteresis, the pause at the critical level, the call modes.
 - `session/`: `MirrorNoticeTest`: the notification posted only when what it shows changes, its actions by state, the
-  tile's modes, the Wi-Fi high-performance lock only once the attempts are over.
+  tile's modes, what the cast keeps awake (the screen or the processor; nothing once the attempts are over).
 - `protocol/`: each protocol's tests against its simulated receiver (`FakeCastReceiver`, `FakeReceiver`,
   `FakeAccessory`); `googlecast/CastTlsTest` is the one over real TLS (above).
 - Screenshots: `SettingsScreenshotTest` adds the « Journal technique » page (seeded, light and dark, and empty).

@@ -523,6 +523,51 @@ class AirPlaySessionTest {
         assertTrue(PairingMemory[d.second.attributes["deviceId"]!!] != null)
     }
 
+    /**
+     * A TV paired by code that is only busy at pair-verify (HTTP 503, TLV error 7) is tried once more, then the cast
+     * fails: its pairing is kept and no code is asked, on either.
+     */
+    @Test fun aBusyAnswerAtPairVerifyKeepsThePairing() = runBlocking {
+        for ((status, tlvError) in listOf(503 to 0, 200 to Tlv8.ERROR_BUSY)) {
+            val what = "status $status, TLV error $tlvError"
+            val r = receiver()
+            r.refusedVerifyStatus = status
+            r.refusedVerifyError = tlvError
+            val d = device(r, appleTv, "0x244")
+            pairedByCode(r, d)
+            r.refusedVerifies = 1
+            val c = ctx()
+            val again = connect(d, c)
+            assertTrue("$what: $again", again is CastResult.Ok)
+            assertTrue("$what: ${c.journal}", c.journal.any { it.startsWith("Connect Failed pair-verify:") && it.contains("again in") })
+            assertTrue(what, c.asked.isEmpty())
+            (again as CastResult.Ok).value.close()
+
+            // Still busy at the second try: this cast fails, the next one needs no code either.
+            r.refusedVerifies = 2
+            val c2 = ctx()
+            val busy = connect(d, c2)
+            assertTrue("$what: $busy", busy is CastResult.Err)
+            if (tlvError == 0) assertEquals(CastError.Refused("pairing: 503"), (busy as CastResult.Err).error)
+            assertTrue(what, c2.asked.isEmpty())
+            assertTrue(what, PairingMemory[d.second.attributes["deviceId"]!!] != null)
+        }
+    }
+
+    /** Any other error at pair-verify (500 here) may be a TV that forgot us: a new code is asked at once. */
+    @Test fun anotherErrorAtPairVerifyAsksForACode() = runBlocking {
+        val r = receiver()
+        val d = device(r, appleTv, "0x244")
+        pairedByCode(r, d)
+        r.refusedVerifyStatus = 500
+        r.refusedVerifies = 1
+        val c = ctx("1234")
+        val result = connect(d, c)
+        assertTrue(result.toString(), result is CastResult.Ok)
+        assertEquals(listOf(1), c.asked)
+        (result as CastResult.Ok).value.close()
+    }
+
     /** A new session with a receiver waits for the previous one's teardown (capped). */
     @Test fun newSessionWaitsForTeardown() = runBlocking {
         val done = Teardowns.begin("tv-x")
@@ -537,10 +582,14 @@ class AirPlaySessionTest {
         assertFalse(Teardowns.await("tv-x", 5000))
     }
 
-    /** The phone's screen, faked: 30 s of encoded frames published faster than real time once the stream subscribed. */
+    /**
+     * The phone's screen, faked: 30 s of encoded frames published faster than real time once the stream subscribed
+     * (once, also when it is opened again after a live screen that failed).
+     */
     private class FakeSource : MirrorSource {
         override val bus = FrameBus()
         var request: StreamRequest? = null
+        private val started = java.util.concurrent.atomic.AtomicBoolean(false)
         override val stats = MutableStateFlow(CaptureStats())
         override fun requestKeyFrame() {}
         override fun setBitrateShare(share: Double) {}
@@ -548,7 +597,7 @@ class AirPlaySessionTest {
             this.request = request
             bus.setVideoFormat(MuxFixtures.video)
             bus.setAudioFormat(MuxFixtures.audio)
-            kotlin.concurrent.thread(isDaemon = true, name = "fake-capture") {
+            if (started.compareAndSet(false, true)) kotlin.concurrent.thread(isDaemon = true, name = "fake-capture") {
                 while (bus.subscriberCount == 0) Thread.sleep(10)
                 MuxFixtures.frames(30.0, gop = 120).forEach { bus.publish(it); Thread.sleep(0, 500_000) }
             }
@@ -854,6 +903,33 @@ class AirPlaySessionTest {
         }
     }
 
+    /** The queue says « stopped » for the item it never loaded, before /play: the TV did not end the cast. */
+    @Test fun aQueueThatSaysStoppedBeforePlayDoesNotEndTheCast() = runBlocking {
+        val r = receiver()
+        r.queuePosition = null
+        r.fetchOnPlay = true
+        r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 10.0)
+        withServer { c ->
+            val conn = (connect(device(r, queueAndPlay, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            conn.fetchProofMs = 1500
+            val mirroring = async { conn.startMirroring(FakeSource()) }
+            eventually("the queue item") { r.commands.firstOrNull { it["type"] == "insertPlayQueueItem" } }
+            kotlinx.coroutines.delay(500)
+            assertFalse(r.requests.contains("POST /play"))
+            r.sendEvent(r.stopped)
+            eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+            eventually("the TV's fetch") { r.fetched.firstOrNull() }
+            kotlinx.coroutines.delay(1200)
+            r.playbackInfo = r.playbackInfo + ("position" to 12.0)
+            assertTrue(withTimeout(5000) { mirroring.await() } is CastResult.Ok)
+            assertTrue(c.journal.toString(), c.journal.any { it.contains("queue: playbackState stopped") })
+            assertEquals(LinkState.Connected, conn.link.value)
+            conn.close()
+        }
+    }
+
     /**
      * A queue-only receiver (no `/play`, as tvOS 18) whose first playlist fetch comes after the fetch deadline still
      * plays in the queue: it keeps the usual waits, and no /play is sent.
@@ -912,6 +988,64 @@ class AirPlaySessionTest {
             assertEquals(1, r.requests.count { it == "POST /play" })
             // The second send and the late one after /play: a repeat, or sent before /play was answered.
             eventually("the repeats") { c.journal.filter { it.contains("index.m3u8 (Allcast's) ignored: ") }.takeIf { it.size >= 2 } }
+            conn.close()
+        }
+    }
+
+    /**
+     * The receiver reports the stop of the queue's item, which Allcast asked for, before and after /play is answered:
+     * the TV did not end the cast. Once /play plays, its Stop does.
+     */
+    @Test fun theQueuesOwnStopDoesNotEndTheCast() = runBlocking {
+        val r = receiver()
+        r.unhandledOnInsert = true
+        r.reportsQueueStop = true
+        r.fetchOnPlay = true
+        r.playbackInfo = spinning
+        withServer { c ->
+            val conn = (connect(device(r, philips, "0x244"), c) as CastResult.Ok).value as AirPlayConnection
+            conn.stallProofMs = 30_000
+            conn.playProofMs = 30_000
+            val mirroring = async { conn.startMirroring(FakeSource()) }
+            eventually("/play") { r.requests.firstOrNull { it == "POST /play" } }
+            eventually("the TV's fetch") { r.fetched.firstOrNull() }
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 10.0)
+            kotlinx.coroutines.delay(1500)
+            r.playbackInfo = mapOf("readyToPlay" to true, "playbackBufferEmpty" to false, "playbackLikelyToKeepUp" to true, "position" to 11.5)
+            val result = withTimeout(5000) { mirroring.await() }
+            assertTrue(result.toString(), result is CastResult.Ok)
+            assertTrue(c.journal.toString(), c.journal.any { it.contains("queue: playbackState stopped") })
+            assertEquals(LinkState.Connected, conn.link.value)
+            // The TV's own Stop.
+            r.sendEvent(r.stopped)
+            withTimeout(5000) { conn.link.first { it == LinkState.Closed } }
+            conn.close()
+        }
+    }
+
+    /**
+     * The TV drops the whole mirroring session while the live screen starts, then plays the delayed stream on a session
+     * of its own: the link follows the new session, so the cast goes on.
+     */
+    @Test fun aSessionDroppedWhileTheLiveScreenStartsDoesNotEndTheDelayedOne() = runBlocking {
+        val r = receiver()
+        r.closeEventsOnScreenSetup = true
+        withServer { c ->
+            // Another device id than the one device() marks as refusing the live screen.
+            val (dev, e) = device(r, philips, "0x244")
+            val live = e.copy(attributes = e.attributes + ("deviceId" to UUID.randomUUID().toString()))
+            val conn = (connect(dev.copy(endpoints = listOf(live)) to live, c) as CastResult.Ok).value as AirPlayConnection
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("Connect Ok session LiveScreen") })
+            val states = CopyOnWriteArrayList<LinkState>()
+            val watch = launch(Dispatchers.IO) { conn.link.collect { states += it } }
+            mirrored(r, conn)
+            assertTrue(c.journal.toString(), c.journal.any { it.startsWith("StartMirroring Started live screen failed") && it.endsWith("the HLS stream instead") })
+            assertTrue(states.toString(), LinkState.Closed in states)
+            assertEquals(LinkState.Connected, conn.link.value)
+            watch.cancel()
+            // The end of the new session still ends the link.
+            r.hangUp()
+            withTimeout(8000) { conn.link.first { it != LinkState.Connected } }
             conn.close()
         }
     }

@@ -46,8 +46,8 @@ fun NumberBadge(number: Int, modifier: Modifier = Modifier) {
 
 /**
  * Card of numbered steps (Miracast « En 3 étapes »): r24 on `surfaceContainerLow`, padding 6/16/8, header min-h 36 RF
- * 14/20 600 in the accent, rows min-h 48 with a 28 dp [NumberBadge] and the label RF 15/20, a hairline above each row
- * after the first.
+ * 14/20 600 in the accent, rows min-h 48 (10 above and below a label of several lines) with a 28 dp [NumberBadge] and the
+ * label RF 15/20, a hairline above each row after the first.
  */
 @Composable
 fun NumberedStepsCard(header: String, steps: List<String>, modifier: Modifier = Modifier) {
@@ -65,7 +65,7 @@ fun NumberedStepsCard(header: String, steps: List<String>, modifier: Modifier = 
 @Composable
 private fun StepRow(number: Int, text: String) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -88,7 +88,7 @@ fun OptionsCard(header: String, options: List<Pair<String, String>>, modifier: M
         options.forEachIndexed { i, (icon, text) ->
             if (i > 0) Hairline()
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 4.dp),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {

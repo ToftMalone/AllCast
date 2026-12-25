@@ -46,9 +46,12 @@ import java.util.concurrent.TimeUnit
  *   one ([keyFrameRequester]), and its times kept ([cardPictures]) so that only the card's own key frame confirms it.
  *   The screen's frames are still taken (and read back) but not drawn meanwhile.
  *
+ * An input that stands still (a still screen, a paused video) sends no picture: [inputKeyFrame] draws its last one again
+ * as a key frame, and [steadyOutput] goes on drawing it (for the screen, on AirPlay's delayed stream only).
+ *
  * For the photos and videos chosen in Allcast (capture/media/MediaCapture.kt), whose photos are cards and whose videos
- * come through [inputSurface]: [nextInput] (the first picture of a video takes the place of what is shown),
- * [inputKeyFrame], [steadyOutput] and [guardStamps]. ScreenCapture uses none of them.
+ * come through [inputSurface]: [nextInput] (the first picture of a video takes the place of what is shown) and
+ * [guardStamps]. ScreenCapture uses neither.
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -155,7 +158,7 @@ class GlRelay private constructor(
 
     /**
      * Asks the encoder for a key frame; called on the GL thread right before the picture that must be one (the card's,
-     * or the screen's first one after the card or a pause).
+     * the screen's first one after the card or a pause, or [inputKeyFrame]'s).
      */
     @Volatile var keyFrameRequester: (() -> Unit)? = null
 
@@ -197,8 +200,8 @@ class GlRelay private constructor(
 
     /**
      * The input's last picture is drawn again every [CARD_REPEAT_MS] when no new one came for [STILL_NS]: a paused or
-     * ended video, a seek, a video with few pictures. The encoder always has a picture to code (an HLS stream is cut on
-     * its key frames), as with a card. Does nothing while [paused] or a card shows.
+     * ended video, a seek, a video with few pictures, a still screen. The encoder always has a picture to code
+     * (an HLS stream is cut on its key frames), as with a card. Does nothing while [paused] or a card shows.
      */
     @Volatile var steadyOutput = false
         set(value) {
@@ -214,6 +217,8 @@ class GlRelay private constructor(
         override fun run() {
             if (closed || !steadyOutput) return
             if (inputStill()) runCatching { drawOutput(pacer.keptTs(System.nanoTime())) }.onFailure { Log.w(TAG, "steady frame", it) }
+            // Turned off and on again before this one ran: one tick goes on, not two.
+            handler.removeCallbacks(this)
             handler.postDelayed(this, CARD_REPEAT_MS)
         }
     }

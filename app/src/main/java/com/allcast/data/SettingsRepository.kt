@@ -2,9 +2,11 @@ package com.allcast.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -51,7 +53,11 @@ data class AppSettings(
     val askedPermissions: Set<String> = emptySet(),
 )
 
-private val Context.store: DataStore<Preferences> by preferencesDataStore("settings")
+/** A damaged file (a storage fault) is replaced by the defaults, rather than the app failing at every launch. */
+private val Context.store: DataStore<Preferences> by preferencesDataStore(
+    "settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /**
  * The app's settings. A « protocol_order » value stored by an earlier version (when the order was a setting) is

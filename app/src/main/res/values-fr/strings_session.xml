@@ -78,7 +78,7 @@
     <string name="session_video_codec">Codec vidéo</string>
     <!-- Pourquoi ce protocole : recommandé, choisi sur la page de l’appareil, ou le suivant après un échec. -->
     <string name="session_protocol_note">Recommandé par Allcast : c’est le plus fluide pour cet appareil.</string>
-    <string name="session_protocol_note_picked">Choisi par vous sur la carte de l’appareil.</string>
+    <string name="session_protocol_note_picked">Choisi par vous sur la page de l’appareil.</string>
     <!-- %1$s : le protocole essayé d’abord (« Google Cast »). -->
     <string name="session_protocol_note_fallback">Utilisé parce que %1$s a échoué avec cet appareil.</string>
 

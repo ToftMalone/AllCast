@@ -351,6 +351,11 @@ The area below the footnote (≈ y 646–844) is empty.
 
 Incoming: Main (device card « TV Cuisine – Samsung » / « Cuisine · Miracast »).
 
+> **In the app, departing from the mockup:** the button comes right after `NumberedStepsCard`, before the banners. With
+> a Roku's note, a fourth step or the protocol choice, it went under the dock, and it is the page's only action, which
+> step 1 names. The step rows have a padding of 10 above and below (a one-line row keeps its 48), so a step of two or
+> three lines does not touch the hairlines, and the banners, without a close button, have 16 at their end.
+
 **Layout tree**
 ```
 Screen bg surface (Rose neutral, NOT teal), text onSurface
@@ -590,8 +595,8 @@ Names that match 02 are the same component; only the variants needed here are li
 16. **`PulseDot(color, size = 12, period = 1.8 s)`**: solid dot + one 2-dp ring with `pulse` (scale .6 → 2.2, alpha .7 → 0, CubicBezier(0.2,0,0,1)).
 17. **`StatusCard(leading, title, body)`** (waiting card): radius 24, `surfaceContainerLow`, padding 16, Row(Top) gap 14. Title RF 15/20 600 `onSurface`. Body (2 dp below) RF 13/18 400 `onSurfaceVariant`.
 18. **`ExpressiveShapeIcon(shape = Cookie7 | Cookie9, size, fill, rotation = None | Spin(period) | SpinReverse(period), icon, iconSize, iconTint)`** (02 #12): here Cookie 7 at 56 dp with a 28-dp icon, SpinReverse 24 s. Cookie 9 at 88 dp is static (as the play button).
-19. **`NumberedStepsCard(header, steps)`** (sibling of 02's `InfoListCard`): radius 24, `surfaceContainerLow`, padding 6/16/8. Header min-h 36, RF 14/20 600 accent. Rows min-h 48, gap 14, 1 dp `outlineVariant` top border from row 2. **`NumberBadge`**: 28 circle, protocol container bg, protocol onContainer text, RF 13/16 700.
-20. **`TintedBanner(icon, title, body, tint, onDismiss = null)`** (02 #7): radius 24, tint @12 %, padding 12/4/12/16, gap 12, icon 22 tint with a 2-dp top offset, title RF 14/20 600 `onSurface`, body RF 13/18 400 `onSurfaceVariant`, gap 2. Here: `help` with the Miracast tint, no dismiss.
+19. **`NumberedStepsCard(header, steps)`** (sibling of 02's `InfoListCard`): radius 24, `surfaceContainerLow`, padding 6/16/8. Header min-h 36, RF 14/20 600 accent. Rows min-h 48 (in the app padding 10 vertical, for steps of several lines), gap 14, 1 dp `outlineVariant` top border from row 2. **`NumberBadge`**: 28 circle, protocol container bg, protocol onContainer text, RF 13/16 700.
+20. **`TintedBanner(icon, title, body, tint, onDismiss = null)`** (02 #7): radius 24, tint @12 %, padding 12/4/12/16 (in the app 12/16/12/16 without `onDismiss`), gap 12, icon 22 tint with a 2-dp top offset, title RF 14/20 600 `onSurface`, body RF 13/18 400 `onSurfaceVariant`, gap 2. Here: `help` with the Miracast tint, no dismiss.
 21. **`AccentButton(Large56, icon, label, colors)`** (02 #8): h 56, r 28, padding h 28, gap 8, RF 16/20 600, icon 22. Colors = protocol accent/onAccent (Miracast) or Rose primary/onPrimary (Ajout-IP).
 22. **`AllcastFilledTextField(label, value, leadingIcon, trailing = Clear | None)`**: shape RoundedCorner(16, 16, 4, 4), bg `surfaceContainerHigh`, padding 8/4/6/16, Row gap 12. Leading icon 24 `onSurfaceVariant`. Label RF 12/16 500 (`primary` when focused). Value RF 16/24 400 `onSurface`. Focused indicator: 2 dp `primary` line at the bottom, inside the shape. Trailing: 44-dp clear button with `cancel` 22 `onSurfaceVariant`, or a 12-dp spacer. Unfocused and error states are not drawn.
 23. **`HistoryChip(label)`** (M3 AssistChip/SuggestionChip-like): h 32, r 8, padding start 8 / end 12, 1 dp `outlineVariant` stroke, gap 4, icon `history` 18, RF 13/18 500 `onSurfaceVariant`.

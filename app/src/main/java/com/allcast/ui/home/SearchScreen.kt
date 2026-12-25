@@ -45,7 +45,10 @@ import java.text.Normalizer
 @Composable
 fun SearchScreen(vm: MainViewModel) {
     val query by vm.searchQuery.collectAsStateWithLifecycle()
-    val devices by vm.devices.collectAsStateWithLifecycle()
+    val found by vm.devices.collectAsStateWithLifecycle()
+    val session by vm.session.collectAsStateWithLifecycle()
+    // With the TV being cast, as on the home screen.
+    val devices = remember(found, session?.deviceId) { vm.withCastDevice(found, session?.deviceId) }
     val opensEmpty = remember { vm.searchQuery.value.isEmpty() }
 
     val q = remember(query) { fold(query.trim()) }

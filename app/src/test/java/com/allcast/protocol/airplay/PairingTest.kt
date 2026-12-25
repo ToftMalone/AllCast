@@ -112,4 +112,10 @@ class PairingTest {
             assertNotNull(e.message)
         }
     }
+
+    /** The answers that only say « later », and so say nothing of the pairing. */
+    @Test fun temporaryAnswers() {
+        assertEquals(listOf(408, 453, 503), (400..599).filter { PairingException.Status(it).temporary })
+        assertEquals(listOf(Tlv8.ERROR_BACK_OFF, Tlv8.ERROR_BUSY), (1..7).filter { PairingException.Refused(it).temporary })
+    }
 }

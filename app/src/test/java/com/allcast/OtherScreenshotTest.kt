@@ -1,6 +1,10 @@
 package com.allcast
 
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +24,13 @@ class OtherScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
+    /** The page's one action, which its first step names: whole and clear of the dock's fade (the bottom 120 dp). */
+    private fun assertClearOfTheDock(action: Int) {
+        val label = ApplicationProvider.getApplicationContext<FakeApp>().getString(action)
+        val bottom = compose.onNode(hasText(label) and hasClickAction()).fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("$bottom", bottom / compose.density.density <= 844 - 120)
+    }
+
     /** The mockup's phone is a Samsung (« Smart View sur ce Samsung »). */
     private val miracast = NavState(selected = "tv-cuisine", page = Page.Device("tv-cuisine"))
 
@@ -38,13 +49,19 @@ class OtherScreenshotTest {
     /** A Fire TV whose receiver is closed, on a phone whose Android has Wi-Fi Display: a fourth step comes first. */
     private val fireTvPage = NavState(selected = MockupData.fireTv.id, page = Page.Device(MockupData.fireTv.id))
     private val fireTvSetup: (MainViewModel) -> Unit = { tvs(it); it.seedPhoneMiracast(com.allcast.ui.miracast.PhoneMiracast.System) }
-    @Test fun fireTv() = compose.shot("Miracast-firetv", nav = fireTvPage, setup = fireTvSetup)
+    @Test fun fireTv() {
+        compose.shot("Miracast-firetv", nav = fireTvPage, setup = fireTvSetup)
+        assertClearOfTheDock(R.string.other_miracast_open_cast)
+    }
     @Test fun fireTvDark() = compose.shot("Miracast-firetv-sombre", dark = true, nav = fireTvPage, setup = fireTvSetup)
 
     /** A Roku whose receiver listens, from a Samsung: the usual three steps and the Roku's prompt. */
     private val rokuPage = NavState(selected = MockupData.roku.id, page = Page.Device(MockupData.roku.id))
     private val rokuSetup: (MainViewModel) -> Unit = { tvs(it); it.seedPhoneMiracast(com.allcast.ui.miracast.PhoneMiracast.SmartView) }
-    @Test fun roku() = compose.shot("Miracast-roku", nav = rokuPage, setup = rokuSetup)
+    @Test fun roku() {
+        compose.shot("Miracast-roku", nav = rokuPage, setup = rokuSetup)
+        assertClearOfTheDock(R.string.other_miracast_open_smart_view)
+    }
     @Test fun rokuDark() = compose.shot("Miracast-roku-sombre", dark = true, nav = rokuPage, setup = rokuSetup)
 
     /** A phone whose Android says it has no Miracast (a Pixel): the page says so and what to do instead. */

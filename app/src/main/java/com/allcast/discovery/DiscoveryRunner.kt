@@ -433,14 +433,14 @@ class DiscoveryRunner(
         _devices.value = DeviceRanker.rank(list, locale())
     }
 
-    /** A device of the new run is one of the previous run's: same id, a MAC in common, or an address in common. */
     private companion object {
         /** Distinct other hosts kept for the network check: more says nothing more. */
         const val MAX_HEARD = 64
         /** Distinct journal lines about Miracast TVs on the LAN written per run. */
         const val MAX_NOTED = 300
     }
-
-    private fun sameDevice(a: Device, b: Device): Boolean =
-        a.id == b.id || a.macs.any { it in b.macs } || a.endpoints.any { e -> e.host.isNotEmpty() && b.endpoints.any { it.host == e.host } }
 }
+
+/** [a] and [b], found at different times, are one device: same id, a MAC in common, or an address in common. */
+internal fun sameDevice(a: Device, b: Device): Boolean =
+    a.id == b.id || a.macs.any { it in b.macs } || a.endpoints.any { e -> e.host.isNotEmpty() && b.endpoints.any { it.host == e.host } }

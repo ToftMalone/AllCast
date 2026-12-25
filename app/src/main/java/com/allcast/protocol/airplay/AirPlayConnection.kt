@@ -111,7 +111,7 @@ class AirPlayConnection internal constructor(
      */
     private val unhandledSeen: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /**
-     * While the queue's item is replaced by `POST /play` ([playInstead]): an `unhandledURLRequest`
+     * While the queue's item is replaced by `POST /play` ([playInstead]): an `unhandledURLRequest` or a « stopped »
      * that comes before `/play` is answered still belongs to the queue.
      */
     @Volatile private var switching = false
@@ -130,7 +130,12 @@ class AirPlayConnection internal constructor(
         attach(first)
     }
 
+    /**
+     * Listens to [s], the session from now on ([session]): the link is up again, whatever became of the session it
+     * replaces (a receiver may drop the mirroring session while its live screen fails, then play the HLS stream).
+     */
     private fun attach(s: AirPlaySession) {
+        _link.value = LinkState.Connected
         s.listener = object : SessionListener {
             override fun onCommand(command: Map<String, Any?>) {
                 if (session !== s) return
@@ -141,11 +146,13 @@ class AirPlayConnection internal constructor(
                     return
                 }
                 proof?.queueMessage(command)
-                when (val m = PlaybackParser.queueMessage(command)) {
-                    is PlaybackParser.QueueMessage.Report -> report(m.report)
-                    is PlaybackParser.QueueMessage.Response -> m.report?.let { report(it) }
-                    PlaybackParser.QueueMessage.Other -> Unit
-                }
+                val r = when (val m = PlaybackParser.queueMessage(command)) {
+                    is PlaybackParser.QueueMessage.Report -> m.report
+                    is PlaybackParser.QueueMessage.Response -> m.report
+                    PlaybackParser.QueueMessage.Other -> null
+                } ?: return
+                if (r.stoppedByReceiver && unproven()) return
+                report(r)
             }
 
             override fun onEnded(byReceiver: Boolean, error: CastError?) {
@@ -170,6 +177,13 @@ class AirPlayConnection internal constructor(
         proof?.let { it.unhandled(what); return }
         ignore("nothing of Allcast's waits for it")
     }
+
+    /**
+     * Whether nothing is proven to play yet: a « stopped » on the event channel is then not the TV's Stop. It may be the
+     * queue's item that never loaded, or the answer to [dropQueueItem]'s own `stop` while `/play` takes over from the
+     * queue ([switching]) or a little later. A real Stop leaves the stream without proof, which ends it.
+     */
+    private fun unproven(): Boolean = switching || proof != null
 
     /** Removes the play queue's item before `/play` takes over: the queue's `stop`. Its status, or the I/O error. */
     private suspend fun dropQueueItem(s: AirPlaySession): String = try {

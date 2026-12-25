@@ -19,7 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The notification is posted on a change only; the tile's modes; the Wi-Fi lock while the TV is lost. */
+/** The notification is posted on a change only; the tile's modes; what stays awake while the TV is lost. */
 class MirrorNoticeTest {
     private val live = ScreenSession("tv", Protocol.GoogleCast, ScreenSource.WholeScreen, startedAt = 1_000)
 
@@ -67,11 +67,23 @@ class MirrorNoticeTest {
         assertFalse(MirrorNotice.of(live.copy(status = SessionStatus.Lost), "TV").canToggle)
     }
 
-    @Test fun theHighPerformanceWifiLockGoesOnlyOnceTheAttemptsAreOver() {
-        assertTrue(MirrorNotice.wifiHighPerf(live))
-        assertTrue(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Paused)))
-        assertTrue(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Lost, retry = 3)))
-        assertFalse(MirrorNotice.wifiHighPerf(live.copy(status = SessionStatus.Lost, retry = 0)))
+    @Test fun theLocksGoOnlyOnceTheAttemptsAreOver() {
+        assertTrue(MirrorNotice.sending(live))
+        assertTrue(MirrorNotice.sending(live.copy(status = SessionStatus.Paused)))
+        assertTrue(MirrorNotice.sending(live.copy(status = SessionStatus.Lost, retry = 3)))
+        assertFalse(MirrorNotice.sending(live.copy(status = SessionStatus.Lost, retry = 0)))
+    }
+
+    @Test fun theScreenStaysOnAsTheSettingSaysUntilTheTvIsLostForGood() {
+        val lost = live.copy(status = SessionStatus.Lost, retry = 0)
+        // Not live yet: the capture runs, the connection is under way.
+        assertEquals(Awake.Screen, MirrorNotice.awake(null, keepScreenOn = true))
+        // The setting changed during the cast.
+        assertEquals(Awake.Screen, MirrorNotice.awake(live, keepScreenOn = true))
+        assertEquals(Awake.Processor, MirrorNotice.awake(live, keepScreenOn = false))
+        for (on in listOf(true, false)) assertEquals(Awake.Nothing, MirrorNotice.awake(lost, on))
+        // Reconnecting: kept awake again, from the first attempt.
+        assertEquals(Awake.Screen, MirrorNotice.awake(lost.copy(retry = 1), keepScreenOn = true))
     }
 
     @Test fun tileModes() {

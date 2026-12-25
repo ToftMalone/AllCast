@@ -94,7 +94,7 @@ class GalleryScreenshotTest {
     @Test fun lost() = gallery("Medias-perdue") { it.seedMockupMedia(MediaOnTv(item = photo), status = SessionStatus.Lost) }
     @Test fun lostDark() = gallery("Medias-perdue-sombre", true) { it.seedMockupMedia(MediaOnTv(item = photo), status = SessionStatus.Lost) }
 
-    // The attempts are over: « Réessayer » is the only way.
+    // The attempts are over: « Se reconnecter » is the only way.
     @Test fun lostForGood() = gallery("Medias-perdue-fin") { it.seedMockupMedia(MediaOnTv(item = photo), status = SessionStatus.Lost, retry = 0) }
     @Test fun lostForGoodNothingChosen() = gallery("Medias-perdue-fin-vide") { it.seedMockupMedia(status = SessionStatus.Lost, retry = 0) }
 
@@ -108,6 +108,10 @@ class GalleryScreenshotTest {
 
     @Test fun empty() = gallery("Medias-aucune") { it.seedMockupMedia(gallery = FakeGallery()) }
     @Test fun emptyDark() = gallery("Medias-aucune-sombre", true) { it.seedMockupMedia(gallery = FakeGallery()) }
+
+    @Test fun emptyPartial() = gallery("Medias-aucune-acces-partiel") {
+        it.seedMockupMedia(gallery = FakeGallery(photos = MediaAccess.Partial, videos = MediaAccess.Partial))
+    }
 
     @Test fun long() = gallery("Medias-longue") {
         val g = FakeGallery(MockupData.longGallery(1_000))
