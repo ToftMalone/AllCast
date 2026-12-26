@@ -26,6 +26,8 @@
     <string name="settings_resolution">Résolution maximale</string>
     <string name="settings_resolution_sub">Baissez-la si l’image saccade</string>
     <string name="settings_resolution_sub_4k">Jusqu’à la 4K quand le téléphone et la TV le permettent (Google Cast seulement)</string>
+    <string name="settings_resolution_sub_photos">Baissez-la si l’image saccade. En 1080p, les photos que vous choisissez peuvent quand même aller jusqu’à la 4K</string>
+    <string name="settings_resolution_sub_4k_photos">Jusqu’à la 4K quand le téléphone et la TV le permettent (Google Cast seulement). En 1080p, les photos que vous choisissez peuvent quand même aller jusqu’à la 4K</string>
     <string name="settings_resolution_sub_max">Sans effet sur Max, qui envoie le maximum que permettent le téléphone et la TV</string>
     <string name="settings_sound">Son sur la TV</string>
     <string name="settings_sound_sub">Le son part avec l’image</string>

@@ -30,6 +30,10 @@
     <string name="home_discovery_searching_unnamed">Recherche sur le Wi-Fi…</string>
     <string name="home_discovery_done">Recherche continue sur « %1$s »</string>
     <string name="home_discovery_done_unnamed">Recherche continue</string>
+    <!-- Le partage de connexion du téléphone est activé : seul (sur aucun Wi-Fi), ou avec un Wi-Fi. -->
+    <string name="home_discovery_searching_hotspot">Recherche sur le partage de connexion…</string>
+    <string name="home_discovery_done_hotspot">Recherche continue sur le partage de connexion</string>
+    <string name="home_discovery_searching_both">Recherche sur le Wi-Fi et le partage de connexion…</string>
 
     <string name="home_badge_recommended">Recommandé</string>
     <string name="home_a11y_open">Ouvrir</string>
@@ -59,13 +63,15 @@
     <string name="home_empty_title">Aucun appareil trouvé</string>
     <string name="home_empty_body">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone : « %1$s ».</string>
     <string name="home_empty_body_unnamed">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone.</string>
+    <string name="home_empty_body_hotspot">Vérifiez que la TV est allumée et reliée au partage de connexion de ce téléphone.</string>
+    <string name="home_empty_body_both">Vérifiez que la TV est allumée et reliée au même Wi-Fi que ce téléphone, ou à son partage de connexion.</string>
     <string name="home_action_rescan">Relancer la recherche</string>
     <string name="home_tip_title">Astuce</string>
     <string name="home_tip_deep_sleep">Une TV en veille profonde ne répond pas : allumez-la avec sa télécommande, elle apparaîtra ici toute seule.</string>
     <string name="home_tip_dismiss">Masquer ce conseil</string>
 
     <string name="home_wifi_off_title">Le Wi-Fi est désactivé</string>
-    <string name="home_wifi_off_body">Allcast trouve vos écrans sur le Wi-Fi de la maison. Activez-le pour commencer.</string>
+    <string name="home_wifi_off_body">Allcast trouve vos écrans sur le Wi-Fi de la maison. Activez-le pour commencer. Une TV reliée au partage de connexion de ce téléphone est trouvée aussi.</string>
     <string name="home_action_enable_wifi">Activer le Wi-Fi</string>
     <string name="home_action_wifi_settings">Réglages Wi-Fi</string>
 
@@ -76,21 +82,29 @@
 
     <!-- Wi-Fi activé mais connecté à aucun réseau, et la vérification du réseau de l’accueil vide. -->
     <string name="home_wifi_disconnected_title">Pas connecté à un Wi-Fi</string>
-    <string name="home_wifi_disconnected_body">Le Wi-Fi est activé, mais ce téléphone n’est connecté à aucun réseau. Connectez-le au même Wi-Fi que votre TV.</string>
+    <string name="home_wifi_disconnected_body">Le Wi-Fi est activé, mais ce téléphone n’est connecté à aucun réseau. Connectez-le au même Wi-Fi que votre TV. Une TV reliée au partage de connexion de ce téléphone est trouvée aussi.</string>
     <string name="home_action_choose_wifi">Choisir un réseau</string>
     <string name="home_check_title">Ce qu’Allcast a vérifié</string>
     <string name="home_check_vpn_blocks_title">Un VPN coupe Allcast de votre Wi-Fi</string>
     <string name="home_check_vpn_blocks_body">Android ne laisse pas Allcast accéder à votre Wi-Fi tant que ce VPN est actif. Autorisez l’accès au réseau local dans l’appli du VPN, ou coupez le VPN le temps de diffuser.</string>
     <string name="home_check_vpn_title">Un VPN est actif</string>
     <string name="home_check_vpn_body">Il peut cacher les TV de votre Wi-Fi. Autorisez l’accès au réseau local dans l’appli du VPN, ou coupez-le un instant, puis relancez la recherche.</string>
+    <!-- Les mêmes avec le partage de connexion du téléphone activé. -->
+    <string name="home_check_vpn_blocks_title_hotspot">Un VPN coupe Allcast de votre partage de connexion</string>
+    <string name="home_check_vpn_blocks_body_hotspot">Allcast ne peut pas joindre les appareils reliés au partage de connexion de ce téléphone tant que ce VPN est actif. Autorisez l’accès au réseau local dans l’appli du VPN, ou coupez le VPN le temps de diffuser.</string>
+    <string name="home_check_vpn_body_hotspot">Il peut cacher les TV autour de vous. Autorisez l’accès au réseau local dans l’appli du VPN, ou coupez-le un instant, puis relancez la recherche.</string>
     <string name="home_check_vpn_action">Réglages du VPN</string>
     <string name="home_check_silent_title">Rien n’a répondu sur ce Wi-Fi</string>
     <string name="home_check_silent_body">Aucun appareil du Wi-Fi « %1$s » n’a répondu à la recherche d’Allcast. Si la TV est allumée et sur ce Wi-Fi, un réseau invité ou une box dont l’« isolation des clients » est activée empêche peut-être les appareils de se voir : connectez le téléphone au Wi-Fi principal, pas au réseau invité.</string>
     <string name="home_check_silent_body_unnamed">Aucun appareil de ce Wi-Fi n’a répondu à la recherche d’Allcast. Si la TV est allumée et sur ce Wi-Fi, un réseau invité ou une box dont l’« isolation des clients » est activée empêche peut-être les appareils de se voir : connectez le téléphone au Wi-Fi principal, pas au réseau invité.</string>
+    <string name="home_check_silent_title_hotspot">Rien n’a répondu sur le partage de connexion</string>
+    <string name="home_check_silent_body_hotspot">Aucun appareil relié au partage de connexion de ce téléphone n’a répondu à la recherche d’Allcast. Dans les réglages réseau de la TV, choisissez le partage de connexion de ce téléphone, puis relancez la recherche.</string>
     <string name="home_check_isolated_title">Seule la box a répondu</string>
     <string name="home_check_isolated_body">Votre box répond, mais aucun autre appareil de ce Wi-Fi. Sur un réseau invité, ou avec l’« isolation des clients » activée, les appareils ne se voient pas : connectez le téléphone au même Wi-Fi principal que la TV.</string>
     <string name="home_check_ok_title">Votre Wi-Fi semble en ordre</string>
     <string name="home_check_ok_body">D’autres appareils répondent sur ce Wi-Fi. La TV est peut-être éteinte ou en veille profonde (allumez-la avec sa télécommande), sur un autre Wi-Fi, ou sa fonction de diffusion est désactivée.</string>
+    <string name="home_check_ok_title_hotspot">Votre réseau semble en ordre</string>
+    <string name="home_check_ok_body_hotspot">D’autres appareils répondent à la recherche d’Allcast. La TV est peut-être éteinte ou en veille profonde (allumez-la avec sa télécommande), sur un autre réseau, ou sa fonction de diffusion est désactivée.</string>
 
     <string name="home_device_open_mirroring">ouvrez la duplication sur la TV</string>
 </resources>

@@ -50,9 +50,14 @@ class MirrorNoticeTest {
         assertEquals(5, posted.size)
         assertFalse(posted[3].retrying)
         assertTrue(posted[4].retrying)
+        // The phone off its Wi-Fi: one more, whatever the wait.
+        repeat(3) { sessions.emit(live.copy(status = SessionStatus.Lost, awaitsWifi = true, pausedTotalMs = 5_000, stats = SessionStats(fps = it))) }
+        assertEquals(6, posted.size)
+        assertFalse(posted[5].retrying)
+        assertTrue(posted[5].awaitsWifi)
         // No session: nothing posted (the service takes the notification down).
         sessions.emit(null)
-        assertEquals(5, posted.size)
+        assertEquals(6, posted.size)
         job.cancel()
     }
 
@@ -72,6 +77,8 @@ class MirrorNoticeTest {
         assertTrue(MirrorNotice.sending(live.copy(status = SessionStatus.Paused)))
         assertTrue(MirrorNotice.sending(live.copy(status = SessionStatus.Lost, retry = 3)))
         assertFalse(MirrorNotice.sending(live.copy(status = SessionStatus.Lost, retry = 0)))
+        // The phone's Wi-Fi may be back within minutes: a phone that locked meanwhile could no longer cast its screen.
+        assertTrue(MirrorNotice.sending(live.copy(status = SessionStatus.Lost, retry = 0, awaitsWifi = true)))
     }
 
     @Test fun theScreenStaysOnAsTheSettingSaysUntilTheTvIsLostForGood() {
@@ -82,6 +89,8 @@ class MirrorNoticeTest {
         assertEquals(Awake.Screen, MirrorNotice.awake(live, keepScreenOn = true))
         assertEquals(Awake.Processor, MirrorNotice.awake(live, keepScreenOn = false))
         for (on in listOf(true, false)) assertEquals(Awake.Nothing, MirrorNotice.awake(lost, on))
+        assertEquals(Awake.Screen, MirrorNotice.awake(lost.copy(awaitsWifi = true), keepScreenOn = true))
+        assertEquals(Awake.Processor, MirrorNotice.awake(lost.copy(awaitsWifi = true), keepScreenOn = false))
         // Reconnecting: kept awake again, from the first attempt.
         assertEquals(Awake.Screen, MirrorNotice.awake(lost.copy(retry = 1), keepScreenOn = true))
     }

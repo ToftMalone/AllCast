@@ -27,6 +27,8 @@
     <string name="settings_resolution">Maximum resolution</string>
     <string name="settings_resolution_sub">Lower it if the picture stutters</string>
     <string name="settings_resolution_sub_4k">Up to 4K when the phone and the TV allow it (Google Cast only)</string>
+    <string name="settings_resolution_sub_photos">Lower it if the picture stutters. At 1080p, the photos you choose may still go up to 4K</string>
+    <string name="settings_resolution_sub_4k_photos">Up to 4K when the phone and the TV allow it (Google Cast only). At 1080p, the photos you choose may still go up to 4K</string>
     <string name="settings_resolution_sub_max">Not used by Max, which sends the most the phone and the TV allow</string>
     <string name="settings_resolution_720" translatable="false">720p</string>
     <string name="settings_resolution_1080" translatable="false">1080p</string>

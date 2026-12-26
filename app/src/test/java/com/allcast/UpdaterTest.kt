@@ -36,15 +36,15 @@ class UpdaterTest {
         assertEquals("### ✨ New\n- 📺 Cast", localizedNotes(body, "de"))
     }
 
-    /** An update's failure in a few words of the phone's language (French here), never the exception's English. */
+    /** An update's failure and what to do about it, in the phone's language (French here), never the exception's English. */
     @Test fun failuresInAFewWords() {
-        assertEquals("pas de connexion réseau", updateFailureReason(UnknownHostException("Unable to resolve host \"api.github.com\"")))
-        assertEquals("pas de connexion réseau", updateFailureReason(ConnectException("Connection refused")))
-        assertEquals("GitHub ne répond pas", updateFailureReason(SocketTimeoutException("Read timed out")))
-        assertEquals("la limite de GitHub est atteinte, réessayez plus tard", updateFailureReason(GitHubAnswer(403)))
-        assertEquals("la limite de GitHub est atteinte, réessayez plus tard", updateFailureReason(GitHubAnswer(429)))
-        assertEquals("erreur inattendue", updateFailureReason(GitHubAnswer(500)))
-        assertEquals("erreur inattendue", updateFailureReason(IOException("unexpected end of stream")))
+        assertEquals("pas d’accès à Internet. Vérifiez la connexion du téléphone.", updateFailureReason(UnknownHostException("Unable to resolve host \"api.github.com\"")))
+        assertEquals("pas d’accès à Internet. Vérifiez la connexion du téléphone.", updateFailureReason(ConnectException("Connection refused")))
+        assertEquals("GitHub ne répond pas. Patientez quelques minutes.", updateFailureReason(SocketTimeoutException("Read timed out")))
+        assertEquals("GitHub a reçu trop de demandes. Patientez une heure.", updateFailureReason(GitHubAnswer(403)))
+        assertEquals("GitHub a reçu trop de demandes. Patientez une heure.", updateFailureReason(GitHubAnswer(429)))
+        assertEquals("erreur inattendue. Si elle revient, copiez le journal technique pour le développeur.", updateFailureReason(GitHubAnswer(500)))
+        assertEquals("erreur inattendue. Si elle revient, copiez le journal technique pour le développeur.", updateFailureReason(IOException("unexpected end of stream")))
         assertEquals("Empreinte", updateFailureReason(RejectedApk("Empreinte")))
     }
 

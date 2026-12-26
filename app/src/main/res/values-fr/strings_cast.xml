@@ -2,27 +2,33 @@
 <!-- Le cœur de la diffusion (cast/CastController.kt) : ce que disent le message éphémère et la notification. -->
 <resources>
     <string name="cast_pin_wrong">Code incorrect. Saisissez à nouveau le code affiché sur la TV.</string>
-    <string name="cast_sound_needs_permission">Sans l’autorisation d’enregistrer l’audio, le son reste sur le téléphone</string>
-    <string name="cast_capture_stopped">La duplication de l’écran s’est arrêtée</string>
-    <string name="cast_media_stopped">La diffusion des photos et vidéos s’est arrêtée</string>
-    <string name="cast_ended_by_tv">La TV a arrêté la diffusion</string>
-    <string name="cast_error_unreachable">La TV ne répond pas</string>
-    <string name="cast_error_refused">La TV a refusé la connexion</string>
-    <string name="cast_error_pairing">L’appairage avec la TV a échoué</string>
-    <string name="cast_error_not_supported">La TV ne sait pas faire cela</string>
-    <string name="cast_error_stream">La TV n’accepte pas ce flux</string>
-    <string name="cast_error_lost">Connexion à la TV perdue</string>
-    <string name="cast_error_local_network">Allcast a besoin de l’accès au réseau local</string>
-    <string name="cast_error_no_wifi">Connectez le téléphone au Wi-Fi</string>
-    <string name="cast_error_capture">La capture de l’écran n’a pas pu démarrer</string>
-    <string name="cast_error_media">La diffusion des photos et vidéos n’a pas pu démarrer</string>
-    <string name="cast_error_failed">La diffusion n’a pas fonctionné</string>
+    <string name="cast_sound_needs_permission">Le son reste sur le téléphone. Pour l’envoyer à la TV, autorisez le « micro » pour Allcast dans les réglages d’Android.</string>
+    <string name="cast_capture_stopped">La duplication de l’écran s’est arrêtée. Pour la reprendre, choisissez à nouveau la TV.</string>
+    <string name="cast_media_stopped">La diffusion des photos et vidéos s’est arrêtée. Pour la reprendre, choisissez à nouveau la TV.</string>
+    <string name="cast_ended_by_tv">La TV a arrêté la diffusion. Pour la reprendre, choisissez à nouveau la TV.</string>
+    <string name="cast_error_unreachable">La TV ne répond pas. Vérifiez qu’elle est allumée et sur le même réseau que ce téléphone, puis réessayez.</string>
+    <string name="cast_error_refused">La TV a refusé la connexion. Réessayez, et acceptez la demande si la TV en affiche une.</string>
+    <string name="cast_error_unanswered">La TV a demandé votre accord, sans réponse. Réessayez, puis acceptez la demande sur son écran.</string>
+    <string name="cast_error_busy">La TV semble occupée par un autre appareil. Arrêtez l’autre diffusion ou attendez un peu, puis réessayez.</string>
+    <string name="cast_error_pairing">La TV n’a pas accepté ce téléphone. Vérifiez ses réglages AirPlay, puis réessayez.</string>
+    <string name="cast_error_wrong_codes">Trop de codes incorrects. Réessayez, puis saisissez le nouveau code affiché sur la TV.</string>
+    <string name="cast_error_too_many_tries">La TV refuse les nouveaux essais pour l’instant. Attendez quelques minutes, puis réessayez.</string>
+    <string name="cast_error_not_supported">La TV n’a pas accepté l’image. Redémarrez la TV et Allcast, puis réessayez.</string>
+    <string name="cast_error_stream">La TV n’arrive pas à lire l’image. Choisissez la qualité « Fluide » dans les Réglages, puis réessayez.</string>
+    <string name="cast_error_lost">La connexion à la TV s’est coupée. Vérifiez que la TV est restée allumée, puis réessayez.</string>
+    <string name="cast_error_local_network">Android bloque l’accès au réseau local. Autorisez Allcast dans ses réglages ; si un VPN est actif, coupez-le.</string>
+    <string name="cast_error_no_wifi">Le téléphone n’est connecté à aucun Wi-Fi. Connectez-le à celui de la TV, puis réessayez.</string>
+    <string name="cast_error_capture">La capture de l’écran n’a pas démarré. Réessayez ; si cela échoue encore, redémarrez le téléphone.</string>
+    <string name="cast_error_media">La diffusion n’a pas démarré. Réessayez ; si cela échoue encore, redémarrez le téléphone.</string>
+    <string name="cast_error_failed">La diffusion n’a pas démarré. Réessayez ; si cela échoue encore, redémarrez la TV.</string>
     <string name="cast_error_receiver_changed">Un autre appareil a répondu à la place de la TV. Relancez la diffusion s’il s’agit bien de votre TV.</string>
-    <string name="cast_error_not_authentic">Cet appareil n’a pas pu prouver qu’il est un appareil Google Cast authentique. Rien ne lui a été envoyé.</string>
-    <string name="cast_error_not_on_lan">L’adresse de la TV n’est pas sur le réseau local</string>
+    <string name="cast_error_not_authentic">Cet appareil n’a pas prouvé qu’il est un vrai Google Cast : rien ne lui a été envoyé. Choisissez-en un autre.</string>
+    <string name="cast_error_not_on_lan">La TV n’est pas sur le même réseau que ce téléphone. Connectez les deux au même Wi-Fi, puis réessayez.</string>
     <!-- Textes de la notification (avec settings_notif_* dans strings_settings.xml). -->
     <string name="cast_notif_connecting">Connexion…</string>
     <string name="cast_notif_lost">Connexion à %1$s perdue</string>
+    <!-- C’est le téléphone qui n’a plus de Wi-Fi : la diffusion l’attend. Le nom de la TV à la fin, coupé en premier. -->
+    <string name="cast_notif_lost_wifi">Reprise au retour du Wi-Fi · %1$s</string>
     <!-- La notification en direct : la durée est le chronomètre de la notification. -->
     <string name="cast_notif_on">Sur %1$s</string>
     <string name="cast_notif_paused_call">Sur %1$s · Pendant l’appel</string>
@@ -38,9 +44,10 @@
     <string name="cast_notif_title_lost">Diffusion interrompue</string>
     <string name="cast_notif_reconnect">Se reconnecter</string>
     <!-- La capture s’est arrêtée parce que le téléphone s’est verrouillé (Android 15 QPR1 et suivants l’arrêtent alors). -->
-    <string name="cast_stopped_locked">La diffusion s’est arrêtée : le téléphone s’est verrouillé</string>
+    <string name="cast_stopped_locked">Le téléphone s’est verrouillé : la diffusion s’est arrêtée. Pour la reprendre, choisissez à nouveau la TV.</string>
     <!-- Le sous-titre de la tuile des Réglages rapides. -->
     <string name="cast_tile_lost">Connexion perdue</string>
+    <string name="cast_tile_lost_wifi">En attente du Wi-Fi</string>
     <string name="cast_tile_paused">En pause</string>
     <string name="cast_tile_paused_on">En pause · %1$s</string>
     <string name="tvcard_paused_title">En pause</string>

@@ -95,17 +95,22 @@ data class DiscoveryState(
     val wifiDirect: WifiDirectAccess = WifiDirectAccess.Available,
     /** Connected to a Wi-Fi network (Wi-Fi on but connected to none: « Not connected to a Wi-Fi »). */
     val wifiConnected: Boolean = true,
+    /** The phone's own hotspot is on, and the TVs connected to it are searched (with the Wi-Fi's, when on one). */
+    val hotspot: Boolean = false,
     /** A VPN applies to Allcast. */
     val vpn: Boolean = false,
     /** Android refused to bind discovery's sockets to the Wi-Fi (a VPN that allows no local network access). */
     val lanRefused: Boolean = false,
     /** Whether multicast reaches anyone on the Wi-Fi: the empty home screen's network check. */
     val multicast: MulticastCheck = MulticastCheck.Unknown,
-)
+) {
+    /** Only the phone's own hotspot is searched: the phone is on no Wi-Fi. */
+    val hotspotOnly: Boolean get() = hotspot && !(wifiOn && wifiConnected)
+}
 
 private fun DiscoverySnapshot.toState() = DiscoveryState(
     wifiOn = wifiOn, ssid = ssid, live = live, localNetwork = localNetwork, wifiDirect = wifiDirect,
-    wifiConnected = wifiConnected, vpn = vpn, lanRefused = lanRefused, multicast = multicast,
+    wifiConnected = wifiConnected, hotspot = hotspot, vpn = vpn, lanRefused = lanRefused, multicast = multicast,
 )
 
 /** Moved to the model (com.allcast.model.ConnectState); kept here for the callers that import it from here. */
@@ -524,16 +529,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     val mediaWanted: StateFlow<MediaItem?> = _mediaWanted.asStateFlow()
 
-    fun showMedia(item: MediaItem) {
+    /** The way the user goes through the gallery: towards the older ones until « Précédent » says otherwise. */
+    private val mediaTowardsOlder = MutableStateFlow(true)
+
+    fun showMedia(item: MediaItem) = showMedia(item, older = true)
+
+    private fun showMedia(item: MediaItem, older: Boolean) {
         _mediaWanted.value = item
+        mediaTowardsOlder.value = older
         if (!cast.showMedia(item)) _mediaWanted.value = null
     }
 
     /** « Précédent »: shows the newer one, the tile before, and returns it; from the last one asked for, so an unreadable one is passed over. */
-    fun previousMedia(): MediaItem? = neighbourOnTv(older = false)?.also(::showMedia)
+    fun previousMedia(): MediaItem? = neighbourOnTv(older = false)?.also { showMedia(it, older = false) }
 
     /** « Suivant »: the older one, the tile after. */
-    fun nextMedia(): MediaItem? = neighbourOnTv(older = true)?.also(::showMedia)
+    fun nextMedia(): MediaItem? = neighbourOnTv(older = true)?.also { showMedia(it, older = true) }
 
     private fun neighbourOnTv(older: Boolean) =
         neighbour(_gallery.value.items, _mediaWanted.value ?: mediaOnTv.value?.asked, older)
@@ -583,6 +594,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val wanted = _mediaWanted.value
                 if (wanted != null && (m == null || wanted.same(m.asked))) _mediaWanted.value = null
             }
+        }
+        viewModelScope.launch {
+            // Once a choice is on the TV (or failed), the photos on either side of it are read in advance, the one the
+            // user goes towards first: what « Suivant » and « Précédent » would show ([neighbourOnTv]).
+            val settled = g.cast.media.map { m -> m?.takeIf { it.loading == null }?.let { it.asked to it.item } }.distinctUntilChanged()
+            combine(settled, _gallery, _mediaWanted, mediaTowardsOlder) { media, gallery, wanted, older ->
+                val (asked, onTv) = media ?: return@combine null
+                if (asked == null || wanted != null) null
+                else listOf(older, !older).mapNotNull { neighbour(gallery.items, asked, it) }.filter { it.type == MediaType.Photo && !it.same(onTv) }
+            }.distinctUntilChanged().collect { if (it != null) cast.prepareMedia(it) }
         }
         viewModelScope.launch {
             // Each failed choice is said once, wherever the user is in the app.

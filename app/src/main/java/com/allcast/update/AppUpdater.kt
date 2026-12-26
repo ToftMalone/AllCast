@@ -153,8 +153,8 @@ class GitHubAnswer(val code: Int) : IOException("GitHub answered HTTP $code")
 class RejectedApk(message: String, val detail: String? = null) : IOException(message)
 
 /**
- * Why a request to GitHub failed, in a few words in the phone's language: no network, GitHub silent, its rate limit,
- * a file that is not the release, else a generic error. Never the exception's own (English, technical) text.
+ * Why a request to GitHub failed, and what to do about it, in the phone's language: no network, GitHub silent, its rate
+ * limit, a file that is not the release, else a generic error. Never the exception's own (English, technical) text.
  */
 fun updateFailureReason(e: Throwable): String = when (e) {
     is UnknownHostException, is ConnectException, is NoRouteToHostException -> S(R.string.update_error_offline)
@@ -347,7 +347,7 @@ open class AppUpdater(
 
     private fun downloadFailed(e: Exception, info: UpdateInfo) {
         _state.value = when (e) {
-            // Already a whole sentence (« Empreinte SHA-256 incorrecte : … »), not one more after « Téléchargement
+            // Already whole sentences (« Le fichier reçu n’est pas… »), not one more after « Téléchargement
             // impossible : ».
             is RejectedApk -> UpdateState.Failed(failure("download", e), info)
             else -> UpdateState.Failed(S(R.string.update_download_failed, failure("download", e)), info)

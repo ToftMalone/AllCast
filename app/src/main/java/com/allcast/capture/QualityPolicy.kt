@@ -26,6 +26,9 @@ data class EncoderConfig(
     /** The encoder drops frames beyond [fps] (KEY_MAX_FPS_TO_ENCODER): set when the phone's heat lowers the rate. */
     val capFps: Boolean = false,
 ) {
+    /** The frame's lines (its short side). */
+    val lines: Int get() = minOf(width, height)
+
     /** The same, smaller (the encoder refused the size): [factor] of each side, aligned. */
     fun scaled(factor: Double, screenWidth: Int, screenHeight: Int): EncoderConfig {
         val w = align(width * factor, 16)
@@ -90,6 +93,13 @@ object QualityPolicy {
      * that a phone's screen seldom has, and only the first pictures of it take them. HEVC gets as many as H.264.
      */
     const val STILL_BITS_PER_PIXEL = 5
+    /** The larger frames a still photo may get ([photoConfig]), from the most down. */
+    private val PHOTO_STEPS = intArrayOf(MAX_LINES, 1440)
+    /**
+     * The fewest bits per second for each pixel of a photo's larger frame (16.6 Mbit/s at 2160 lines): with less, its
+     * first pictures would be coarser on the TV than the smaller frame's.
+     */
+    private const val PHOTO_MIN_BITS_PER_PIXEL = 2
     /** The lowest frame rate the heat steps down to. */
     const val HEAT_MIN_FPS = 15
     private val STEPS = intArrayOf(1440, 1080, 720, 540)
@@ -281,6 +291,62 @@ object QualityPolicy {
     /** The bitrate for a still photo in [c]'s frame: never below the quality's own, nor above the [receiver]'s maximum. */
     fun stillBitrate(c: EncoderConfig, receiver: Int?): Int =
         maxOf(c.bitrate, minOf(c.width * c.height * STILL_BITS_PER_PIXEL, receiver ?: Int.MAX_VALUE))
+
+    /**
+     * The larger frame a still photo of [photoWidth] × [photoHeight] gets on a live path, null when the quality's own
+     * ([config]) is the one: a photo stands still, so that the lines a video could not have (its decoder, the heat, the
+     * link) cost it nothing but its first two seconds. In « Auto », « Haute qualité » and « Max », up to [MAX_LINES] at
+     * [BASE_FPS], as far as the receiver ([StreamRequest.photo] beyond the stream's own limits), the encoder and the
+     * photo's own pixels go; « Résolution maximale » at 1080 lines, the default, does not bound it.
+     *
+     * Not in « Fluide », nor with « Résolution maximale » at 720 (both chosen for a weak link; « Max » ignores the
+     * setting), nor on a hot phone, nor on a path that does not adapt (a delayed stream is cut on its key frames, each a
+     * photo's whole weight), nor when the encoder's limits are not known, nor with too few bits for it.
+     *
+     * A frame is worth it with a quarter more lines than the smaller one, for a photo that fills most of them: a new
+     * encoder for less would not show. [atLeast]: the lines of the larger frame that runs already: it stays for the next
+     * photos, smaller ones included, so that going through the gallery does not start an encoder for each.
+     */
+    fun photoConfig(
+        screenWidth: Int,
+        screenHeight: Int,
+        request: StreamRequest,
+        quality: Quality,
+        maxLines: Int,
+        caps: EncoderCaps,
+        heat: Int,
+        photoWidth: Int,
+        photoHeight: Int,
+        atLeast: Int = 0,
+    ): EncoderConfig? {
+        if (!request.adaptive || quality == Quality.Smooth || heat > 0 || caps === EncoderCaps.Any) return null
+        if (maxLines < HD_LINES && quality != Quality.Max) return null
+        val own = config(screenWidth, screenHeight, request, quality, maxLines, caps).lines
+        val r = request.photo?.let { request.copy(maxWidth = it.maxWidth, maxHeight = it.maxHeight, maxBitrate = it.maxBitrate) } ?: request
+        val fps = minOf(BASE_FPS, r.maxFps).coerceAtLeast(1)
+        // The lines of the 16:9 frame in which the photo shows pixel for pixel: more would only enlarge it.
+        val full = maxOf(photoHeight, (photoWidth * 9.0 / 16).roundToInt())
+        for (step in PHOTO_STEPS) {
+            val (w, h) = frame(screenWidth, screenHeight, r, step)
+            val lines = minOf(w, h)
+            if (lines * 4 < own * 5) continue
+            if (lines > atLeast && (full * 4 < own * 5 || full * 6 < lines * 5)) continue
+            if (w.toLong() * h * PHOTO_MIN_BITS_PER_PIXEL > r.maxBitrate || !fits(screenWidth, screenHeight, r, caps, step, fps)) continue
+            return finish(screenWidth, screenHeight, r, step, fps, 0.0, 0).let { it.copy(bitrate = stillBitrate(it, r.maxBitrate)) }
+        }
+        return null
+    }
+
+    /**
+     * What a photo's larger frame may reach with this encoder, whatever the quality becomes, for a receiver that takes
+     * anything (MirrorSource.photoCeiling); null when it is not beyond [own], what the stream reaches anyway ([ceiling],
+     * [withMax] as there).
+     */
+    fun photoCeiling(screenWidth: Int, screenHeight: Int, maxLines: Int, caps: EncoderCaps, own: VideoMode, withMax: Boolean = false): VideoMode? {
+        val open = StreamRequest(maxWidth = 7680, maxHeight = 4320, maxFps = MAX_FPS)
+        val c = photoConfig(screenWidth, screenHeight, open, if (withMax) Quality.Max else Quality.Auto, maxLines, caps, 0, open.maxWidth, open.maxHeight) ?: return null
+        return VideoMode(c.width, c.height, c.fps).takeIf { it.lines > own.lines }
+    }
 
     /**
      * The bitrate the encoder gets when congestion control allows [share] of the running quality's own ([quality], its

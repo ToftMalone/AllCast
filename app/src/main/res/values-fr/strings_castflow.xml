@@ -29,7 +29,7 @@
     <string name="castflow_view_cast">Voir la diffusion</string>
     <!-- La page d’un appareil qui a quitté le réseau (titre : mirror_device_gone). -->
     <string name="castflow_gone_body">Il s’est peut-être mis en veille ou a quitté le Wi-Fi. Allumez-le, puis relancez la recherche.</string>
-    <string name="castflow_mirror_not_supported">Cet appareil ne reçoit pas la duplication de l’écran.</string>
+    <string name="castflow_mirror_not_supported">Cet appareil ne peut pas recevoir l’image du téléphone. Choisissez-en un autre.</string>
 
     <!-- Connexion en cours -->
     <string name="castflow_connecting_title">Connexion à %1$s…</string>

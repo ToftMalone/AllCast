@@ -33,11 +33,14 @@ class OnboardingFlowTest {
 
     private val app get() = ApplicationProvider.getApplicationContext<FakeApp>()
 
-    private fun start() {
+    private fun start(page: Int = 0, seed: (MainViewModel) -> Unit = {}): MainViewModel {
         runBlocking { app.settings.setOnboardingDone(false) }
         val vm = MainViewModel(app)
+        vm.onboardingStartPage = page
+        seed(vm)
         compose.setContent { AllcastApp(vm, rose = true, systemBars = PaddingValues(top = 32.dp, bottom = 20.dp)) }
         compose.waitForIdle()
+        return vm
     }
 
     private fun done() = runBlocking { app.settings.settings.first().onboardingDone }
@@ -69,6 +72,21 @@ class OnboardingFlowTest {
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.onNodeWithText("Autorisations").assertIsDisplayed()
         compose.onNodeWithText("Continuer").assertIsDisplayed()
+    }
+
+    /** The last page with the phone's own hotspot on: what it finds there, never « Le Wi-Fi est désactivé ». */
+    @Test fun theLastPageKnowsThePhonesHotspot() {
+        val shared = DiscoveryState(wifiOn = false, wifiConnected = false, hotspot = true)
+        val vm = start(page = 2) { it.seedDevices(emptyList(), shared) }
+        compose.onNodeWithText("Allcast cherche encore les écrans reliés au partage de connexion", substring = true).assertIsDisplayed()
+        vm.seedDevices(emptyList(), shared.copy(live = false))
+        compose.waitForIdle()
+        compose.onNodeWithText("Aucun appareil trouvé pour l’instant.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("reliée au partage de connexion de ce téléphone", substring = true).assertIsDisplayed()
+        vm.seedDevices(MockupData.devices(), shared.copy(live = false))
+        compose.waitForIdle()
+        compose.onNodeWithText("5 appareils trouvés. Ouvrez l’appli pour en choisir un.").assertIsDisplayed()
+        compose.onNodeWithText("Wi-Fi", substring = true).assertDoesNotExist()
     }
 
     @Test fun skipEndsTheOnboarding() {

@@ -30,9 +30,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -50,13 +53,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The casting core (docs/cast-core.md §3), one per process (AllcastApplication.cast): it picks the protocol for a
- * device, connects through it, runs the mirroring session, and reconnects after a loss. The
- * view model reads its flows and calls its actions; the protocols only see CastContext and CastConnection.
+ * device, connects through it, runs the mirroring session, and reconnects after a loss, also when the phone's Wi-Fi
+ * takes minutes to come back. The view model reads its flows and calls its actions; the protocols only see CastContext
+ * and CastConnection.
  *
  * Every state change happens on [scope]'s dispatcher (the main thread in the app).
  */
@@ -185,7 +190,7 @@ class CastController(
         private val deviceId = device.id
         val leases = ArrayList<HttpLease>()
         override val android get() = host.android
-        override val localAddress: String? get() = host.localAddress
+        override val localAddress: String? get() = network?.localAddress?.hostAddress ?: host.localAddress
 
         override fun progress(step: ConnectStep) {
             if (!showProgress) return
@@ -392,7 +397,8 @@ class CastController(
         var handedOver = false
         /**
          * The receiver's identity its first connection met ([CastConnection.peerIdentity]): every reconnection must
-         * find it again ([reconnect]). Memory only, dropped with the run.
+         * find it again ([reconnect]). Null when the receiver proves nothing: no attempt is then made on its own once
+         * the phone left its network ([comeBack]). Memory only, dropped with the run.
          */
         var peer: String? = null
         /**
@@ -1007,8 +1013,11 @@ class CastController(
         run.capture?.setIdle(idle)
     }
 
-    /** The TV is lost ([lost]) or back: encoding stops while it is lost, and starts again once it is back. */
-    private fun setLost(run: MirrorRun, lost: Boolean, retry: Int) {
+    /**
+     * The TV is lost ([lost]) or back: encoding stops while it is lost, and starts again once it is back. [retry]: the
+     * attempt under way, 0 when there is none; [awaitsWifi]: none until the phone is back on its network ([awaitLan]).
+     */
+    private fun setLost(run: MirrorRun, lost: Boolean, retry: Int, awaitsWifi: Boolean = false) {
         if (run.lost != lost) {
             run.lost = lost
             // A new link starts unpaused: tell it again (and show it the card again).
@@ -1020,7 +1029,7 @@ class CastController(
                 detail = if (lost) "Lost: encoding stopped until the TV is back" else "Lost: the TV is back, encoding again")
         }
         applyHolds(run)
-        _session.update { it?.copy(retry = retry) }
+        _session.update { it?.copy(retry = retry, awaitsWifi = awaitsWifi) }
     }
 
     // The TV's volume, from the phone's volume keys (capture/TvVolumeKeys.kt).
@@ -1154,9 +1163,9 @@ class CastController(
                 }
             }
             // The user's own « Réessayer » tries at once; a loss the link reports waits for the first backoff.
-            val immediate = retry
+            val byUser = retry
             retry = false
-            if (!reconnect(run, capture, immediate)) {
+            if (!comeBack(run, capture, byUser)) {
                 if (mirror === run) setLost(run, true, 0)
                 return
             }
@@ -1164,28 +1173,160 @@ class CastController(
     }
 
     /**
-     * « Reconnexion… »: up to [backoffMs].size attempts; true once mirroring again. Each attempt goes to the
-     * TV's address as discovery lists it now (a TV restarted with another address keeps its id), and the wait before
-     * one is cut short when discovery hears the TV at another address. A cancelled attempt (the session stopped while
-     * it connects) closes the connection it opened. [immediate] (asked by the user): the first attempt waits for
-     * nothing. Each attempt requires the receiver the cast's first connection met ([MirrorRun.peer]): another one
-     * answering ends the cast ([CastError.ReceiverChanged]), the user starts a new one deliberately. Google Cast's
-     * identity is the TV's TLS certificate, which it may make anew when it restarts: once there are signs of a restart
-     * (discovery lost the TV and heard it again, or moved it to another address, or the link has been down for
-     * [REBOOT_HINT_MS]), that certificate is no longer required and the one met next is pinned instead; the device key
-     * the receiver proved earlier ([MirrorRun.deviceKey], Google Cast's device authentication) is required then
+     * The phone on its own network or not, as followed while a cast is lost ([here], null: not known), and how many
+     * times it came back to it since.
+     */
+    private data class Lan(val here: Boolean? = null, val returns: Int = 0) {
+        fun then(now: Boolean) = Lan(now, if (now && here == false) returns + 1 else returns)
+    }
+
+    /**
+     * From a loss (or the user's « Se reconnecter », [byUser]) until the cast runs again: true; false once nothing more
+     * is tried without the user (« Connexion perdue » stays, with its button).
+     *
+     * The quick attempts first ([backoffMs]), for as long as the phone is on its network ([CastHost.phoneOnLan]). Off
+     * it they could only fail: they stop, and the cast waits for the network ([awaitLan]). Once the phone is back on
+     * it, the quick attempts again, the first one at once, then one every [RETURN_RETRY_MS]: after the box restarted,
+     * a TV is often slower than the phone to come back. All of this stops [RETURN_LIMIT_MS] after the loss (or the
+     * user's « Se reconnecter »), an attempt under way included: a phone that comes home in the evening never puts its
+     * screen on the TV by surprise.
+     *
+     * A network that stayed there during the quick attempts is not why the TV was lost: it was turned off or unplugged.
+     * Nothing more is tried then, and the network is no longer followed: a Google Cast connection could turn on a TV
+     * that somebody just switched off.
+     *
+     * The phone may come back to another network, where the TV's address is somebody else's. Only a receiver that can
+     * prove it is this cast's ([MirrorRun.peer]) is waited for; any other one gets the quick attempts alone.
+     */
+    private suspend fun comeBack(run: MirrorRun, capture: CaptureHandle, byUser: Boolean): Boolean = coroutineScope {
+        val lostAt = host.now()
+        val limit = lostAt + RETURN_LIMIT_MS
+        val lan = MutableStateFlow<Lan?>(null)
+        // From the loss on, and only until this is over: a return during the last quick attempt is not missed.
+        val follower = launch {
+            if (run.peer != null) {
+                host.phoneOnLan(run.device.endpoint(run.impl.protocol)?.host).collect { here -> lan.update { (it ?: Lan()).then(here) } }
+            }
+            lan.compareAndSet(null, Lan())
+        }
+        try {
+            var at = lan.filterNotNull().first()
+            // Asked by the user, who would otherwise see nothing move: why nothing is tried now.
+            if (byUser && at.here == false) emit(Event.Notice(R.string.session_lost_body_wifi))
+            var waits = 0
+            while (true) {
+                if (at.here == false) {
+                    if (waits++ == 0) {
+                        log(
+                            run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Started,
+                            detail = "the phone is off its network: waiting for its return, ${RETURN_LIMIT_MS / 60_000} min at most",
+                        )
+                    }
+                    if (!awaitLan(run, lan, limit)) break
+                    at = lan.value ?: at
+                    continue
+                }
+                val back = if (at.returns == 0) null else LanReturn(host.now() - lostAt, limit)
+                if (back != null) {
+                    log(
+                        run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Started,
+                        detail = "the phone is back on its network after ${back.downMs / 1000} s: trying again",
+                    )
+                }
+                val attempts = launch { reconnect(run, capture, byUser, back) }
+                val cut = launch {
+                    if (back == null) lan.first { it != at } else withTimeoutOrNull(limit - host.now()) { lan.first { it != at } }
+                }
+                select { attempts.onJoin {}; cut.onJoin {} }
+                cut.cancel()
+                val cutShort = attempts.isActive
+                if (cutShort) {
+                    val asked = _pin.value != null
+                    attempts.cancelAndJoin()
+                    // Nobody waits for the TV's code any more.
+                    if (asked) emit(Event.PinDone)
+                }
+                if (!run.lost) return@coroutineScope true
+                if (mirror !== run) return@coroutineScope false
+                val now = lan.value ?: at
+                if (now == at) {
+                    // The time is up, during an attempt or between two.
+                    if (cutShort || (back != null && host.now() >= limit)) break
+                    return@coroutineScope false
+                }
+                at = now
+            }
+            log(
+                run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended,
+                detail = "still lost after ${(host.now() - lostAt) / 1000} s: nothing more is tried without the user",
+            )
+            false
+        } finally {
+            follower.cancel()
+        }
+    }
+
+    /**
+     * Waits for the phone to be back on its network: true once it is, before [limit]. No attempt and no connection
+     * meanwhile; the phone is kept awake as during a cast (MirrorNotice.sending). Should it sleep all the same, delay()
+     * does not count that sleep, [CastHost.now] does: the clock is read again every [LAN_CHECK_MS] and at the return, so
+     * that a phone that slept past [limit] tries nothing.
+     */
+    private suspend fun awaitLan(run: MirrorRun, lan: StateFlow<Lan?>, limit: Long): Boolean {
+        if (host.now() >= limit) return false
+        setLost(run, true, 0, awaitsWifi = true)
+        dropLink(run)
+        while (true) {
+            val left = limit - host.now()
+            if (left <= 0) return false
+            val back = withTimeoutOrNull(minOf(left, LAN_CHECK_MS)) { lan.first { it?.here == true } } != null
+            if (back) return host.now() < limit
+        }
+    }
+
+    /** Closes what is left of [run]'s lost connection. */
+    private suspend fun dropLink(run: MirrorRun) {
+        val l = run.link ?: return
+        run.link = null
+        try {
+            quietly { l.connection.stopMirroring() }
+        } finally {
+            l.close()
+        }
+    }
+
+    /** The attempts of [reconnect] once the phone is back on its network, [downMs] after the loss; none from [until] on. */
+    private class LanReturn(val downMs: Long, val until: Long)
+
+    /**
+     * « Reconnexion… »: up to [backoffMs].size attempts, and with [back] one more every [RETURN_RETRY_MS] until
+     * [comeBack] stops them; true once mirroring again. Each attempt goes to the TV's address as discovery lists it now
+     * (a TV restarted with another address keeps its id), and the wait before one is cut short when discovery hears the
+     * TV at another address. A cancelled attempt (the session stopped while it connects) closes the connection it
+     * opened. [immediate] (asked by the user): the first attempt waits for nothing. Each attempt requires the receiver
+     * the cast's first connection met ([MirrorRun.peer]): another one answering ends the cast
+     * ([CastError.ReceiverChanged]), the user starts a new one deliberately. Google Cast's identity is the TV's TLS
+     * certificate, which it may make anew when it restarts: once there are signs of a restart (discovery lost the TV
+     * and heard it again, or moved it to another address, or the link has been down for [REBOOT_HINT_MS]), that
+     * certificate is no longer required and the one met next is pinned instead; the device key the receiver proved
+     * earlier ([MirrorRun.deviceKey], Google Cast's device authentication) is required then
      * ([CastContext.expectedDevice]): a TV that restarted proves it again with a new certificate, another device cannot
      * (refused only where the protocol enforces it).
+     *
+     * With [back], the phone may be on another network: the first attempt waits for nothing either, and the certificate
+     * is given up only for a device key met before. A receiver that proved none must show that same certificate.
      */
-    private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle, immediate: Boolean = false): Boolean {
-        var waited = 0L
+    private suspend fun reconnect(run: MirrorRun, capture: CaptureHandle, immediate: Boolean, back: LanReturn?): Boolean {
+        val waits = backoffMs.asSequence() + if (back != null) generateSequence { RETURN_RETRY_MS } else emptySequence()
+        var waited = back?.downMs ?: 0L
         var listed = false
         var vanished = false
         var restarted = false
         var unverified: CastError? = null
-        for ((i, wait) in backoffMs.withIndex()) {
+        var said = false
+        for ((i, wait) in waits.withIndex()) {
             setLost(run, true, i + 1)
-            if (!(i == 0 && immediate)) {
+            if (i > 0 || !(immediate || back != null)) {
                 withTimeoutOrNull(wait) {
                     // A list that ends without the TV elsewhere (no discovery) leaves the wait to its full length.
                     val found = host.devices.firstOrNull { list ->
@@ -1198,18 +1339,15 @@ class CastController(
                 }
                 waited += wait
             }
-            run.link?.let { l ->
-                run.link = null
-                try {
-                    quietly { l.connection.stopMirroring() }
-                } finally {
-                    l.close()
-                }
-            }
+            dropLink(run)
+            if (back != null && host.now() >= back.until) return false
             if (followAddress(run) || waited >= REBOOT_HINT_MS) restarted = true
-            val expected = run.peer?.takeUnless { restarted && run.impl.protocol == Protocol.GoogleCast }
+            val expected = run.peer?.takeUnless {
+                restarted && run.impl.protocol == Protocol.GoogleCast && (back == null || run.deviceKey != null)
+            }
             val expectedDevice = run.deviceKey.takeIf { expected == null && run.peer != null }
-            if (expected == null && run.peer != null) {
+            if (expected == null && run.peer != null && !said) {
+                said = true
                 log(
                     run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Started,
                     detail = "the TV may have restarted: its new certificate is taken" +
@@ -1229,6 +1367,8 @@ class CastController(
                         end(run, R.string.cast_error_receiver_changed)
                         return false
                     }
+                    // The user closed the code screen: a TV back after minutes does not ask for its code again and again.
+                    if (back != null && r.error == CastError.PairingCancelled) return false
                     // A restarted TV that did not prove its device key this time (no answer, an AuthError, its
                     // clock): nothing definite, the next attempt challenges again.
                     unverified = r.error.takeIf { expectedDevice != null && it.detail?.startsWith("deviceauth unverified") == true }
@@ -1400,8 +1540,9 @@ class CastController(
     }
 
     /**
-     * « Réessayer » after a loss: tries again at once with the same capture; when the capture is gone, starts over
-     * (a new consent; none for photos and videos, which start again on the « Choosing » card).
+     * « Réessayer » after a loss: tries again at once with the same capture, in place of whatever was tried or waited
+     * for ([comeBack]); when the capture is gone, starts over (a new consent; none for photos and videos, which start
+     * again on the « Choosing » card).
      */
     fun reconnect() {
         val run = mirror
@@ -1413,6 +1554,8 @@ class CastController(
             start(device, s.source, s.protocol, "the protocol of the lost session", s.origin)
             return
         }
+        // Back by itself just before the tap.
+        if (!run.lost) return
         run.linkJob?.cancel()
         run.linkJob = run.scope.launch { followLink(run, capture, retryFirst = true) }
     }
@@ -1444,6 +1587,11 @@ class CastController(
         overrideCall(run, "a photo or video was chosen during the call")
         hold(run, PauseReason.User, false, "a photo or video was chosen")
         return true
+    }
+
+    /** The photos that may be asked for next, for the capture to have them ready ([MediaRemote.prepare]). */
+    fun prepareMedia(items: List<MediaItem>) {
+        if (_session.value != null) mirror?.capture?.media?.prepare(items)
     }
 
     /** Play or pause the video on the TV; nothing while the cast is paused or the TV lost. During a call, plays it. */
@@ -1527,6 +1675,19 @@ class CastController(
          * a TV may make anew at boot, is then no longer required of the reconnection.
          */
         const val REBOOT_HINT_MS = 20_000L
+
+        /**
+         * How long after a loss Allcast may still try again by itself once the phone is back on its network
+         * ([comeBack]): time for a box to restart, never long enough for a phone that went out and comes home later.
+         */
+        const val RETURN_LIMIT_MS = 10 * 60_000L
+
+        /** Between two attempts once the quick ones after such a return failed: the TV may be slower to come back. */
+        const val RETURN_RETRY_MS = 30_000L
+
+        /** How often the wait for the phone's network reads the clock ([awaitLan]). */
+        const val LAN_CHECK_MS = 10_000L
+
         /**
          * How long a new mirroring session waits for the previous one's teardown, and a cancelled one for its start to
          * end ([release]).
@@ -1565,21 +1726,28 @@ val CastError.fallsBack: Boolean
         else -> false
     }
 
-/** What the snackbar says for an error. */
+/** What the snackbar says for an error, back on the TV's page: what happened, then what to do next. */
 @get:StringRes
 val CastError.message: Int
-    get() = when (this) {
-        is CastError.Unreachable, is CastError.Timeout -> R.string.cast_error_unreachable
-        is CastError.Refused -> R.string.cast_error_refused
-        CastError.PairingCancelled, is CastError.PairingFailed -> R.string.cast_error_pairing
-        is CastError.NotSupported -> R.string.cast_error_not_supported
-        is CastError.StreamNotSupported -> R.string.cast_error_stream
-        is CastError.LinkLost -> R.string.cast_error_lost
-        CastError.LocalNetworkDenied -> R.string.cast_error_local_network
-        CastError.NoWifi -> R.string.cast_error_no_wifi
-        is CastError.CaptureFailed -> R.string.cast_error_capture
-        is CastError.Failed -> R.string.cast_error_failed
-        is CastError.ReceiverChanged -> R.string.cast_error_receiver_changed
-        is CastError.NotAuthentic -> R.string.cast_error_not_authentic
-        is CastError.NotOnLan -> R.string.cast_error_not_on_lan
+    get() = when (why) {
+        // What the device said of it, when that helps more than the error alone.
+        CastError.Why.Busy -> R.string.cast_error_busy
+        CastError.Why.Unanswered -> R.string.cast_error_unanswered
+        CastError.Why.WrongCodes -> R.string.cast_error_wrong_codes
+        CastError.Why.TooManyTries -> R.string.cast_error_too_many_tries
+        null -> when (this) {
+            is CastError.Unreachable, is CastError.Timeout -> R.string.cast_error_unreachable
+            is CastError.Refused -> R.string.cast_error_refused
+            CastError.PairingCancelled, is CastError.PairingFailed -> R.string.cast_error_pairing
+            is CastError.NotSupported -> R.string.cast_error_not_supported
+            is CastError.StreamNotSupported -> R.string.cast_error_stream
+            is CastError.LinkLost -> R.string.cast_error_lost
+            CastError.LocalNetworkDenied -> R.string.cast_error_local_network
+            CastError.NoWifi -> R.string.cast_error_no_wifi
+            is CastError.CaptureFailed -> R.string.cast_error_capture
+            is CastError.Failed -> R.string.cast_error_failed
+            is CastError.ReceiverChanged -> R.string.cast_error_receiver_changed
+            is CastError.NotAuthentic -> R.string.cast_error_not_authentic
+            is CastError.NotOnLan -> R.string.cast_error_not_on_lan
+        }
     }

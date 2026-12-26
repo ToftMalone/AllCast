@@ -14,7 +14,8 @@ import java.net.InetAddress
  * Refused: a name (never resolved: no DNS lookup leaves the phone), loopback, the unspecified address, multicast, an
  * address of the phone itself (on any of its interfaces), and anything that is neither on the Wi-Fi's on-link prefixes
  * (IPv6 link-local fe80::/10 always is) nor a local address (private, link-local, CGNAT, ULA: a TV on another subnet
- * of the home network, behind an mDNS gateway). A public address never passes.
+ * of the home network, behind an mDNS gateway). A public address never passes. The same holds for a TV connected to the
+ * phone's own hotspot ([HotspotCastNetwork]): its private IPv4 prefix is the on-link one then.
  */
 object LanExit {
     /** Why no connection may open to [host] through [network], or null when it may. [phone]: the phone's address. */

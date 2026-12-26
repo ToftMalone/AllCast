@@ -35,11 +35,18 @@
         <item quantity="one">%1$d device found on your Wi-Fi. Open the app to pick it.</item>
         <item quantity="other">%1$d devices found on your Wi-Fi. Open the app to pick one.</item>
     </plurals>
+    <!-- With the phone's own hotspot on: found on it or on the Wi-Fi. -->
+    <plurals name="onboarding_ready_body_hotspot">
+        <item quantity="one">%1$d device found. Open the app to pick it.</item>
+        <item quantity="other">%1$d devices found. Open the app to pick one.</item>
+    </plurals>
     <!-- Page 3 with no device: still searching, or what keeps the search from finding any. -->
     <string name="onboarding_ready_searching">Allcast is still looking for the screens on your Wi-Fi. They will show up on the home screen.</string>
+    <string name="onboarding_ready_searching_hotspot">Allcast is still looking for the screens connected to this phone’s hotspot. They will show up on the home screen.</string>
     <string name="onboarding_ready_wifi_off">Wi-Fi is off: Allcast finds your screens on your home Wi-Fi. Turn it on, and they will show up on the home screen.</string>
     <string name="onboarding_ready_no_access">Without local network access, Allcast cannot find your screens. The home screen lets you allow it.</string>
     <string name="onboarding_ready_none">No device found yet. Check that the TV is on and on the same Wi-Fi as this phone: the home screen can search again.</string>
+    <string name="onboarding_ready_none_hotspot">No device found yet. Check that the TV is on and connected to this phone’s hotspot: the home screen can search again.</string>
     <string name="onboarding_found_devices">Devices found: %1$s</string>
     <string name="onboarding_more_devices">+%1$d</string>
     <string name="onboarding_open_app">Open the app</string>

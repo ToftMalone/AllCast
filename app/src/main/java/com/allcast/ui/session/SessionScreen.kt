@@ -118,7 +118,7 @@ import kotlin.math.roundToInt
 /**
  * Session active (design/spec/02-cast-flow.md §5–8): the live preview with Pause / Arrêter, quality and sound settings
  * and « Infos techniques » (open in place: Session-infos); the protected-content variant (black picture, warning, no
- * settings); and « Connexion perdue » with its reconnection.
+ * settings); and « Connexion perdue » with its reconnection, or its wait for the phone's Wi-Fi.
  */
 @Composable
 fun SessionScreen(vm: MainViewModel) {
@@ -501,7 +501,7 @@ private fun CastSettingsCard(
             Text(
                 // « Max » says what it got with this TV and phone, and what kept it from more, once the capture knows.
                 if (quality == Quality.Max && reach != null) {
-                    S(
+                    val most = S(
                         when (reach.by) {
                             ReachLimit.Tv -> R.string.session_quality_reach_tv
                             ReachLimit.Phone -> R.string.session_quality_reach_phone
@@ -511,10 +511,12 @@ private fun CastSettingsCard(
                         },
                         reach.lines, reach.fps,
                     )
+                    reach.photoLines?.let { S(R.string.session_quality_reach_photos, most, it) } ?: most
                 } else if (quality == Quality.Auto && auto != null) {
                     // Adaptive « Auto » says where it stands now, and how far it may climb; on a path that does not
                     // adapt, its fixed rung.
                     when {
+                        !auto.adaptive && auto.photoLines != null -> S(R.string.session_quality_hint_fixed_photos, auto.photoLines)
                         !auto.adaptive -> S(R.string.session_quality_hint_fixed)
                         auto.atTop -> S(R.string.session_quality_auto_top, auto.lines, auto.fps)
                         else -> S(R.string.session_quality_auto_now, auto.lines, auto.fps, auto.topLines, auto.topFps)
@@ -666,7 +668,10 @@ private fun signed(ms: Int): String = when {
     else -> "0"
 }
 
-/** « Connexion perdue »: the spinning cookie, the retry in progress, « Se reconnecter » and « Arrêter la diffusion ». */
+/**
+ * « Connexion perdue »: the spinning cookie, the retry in progress (or the wait for the phone's Wi-Fi, after which the
+ * cast resumes by itself), « Se reconnecter » and « Arrêter la diffusion ».
+ */
 @Composable
 private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device) {
     val accent = AllcastTheme.accent
@@ -677,17 +682,21 @@ private fun LostState(vm: MainViewModel, session: ScreenSession, device: Device)
         EmptyState(
             icon = Sym.LinkOff,
             title = S(R.string.session_lost_title),
-            body = lostBody(device),
-            status = if (session.retry > 0) {
+            // The phone off its Wi-Fi says nothing of the TV.
+            body = if (session.awaitsWifi) S(R.string.session_lost_body_wifi) else lostBody(device),
+            status = if (session.retry > 0 || session.awaitsWifi) {
                 {
-                    // TalkBack says it when an attempt starts.
+                    // TalkBack says it when an attempt or the wait starts.
                     Row(
                         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CircularSpinner(20.dp, accent.accent)
-                        Text(S(R.string.session_lost_retrying), style = Txt.statusLabel.cssLineBox(), color = cs.onSurfaceVariant)
+                        Text(
+                            S(if (session.awaitsWifi) R.string.session_lost_waiting_wifi else R.string.session_lost_retrying),
+                            style = Txt.statusLabel.cssLineBox(), color = cs.onSurfaceVariant,
+                        )
                     }
                 }
             } else null,

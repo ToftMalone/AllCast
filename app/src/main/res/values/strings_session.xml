@@ -37,6 +37,7 @@
     <string name="session_quality_auto_now">Adapts to the Wi-Fi: %1$dp at %2$d fps now, up to %3$dp at %4$d fps</string>
     <string name="session_quality_auto_top">Adapts to the Wi-Fi: %1$dp at %2$d fps, the most here</string>
     <string name="session_quality_hint_fixed">Up to 1080p at 30 fps</string>
+    <string name="session_quality_hint_fixed_photos">Videos up to 1080p at 30 fps, photos up to %1$dp</string>
     <string name="session_quality_hint_smooth">720p at 60 fps when the TV takes it, else 30 fps</string>
     <string name="session_quality_hint_high">The sharpest picture allowed, at 30 fps</string>
     <string name="session_quality_hint_max">The most the phone and the TV allow, up to 4K at 60 fps</string>
@@ -46,6 +47,7 @@
     <string name="session_quality_reach_both">The TV and this phone allow up to %1$dp at %2$d fps</string>
     <string name="session_quality_reach_offer">%1$dp at %2$d fps for now: this cast started in another quality. Start it in Max for more</string>
     <string name="session_quality_reach_top">%1$dp at %2$d fps, the most Allcast sends</string>
+    <string name="session_quality_reach_photos">%1$s. Photos: up to %2$dp</string>
     <string name="session_sound_tv">Sound on the TV</string>
     <string name="session_sound_tv_on">The phone stays silent</string>
     <string name="session_sound_tv_off">The sound stays on the phone</string>
@@ -89,8 +91,11 @@
 
     <string name="session_lost_title">Connection lost</string>
     <!-- %1$s: the device's short name ("Living room TV"). French needs a second form before a vowel. -->
-    <string name="session_lost_body">%1$s is not responding. It may have gone to standby or left the Wi-Fi.</string>
-    <string name="session_lost_body_device">%1$s is not responding. It may have gone to standby or left the Wi-Fi.</string>
+    <string name="session_lost_body">%1$s is not responding. Check that it is on, and on the same network as this phone.</string>
+    <string name="session_lost_body_device">%1$s is not responding. Check that it is on, and on the same network as this phone.</string>
+    <!-- The phone itself left the Wi-Fi (the box restarts…): the cast waits for it. -->
+    <string name="session_lost_body_wifi">The phone is no longer on the Wi-Fi. As soon as it is back on it, the cast resumes by itself.</string>
+    <string name="session_lost_waiting_wifi">Waiting for the Wi-Fi…</string>
     <string name="session_lost_retrying">Reconnecting…</string>
     <string name="session_reconnect">Reconnect</string>
     <string name="session_stop_cast">Stop casting</string>

@@ -22,9 +22,11 @@ import kotlin.concurrent.thread
  *   socket from [tcp] (bound to the Wi-Fi network like the others);
  * - SSDP searches for Miracast TVs ([Ssdp]) from another ephemeral port to 239.255.255.250:1900, TTL 1 (the link
  *   only); their unicast replies come back to it. Nothing listens on 1900.
- * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. The
- * listener needs the multicast lock (held by DeviceDiscovery while this runs); one that cannot open is left out, the
- * others still work. Each socket has its own receive thread, which ends when [close] closes the socket.
+ * Every socket is bound to the Wi-Fi network by [bind] (`Network.bindSocket`) and sends through [iface]. On the phone's
+ * own hotspot, which is no Network, the ones that send are bound to the phone's address there instead ([source],
+ * openHotspotSockets). The listener needs the multicast lock (held by DeviceDiscovery while this runs); one that cannot
+ * open is left out, the others still work. Each socket has its own receive thread, which ends when [close] closes the
+ * socket.
  *
  * Only datagrams from the Wi-Fi network's own link are read (RFC 6762 §11: [link], its on-link prefixes), never one
  * from the phone itself (its own responder, another app's advertisement, a loopback sender), and an address of that
@@ -36,6 +38,8 @@ class LanSockets private constructor(
     private val http: LanHttp,
     private val sink: LanSink,
     private val tcp: () -> Socket,
+    /** The phone's address the query sockets are bound to; null: any (they are bound to a Network then). */
+    private val source: InetAddress? = null,
 ) : LanLink {
     private val mdnsGroup = InetSocketAddress(InetAddress.getByName(Mdns.GROUP), Mdns.PORT)
     private val sockets = ArrayList<DatagramSocket>()
@@ -129,7 +133,7 @@ class LanSockets private constructor(
         MulticastSocket(null as java.net.SocketAddress?).also { s ->
             track(s)
             s.reuseAddress = false
-            s.bind(InetSocketAddress(0))
+            s.bind(InetSocketAddress(source, 0))
             bindTo(s, bind)
             iface?.let { s.networkInterface = it }
             s.timeToLive = ttl
@@ -246,8 +250,8 @@ class LanSockets private constructor(
         /**
          * Opens the sockets on the interface [ifaceName] (the Wi-Fi network's), each bound with [bind]; incoming
          * datagrams go to [sink]. [linkAddresses]: the network's addresses and prefix lengths (its LinkProperties);
-         * with none, the interface's own are used, and with none either, nothing is read. Blocking: call it on an IO
-         * thread.
+         * with none, the interface's own are used, and with none either, nothing is read. [source]: the phone's address
+         * the query sockets are bound to, null for any. Blocking: call it on an IO thread.
          */
         fun open(
             ifaceName: String?,
@@ -256,13 +260,14 @@ class LanSockets private constructor(
             sink: LanSink,
             tcp: () -> Socket = { Socket() },
             linkAddresses: List<Pair<InetAddress, Int>> = emptyList(),
+            source: InetAddress? = null,
         ): LanSockets {
             val iface = ifaceName?.let { runCatching { NetworkInterface.getByName(it) }.getOrNull() }
             val prefixes = linkAddresses.ifEmpty {
                 runCatching { iface?.interfaceAddresses?.mapNotNull { ia -> ia.address?.let { it to ia.networkPrefixLength.toInt() } } }
                     .getOrNull().orEmpty()
             }
-            return LanSockets(iface, LinkPrefixes(prefixes), http, sink, tcp).also { it.open(bind) }
+            return LanSockets(iface, LinkPrefixes(prefixes), http, sink, tcp, source).also { it.open(bind) }
         }
     }
 }

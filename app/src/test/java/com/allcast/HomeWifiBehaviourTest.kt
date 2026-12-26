@@ -162,4 +162,73 @@ class HomeWifiBehaviourTest {
         compose.onNodeWithText("Astuce").assertExists()
     }
 
+    // The phone's own hotspot (« partage de connexion »).
+
+    private val shared = nothing.copy(ssid = null, wifiOn = false, wifiConnected = false, hotspot = true)
+    private val onHotspot = "Recherche continue sur le partage de connexion"
+
+    /** With the hotspot on, neither « Wi-Fi désactivé » nor « Pas connecté »: the TVs connected to the phone are searched. */
+    @Test fun theHotspotIsSearchedRatherThanSayingTheWifiIsOff() {
+        val vm = start(emptyList(), shared.copy(live = true))
+        compose.onNodeWithText("Recherche sur le partage de connexion…").assertExists()
+        // The Wi-Fi reads off on some phones, on without a network on others; the search over or not.
+        for (s in listOf(shared, shared.copy(wifiOn = true), shared.copy(live = true), shared.copy(wifiOn = true, live = true))) {
+            vm.seedDevices(emptyList(), s)
+            advance(1000)
+            compose.onNodeWithText("Le Wi-Fi est désactivé").assertDoesNotExist()
+            compose.onNodeWithText(notConnectedTitle).assertDoesNotExist()
+        }
+        // Off again: the Wi-Fi is what is missing.
+        vm.seedDevices(emptyList(), shared.copy(hotspot = false))
+        advance(1000)
+        compose.onNodeWithText("Le Wi-Fi est désactivé").assertExists()
+        compose.onNodeWithText("est trouvée aussi", substring = true).assertExists()
+    }
+
+    @Test fun nothingFoundOnTheHotspotSaysWhereToLook() {
+        val vm = start(emptyList(), shared)
+        compose.onNodeWithText("Aucun appareil trouvé").assertExists()
+        compose.onNodeWithText(onHotspot).assertExists()
+        compose.onNodeWithText("reliée au partage de connexion de ce téléphone", substring = true).assertExists()
+        // The network check names the hotspot, never « ce Wi-Fi » or a guest network.
+        vm.seedDevices(emptyList(), shared.copy(vpn = true, multicast = MulticastCheck.Silent))
+        advance(1000)
+        compose.onNodeWithText("Rien n’a répondu sur le partage de connexion").assertExists()
+        compose.onNodeWithText("Un VPN est actif").assertExists()
+        compose.onNodeWithText("Wi-Fi", substring = true).assertDoesNotExist()
+        vm.seedDevices(emptyList(), shared.copy(vpn = true, lanRefused = true))
+        advance(1000)
+        compose.onNodeWithText("Un VPN coupe Allcast de votre partage de connexion").assertExists()
+        compose.onNodeWithText("Wi-Fi", substring = true).assertDoesNotExist()
+        vm.seedDevices(emptyList(), shared.copy(multicast = MulticastCheck.Heard))
+        advance(1000)
+        compose.onNodeWithText("Votre réseau semble en ordre").assertExists()
+        compose.onNodeWithText("Wi-Fi", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun aTvFoundOnTheHotspotIsListed() {
+        val tv = Device("c:1", "TV du gîte", DeviceKind.Tv, listOf(Endpoint(Protocol.GoogleCast, "192.168.43.20", 8009, setOf(Capability.Mirror))))
+        // No permission finds a Miracast screen while the Wi-Fi is off: its notice does not ask for one.
+        start(listOf(tv), shared.copy(wifiDirect = WifiDirectAccess.NeedsNearbyPermission))
+        compose.onNodeWithText("TV du gîte").assertExists()
+        compose.onNodeWithText(onHotspot).assertExists()
+        compose.onNodeWithText("Écrans Miracast non cherchés").assertDoesNotExist()
+    }
+
+    /** A hotel's Wi-Fi shared with the TV: both are searched, and the page says so. */
+    @Test fun onAWifiAndTheHotspotBothAreNamed() {
+        val both = nothing.copy(hotspot = true)
+        val vm = start(emptyList(), both.copy(live = true))
+        compose.onNodeWithText("Recherche sur le Wi-Fi et le partage de connexion…").assertExists()
+        vm.seedDevices(emptyList(), both)
+        advance(1000)
+        compose.onNodeWithText("au même Wi-Fi que ce téléphone, ou à son partage de connexion", substring = true).assertExists()
+    }
+
+    /** Android 17: the local network permission is asked for on the hotspot too, whatever the Wi-Fi says. */
+    @Test fun theLocalNetworkAccessIsAskedOnTheHotspotToo() {
+        start(emptyList(), shared.copy(localNetwork = false))
+        compose.onNodeWithText("Autoriser l’accès").assertExists()
+        compose.onNodeWithText("Le Wi-Fi est désactivé").assertDoesNotExist()
+    }
 }

@@ -16,7 +16,7 @@
     <string name="other_miracast_why_body">Miracast goes through the phone’s Wi-Fi Direct, which only Android can drive. The picture will look just as good.</string>
     <string name="other_miracast_open_smart_view">Open Smart View</string>
     <string name="other_miracast_open_cast">Open cast settings</string>
-    <string name="other_miracast_open_failed">Android’s cast settings could not be opened</string>
+    <string name="other_miracast_open_failed">The cast settings do not open. Search for “cast” in Android’s settings.</string>
     <string name="other_miracast_smart_view_failed">Smart View did not open: swipe down from the top of the screen and tap Smart View in Quick Settings.</string>
     <plurals name="other_miracast_steps_n">
         <item quantity="one">In %1$d step</item>

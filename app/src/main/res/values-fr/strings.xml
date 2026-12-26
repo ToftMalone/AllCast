@@ -39,6 +39,6 @@
 
     <!-- Pourquoi « Dupliquer l’écran » ou un code tapé n’a mené nulle part, dans un snackbar. -->
     <string name="mirror_device_gone">Cet appareil n’est plus sur le réseau</string>
-    <string name="mirror_not_receivable">Aucun protocole de cet appareil ne peut recevoir l’écran</string>
-    <string name="pin_not_awaited">La TV n’attend plus de code : la connexion s’est arrêtée</string>
+    <string name="mirror_not_receivable">Cet appareil ne peut pas recevoir l’image du téléphone. Choisissez-en un autre.</string>
+    <string name="pin_not_awaited">La TV n’attend plus de code. Relancez la diffusion pour en obtenir un nouveau.</string>
 </resources>

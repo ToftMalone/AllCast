@@ -33,6 +33,16 @@ class HelpScreenshotTest {
     @Test fun aideSujet() = compose.shot("Aide-sujet", nav = help(HelpTopic.NoTv))
     @Test fun aideSujetSombre() = compose.shot("Aide-sujet-sombre", dark = true, nav = help(HelpTopic.NoTv))
 
+    // The topic of photos and videos, the longest of its section: on the mockups' phone, and on a 360 dp one.
+    @Test @Config(qualifiers = "+h1240dp")
+    fun aidePhotos() = compose.shot("Aide-photos", nav = help(HelpTopic.Media))
+    @Test @Config(qualifiers = "+h1240dp")
+    fun aidePhotosSombre() = compose.shot("Aide-photos-sombre", dark = true, nav = help(HelpTopic.Media))
+    @Test @Config(qualifiers = "fr-w360dp-h1240dp-xhdpi")
+    fun aidePhotosEtroit() = compose.shot("Aide-photos-360", nav = help(HelpTopic.Media))
+    @Test @Config(qualifiers = "fr-w360dp-h1240dp-xhdpi")
+    fun aidePerdueEtroit() = compose.shot("Aide-perdue-360", nav = help(HelpTopic.Lost))
+
     @Test fun aideNoir() = compose.shot("Aide-noir", nav = help(HelpTopic.Black))
     @Test fun aideNoirSombre() = compose.shot("Aide-noir-sombre", dark = true, nav = help(HelpTopic.Black))
 

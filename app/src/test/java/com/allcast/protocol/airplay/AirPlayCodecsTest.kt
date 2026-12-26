@@ -399,6 +399,17 @@ class AirPlayCodecsTest {
         assertTrue(AirPlayErrors.forPairing(PairingException.IdentityChanged("x")) is CastError.ReceiverChanged)
     }
 
+    /** What the user can do something about is told apart; the error stays what it was (the controller reads that). */
+    @Test fun aBusyTvAndTooManyTriesAreToldApart() {
+        for (status in listOf(453, 503)) assertEquals(CastError.Refused("x: $status", CastError.Why.Busy), AirPlayErrors.forStatus(status, "x"))
+        assertEquals(CastError.Why.Busy, AirPlayErrors.forPairing(PairingException.Status(503)).why)
+        val pairing = (1..7).associateWith { AirPlayErrors.forPairing(PairingException.Refused(it)) }
+        assertTrue(pairing.values.all { it is CastError.PairingFailed })
+        assertEquals(listOf(Tlv8.ERROR_BACK_OFF, Tlv8.ERROR_MAX_TRIES), pairing.filterValues { it.why == CastError.Why.TooManyTries }.keys.toList())
+        assertEquals(listOf(Tlv8.ERROR_BUSY), pairing.filterValues { it.why == CastError.Why.Busy }.keys.toList())
+        for (status in listOf(403, 404, 415, 470, 500)) assertNull(AirPlayErrors.forStatus(status, "x").why)
+    }
+
     @Test fun timingReply() {
         val req = ByteArray(32)
         req[0] = 0x80.toByte(); req[1] = 0xD2.toByte()

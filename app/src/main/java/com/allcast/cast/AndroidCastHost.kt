@@ -15,6 +15,7 @@ import com.allcast.stream.HttpLease
 import com.allcast.stream.LocalServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
@@ -42,7 +43,15 @@ class AndroidCastHost(
         server.lease(peer)?.let { CastResult.Ok(it) } ?: CastResult.Err(CastError.NoWifi)
     }
 
-    override fun network(peer: String?): CastNetwork? = AndroidCastNetwork.find(android, peer)
+    private val hotspotTvs = HotspotTvs()
+
+    override fun network(peer: String?): CastNetwork? = hotspotTvs.settle(peer, AndroidCastNetwork.find(android, peer))
+
+    /**
+     * Nothing for a TV on the phone's own hotspot, also once the hotspot is off: the phone may be on no Wi-Fi at all
+     * then, which is not why the TV is lost.
+     */
+    override fun phoneOnLan(peer: String?): Flow<Boolean> = if (peer in hotspotTvs) emptyFlow() else phoneLan(android)
 
     override val devices: Flow<List<Device>> by lazy { discovered?.invoke() ?: flowOf(emptyList()) }
 

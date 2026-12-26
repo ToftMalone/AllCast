@@ -48,7 +48,8 @@ import kotlinx.coroutines.launch
  * - [startMedia]: the photos and videos chosen in Allcast ([MediaCapture]), with no projection: `connectedDevice` only,
  *   the screen left free to go off;
  * - keeps the screen on (the « Écran toujours allumé » setting), else the processor, and the Wi-Fi awake (low
- *   latency, and high performance before Android 14), until the TV is lost for good;
+ *   latency, and high performance before Android 14), until the TV is lost for good (while the cast waits for the
+ *   phone's Wi-Fi, all of it stays);
  * - shows the ongoing notification, whose Pause, Arrêter and Se reconnecter drive the session through the controller;
  * - [stop]: a capture ends; the service, with the volume given back, once it runs no other capture.
  *
@@ -244,9 +245,9 @@ class MirrorService : Service() {
     /**
      * Keeps the notification in step with the session: posted when what it shows changes (MirrorNotice), its running
      * time being the notification's own chronometer. The locks follow the session too: all let go while the TV is lost
-     * for good (no attempt running), and taken again once the user reconnects; the screen's becomes the processor's, or
-     * the reverse, when « Écran toujours allumé » changes. [media]: photos and videos, which go on with the screen off
-     * whatever that setting says.
+     * and no attempt runs (nor waits for the phone's Wi-Fi), and taken again with the next one, the user's
+     * or not; the screen's becomes the processor's, or the reverse, when « Écran toujours allumé » changes. [media]:
+     * photos and videos, which go on with the screen off whatever that setting says.
      */
     private fun follow(media: Boolean) {
         notifJob?.cancel()

@@ -106,7 +106,7 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
         listOf(
             HelpEntry(
                 HelpTopic.NoTv, Sym.WifiFind, R.string.help_no_tv_title,
-                listOf(R.string.help_no_tv_1, R.string.help_no_tv_2, R.string.help_no_tv_3, R.string.help_no_tv_4, R.string.help_no_tv_5),
+                listOf(R.string.help_no_tv_1, R.string.help_no_tv_2, R.string.help_no_tv_3, R.string.help_no_tv_hotspot, R.string.help_no_tv_4, R.string.help_no_tv_5),
                 listOf(HelpAction.CheckNetwork),
             ),
             HelpEntry(
@@ -127,6 +127,10 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
     HelpSection(
         R.string.help_section_casting,
         listOf(
+            HelpEntry(
+                HelpTopic.Media, Sym.PhotoLibrary, R.string.help_media_title,
+                listOf(R.string.help_media_1, R.string.help_media_2, R.string.help_media_3, R.string.help_media_4, R.string.help_media_5),
+            ),
             HelpEntry(HelpTopic.Black, Sym.HideImage, R.string.help_black_title, listOf(R.string.help_black_1, R.string.help_black_2)),
             HelpEntry(
                 HelpTopic.NoSound, Sym.VolumeOff, R.string.help_no_sound_title,
@@ -145,7 +149,10 @@ fun helpSections(sdk: Int, smartView: Boolean): List<HelpSection> = listOf(
                 listOf(R.string.help_locked_1, if (sdk >= 35) R.string.help_locked_2_new else R.string.help_locked_2_old),
             ),
             HelpEntry(HelpTopic.Paused, Sym.Pause, R.string.help_paused_title, listOf(R.string.help_paused_1, R.string.help_paused_2)),
-            HelpEntry(HelpTopic.Lost, Sym.LinkOff, R.string.help_lost_title, listOf(R.string.help_lost_1, R.string.help_lost_2)),
+            HelpEntry(
+                HelpTopic.Lost, Sym.LinkOff, R.string.help_lost_title,
+                listOf(R.string.help_lost_1, R.string.help_lost_wifi, R.string.help_lost_2),
+            ),
             HelpEntry(
                 HelpTopic.Slow, Sym.Speed, R.string.help_slow_title,
                 listOf(R.string.help_slow_1, R.string.help_slow_2, R.string.help_slow_3),

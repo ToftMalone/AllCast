@@ -29,6 +29,11 @@ data class DiscoverySnapshot(
     val wifiDirect: WifiDirectAccess = WifiDirectAccess.Available,
     /** The phone is connected to a Wi-Fi network (true until known otherwise: no « not connected » at launch). */
     val wifiConnected: Boolean = true,
+    /**
+     * The phone's own hotspot is on: the TVs connected to it are searched, with the Wi-Fi's when the phone is on one
+     * ([wifiOn] may be false: on many phones the Wi-Fi reads « off » while the hotspot runs).
+     */
+    val hotspot: Boolean = false,
     /** A VPN applies to Allcast (its default network is the VPN). */
     val vpn: Boolean = false,
     /** Android refused to bind discovery's sockets to the Wi-Fi (a VPN that allows no local network access). */

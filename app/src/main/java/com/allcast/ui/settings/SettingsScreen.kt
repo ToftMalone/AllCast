@@ -140,6 +140,8 @@ fun SettingsScreen(vm: MainViewModel) {
                 // 4K only where this phone can make it (its encoder, its screen's lines); else a stored 4K reads 1080p.
                 val context = LocalContext.current
                 val can4k = remember { VideoEncoder.canMake4k(context) }
+                // « Auto » and « Haute qualité » send a photo in 4K past the 1080p of the setting.
+                val photos4k = remember { VideoEncoder.makes4kPhotos } && (settings.quality == Quality.Auto || settings.quality == Quality.High)
                 SettingsRow(
                     0, 6, Sym.HighQuality, S(R.string.settings_quality),
                     S(
@@ -173,8 +175,8 @@ fun SettingsScreen(vm: MainViewModel) {
                         when {
                             // « Max » sends the most the phone and the TV allow, whatever this says.
                             settings.quality == Quality.Max -> R.string.settings_resolution_sub_max
-                            can4k -> R.string.settings_resolution_sub_4k
-                            else -> R.string.settings_resolution_sub
+                            can4k -> if (photos4k) R.string.settings_resolution_sub_4k_photos else R.string.settings_resolution_sub_4k
+                            else -> if (photos4k) R.string.settings_resolution_sub_photos else R.string.settings_resolution_sub
                         },
                     ),
                     bottom = {

@@ -14,6 +14,9 @@ enum class HelpTopic {
     /** Miracast through the system's tool (Smart View on a Samsung). */
     Miracast,
 
+    /** « Photos et vidéos »: what goes to the TV, moving through them, a photo that takes a moment, a video that does not play. */
+    Media,
+
     /** Protected apps: a black picture on the TV. */
     Black,
 

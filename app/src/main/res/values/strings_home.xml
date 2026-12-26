@@ -30,6 +30,10 @@
     <string name="home_discovery_searching_unnamed">Searching on the Wi-Fi…</string>
     <string name="home_discovery_done">Still searching on “%1$s”</string>
     <string name="home_discovery_done_unnamed">Still searching</string>
+    <!-- The phone's own hotspot is on: alone (the phone is on no Wi-Fi), or with a Wi-Fi. -->
+    <string name="home_discovery_searching_hotspot">Searching on this phone’s hotspot…</string>
+    <string name="home_discovery_done_hotspot">Still searching on this phone’s hotspot</string>
+    <string name="home_discovery_searching_both">Searching on the Wi-Fi and this phone’s hotspot…</string>
 
     <string name="home_badge_recommended">Recommended</string>
     <string name="home_a11y_open">Open</string>
@@ -65,13 +69,15 @@
     <string name="home_empty_title">No device found</string>
     <string name="home_empty_body">Check that the TV is on and connected to the same Wi-Fi as this phone: “%1$s”.</string>
     <string name="home_empty_body_unnamed">Check that the TV is on and connected to the same Wi-Fi as this phone.</string>
+    <string name="home_empty_body_hotspot">Check that the TV is on and connected to this phone’s hotspot.</string>
+    <string name="home_empty_body_both">Check that the TV is on and connected to the same Wi-Fi as this phone, or to this phone’s hotspot.</string>
     <string name="home_action_rescan">Search again</string>
     <string name="home_tip_title">Tip</string>
     <string name="home_tip_deep_sleep">A TV in deep standby does not answer: turn it on with its remote and it will appear here by itself.</string>
     <string name="home_tip_dismiss">Hide this tip</string>
 
     <string name="home_wifi_off_title">Wi-Fi is off</string>
-    <string name="home_wifi_off_body">Allcast finds your screens on your home Wi-Fi. Turn it on to get started.</string>
+    <string name="home_wifi_off_body">Allcast finds your screens on your home Wi-Fi. Turn it on to get started. A TV connected to this phone’s hotspot is found too.</string>
     <string name="home_action_enable_wifi">Turn on Wi-Fi</string>
     <string name="home_action_wifi_settings">Wi-Fi settings</string>
 
@@ -82,21 +88,29 @@
 
     <!-- Wi-Fi on but connected to no network, and the empty home screen's network check (« What Allcast checked »). -->
     <string name="home_wifi_disconnected_title">Not connected to a Wi-Fi</string>
-    <string name="home_wifi_disconnected_body">Wi-Fi is on, but this phone is not connected to a network. Connect it to the same Wi-Fi as your TV.</string>
+    <string name="home_wifi_disconnected_body">Wi-Fi is on, but this phone is not connected to a network. Connect it to the same Wi-Fi as your TV. A TV connected to this phone’s hotspot is found too.</string>
     <string name="home_action_choose_wifi">Choose a network</string>
     <string name="home_check_title">What Allcast checked</string>
     <string name="home_check_vpn_blocks_title">A VPN keeps Allcast off your Wi-Fi</string>
     <string name="home_check_vpn_blocks_body">Android does not let Allcast reach your Wi-Fi while this VPN is on. Allow local network access in the VPN’s app, or turn the VPN off while you cast.</string>
     <string name="home_check_vpn_title">A VPN is on</string>
     <string name="home_check_vpn_body">It may hide the TVs on your Wi-Fi. Allow local network access in the VPN’s app, or turn it off for a moment, then search again.</string>
+    <!-- The same with the phone's own hotspot on. -->
+    <string name="home_check_vpn_blocks_title_hotspot">A VPN keeps Allcast off your hotspot</string>
+    <string name="home_check_vpn_blocks_body_hotspot">Allcast cannot reach the devices on this phone’s hotspot while this VPN is on. Allow local network access in the VPN’s app, or turn the VPN off while you cast.</string>
+    <string name="home_check_vpn_body_hotspot">It may hide the TVs around you. Allow local network access in the VPN’s app, or turn it off for a moment, then search again.</string>
     <string name="home_check_vpn_action">VPN settings</string>
     <string name="home_check_silent_title">Nothing answered on this Wi-Fi</string>
     <string name="home_check_silent_body">No device on “%1$s” answered Allcast’s search. If the TV is on and on this Wi-Fi, a guest network or a box with “client isolation” on may keep devices from seeing each other: connect the phone to the main Wi-Fi, not the guest one.</string>
     <string name="home_check_silent_body_unnamed">No device on this Wi-Fi answered Allcast’s search. If the TV is on and on this Wi-Fi, a guest network or a box with “client isolation” on may keep devices from seeing each other: connect the phone to the main Wi-Fi, not the guest one.</string>
+    <string name="home_check_silent_title_hotspot">Nothing answered on this phone’s hotspot</string>
+    <string name="home_check_silent_body_hotspot">No device connected to this phone’s hotspot answered Allcast’s search. In the TV’s network settings, choose this phone’s hotspot, then search again.</string>
     <string name="home_check_isolated_title">Only the box answered</string>
     <string name="home_check_isolated_body">Your box answers, but no other device on this Wi-Fi does. On a guest network, or with “client isolation” on, devices cannot see each other: connect the phone to the same main Wi-Fi as the TV.</string>
     <string name="home_check_ok_title">Your Wi-Fi looks fine</string>
     <string name="home_check_ok_body">Other devices answer on this Wi-Fi. The TV may be off or in deep standby (turn it on with its remote), on another Wi-Fi, or have its casting feature turned off.</string>
+    <string name="home_check_ok_title_hotspot">Your network looks fine</string>
+    <string name="home_check_ok_body_hotspot">Other devices answer Allcast’s search. The TV may be off or in deep standby (turn it on with its remote), on another network, or have its casting feature turned off.</string>
 
     <string name="home_device_open_mirroring">open mirroring on the TV</string>
 </resources>

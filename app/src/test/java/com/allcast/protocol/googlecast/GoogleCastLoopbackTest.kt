@@ -17,6 +17,7 @@ import com.allcast.cast.ConnectStep
 import com.allcast.cast.LinkHealth
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
+import com.allcast.cast.PhotoLimits
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
 import com.allcast.data.MaxResolution
@@ -58,6 +59,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -287,6 +289,24 @@ class GoogleCastLoopbackTest {
         c.close()
     }
 
+    /** Nobody answers the TV's question: told apart from a TV that does not answer, so the message says what to do. */
+    @Test fun nobodyAnswersTheTvsQuestion() = runBlocking {
+        receiver.approveAfterMs = 10_000
+        val impatient = GoogleCastProtocol(
+            opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
+            timing = fastTiming.copy(launchTimeoutMs = 500, authorizationTimeoutMs = 700),
+        )
+        val d = device(receiver.listen())
+        val error = (impatient.connect(d, d.endpoints[0], Ctx()) as CastResult.Err).error
+        assertEquals(CastError.Timeout("LAUNCH ${CastApps.MIRRORING} USER_PENDING_AUTHORIZATION", CastError.Why.Unanswered), error)
+    }
+
+    /** An app that never comes up, without a question on the TV, has no such reason. */
+    @Test fun anAppThatNeverComesUpTimesOut() = runBlocking {
+        receiver.ignoreLaunch = true
+        assertEquals(CastError.Timeout("LAUNCH ${CastApps.MIRRORING}"), connectError())
+    }
+
     // « Annuler » while the TV launches the app.
 
     /** Connects and cancels once the receiver got LAUNCH ([then]: right after); how long the cancelled connect took to end (ms). */
@@ -412,7 +432,10 @@ class GoogleCastLoopbackTest {
         override val hevcCeiling: VideoMode? = null,
         /** Whether an HEVC encoder starts when asked for. */
         val hevcStarts: Boolean = true,
+        /** What a photo's frame may reach beyond the ceilings, in either codec. */
+        val photo: VideoMode? = null,
     ) : MirrorSource {
+        override fun photoCeiling(codec: VideoCodec) = photo
         override val hevcNote = if (hevcCeiling != null) "HEVC encoder c2.fake.hevc.encoder (hardware)" else "no HEVC hardware encoder: H.264 only"
         override val bus = FrameBus()
         val keyRequests = AtomicInteger()
@@ -1234,5 +1257,80 @@ class GoogleCastLoopbackTest {
         for (s in listOf(GoogleCastConnection.hevcOffer(hd60, hd60, "enc", null).second, GoogleCastConnection.hevcOffer(hd60, null, "enc", null).second)) {
             assertTrue(s, !s.contains("Max") && !s.contains("switched off"))
         }
+    }
+
+    // The photos' larger sizes, in a cast of photos and videos.
+
+    private val photo4k = VideoMode(3840, 2160, 30)
+
+    /** What a 4K TV answers: its decoder's size, 20 Mbit/s. */
+    private fun answer4k(o: JsonObject, vararg preference: String): JsonObject {
+        val a = receiver.answerPreferring(o, *preference)
+        @Suppress("UNCHECKED_CAST")
+        val answer = (a["answer"] as Map<String, Any?>) + mapOf(
+            "constraints" to mapOf(
+                "audio" to mapOf("maxSampleRate" to 48000, "maxChannels" to 2, "maxBitRate" to 256000),
+                "video" to mapOf("maxDimensions" to mapOf("width" to 3840, "height" to 2160, "frameRate" to "60"), "maxBitRate" to 20_000_000),
+            ),
+        )
+        return a + ("answer" to answer)
+    }
+
+    private fun sizes(stream: JsonObject) = stream.objects("resolutions").map { it.int("width")!! to it.int("height")!! }
+
+    @Test fun aTvThatTakes4kSaysSoForThePhotosAlone() {
+        for (codec in listOf("hevc", "h264")) {
+            receiver.offers.clear()
+            receiver.answerResult = { o -> answer4k(o, codec) }
+            val alone = FakeSource(ceiling = hd60, sends = hd60, hevcCeiling = hd60)
+            hevcRun(alone, Quality.Auto) { _, _ -> }
+            val source = FakeSource(ceiling = hd60, sends = hd60, hevcCeiling = hd60, photo = photo4k)
+            hevcRun(source, Quality.Auto) { ctx, _ ->
+                val (before, with) = receiver.offers.map(::videoStreams)
+                for (i in before.indices) {
+                    assertEquals(listOf(3840 to 2160, 2560 to 1440) + sizes(before[i]), sizes(with[i]))
+                    // The stream itself is the same: its rate, its HEVC level.
+                    for (key in listOf("codecName", "codecParameter", "maxFrameRate")) assertEquals(key, before[i].str(key), with[i].str(key))
+                    assertEquals(20_000_000, with[i].int("maxBitRate"))
+                }
+                val r = source.request!!
+                assertEquals(PhotoLimits(3840, 2160, 20_000_000), r.photo)
+                // What a video gets does not move.
+                assertEquals(alone.request, r.copy(photo = null))
+                assertEquals(1080, r.maxHeight)
+                assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("a photo may take 3840×2160 at 20000 kbit/s") })
+            }
+        }
+    }
+
+    @Test fun aTvThatStopsAt1080GetsNoLargerPhoto() {
+        receiver.answerResult = { o -> receiver.answerPreferring(o, "hevc", "h264") }
+        val source = FakeSource(ceiling = hd60, sends = hd60, hevcCeiling = hd60, photo = photo4k)
+        hevcRun(source, Quality.Auto) { ctx, _ ->
+            assertEquals(1, receiver.offers.size)
+            assertNull(source.request!!.photo)
+            assertTrue(ctx.journal.none { it.contains("a photo may take") })
+        }
+    }
+
+    /** A receiver that cannot take the OFFER with the larger sizes: the one of before, HEVC included, and nothing remembered. */
+    @Test fun anOfferRefusedForThePhotosIsMadeAgainWithoutThem() {
+        receiver.answerResult = { o ->
+            if (videoStreams(o).any { 3840 to 2160 in sizes(it) }) mapOf("type" to "ANSWER", "seqNum" to o.int("seqNum"), "result" to "error",
+                "error" to mapOf("code" to 3, "description" to "Failed to parse OFFER"))
+            else receiver.answerPreferring(o, "hevc", "h264")
+        }
+        val source = FakeSource(ceiling = hd60, sends = hd60, hevcCeiling = hd60, photo = photo4k)
+        hevcRun(source, Quality.Auto) { ctx, udp ->
+            assertEquals(2, receiver.offers.size)
+            val video = videoStreams(receiver.offers[1])
+            assertEquals(listOf("hevc", "h264"), video.map { it.str("codecName") })
+            assertEquals(listOf(1920 to 1080, 1280 to 720), sizes(video[0]))
+            assertEquals(VideoCodec.Hevc, source.request!!.videoCodec)
+            assertNull(source.request!!.photo)
+            firstFrame(udp, video[0].long("ssrc")!!)
+            assertTrue(ctx.journal.toString(), ctx.journal.any { it.contains("photos: the OFFER with their larger sizes was refused") })
+        }
+        assertNull(HevcMemory.receiverFailure("127.0.0.1"))
     }
 }

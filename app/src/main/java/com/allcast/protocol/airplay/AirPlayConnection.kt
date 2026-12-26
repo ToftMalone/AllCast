@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.URI
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -61,6 +62,12 @@ class AirPlayConnection internal constructor(
 ) : CastConnection {
     override val protocol = Protocol.AirPlay
     private val target = first.target
+
+    /** Null for a receiver taken without a code: a transient pairing, or none, tells nobody apart. */
+    override val peerIdentity: String? =
+        PairingMemory[target.memoryKey]?.let { keys ->
+            MessageDigest.getInstance("SHA-256").digest(keys.publicKey).joinToString("") { "%02x".format(it) }
+        }
 
     override val capabilities: ConnectionCapabilities
         get() = ConnectionCapabilities(delayedMirror = !session.mirror)

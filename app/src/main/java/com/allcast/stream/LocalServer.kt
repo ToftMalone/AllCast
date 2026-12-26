@@ -3,16 +3,19 @@ package com.allcast.stream
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.allcast.discovery.Hotspot
 import java.net.Inet4Address
 import java.net.InetAddress
 
 /**
  * The phone's one HTTP server (docs/cast-core.md §4), shared by every session: started on the first [lease], bound to
- * the Wi-Fi IPv4 address only (never all interfaces, never mobile data), on [preferredPort] when free else on a
- * port the system picks; stopped once the last lease is closed. A new Wi-Fi address (another network) starts a new server for the next lease.
+ * the Wi-Fi IPv4 address only (never all interfaces, never mobile data; the phone's address on its own hotspot for a TV
+ * connected to it), on [preferredPort] when free else on a port the system picks; stopped once the last lease is closed.
+ * A new Wi-Fi address (another network) starts a new server for the next lease.
  *
  * The address is the one on the TV's own subnet when the phone has several Wi-Fi or Ethernet networks (a TV can only
- * fetch from the address the URL names), else the default network's, else the first.
+ * fetch from the address the URL names), else the default network's, else the first. The hotspot's address serves the TVs
+ * on its own subnet only.
  */
 class LocalServer(private val context: Context, private val preferredPort: Int = DEFAULT_PORT) {
     private var server: HttpServer? = null
@@ -55,17 +58,23 @@ class LocalServer(private val context: Context, private val preferredPort: Int =
     /** The Wi-Fi IPv4 address the server binds to, null off Wi-Fi. */
     val address: String? get() = wifiIpv4(context)?.hostAddress
 
-    /** An IPv4 address of a Wi-Fi or Ethernet network: its prefix length, and whether it is the default network's. */
-    data class Candidate(val address: InetAddress, val prefixLength: Int, val default: Boolean)
+    /**
+     * An IPv4 address of a Wi-Fi or Ethernet network: its prefix length, and whether it is the default network's. Or the
+     * phone's address on its own [hotspot].
+     */
+    data class Candidate(val address: InetAddress, val prefixLength: Int, val default: Boolean, val hotspot: Boolean = false)
 
     companion object {
         const val DEFAULT_PORT = 8080
 
-        /** The IPv4 address of the Wi-Fi network (or Ethernet), null otherwise. */
+        /** The IPv4 address of the Wi-Fi network (or Ethernet, or the phone's own hotspot), null otherwise. */
         fun wifiIpv4(context: Context, peer: InetAddress? = null): InetAddress? = pick(candidates(context), peer)
 
-        /** Every Wi-Fi or Ethernet network's IPv4 address (no VPN, no loopback, no link-local). */
-        fun candidates(context: Context): List<Candidate> = runCatching {
+        /** Every Wi-Fi or Ethernet network's IPv4 address (no VPN, no loopback, no link-local), then the hotspot's when on. */
+        fun candidates(context: Context): List<Candidate> =
+            networks(context) + listOfNotNull(Hotspot.find(context)?.let { Candidate(it.address, it.prefixLength, default = false, hotspot = true) })
+
+        private fun networks(context: Context): List<Candidate> = runCatching {
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
             val active = cm.activeNetwork
             @Suppress("DEPRECATION")
@@ -75,17 +84,21 @@ class LocalServer(private val context: Context, private val preferredPort: Int =
                 if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
                     return@flatMap emptyList()
                 }
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@flatMap emptyList()
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || Hotspot.isShared(caps)) return@flatMap emptyList()
                 cm.getLinkProperties(n)?.linkAddresses.orEmpty()
                     .filter { it.address is Inet4Address && !it.address.isLoopbackAddress && !it.address.isLinkLocalAddress }
                     .map { Candidate(it.address, it.prefixLength, n == active) }
             }
         }.getOrDefault(emptyList())
 
-        /** The address on [peer]'s subnet, else the default network's, else the first; null when there is none. */
+        /**
+         * The address on [peer]'s subnet, else the default network's, else the first; null when there is none. The
+         * hotspot's only for a [peer] on it, or with no other when the peer is not known.
+         */
         fun pick(candidates: List<Candidate>, peer: InetAddress?): InetAddress? {
             if (peer != null) candidates.firstOrNull { sameSubnet(it.address, it.prefixLength, peer) }?.let { return it.address }
-            return (candidates.firstOrNull { it.default } ?: candidates.firstOrNull())?.address
+            val others = if (peer != null) candidates.filterNot { it.hotspot } else candidates.sortedBy { it.hotspot }
+            return (others.firstOrNull { it.default } ?: others.firstOrNull())?.address
         }
 
         fun sameSubnet(a: InetAddress, prefixLength: Int, b: InetAddress): Boolean {

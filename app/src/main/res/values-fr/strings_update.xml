@@ -2,20 +2,20 @@
 <!-- Mise à jour intégrée depuis les releases GitHub. -->
 <resources>
     <!-- Pourquoi une demande à GitHub a échoué, après « Vérification impossible : »… (le détail va au journal technique). -->
-    <string name="update_error_offline">pas de connexion réseau</string>
-    <string name="update_error_timeout">GitHub ne répond pas</string>
-    <string name="update_error_limit">la limite de GitHub est atteinte, réessayez plus tard</string>
-    <string name="update_error_generic">erreur inattendue</string>
+    <string name="update_error_offline">pas d’accès à Internet. Vérifiez la connexion du téléphone.</string>
+    <string name="update_error_timeout">GitHub ne répond pas. Patientez quelques minutes.</string>
+    <string name="update_error_limit">GitHub a reçu trop de demandes. Patientez une heure.</string>
+    <string name="update_error_generic">erreur inattendue. Si elle revient, copiez le journal technique pour le développeur.</string>
     <string name="update_check_failed">Vérification impossible : %1$s</string>
-    <string name="update_wrong_sha256">Empreinte SHA-256 incorrecte : fichier corrompu ou altéré</string>
-    <string name="update_too_big">Le fichier est plus gros que la version annoncée par GitHub : il n’a pas été installé</string>
-    <string name="update_not_this_app">Ce fichier n’est pas une mise à jour d’Allcast : il n’a pas été installé</string>
+    <string name="update_wrong_sha256">Le fichier reçu n’est pas celui de la version publiée : il n’a pas été installé. Si cela se répète, changez de Wi-Fi.</string>
+    <string name="update_too_big">Le fichier reçu est plus gros que la version publiée : il n’a pas été installé. Si cela se répète, changez de Wi-Fi.</string>
+    <string name="update_not_this_app">Ce fichier n’est pas une mise à jour d’Allcast : il n’a pas été installé. Attendez la prochaine version.</string>
     <string name="update_download_failed">Téléchargement impossible : %1$s</string>
     <string name="update_install_failed">Installation impossible : %1$s</string>
     <string name="update_install_cancelled">Installation annulée</string>
-    <string name="update_signature_differs">Signature différente de la version installée : désinstallez-la puis installez la mise à jour.</string>
-    <string name="update_not_enough_storage">Espace de stockage insuffisant</string>
-    <string name="update_install_failed_code">Échec de l’installation (code %1$s)</string>
+    <string name="update_signature_differs">Cette mise à jour ne peut pas remplacer la version installée. Désinstallez Allcast, puis installez la nouvelle version depuis GitHub.</string>
+    <string name="update_not_enough_storage">Le téléphone manque de place pour la mise à jour. Libérez de l’espace d’abord.</string>
+    <string name="update_install_failed_code">Android n’a pas installé la mise à jour (code %1$s). Si cela se répète, redémarrez le téléphone.</string>
     <string name="update_version_available">Version %1$s disponible</string>
     <string name="update_you_have">Vous avez la version %1$s.</string>
     <string name="update_size">" %1$.1f Mo à télécharger, sans quitter l’appli."</string>

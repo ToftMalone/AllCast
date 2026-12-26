@@ -63,6 +63,15 @@ class DiscoveryViewModelTest {
         assertTrue(s.live)
         report(DiscoverySnapshot(wifiOn = false))
         assertFalse(vm.discovery.value.wifiOn)
+        assertFalse(vm.discovery.value.hotspotOnly)
+        // The phone's own hotspot, the Wi-Fi reading off or on; then beside a Wi-Fi.
+        report(DiscoverySnapshot(wifiOn = false, wifiConnected = false, hotspot = true))
+        assertTrue(vm.discovery.value.hotspotOnly)
+        report(DiscoverySnapshot(wifiConnected = false, hotspot = true))
+        assertTrue(vm.discovery.value.hotspotOnly)
+        report(DiscoverySnapshot(hotspot = true))
+        assertTrue(vm.discovery.value.hotspot)
+        assertFalse(vm.discovery.value.hotspotOnly)
     }
 
     @Test fun refreshAsksDiscoveryToSearchAgain() {

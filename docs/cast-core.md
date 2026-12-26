@@ -13,10 +13,11 @@ app/src/main/java/com/allcast/
 │              CastHost.kt + AndroidCastHost.kt (the controller's Android side), CastJournal.kt (technical log)
 ├─ stream/     HTTP server (Http.kt, HttpServer.kt, Resources.kt, LocalServer.kt),
 │              Bitstream.kt (H.264/AAC), TsMuxer.kt, Hls.kt
-├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
+├─ capture/    FrameBus.kt, ScreenCapture.kt, GlRelay.kt, VideoShrink.kt, VideoEncoder.kt, AudioCapture.kt, QualityPolicy.kt,
 │              BlackFrameDetector.kt, PhoneSilencer.kt, MirrorService.kt, ProjectionConsent.kt, RunningCapture.kt
 │              (what the service runs), SoundOutput.kt, CardKeyWait.kt (shared by both captures)
 │  └─ media/   MediaCapture.kt, MediaDeck.kt (what shows, and when), PhotoLoader.kt, PhotoShrink.kt, StillSizes.kt, MediaSound.kt,
+│              PhotoFraming.kt (when a photo may have a larger frame), PhotosAhead.kt (the photos read in advance),
 │              VideoPlayer.kt (the seam of the videos' player), CodecVideo.kt (that player: the files, MediaCodec),
 │              PlayerState.kt, MediaClock.kt, VideoLoop.kt, SoundLoop.kt, PcmConverter.kt, PcmQueue.kt,
 │              VideoFormats.kt (its rules, without Android)
@@ -43,6 +44,14 @@ app/src/main/java/com/allcast/
   connected, `bind(datagramSocket)` for UDP): the Wi-Fi or Ethernet network whose subnet holds the TV
   (`AndroidCastNetwork`), so a phone whose default network is mobile data (a Wi-Fi without internet) still reaches
   the TV. The journal's `Connect · Started` line names it.
+- **The phone's own hotspot** (« partage de connexion ») has no `Network` to bind a socket to. For a TV on its prefix,
+  `CastContext.network` is a `HotspotCastNetwork`: its sockets are bound to the phone's address on the hotspot, so they
+  leave through it, and fail once it is off rather than leave by mobile data. A protocol does nothing for it: it takes
+  its sockets from `network`, the phone's address from `localAddress`, and never binds a socket that is bound already
+  (`if (!socket.isBound)`). `Hotspot.find(context)` (`discovery/Hotspot.kt`) finds the hotspot at any time, and
+  `HotspotWatch` follows it: `link` is its interface, address and prefix, null while it is off. It is looked for only
+  when no Wi-Fi or Ethernet network's subnet holds the TV, so a TV on the Wi-Fi is reached exactly as without it. A VPN
+  that takes all of Allcast's traffic takes the hotspot's too: discovery then says that the VPN is in the way.
 - Allcast remembers no device. A protocol keeps nothing between sessions except what its pairing strictly needs, and
   only with the user's knowledge. (No such storage exists yet. If AirPlay pairing needs it, document it here first.)
 - Errors are typed values (`CastResult.Err(CastError…)`): nothing is thrown across the seam. The controller catches a
@@ -70,10 +79,10 @@ object Protocols {
 
 To register, replace your own `null` with your protocol's instance, and change nothing else in the file. Each
 protocol has its own line, so protocols can land in parallel without merge conflicts. A slot left `null` keeps the
-app's honest message (« Aucun protocole de cet appareil ne peut recevoir l’écran »). The TV's page shows it when
+app's honest message (« Cet appareil ne peut pas recevoir l’image du téléphone »). The TV's page shows it when
 `CastController.startMirroring` returns false. Both protocols are registered now; the message remains for a device
 none of them can serve (tested with an empty registry, `NoProtocolApp`). A mirroring stream a TV takes but cannot
-play (`StreamNotSupported`) says « La TV n’accepte pas ce flux ».
+play (`StreamNotSupported`) says « La TV n’arrive pas à lire l’image », and which quality to choose.
 
 ## 3. The seam (`cast/CastApi.kt`)
 
@@ -85,13 +94,14 @@ sealed interface CastResult<out T> {
 }
 
 sealed class CastError(val retryable: Boolean, open val detail: String?) {
+    open val why: Why?         // Busy, Unanswered, WrongCodes, TooManyTries: what the user can do something about
     Unreachable(detail)        // retryable: no answer (off, asleep, other network)
-    Refused(detail)            // busy with another sender, refused the app
+    Refused(detail, why)       // busy with another sender, refused the app
     PairingCancelled           // the user left the code screen (no message is shown)
-    PairingFailed(detail)
-    NotSupported(detail)       // the device cannot do this
+    PairingFailed(detail, why)
+    NotSupported(detail, why)  // the device cannot do this
     StreamNotSupported(detail) // the device took the screen's stream but cannot play it
-    Timeout(detail)            // retryable
+    Timeout(detail, why)       // retryable
     LinkLost(detail)           // retryable: the connection dropped
     LocalNetworkDenied         // Android 17 local network access not granted
     NoWifi                     // retryable: no Wi-Fi address to serve from
@@ -111,7 +121,7 @@ interface CastContext {
     val android: Context
     val scope: CoroutineScope          // lives as long as the connection; cancelled after close()
     val settings: AppSettings          // quality, max resolution, sound on the TV (read at connect time)
-    val localAddress: String?          // the phone's Wi-Fi IPv4
+    val localAddress: String?          // the phone's Wi-Fi IPv4 (its address on its own hotspot for a TV there)
     val network: CastNetwork?          // the Wi-Fi that reaches the TV: bind every socket to it (null: leave them)
     fun progress(step: ConnectStep)    // moves « Connexion en cours »
     suspend fun requestPin(attempt: Int): String?   // shows the code screen; 4 digits, or null if the user left
@@ -147,7 +157,9 @@ data class StreamRequest(
     val audio: AudioCodec? = AudioCodec.Aac, val audioSampleRate: Int = 48_000, val audioChannels: Int = 2,
     val videoCodec: VideoCodec = VideoCodec.H264,   // or Hevc, when the protocol negotiated it
     val adaptive: Boolean = true,                   // false: « Auto » does not follow the link (AirPlay's HLS stream)
+    val photo: PhotoLimits? = null,                 // what a still photo alone may take beyond the limits above
 )
+data class PhotoLimits(val maxWidth: Int, val maxHeight: Int, val maxBitrate: Int)
 data class StreamFormat(val video: VideoFormat, val audio: AudioFormat?)
 data class CaptureStats(val width: Int?, val height: Int?, val fps: Int?, val bitrate: Int?)
 
@@ -156,6 +168,7 @@ interface MirrorSource {
     suspend fun open(request: StreamRequest): CastResult<StreamFormat>
     fun requestKeyFrame()
     fun setBitrateShare(share: Double)   // of what the quality sends, 1.0 at most
+    fun photoCeiling(codec: VideoCodec): VideoMode?   // a photo's larger frame, offered apart from the stream's own
     val stats: StateFlow<CaptureStats>
 }
 ```
@@ -175,6 +188,25 @@ interface MirrorSource {
      8 and 15 s (`ScreenSession.retry`, « Reconnexion… »). Each retry closes the old connection, calls
      `connect()` again (no progress shown) and `startMirroring()` again with the **same** capture. `Closed` ends the
      session (« La TV a arrêté la diffusion »). « Se reconnecter » on the lost page restarts the retries.
+     While a cast is lost, and only then, the controller follows `CastHost.phoneOnLan` (`cast/PhoneLan.kt`: a
+     NetworkCallback on Wi-Fi and Ethernet, registered at the loss, unregistered as soon as the cast is back, over or
+     given up). The host says at once whether the phone is on its network, then each departure and return; a host that
+     cannot tell says nothing, and the five attempts are all there is.
+     - The phone's own network gone (`comeBack`): the attempts stop, the old connection is closed and the cast waits
+       (`ScreenSession.awaitsWifi`, « En attente du Wi-Fi… »). When the phone is back on it, the attempts start again,
+       the first one at once, then one every 30 s (`RETURN_RETRY_MS`): after the box restarted, a TV is often slower
+       than the phone. The same checks as any reconnection, and stricter on one point: a Google Cast TV that proved no
+       device key must show the certificate met before, however long the loss, since the network may be another one.
+     - Everything stops 10 minutes after the loss (`RETURN_LIMIT_MS`; after the tap for « Se reconnecter »), an attempt
+       under way included, read on the clock that counts the phone's sleep: a phone that comes home in the evening
+       never puts its screen on the TV by surprise. « Connexion perdue » stays, with its button.
+     - The network stayed during the five attempts: the TV was turned off. Nothing more is tried, and the network is no
+       longer followed: a Google Cast connection could turn on a TV that somebody just switched off.
+     - Only for a receiver that proves what it is (`CastConnection.peerIdentity`: Google Cast's certificate, the key of
+       an AirPlay TV paired by code). An AirPlay receiver taken without a code gets the five attempts alone: back on
+       another network, its address could be somebody else's TV.
+     - « Arrêter », « Se reconnecter », a new cast or a capture that ends cancels the wait at once. The journal has one
+       line for its start, one per return and one when the time is up, never the network's name.
   6. Pause: the capture stops drawing new frames (the encoder repeats the last one), and audio turns to silence. The
      controller then calls `setMirrorPaused(true)`. When nobody takes the paused stream (the TV lost, the phone too
      hot, or `framesWhilePaused` false), the capture is also told `setIdle(true)`: the encoder is suspended
@@ -214,6 +246,13 @@ interface MirrorSource {
     with that `CaptureFailed` (a `Capture · Ended` line) instead of starting the next protocol on a dead capture.
   - When every protocol failed, only the last error is shown (one snackbar).
 
+**What the user reads** (`CastError.message`, one string per error in `strings_cast.xml`): what happened, then the
+next thing to do, in one or two short sentences that hold in three lines of the snackbar on a 360 dp phone. It shows
+on the TV's page, where the cast is started again. When the device said something the user can act on, the protocol
+sets `why` on the error, and the message is that one: `Busy` (AirPlay 453, 503, pairing error 7), `Unanswered` (a Cast
+receiver that asked on its screen, `USER_PENDING_AUTHORIZATION`), `WrongCodes`, `TooManyTries` (AirPlay pairing errors
+3 and 5). `why` changes the words only: the retries, the fallback and the journal read the error and its `detail`.
+
 ### What each protocol must implement
 
 | | Google Cast | AirPlay |
@@ -229,7 +268,8 @@ interface MirrorSource {
   `CastContext.http()`). It binds to the **Wi-Fi IPv4 address only**, on 8080 when free, else on a port the system
   picks. It stops when the last lease closes, and starts a new server when the Wi-Fi address changes. With several
   Wi-Fi or Ethernet networks (no VPN), it takes the address on the TV's subnet (`lease(peer)`, the endpoint's IPv4
-  literal, never a name lookup), else the default network's, else the first.
+  literal, never a name lookup), else the default network's, else the first. The phone's address on its own hotspot
+  serves the TVs of that subnet only (or a lease that names no TV, when there is no other address).
 - `HttpServer(bindAddress, preferredPort = 0, clientFilter = LanAddress::isLocal, maxConnections = 32, idleTimeoutMs = 20000)`
   is HTTP/1.1 on a plain `ServerSocket`, one thread per connection. It does keep-alive, GET and HEAD (byte ranges
   included); any other method gets 405. No CORS: only the TVs' own players fetch from it, never a web page. Errors:
@@ -301,8 +341,12 @@ interface MirrorSource {
   - `start(grant, …)` promotes it to `mediaProjection|connectedDevice`, then calls `getMediaProjection`, then creates
     the `ScreenCapture`;
   - it holds a wake lock, dim (the screen stays on) when « Écran toujours allumé » is on, else partial (the processor
-    alone), and Wi-Fi low-latency and high-performance locks. All are let go while the TV is lost and no attempt runs,
+    alone), and Wi-Fi low-latency and high-performance locks. All are let go while the TV is lost and nothing more is tried,
     and taken again on reconnection. During a screen cast the wake lock follows the setting as it changes;
+  - while the cast waits for the phone's Wi-Fi, the service, its types and the projection stay: none needs a network.
+    The locks stay held (10 minutes at most), so that the return is heard at once and the screen does not lock when
+    « Écran toujours allumé » is on. Locked all the same, Android 15 QPR1 and later end a cast of the screen, as at any other time
+    (not one of photos and videos);
   - the notification's Pause, Arrêter and Se reconnecter call the controller; the notification is posted again only
     when what it shows changes (`MirrorNotice`), its running time being the notification's own chronometer;
   - one capture at a time: a new `start` closes the capture before it; `stop(capture)` closes that capture, and stops
@@ -375,7 +419,7 @@ interface MirrorSource {
     three quarters of these bits. « Auto » climbs its ladder (`autoLadder`: the lines first, then the frame rate) while
     the link stays healthy, and steps down as soon as it weakens (`AutoQuality`). Where it does not adapt
     (`StreamRequest.adaptive` false, and photos and videos), it stays at 1080 lines (fewer if « Résolution maximale » or
-    the receiver says so) and 30 fps.
+    the receiver says so) and 30 fps. A still photo of the gallery may go beyond it (`MediaCapture`, below).
   - `AudioCapture` uses AudioPlaybackCapture (USAGE_MEDIA, GAME, UNKNOWN) at 48 kHz stereo, encoded to AAC-LC or kept
     as PCM. The track always runs: silence when « Son sur la TV » is off, when paused, or without RECORD_AUDIO. Once
     its format is known, nothing is encoded while no protocol takes the sound or while the capture is idle.
@@ -398,14 +442,46 @@ interface MirrorSource {
     `areaShrink` averages it. A decode short of memory falls back to `setTargetSize`.
   - The relay draws the photo as a TV card, up to 30 times a second for 2 s on a live protocol (the encoder counts its bits
     by picture: they sharpen it at once), then four times a second. There a photo gets `QualityPolicy.stillBitrate`
-    (10 Mbit/s at 1080 lines, at most the receiver's), of which congestion control takes its share as for a video. The
+    (10 Mbit/s at 1080 lines, 20 at 2160, at most the receiver's), of which congestion control takes its share as for a video. The
     journal's « Photo sent » line gives the key frame's size and what refined it. On a live protocol (`adaptive`), key
     frames come only when asked for (and every ten minutes): the periodic ones would make a still photo soften and
     sharpen again. HLS keeps its interval, its segments being cut on them.
+  - A photo's frame (`QualityPolicy.photoConfig`): on a live protocol, in « Auto », « Haute qualité » and « Max », the most
+    lines that the receiver, the encoder and the photo's own pixels allow, 2160 or 1440 at 30 fps, even with « Résolution
+    maximale » at 1080, the default. The quality's own frame in « Fluide », at 720, on a hot phone, for a photo that has
+    no more pixels, and where the receiver takes under 2 bits a second for each pixel. A video, the first card and
+    everything of the screen keep the quality's own frame, bitrate and codec.
+    - Offered apart (`MirrorSource.photoCeiling`, answered in `StreamRequest.photo`): Google Cast adds the larger sizes in
+      front of each stream's own; an OFFER refused with them is made again without them, before anything is held against
+      HEVC. AirPlay's live screen takes them in HEVC, with nothing more to ask.
+    - Another frame is another encoder: it starts with the photo that needs it (the last picture stays on the TV until
+      its first one), stays for the next photos, smaller ones included, and goes back before a video's decoder starts. A
+      video's decoder closes before a photo's new encoder starts: neither way asks for two encoders and a decoder at once.
+    - `PhotoFraming` says whether the session bears it. Over for the whole cast when the encoder refuses or dies, when the
+      TV drops the cast within a minute of it, or keeps asking for key frames in its first ten seconds. A link that takes
+      over 40 % off the bitrate, or the heat, brings the quality's own frame back; the larger one returns with a next
+      photo once the link is whole (95 %) or the phone cool, once: the second time is the last. AirPlay has no congestion
+      control: pictures dropped in three of the last ten seconds end the larger frame for the cast.
+  - Photos read in advance (`PhotosAhead`): once a choice is on the TV, `MainViewModel` asks for its neighbours in the
+    gallery's order (`CastController.prepareMedia`, `MediaRemote.prepare`), photos only, first the one the user goes
+    towards. Read one at a time in the frame each will get: two in 1080 or 1440 lines, the next one alone in 4K (33 MB).
+    A choice comes first: any other reading is given up, the one of that photo is waited for. Nothing is read while the
+    cast is paused, lost or idle, nor on a hot phone. A photo that cannot be read says nothing until it is chosen.
   - Videos: `VideoOpener` and `VideoPlayer` are the seam, `MirrorService.mediaCapture` the one line that picks the
     implementation (`CodecVideoOpener`, below). Its pictures go to the relay's input: `GlRelay.nextInput` waits for the first one, which sets the size and the place and
     goes as a key frame stamped where the encoder takes it; `steadyOutput` draws the last one again while it is still (a
     paused or ended video); `guardStamps` stamps now a picture whose own time is off.
+  - A video's picture may be far larger than its place in the frame (4K filmed upright: 3.56:1 in 1080 lines; 4K in
+    « Fluide »: 3:1). `GlRelay.averageShrink` (on for this capture only) then gives each pixel the mean of all it covers,
+    as a photo's: past 2:1 the fragment shader reads n × n places spread evenly over it, 1.5 source pixels apart at most
+    (`VideoShrink`: 2 × 2 at 3:1, 3 × 3 at 3.56:1, 4 × 4 at most), each the mean of two by two (`GL_LINEAR`). Up to 2:1,
+    and for the phone's screen, it is one place, the plain program. The way across a pixel comes from the
+    `SurfaceTexture`'s matrix (a video turned or cropped in its buffer) and the part drawn. The preview's readback (16:1
+    for a 4K video) goes the same way. The places are never more than the picture's own pixels: at 60 pictures a second,
+    350 million a second for a 4K video filmed upright in 1080 lines, 220 in « Fluide », under 500 for any 4K video, what
+    a 4K frame of it takes without averaging. One program for each n, made when first needed; a phone whose GL refuses it
+    draws with the plain one. Checked on a computer (the shaders run by a software GL, against the exact average), not on
+    a device.
   - Sound: `MediaSound` publishes a block of 1024 samples each time one is due, a video's (`PcmSource`, read on the
     pictures' clock) or silence. « Son sur la TV » starts on for each cast, whatever the app's setting (which is about
     the phone's sound), and changing it here does not change the setting. The phone is not muted: Allcast plays nothing.
@@ -433,7 +509,7 @@ interface MirrorSource {
     - Flushed before it gave anything, a decoder gets its setup data (csd) again.
   - A new encoder (quality, heat) while a video plays may find no codec left: the video then stops, and opens again
     where it was. Such a refusal does not count against HEVC (`HevcMemory`).
-  - « Auto » is fixed (at most 1080 lines at 30 fps): a still picture says nothing of the link.
+  - « Auto » is fixed (at most 1080 lines at 30 fps for a video): a still picture says nothing of the link.
   - The journal gets sizes, codecs and durations, never a title, a path or a URI.
 - `ProjectionConsent.intent(context, source)` asks for the whole default display (« Écran entier »), or lets the user
   pick an app (« Une seule appli », Android 14+).
@@ -442,7 +518,8 @@ interface MirrorSource {
 
 - `CastController` flows, read by `MainViewModel`:
   - `connect: StateFlow<ConnectState?>` (« Connexion en cours », steps 0-3);
-  - `session: StateFlow<ScreenSession?>` (`status` Live, Paused, Lost or Protected, `retry`, `pausedTotalMs`, `stats`
+  - `session: StateFlow<ScreenSession?>` (`status` Live, Paused, Lost or Protected, `retry`, `awaitsWifi` (lost, and
+    resuming by itself once the phone's Wi-Fi is back), `pausedTotalMs`, `stats`
     with each field null until measured, `soundOnTv`);
   - `preview: StateFlow<Bitmap?>`;
   - `pin: StateFlow<PinRequest?>`, `requests` (for `MainActivity`), `events` (navigation and
@@ -451,19 +528,21 @@ interface MirrorSource {
   - « Diffusion de l’écran en cours », « Sur <TV> » with the running time, with Pause or Reprendre, and Arrêter; paused
     by a call, the lock screen, the heat or the shared app out of sight, it says so (no Reprendre for the lock screen,
     the heat and the hidden app); the TV lost:
-    Se reconnecter and Arrêter; a tap opens the session page. While connecting, a tap goes back to « Connexion en
-    cours », or to the code page when the TV waits for its code.
+    Se reconnecter and Arrêter, and « Reprise au retour du Wi-Fi » while the cast waits for it; a tap opens the session
+    page. While connecting, a tap goes back to « Connexion en cours », or to the code page when the TV waits for its
+    code.
 - Quick Settings tile (`session/CastTileService.kt`, « Allcast »):
   - « Connexion… » while connecting, and a tap cancels;
   - active with the TV's short name during a cast, and a tap stops the cast;
-  - « Connexion perdue » once the TV is lost, and a tap reconnects;
+  - « Connexion perdue » once the TV is lost (« En attente du Wi-Fi » while the cast waits for it), and a tap reconnects;
   - inactive otherwise, and a tap opens Allcast on its home screen (there is no « last TV » to resume, since nothing is
     remembered).
 - Photos and videos (`ScreenSource.Media`, `ScreenSession.isMedia`):
   - `startMirroring(device, ScreenSource.Media, preferred)` asks nothing and emits `ShowConnecting` at once, in the turn
     that closes a running session's pages; `switchToMedia()` does it from a running screen cast, same TV and protocol.
   - `media: StateFlow<MediaOnTv?>` (non-null for the whole of such a session, set before `session`): what is on the TV,
-    what is loading, the last failure, the video's playback. `showMedia(item)`, `toggleMediaPlay()`, `seekMedia(ms)`.
+    what is loading, the last failure, the video's playback. `showMedia(item)`, `toggleMediaPlay()`, `seekMedia(ms)`,
+    `prepareMedia(items)`.
   - The lock screen pauses nothing. A call does not pause the cast: a video waits (`waiting`, `inCall`) and goes on 3 s
     after it, unless the user plays it or chooses something meanwhile. The user's pause and the heat's show their card
     and hold the video; choosing something lifts the user's, not the heat's.
@@ -549,6 +628,8 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   - `PhotoFrameTest`: gallery photos fullscreen (the bars found in a readback, the hysteresis, where the crop goes);
   - `PreviewThrottleTest`: the session page's preview at most once per interval;
   - `FormatWaitTest`: waiting for the encoder's format answers at once when the capture ends, and times out;
+  - `media/PhotoFramingTest`: when the photos leave their larger frame and may have it again; `media/PhotosAheadTest`:
+    which photos are read in advance, in which order, and that a choice never waits for another one;
   - `media/MediaDeckTest`: what the TV shows in a cast of photos and videos, in which order (the last choice, a pause, a
     call, a failure, one decoder at a time), with fake players; `media/StillSizesTest`; `media/PhotoLoaderTest` (Robolectric): a photo averaged (no grain), whole,
     upright and on black, a file gone or damaged; `media/MediaSoundTest` (Robolectric): the paced blocks, as PCM.
@@ -561,7 +642,10 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   - `focus/GalleryFocusTest` (Robolectric): which app is in front, and whether it is a gallery, only with usage
     access.
 - `cast/`: `CastControllerTest`. A fake protocol and host drive consent, PIN, cancel, failure, loss and backoff,
-  retry by hand, end by the TV or the system, pause, protected content, stats and sound permission. Fake
+  retry by hand, end by the TV or the system, pause, protected content, stats and sound permission. The phone's Wi-Fi
+  gone and back: minutes later, before the TV, during the last quick attempt, past the limit, after the phone slept, never
+  gone (five attempts), and what ends the wait; the host is no longer followed after each. `PhoneLanTest` (Robolectric):
+  Android's callbacks, a network replayed is no return. `LostWifiBehaviourTest`: what the page says. Fake
   Google Cast and AirPlay on one TV drive the fallback: Cast refused then AirPlay mirrors (and reconnects
   through AirPlay), every protocol fails with one message, no loop after `Unreachable`, `startMirroring` refused,
   no fallback when the code screen is closed, cancel during the fallback, a code on the second protocol; the user's
@@ -574,7 +658,9 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   newest first, error names and details, the copied text. `ServeJournalTest`: requests over loopback, first of each
   kind in full, then summaries; a live body when it opens and ends. `stream/LocalServerTest`: the address picked.
   Photos and videos: no consent nor permission, the lock and a call, what lifts a pause, a lost TV, the switch from a
-  screen cast, a cancel during it, the messages.
+  screen cast, a cancel during it, the messages. `CastErrorMessageTest`: every error has its message in both
+  languages, with a next step, and `why` changes the words only (`NarrowPhoneScreenshotTest` measures them in the
+  snackbar at 360 dp).
   `SoundControlTest`: the volume keys on each protocol's scale (AirPlay's in dB) and « Sound sync »'s offsets.
   `ThermalGovernorTest`: the heat's quality steps with hysteresis, the pause at the critical level, the call modes.
 - `session/`: `MirrorNoticeTest`: the notification posted only when what it shows changes, its actions by state, the

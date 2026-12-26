@@ -52,6 +52,9 @@ class VideoEncoder private constructor(
 ) : Closeable {
     private val hevc = videoCodec == VideoCodec.Hevc
     @Volatile private var closed = false
+
+    /** Another encoder takes its place, and it is about to be closed: what it still makes is dropped, never sent after the new one's. */
+    @Volatile var retired = false
     private var vps: ByteArray? = null
     private var sps: ByteArray? = null
     private var pps: ByteArray? = null
@@ -78,7 +81,7 @@ class VideoEncoder private constructor(
                 if (closed) return
                 try {
                     val buf = codec.getOutputBuffer(index)
-                    if (buf != null && info.size > 0) onOutput(buf, info)
+                    if (buf != null && info.size > 0 && !retired) onOutput(buf, info)
                     codec.releaseOutputBuffer(index, false)
                 } catch (e: IllegalStateException) {
                     // Released meanwhile.
@@ -477,6 +480,10 @@ class VideoEncoder private constructor(
             caps !== EncoderCaps.Any && QualityPolicy.canMake4k(b.width(), b.height(), caps)
         }.getOrDefault(false)
 
+        /** Whether this phone can make a photo in 4K (QualityPolicy.photoConfig): its encoder decides, not its screen. */
+        val makes4kPhotos: Boolean
+            get() = listOfNotNull(caps, hevcCaps).any { it !== EncoderCaps.Any && it.supports(3840, 2160, QualityPolicy.BASE_FPS) }
+
         private fun format(c: EncoderConfig, level: Int, codecInfo: MediaCodecInfo?, codec: VideoCodec = VideoCodec.H264): MediaFormat =
             MediaFormat.createVideoFormat(mime(codec), c.width, c.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -608,6 +615,8 @@ class VideoEncoder private constructor(
             codec: VideoCodec = VideoCodec.H264,
             /** Whether a refusal at every setting and size marks HEVC as failed for the run ([HevcMemory]); not for « Auto »'s own climbs, nor while a video is being decoded. */
             recordHevcFailure: Boolean = true,
+            /** False: this size or none (a photo's larger frame: the quality's own is better than something between). */
+            smallerSizes: Boolean = true,
         ): VideoEncoder? {
             val name = encoderName(codec) ?: run {
                 if (codec == VideoCodec.Hevc) onNote?.invoke("encoder: no HEVC hardware encoder")
@@ -616,7 +625,7 @@ class VideoEncoder private constructor(
             val info = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == name }
             val videoCodec = codec
             var c = config
-            repeat(3) {
+            repeat(if (smallerSizes) 3 else 1) {
                 for (level in intArrayOf(3, 2, 1, 0)) {
                     val codec = runCatching { MediaCodec.createByCodecName(name) }.getOrNull() ?: return null
                     val ok = runCatching { codec.configure(format(c, level, info, videoCodec), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }
@@ -648,7 +657,7 @@ class VideoEncoder private constructor(
                 c = c.scaled(0.75, screenWidth, screenHeight)
             }
             if (videoCodec == VideoCodec.Hevc && !recordHevcFailure) {
-                onNote?.invoke("encoder: HEVC refused ${config.width}×${config.height}@${config.fps} and smaller sizes (a try that does not count): HEVC kept for the next casts")
+                onNote?.invoke("encoder: HEVC refused ${config.width}×${config.height}@${config.fps}${if (smallerSizes) " and smaller sizes" else ""} (a try that does not count): HEVC kept for the next casts")
             } else if (videoCodec == VideoCodec.Hevc) {
                 // Not tried again in this run: the next casts offer H.264 only.
                 HevcMemory.encoderFailed("the HEVC encoder $name refused ${config.width}×${config.height}@${config.fps} and smaller sizes at every setting")

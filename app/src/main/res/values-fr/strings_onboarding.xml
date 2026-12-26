@@ -35,11 +35,18 @@
         <item quantity="one">%1$d appareil trouvé sur votre Wi-Fi. Ouvrez l’appli pour le choisir.</item>
         <item quantity="other">%1$d appareils trouvés sur votre Wi-Fi. Ouvrez l’appli pour en choisir un.</item>
     </plurals>
+    <!-- Partage de connexion du téléphone activé : trouvés sur lui ou sur le Wi-Fi. -->
+    <plurals name="onboarding_ready_body_hotspot">
+        <item quantity="one">%1$d appareil trouvé. Ouvrez l’appli pour le choisir.</item>
+        <item quantity="other">%1$d appareils trouvés. Ouvrez l’appli pour en choisir un.</item>
+    </plurals>
     <!-- Page 3 sans appareil : la recherche continue, ou ce qui l’empêche d’en trouver. -->
     <string name="onboarding_ready_searching">Allcast cherche encore les écrans de votre Wi-Fi. Ils apparaîtront sur l’écran d’accueil.</string>
+    <string name="onboarding_ready_searching_hotspot">Allcast cherche encore les écrans reliés au partage de connexion de ce téléphone. Ils apparaîtront sur l’écran d’accueil.</string>
     <string name="onboarding_ready_wifi_off">Le Wi-Fi est désactivé : Allcast trouve vos écrans sur le Wi-Fi de la maison. Activez-le, et ils apparaîtront sur l’écran d’accueil.</string>
     <string name="onboarding_ready_no_access">Sans l’accès au réseau local, Allcast ne peut pas trouver vos écrans. L’écran d’accueil permet de l’autoriser.</string>
     <string name="onboarding_ready_none">Aucun appareil trouvé pour l’instant. Vérifiez que la TV est allumée et sur le même Wi-Fi que ce téléphone : l’écran d’accueil peut relancer la recherche.</string>
+    <string name="onboarding_ready_none_hotspot">Aucun appareil trouvé pour l’instant. Vérifiez que la TV est allumée et reliée au partage de connexion de ce téléphone : l’écran d’accueil peut relancer la recherche.</string>
     <string name="onboarding_found_devices">Appareils trouvés\u00A0: %1$s</string>
     <string name="onboarding_more_devices">+%1$d</string>
     <string name="onboarding_open_app">Ouvrir l’appli</string>

@@ -14,6 +14,7 @@ import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorLinkStats
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.PauseCard
+import com.allcast.cast.PhotoLimits
 import com.allcast.cast.SoundSync
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.CastJournal
@@ -220,21 +221,39 @@ class GoogleCastConnection internal constructor(
         val receiverKey = receiverKey
         val (hevc, why) = hevcOffer(offered, source.hevcCeiling, source.hevcNote, HevcMemory.receiverFailure(receiverKey))
         context.journal(CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok, why)
+        // More lines for the photos alone, in the first OFFER only: a receiver that refuses it gets the one without them
+        // before anything is held against its HEVC. (One that never answers an OFFER with HEVC gets H.264 at once.)
+        var photos = CastStreaming.PhotoModes(
+            source.photoCeiling(VideoCodec.H264), if (hevc != null) source.photoCeiling(VideoCodec.Hevc) else null,
+        ).takeIf { it.h264 != null || it.hevc != null }
+        suspend fun negotiate(hevc: VideoMode?): Attempt {
+            val asked = photos ?: return negotiate(source, offered, hevc, null)
+            val r = negotiate(source, offered, hevc, asked)
+            val refused = when (r) {
+                Attempt.Done -> null
+                is Attempt.Failed -> r.refused
+                is Attempt.HevcFailed -> r.refused
+            } ?: return r
+            photos = null
+            context.journal(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "photos: the OFFER with their larger sizes was refused ($refused): offered again without them")
+            return negotiate(source, offered, hevc, null)
+        }
         if (hevc != null) {
-            when (val r = negotiate(source, offered, hevc)) {
+            when (val r = negotiate(hevc)) {
                 Attempt.Done -> return CastResult.Done
                 is Attempt.Failed -> return CastResult.Err(r.error)
                 is Attempt.HevcFailed -> {
                     // H.264 once more in this same attempt: the OFFER exactly as without HEVC. A receiver that cannot take
                     // HEVC gets H.264 only for the rest of this run; a phone whose encoder failed, too.
                     if (r.receiver) HevcMemory.receiverFailed(receiverKey, r.why) else HevcMemory.encoderFailed(r.why)
+                    photos = null
                     CastLog.w("mirroring: HEVC ${r.why}")
                     context.journal(CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed, "HEVC: ${r.why}: re-offered H.264 only (H.264 only with this ${if (r.receiver) "receiver" else "phone"} in this run)")
                     stopMirroring()
                 }
             }
         }
-        return when (val r = negotiate(source, offered, null)) {
+        return when (val r = negotiate(null)) {
             Attempt.Done -> CastResult.Done
             is Attempt.Failed -> CastResult.Err(r.error)
             is Attempt.HevcFailed -> CastResult.Err(CastError.Failed(r.why))
@@ -244,28 +263,31 @@ class GoogleCastConnection internal constructor(
     /** How one negotiation ended: streaming, a failure to report, or a failure of HEVC itself (H.264 is offered next). */
     private sealed interface Attempt {
         data object Done : Attempt
-        data class Failed(val error: CastError) : Attempt
-        /** [receiver]: the receiver did not take it (else the phone's encoder could not make it). */
-        data class HevcFailed(val why: String, val receiver: Boolean) : Attempt
+        /** [refused]: how the receiver answered an OFFER it did not take, null for any other failure. */
+        data class Failed(val error: CastError, val refused: String? = null) : Attempt
+        /** [receiver]: the receiver did not take it (else the phone's encoder could not make it). [refused]: as [Failed]'s. */
+        data class HevcFailed(val why: String, val receiver: Boolean, val refused: String? = null) : Attempt
     }
 
     /**
      * One OFFER and ANSWER, then the stream: H.264 up to [offered], and an HEVC stream up to [hevc] when not null, first
      * (the receiver picks; when it names both, HEVC). An error ANSWER to an H.264 OFFER with audio: once more with video only (a receiver that takes no
-     * AAC). With HEVC, every failure before the first frame is sent is an [Attempt.HevcFailed].
+     * AAC). With HEVC, every failure before the first frame is sent is an [Attempt.HevcFailed]. [photos]: larger sizes
+     * for the photos next to each stream's own; what the receiver allows of them goes to the capture apart
+     * ([StreamRequest.photo]), everything else is as without them.
      */
-    private suspend fun negotiate(source: MirrorSource, offered: VideoMode, hevc: VideoMode?): Attempt {
+    private suspend fun negotiate(source: MirrorSource, offered: VideoMode, hevc: VideoMode?, photos: CastStreaming.PhotoModes?): Attempt {
         val (width, height, fps) = offered
         val offerBitrate = if (offered.lines > 1080) MAX_VIDEO_BITRATE_UHD else MAX_VIDEO_BITRATE
         val hevcBitrate = if (hevc != null && hevc.lines > 1080) MAX_VIDEO_BITRATE_UHD else MAX_VIDEO_BITRATE
         var withAudio = true
         var offer: CastStreaming.Offer
         var answer: CastStreaming.Answer
-        // A receiver that hangs on an OFFER it cannot read costs less time when HEVC is in it.
-        val answerTimeoutMs = if (hevc != null) minOf(timing.answerTimeoutMs, HEVC_ANSWER_TIMEOUT_MS) else timing.answerTimeoutMs
+        // A receiver that hangs on an OFFER it cannot read costs less time when HEVC, or the photos' sizes, are in it.
+        val answerTimeoutMs = if (hevc != null || photos != null) minOf(timing.answerTimeoutMs, HEVC_ANSWER_TIMEOUT_MS) else timing.answerTimeoutMs
         while (true) {
             val seq = offerSeq.getAndIncrement()
-            offer = CastStreaming.offer(seq, width, height, fps, offerBitrate, audio = withAudio, hevc = hevc, hevcBitRate = hevcBitrate)
+            offer = CastStreaming.offer(seq, width, height, fps, offerBitrate, audio = withAudio, hevc = hevc, hevcBitRate = hevcBitrate, photos = photos, photoBitRate = MAX_VIDEO_BITRATE_UHD)
             val reply = channel.exchange(transportId, Ns.WEBRTC, offer.toJson(), answerTimeoutMs) { m ->
                 m.namespace == Ns.WEBRTC && m.type?.uppercase() == "ANSWER" && (m.json?.int("seqNum") ?: seq) == seq
             }
@@ -274,33 +296,39 @@ class GoogleCastConnection internal constructor(
                     is CastStreaming.AnswerResult.Accepted -> a.answer
                     is CastStreaming.AnswerResult.Error -> {
                         val error = answerError(a, withAudio)
-                        if (hevc != null) return Attempt.HevcFailed("the OFFER with HEVC was answered ${error.detail}", receiver = true)
+                        if (hevc != null) return Attempt.HevcFailed("the OFFER with HEVC was answered ${error.detail}", receiver = true, refused = error.detail)
                         CastLog.w("mirroring: $error")
+                        if (photos != null) return Attempt.Failed(error, refused = error.detail)
                         if (withAudio && error is CastError.NotSupported) { withAudio = false; continue }
                         return Attempt.Failed(error)
                     }
                     CastStreaming.AnswerResult.Invalid ->
-                        return if (hevc != null) Attempt.HevcFailed("invalid ANSWER to the OFFER with HEVC", receiver = true)
-                        else Attempt.Failed(CastError.Failed("invalid ANSWER"))
+                        return if (hevc != null) Attempt.HevcFailed("invalid ANSWER to the OFFER with HEVC", receiver = true, refused = "invalid ANSWER")
+                        else Attempt.Failed(CastError.Failed("invalid ANSWER"), refused = "invalid ANSWER")
                 }
                 CastChannel.Reply.TimedOut ->
                     return if (hevc != null) Attempt.HevcFailed("no ANSWER to the OFFER with HEVC in ${answerTimeoutMs / 1000} s", receiver = true)
-                    else Attempt.Failed(CastError.Timeout("ANSWER"))
+                    else Attempt.Failed(CastError.Timeout("ANSWER"), refused = "no ANSWER")
                 CastChannel.Reply.Down -> return Attempt.Failed(CastError.LinkLost("ANSWER"))
             }
             break
         }
         val videoOffer = offer.selectedVideo(answer)
-            ?: return if (hevc != null) Attempt.HevcFailed("the ANSWER to the OFFER with HEVC took no video stream", receiver = true)
-            else Attempt.Failed(CastError.NotSupported("the receiver took no H.264 video stream"))
+            ?: return if (hevc != null) Attempt.HevcFailed("the ANSWER to the OFFER with HEVC took no video stream", receiver = true, refused = "no video stream taken")
+            else Attempt.Failed(CastError.NotSupported("the receiver took no H.264 video stream"), refused = "no video stream taken")
         val videoReceiverSsrc = answer.selected.getValue(videoOffer.index)
         val codec = videoOffer.videoCodec ?: VideoCodec.H264
         val audioOffer = offer.audio?.takeIf { answer.selected.containsKey(it.index) }
         val c = answer.constraints
-        val streamBitrate = videoOffer.bitRate
-        val maxBitrate = minOf(streamBitrate, c?.videoMaxBitRate?.takeIf { it > 0 } ?: streamBitrate)
-        val streamMode = videoOffer.mode ?: offered
+        // The quality's own size and bits, whatever the photos were offered.
+        val streamBitrate = if (codec == VideoCodec.Hevc) hevcBitrate else offerBitrate
+        fun bounded(bitrate: Int) = minOf(bitrate, c?.videoMaxBitRate?.takeIf { it > 0 } ?: bitrate)
+        val maxBitrate = bounded(streamBitrate)
+        val streamMode = (if (codec == VideoCodec.Hevc) hevc else null) ?: offered
         val allowed = CastVideoLimits.of(answer, streamMode, codec)
+        val photo = (if (codec == VideoCodec.Hevc) photos?.hevc else photos?.h264)?.let { CastVideoLimits.of(answer, it, codec).mode }
+            ?.takeIf { it.lines > allowed.mode.lines }
+            ?.let { PhotoLimits(it.width, it.height, bounded(MAX_VIDEO_BITRATE_UHD)) }
         val request = StreamRequest(
             maxWidth = allowed.mode.width,
             maxHeight = allowed.mode.height,
@@ -313,6 +341,7 @@ class GoogleCastConnection internal constructor(
             audioSampleRate = audioOffer?.timebase ?: 48_000,
             audioChannels = audioOffer?.channels ?: 2,
             videoCodec = codec,
+            photo = photo,
         )
         val format = when (val r = source.open(request)) {
             is CastResult.Ok -> r.value
@@ -330,6 +359,7 @@ class GoogleCastConnection internal constructor(
         context.journal(
             CastJournal.Step.StartMirroring, CastJournal.Outcome.Ok,
             "video: offered ${if (hevc != null) "" else "H.264 up to $offered"}$took; receiver allows ${allowed.mode} (${allowed.why}); " +
+                (if (photo != null) "a photo may take ${photo.maxWidth}×${photo.maxHeight} at ${photo.maxBitrate / 1000} kbit/s; " else "") +
                 "capture sends ${if (v.codec == VideoCodec.Hevc) "HEVC " else ""}${v.width}×${v.height}@${v.fps} (${context.settings.quality}, " +
                 if (context.settings.quality == Quality.Max) "the most the phone and the receiver allow)" else "max ${context.settings.maxResolution.lines} lines)",
         )

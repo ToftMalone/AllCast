@@ -41,20 +41,37 @@ inline fun <T, R> CastResult<T>.map(f: (T) -> R): CastResult<R> = when (this) {
  * else it is final. [detail] is for logs only, never shown.
  */
 sealed class CastError(val retryable: Boolean, open val detail: String? = null) {
+    /**
+     * What the device said of it, when the user can do something about that: the message then says what
+     * ([CastError.message]). Only the words change: what the controller does depends on the error itself.
+     */
+    open val why: Why? get() = null
+
+    enum class Why {
+        /** Another sender has it, or it is still closing the last session. */
+        Busy,
+        /** It asked, on its screen, whether to accept this phone: nobody answered. */
+        Unanswered,
+        /** Every code typed was wrong: a new cast shows a new one. */
+        WrongCodes,
+        /** Too many codes were tried on it: it takes none for a while. */
+        TooManyTries,
+    }
+
     /** No answer from the device (off, asleep, another network). */
     data class Unreachable(override val detail: String? = null) : CastError(true, detail)
     /** The device said no (busy with another sender, refused the app, closed the door). */
-    data class Refused(override val detail: String? = null) : CastError(false, detail)
+    data class Refused(override val detail: String? = null, override val why: Why? = null) : CastError(false, detail)
     /** The user closed the code screen. */
     data object PairingCancelled : CastError(false)
     /** The code was wrong too many times, or pairing failed. */
-    data class PairingFailed(override val detail: String? = null) : CastError(false, detail)
+    data class PairingFailed(override val detail: String? = null, override val why: Why? = null) : CastError(false, detail)
     /** The device cannot do what was asked (a receiver app it does not have, a stream it does not take). */
-    data class NotSupported(override val detail: String? = null) : CastError(false, detail)
+    data class NotSupported(override val detail: String? = null, override val why: Why? = null) : CastError(false, detail)
     /** The device took the screen's stream but cannot play it (it reported an error: format, codec). */
     data class StreamNotSupported(override val detail: String? = null) : CastError(false, detail)
     /** No answer in time. */
-    data class Timeout(override val detail: String? = null) : CastError(true, detail)
+    data class Timeout(override val detail: String? = null, override val why: Why? = null) : CastError(true, detail)
     /** The connection dropped. */
     data class LinkLost(override val detail: String? = null) : CastError(true, detail)
     /**
@@ -131,7 +148,10 @@ interface CastContext {
     /** The settings now (quality, maximum resolution, sound on the TV). */
     val settings: AppSettings
 
-    /** The phone's Wi-Fi IPv4 address (the one the HTTP server serves on), null off Wi-Fi. */
+    /**
+     * The phone's Wi-Fi IPv4 address (the one the HTTP server serves on), its address on its own hotspot when the device
+     * is connected to it; null off Wi-Fi.
+     */
     val localAddress: String?
 
     /**
@@ -192,7 +212,9 @@ interface CastContext {
 
 /**
  * The Wi-Fi (or Ethernet) network a device is on (Android's Network): sockets bound to it reach the device whatever
- * network is the default one. A socket that cannot be bound stays a plain one (the default network then).
+ * network is the default one. A socket that cannot be bound stays a plain one (the default network then). Or the phone's
+ * own hotspot, the device connected to it: its sockets come already bound to the phone's address there (so bind one to an
+ * address of yours only when it is not bound yet), and throw once the hotspot is off.
  */
 interface CastNetwork {
     /** A TCP socket on the network, not connected yet. */
@@ -206,6 +228,9 @@ interface CastNetwork {
      * when unknown.
      */
     val linkAddresses: List<Pair<java.net.InetAddress, Int>> get() = emptyList()
+
+    /** The phone's address on it, when it is not the phone's Wi-Fi one (its hotspot's); null otherwise. */
+    val localAddress: java.net.InetAddress? get() = null
 }
 
 /** Whether the link to the device is up. */
@@ -254,8 +279,10 @@ interface CastConnection {
     val link: StateFlow<LinkState>
 
     /**
-     * What identifies the receiver this connection reached (the SHA-256 of its TLS certificate, in hex), null when the
-     * protocol has nothing of the kind. Kept for the life of the cast only ([CastContext.expectedPeer]).
+     * What identifies the receiver this connection reached (the SHA-256 of its TLS certificate, in hex; for AirPlay, of
+     * the key it gave when it was paired by code, which every reconnection checks), null when it proves nothing of the
+     * kind. Kept for the life of the cast only ([CastContext.expectedPeer]). A cast waits for the phone's Wi-Fi to come
+     * back only for a receiver that has one (CastController.comeBack).
      */
     val peerIdentity: String? get() = null
 
@@ -343,7 +370,16 @@ data class StreamRequest(
      * feedback where a change costs a discontinuity (AirPlay's HLS stream): « Auto » stays at its fixed 1080p30 there.
      */
     val adaptive: Boolean = true,
+    /**
+     * What a still photo may take beyond the limits above, null for nothing more: the receiver takes more lines than the
+     * quality was offered for ([MirrorSource.photoCeiling]). Only a photo's frames go past them, never a video's nor
+     * the screen's.
+     */
+    val photo: PhotoLimits? = null,
 )
+
+/** The most a receiver takes of a still photo ([StreamRequest.photo]), at 30 frames per second; [maxBitrate] in bit/s. */
+data class PhotoLimits(val maxWidth: Int, val maxHeight: Int, val maxBitrate: Int)
 
 /**
  * How the link to the receiver fares, as the protocol sees it, once a second ([MirrorSource.reportLinkHealth]): what
@@ -444,6 +480,13 @@ interface MirrorSource {
      * run ([HevcMemory]); [hevcNote] says which, for the technical journal.
      */
     val hevcCeiling: VideoMode? get() = null
+
+    /**
+     * The larger frame a still photo may get in [codec], beyond [ceiling] (or [hevcCeiling]); null when it gets none (a
+     * cast of the screen; an encoder, or a setting, that stops there). Offered on its own, so that what a video or the
+     * screen gets stays what [ceiling] says; what the receiver takes of it comes back in [StreamRequest.photo].
+     */
+    fun photoCeiling(codec: VideoCodec): VideoMode? = null
 
     /** The phone's HEVC encoder for the journal: its name and what it takes, or why there is none. */
     val hevcNote: String get() = "no HEVC encoder known: H.264 only"

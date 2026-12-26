@@ -51,14 +51,28 @@ data class SessionStats(
  * What « Max » reached for this receiver (capture/QualityPolicy.reach), before the heat: its lines (the frame's short
  * side), its rate, and what kept it from more.
  */
-data class QualityReach(val lines: Int, val fps: Int, val by: ReachLimit)
+data class QualityReach(
+    val lines: Int,
+    val fps: Int,
+    val by: ReachLimit,
+    /** The lines a photo may have in a cast of photos and videos, null when they are not more than [lines]. */
+    val photoLines: Int? = null,
+)
 
 /**
  * Where adaptive « Auto » stands (capture/AutoQuality.kt): the lines and rate it sends now, and the most its ladder may
  * climb to with this TV and phone (QualityPolicy.autoLadder). Now's figures with the heat's step applied, the top's
- * without it. [adaptive] false: this path does not adapt (AirPlay's delayed stream), « Auto » stays at its fixed rung.
+ * without it. [adaptive] false: this path does not adapt (AirPlay's delayed stream, photos and videos), « Auto » stays at
+ * its fixed rung; [photoLines]: as [QualityReach]'s.
  */
-data class AutoLevel(val lines: Int, val fps: Int, val topLines: Int, val topFps: Int, val adaptive: Boolean = true) {
+data class AutoLevel(
+    val lines: Int,
+    val fps: Int,
+    val topLines: Int,
+    val topFps: Int,
+    val adaptive: Boolean = true,
+    val photoLines: Int? = null,
+) {
     /** At the top of its ladder now. */
     val atTop: Boolean get() = lines == topLines && fps == topFps
 }
@@ -120,6 +134,12 @@ data class ScreenSession(
     val stats: SessionStats? = null,
     /** Reconnection attempt in progress after a loss (1-based), or 0. */
     val retry: Int = 0,
+    /**
+     * Lost because the phone itself left its Wi-Fi (or Ethernet): no attempt runs, and Allcast tries again by itself as
+     * soon as the phone is back on it, for a limited time (CastController.RETURN_LIMIT_MS). False once nothing more
+     * happens without the user.
+     */
+    val awaitsWifi: Boolean = false,
     /** Whether the phone's sound goes to the TV in this session, null when not known (then the setting shows). */
     val soundOnTv: Boolean? = null,
     /** « Son sur la TV » is on but RECORD_AUDIO is not granted: the sound stays on the phone. */

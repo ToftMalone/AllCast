@@ -27,6 +27,10 @@ import java.security.SecureRandom
  * rest (offer_messages.cc « Dropping stream due to unknown codec »), so it takes H.264; one that answers an error,
  * nothing or no video gets an H.264-only OFFER next (GoogleCastConnection). The ANSWER's `sendIndexes` say which
  * stream the receiver took; when they name both, HEVC ([Offer.selectedVideo]).
+ *
+ * A cast of photos and videos may offer more lines for its photos alone ([PhotoModes]): sizes in front of each video
+ * stream's own, and the bits they need. The stream's rate and `codecParameter` stay the quality's own: a receiver whose
+ * HEVC stops at 1080 lines takes HEVC as before, and its ANSWER says whether it takes the larger sizes.
  */
 object CastStreaming {
     /** The stream a sender offers. */
@@ -138,6 +142,9 @@ object CastStreaming {
         val display: Display? = null,
     )
 
+    /** What a photo's frame may reach in each stream, beyond the quality's own (MirrorSource.photoCeiling); null: nothing more. */
+    data class PhotoModes(val h264: VideoMode?, val hevc: VideoMode?)
+
     sealed interface AnswerResult {
         data class Accepted(val answer: Answer) : AnswerResult
         data class Error(val code: Int?, val description: String?) : AnswerResult
@@ -170,6 +177,9 @@ object CastStreaming {
         /** An HEVC stream up to this size and rate, before the H.264 one; null: H.264 only, the OFFER as before HEVC. */
         hevc: VideoMode? = null,
         hevcBitRate: Int = videoBitRate,
+        /** Larger sizes for the photos alone, each at [photoBitRate] at most; null: the OFFER as without them. */
+        photos: PhotoModes? = null,
+        photoBitRate: Int = videoBitRate,
     ): Offer {
         val streams = ArrayList<StreamOffer>()
         if (audio) {
@@ -186,8 +196,9 @@ object CastStreaming {
                 // HEVC shares H.264's payload type (Open Screen rtp_defines.cc `GetPayloadType`).
                 payloadType = if (androidTvPayloadTypes) CastRtp.PT_VIDEO_ANDROID_TV else CastRtp.PT_VIDEO_H264,
                 ssrc = ssrc(false), timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
-                aesKey = randomKey(), aesIvMask = randomKey(), bitRate = hevcBitRate, maxFps = hevc.fps,
-                resolutions = resolutions(hevc.width, hevc.height),
+                aesKey = randomKey(), aesIvMask = randomKey(),
+                bitRate = if (photos?.hevc != null) maxOf(hevcBitRate, photoBitRate) else hevcBitRate, maxFps = hevc.fps,
+                resolutions = resolutions(hevc.width, hevc.height, photos?.hevc),
                 codecParameter = H265.offerCodecParameter(hevc.width, hevc.height, hevc.fps),
             )
         }
@@ -197,17 +208,23 @@ object CastStreaming {
             index = streams.size, audio = false, codecName = "h264",
             payloadType = if (androidTvPayloadTypes) CastRtp.PT_VIDEO_ANDROID_TV else CastRtp.PT_VIDEO_H264,
             ssrc = s, timebase = VIDEO_TIMEBASE, channels = 1, targetDelayMs = targetDelayMs,
-            aesKey = randomKey(), aesIvMask = randomKey(), bitRate = videoBitRate, maxFps = maxFps,
-            resolutions = resolutions(width, height),
+            aesKey = randomKey(), aesIvMask = randomKey(),
+            bitRate = if (photos?.h264 != null) maxOf(videoBitRate, photoBitRate) else videoBitRate, maxFps = maxFps,
+            resolutions = resolutions(width, height, photos?.h264),
         )
         return Offer(seqNum, streams)
     }
 
     /**
      * [width] × [height] and smaller 16:9 sizes the receiver may prefer (Chrome offers several): an Open Screen receiver
-     * decodes the largest offered size within its own limit (receiver_session.cc `SelectDecodeResolution`).
+     * decodes the largest offered size within its own limit (receiver_session.cc `SelectDecodeResolution`). A [photo]'s
+     * larger ones come first.
      */
-    private fun resolutions(width: Int, height: Int) = buildList {
+    private fun resolutions(width: Int, height: Int, photo: VideoMode? = null): List<Pair<Int, Int>> = buildList {
+        if (photo != null && photo.height > height) {
+            add(photo.width to photo.height)
+            if (photo.height > 1440 && height < 1440) add(2560 to 1440)
+        }
         add(width to height)
         if (height > 1440) add(2560 to 1440)
         if (height > 1080) add(1920 to 1080)

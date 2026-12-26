@@ -41,15 +41,16 @@
     <!-- La barre sous la galerie. -->
     <string name="media_bar_empty">Choisissez une photo ou une vidéo</string>
     <string name="media_bar_empty_sub">En attendant, la TV indique que vous choisissez</string>
-    <string name="media_bar_lost_over">La TV ne répond plus. Touchez « Se reconnecter ».</string>
+    <string name="media_bar_lost_over">La TV ne répond plus. Vérifiez qu’elle est allumée et sur le même réseau.</string>
+    <string name="media_bar_lost_wifi">Reprise automatique au retour du Wi-Fi</string>
     <string name="media_bar_call">En pause pendant l’appel</string>
     <string name="media_play">Lire</string>
     <string name="media_pause">Mettre la vidéo en pause</string>
     <string name="media_seek">Position de lecture</string>
     <string name="media_hdr_note">Vidéo HDR : les couleurs peuvent paraître pâles sur la TV</string>
-    <string name="media_failed_gone">Cet élément n’est plus sur le téléphone</string>
-    <string name="media_failed_unreadable">Ce fichier est illisible</string>
-    <string name="media_failed_unsupported">Ce téléphone ne peut pas lire cette vidéo</string>
+    <string name="media_failed_gone">Allcast ne trouve plus cet élément sur le téléphone. Choisissez-en un autre.</string>
+    <string name="media_failed_unreadable">Ce fichier est abîmé ou d’un format inconnu. Choisissez-en un autre.</string>
+    <string name="media_failed_unsupported">Ce téléphone ne peut pas lire cette vidéo (format rare ou protégé). Choisissez-en une autre.</string>
     <!-- La page de la diffusion (SessionScreen.kt). -->
     <string name="media_sound_on">Son de la vidéo sur la TV</string>
     <string name="media_sound_muted">La vidéo est muette</string>

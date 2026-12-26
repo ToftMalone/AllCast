@@ -25,6 +25,7 @@ import com.allcast.capture.awaitStreamFormat
 import com.allcast.cast.CaptureStats
 import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
+import com.allcast.cast.LinkHealth
 import com.allcast.cast.MediaRemote
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
@@ -37,6 +38,7 @@ import com.allcast.model.MediaOnTv
 import com.allcast.model.MediaType
 import com.allcast.model.QualityReach
 import com.allcast.model.TvCard
+import com.allcast.model.VideoCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +57,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+/** A photo ready for the TV, and its own size. */
+private typealias Photo = PhotoLoader.Result.Ok
+
 /**
  * The photos and videos chosen in Allcast, for a session (ScreenSource.Media, docs/cast-core.md §6): the sibling of
  * ScreenCapture with no MediaProjection. Nothing else of the phone reaches the TV, and it goes on when the phone locks
@@ -65,17 +70,22 @@ import kotlin.coroutines.resume
  * its last picture drawn again while it is still. All of it on a 16:9 frame, black around the picture, the encoder and
  * the bus being ScreenCapture's. A pause's card ([showCard]) hides it.
  *
+ * The frame is the quality's own; on a live path a photo may get a larger one, up to 4K, in an encoder of its own
+ * (QualityPolicy.photoConfig says which, [PhotoFraming] whether the session bears it). It stays from photo to photo; a
+ * video goes back to the quality's frame before it starts.
+ *
  * Without a GL relay nothing can be drawn: [open] fails.
  *
  * Threads: every step runs on the capture's own ([control]); the files are read on one background coroutine, the last
- * item chosen only ([loads]); the sound has its thread ([MediaSound]).
+ * item chosen only ([loads]), and on another the photos that may be chosen next ([ahead]); the sound has its thread
+ * ([MediaSound]).
  *
  * The journal ([notes]) gets sizes, codecs and durations: never a title, a path or an address.
  */
 internal class MediaCapture(
     private val context: Context,
     soundOnTv: Boolean,
-    private var quality: Quality,
+    @Volatile private var quality: Quality,
     private val maxLines: Int,
     private val photos: PhotoLoader,
     private val videos: VideoOpener,
@@ -110,19 +120,25 @@ internal class MediaCapture(
     @Volatile private var relay: GlRelay? = null
     override val cardsOnTv: Boolean get() = relay != null
     @Volatile private var encoder: VideoEncoder? = null
-    /** The encoder's frame, for the photos being read (the loader's thread). */
+    /** The encoder's frame, and the quality's own while the encoder makes a larger one for a photo. Read by the loaders. */
     @Volatile private var frame = 1920 to 1080
+    @Volatile private var ownFrame = frame
+    private val framing = PhotoFraming(SystemClock::elapsedRealtime)
+    /** A new encoder is being given its first picture: what is drawn is for it. */
+    private var restarting = false
+    /** When a larger frame was last to be left (elapsedRealtime): a phone that refuses the smaller one is not asked each second. */
+    private var leftAt = -LEAVE_AGAIN_MS
     private var sound: MediaSound? = null
     private var soundSpec: Triple<AudioCodec, Int, Int>? = null
     private var soundOn = soundOnTv
-    private var request: StreamRequest? = null
+    @Volatile private var request: StreamRequest? = null
     private var generation = 0
     /** What the running [encoder] was made as and for: a restart the phone refused took a generation too, and leaves it running. */
     private var encoderGeneration = 0
     private var encoderRequest: StreamRequest? = null
     private var paused = false
     @Volatile private var idle = false
-    private var heat = 0
+    @Volatile private var heat = 0
     private var bitrateShare = 1.0
     @Volatile private var offered: VideoMode? = null
     @Volatile private var closed = false
@@ -145,27 +161,49 @@ internal class MediaCapture(
     @Volatile private var still: StillSizes? = null
     /** A video decoder shares the phone's codecs with the encoder. */
     @Volatile private var decoding = false
+    /** An encoder is made while another one runs: a phone short of codecs may fail either, HEVC is fine. */
+    @Volatile private var overlapping = false
     private var playbackJob: Job? = null
 
     private class Load(val ticket: Int, val item: MediaItem)
 
     private val loads = Channel<Load>(Channel.CONFLATED)
+    /** The last one sent there, until it is read. */
+    private var loading: Load? = null
+    private val jobs = Channel<PhotosAhead.Job>(Channel.CONFLATED)
+    private val ahead = PhotosAhead(object : PhotosAhead.Stage<Photo> {
+        override fun read(job: PhotosAhead.Job) { jobs.trySend(job) }
+        override fun fits(photo: Photo) = frameFor(photo.width, photo.height) == photo.size
+        override fun pixels(photo: Photo) = photo.size.let { (w, h) -> w.toLong() * h }
+    })
+    /** The photo on the TV and its item, for [ahead] when it leaves. */
+    private var onTv: Pair<MediaItem, Photo>? = null
     private val noted = HashMap<String, Int>()
 
-    private val stage = object : MediaDeck.Stage<Bitmap> {
-        override fun load(ticket: Int, item: MediaItem) { loads.trySend(Load(ticket, item)) }
+    private val stage = object : MediaDeck.Stage<Photo> {
+        override fun load(ticket: Int, item: MediaItem) {
+            when (val t = ahead.take(ticket, item)) {
+                is PhotosAhead.Taken.Ready -> control.post { if (!closed) photoReady(ticket, t.photo, "read in advance") }
+                PhotosAhead.Taken.Coming -> Unit
+                PhotosAhead.Taken.Absent -> read(Load(ticket, item))
+            }
+        }
 
         override fun showChoosing() {
             setPhotoOn(false)
             art(TvCard.Choosing)?.let { showPicture(it.still, stays = false, it.motion) }
         }
 
-        override fun showPhoto(photo: Bitmap) {
+        override fun takesEncoder(photo: Photo): Boolean = (largerFrame(photo.width, photo.height)?.lines ?: 0) != framing.lines
+
+        override fun showPhoto(photo: Photo) {
             // The bitrate first: the photo's key frame is made with it.
             setPhotoOn(true)
+            // Its own encoder, whose first picture it is; refused, it shows in the one that runs.
+            if (!restarting && !deck.decoding && takesEncoder(photo) && startEncoder(For.Photo)) return
             val live = request?.adaptive == true
             if (live) weigh()
-            showPicture(photo, stays = false, sharpens = live)
+            showPicture(photo.frame, stays = false, sharpens = live)
         }
 
         override fun showVideo(info: VideoInfo) {
@@ -180,6 +218,9 @@ internal class MediaCapture(
 
         override fun start(player: VideoPlayer, atMs: Long, playing: Boolean) {
             val r = relay ?: return deck.playerFailed(player, MediaFailure.NotSupported)
+            // Back to the quality's frame before the decoder starts: never two encoders and a decoder at once, and the
+            // video's first picture comes in its own frame.
+            if (framing.lines > 0) startEncoder(For.Video)
             val info = player.info
             r.nextInput(info.width, info.height) { control.post { deck.videoShown(player) } }
             playbackJob?.cancel()
@@ -207,21 +248,25 @@ internal class MediaCapture(
                 videoOn = v
                 updateReadback()
             }
+            val shown = deck.photo?.let { p -> state.item?.let { it to p } }
+            onTv?.let { (item, photo) -> if (!item.sameFile(shown?.first)) ahead.left(item, photo) }
+            onTv = shown
             _media.value = state
         }
     }
 
-    private val deck: MediaDeck<Bitmap> = MediaDeck(stage, SystemClock::elapsedRealtime)
+    private val deck: MediaDeck<Photo> = MediaDeck(stage, SystemClock::elapsedRealtime)
 
     override val media: MediaRemote = object : MediaRemote {
         override val state: StateFlow<MediaOnTv> = _media.asStateFlow()
         override fun show(item: MediaItem) = onDeck { choose(item) }
+        override fun prepare(items: List<MediaItem>) = onDeck { ahead.want(items.filter { it.type == MediaType.Photo }) }
         override fun togglePlay() = onDeck { togglePlay() }
         override fun play() = onDeck { play() }
         override fun seekTo(ms: Long) = onDeck { seekTo(ms) }
         override fun setHeld(held: Boolean) = onDeck { setHeld(held) }
 
-        private fun onDeck(block: MediaDeck<Bitmap>.() -> Unit) { control.post { if (!closed) deck.block() } }
+        private fun onDeck(block: MediaDeck<Photo>.() -> Unit) { control.post { if (!closed) deck.block() } }
     }
 
     init {
@@ -241,23 +286,68 @@ internal class MediaCapture(
             }
         }
         // One file at a time, the last chosen.
-        scope.launch(Dispatchers.IO) { for (l in loads) read(l) }
+        scope.launch(Dispatchers.IO) { for (l in loads) load(l) }
+        scope.launch(Dispatchers.IO) { for (j in jobs) loadAhead(j) }
     }
 
-    // The files (the loader's coroutine).
-
     private fun read(load: Load) {
+        loading = load
+        ahead.busy = true
+        loads.trySend(load)
+    }
+
+    /** The control thread: [load] was read, or not. */
+    private fun ended(load: Load) {
+        if (loading !== load) return
+        loading = null
+        ahead.busy = false
+    }
+
+    /** The control thread: a photo to show, for the choice of [ticket]; [how]: how it was read, for the journal. */
+    private fun photoReady(ticket: Int, photo: Photo, how: String) {
+        noteSome("photo", "Photo: ${photo.detail}, $how")
+        deck.photoReady(ticket, photo)
+        refit()
+    }
+
+    /** The photo on the TV is read again when it was made for another frame than the encoder's; it shows meanwhile, scaled. */
+    private fun refit() {
+        val p = deck.photo ?: return
+        val (w, h) = frame
+        // Made for the larger frame it gets once the pause's card goes: not again. Exactly twice the encoder's (4K back
+        // to 1080): the relay's own scaling takes the mean of each four pixels already.
+        if (p.size == frame || p.size == w * 2 to h * 2 || p.size == frameFor(p.width, p.height)) return
+        deck.refreshPhoto()
+    }
+
+    // The files (the loaders' coroutines).
+
+    private fun loadAhead(job: PhotosAhead.Job) {
+        val t0 = SystemClock.elapsedRealtime()
+        val r = if (!job.wanted) null else photos.load(Uri.parse(job.item.uri), { job.wanted }) { w, h ->
+            frameFor(w, h).takeIf { (fw, fh) -> fw.toLong() * fh <= job.room }
+        } as? Photo
+        val took = SystemClock.elapsedRealtime() - t0
+        control.post {
+            if (closed) return@post
+            val ticket = ahead.done(job, r) ?: return@post
+            if (r != null) photoReady(ticket, r, "read in $took ms, begun in advance") else read(Load(ticket, job.item))
+        }
+    }
+
+    private fun load(load: Load) {
         val t0 = SystemClock.elapsedRealtime()
         fun took() = "${SystemClock.elapsedRealtime() - t0} ms"
         when (load.item.type) {
             MediaType.Photo -> {
-                val (w, h) = frame
-                when (val r = photos.load(Uri.parse(load.item.uri), w, h)) {
-                    is PhotoLoader.Result.Ok -> control.post {
-                        noteSome("photo", "Photo: ${r.detail}, read in ${took()}")
-                        deck.photoReady(load.ticket, r.frame)
-                        // The frame changed size while it was read: shown as it is, and read again.
-                        if (r.frame.width != frame.first || r.frame.height != frame.second) deck.refreshPhoto()
+                when (val r = photos.load(Uri.parse(load.item.uri), frame = ::frameFor)) {
+                    is PhotoLoader.Result.Ok -> {
+                        val took = took()
+                        control.post {
+                            if (closed) return@post
+                            photoReady(load.ticket, r, "read in $took")
+                            ended(load)
+                        }
                     }
                     is PhotoLoader.Result.Failed -> failed(load, "Photo", r.why, r.detail)
                 }
@@ -270,6 +360,7 @@ internal class MediaCapture(
                             val i = r.player.info
                             noteSome("video", "Video: ${i.width}×${i.height}, ${i.durationMs / 1000} s, ${if (i.hasSound) "with sound" else "no sound"}, opened in ${took()}")
                             deck.videoReady(load.ticket, r.player)
+                            ended(load)
                         }
                         if (!posted) r.player.close()
                     }
@@ -283,8 +374,11 @@ internal class MediaCapture(
         control.post {
             noteSome("$what failed", "$what not shown: ${why.name} ($detail); the TV keeps what it shows")
             deck.failed(load.ticket, why)
+            ended(load)
         }
     }
+
+    private val Photo.size: Pair<Int, Int> get() = frame.width to frame.height
 
     // What is drawn (the control thread).
 
@@ -295,7 +389,9 @@ internal class MediaCapture(
     private fun showPicture(picture: Bitmap, stays: Boolean, moves: CardMotion? = null, sharpens: Boolean = false): Long {
         val ns = relay?.showCard(picture, stays, moves, sharpens) ?: return -1L
         _preview.value = runCatching {
-            picture.scale(PREVIEW_WIDTH, maxOf(1, PREVIEW_WIDTH * picture.height / picture.width))
+            // In two steps from 4K: one alone would keep one pixel out of many.
+            val half = if (picture.width > PREVIEW_WIDTH * 4) picture.scale(picture.width / 2, picture.height / 2) else picture
+            half.scale(PREVIEW_WIDTH, maxOf(1, PREVIEW_WIDTH * picture.height / picture.width))
         }.getOrNull()
         return ns
     }
@@ -340,6 +436,11 @@ internal class MediaCapture(
     override val hevcCeiling: VideoMode?
         get() = VideoEncoder.hevcCaps?.let { QualityPolicy.ceiling(WIDTH, HEIGHT, maxLines, it, withMax = quality == Quality.Max) }
 
+    override fun photoCeiling(codec: VideoCodec): VideoMode? {
+        val own = (if (codec == VideoCodec.Hevc) hevcCeiling else ceiling) ?: return null
+        return QualityPolicy.photoCeiling(WIDTH, HEIGHT, maxLines, VideoEncoder.capsFor(codec), own, withMax = quality == Quality.Max)
+    }
+
     override val hevcNote: String get() = VideoEncoder.hevcNote
 
     override suspend fun open(request: StreamRequest): CastResult<StreamFormat> {
@@ -347,7 +448,7 @@ internal class MediaCapture(
             if (closed || _ended.value != null) return@onControl CLOSED
             val r = relay ?: GlRelay.create(frame.first, frame.second)?.also(::follow) ?: return@onControl NO_RELAY
             relay = r
-            val same = encoderRequest == request && encoder != null
+            val same = !framing.opened() && encoderRequest == request && encoder != null
             this.request = request
             if (!same && !startEncoder()) return@onControl NO_ENCODER
             startSound(request)
@@ -368,6 +469,7 @@ internal class MediaCapture(
         r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
         r.keyFrameRequester = { encoder?.requestKeyFrame() }
         r.guardStamps = true
+        r.averageShrink = true
         r.steadyOutput = true
     }
 
@@ -394,74 +496,138 @@ internal class MediaCapture(
             // seconds. An HLS stream (not adaptive) is cut on them: kept there.
             .let { if (req.adaptive) it.copy(keyFrameIntervalS = LIVE_KEY_INTERVAL_S) else it }
 
-    private fun createEncoder(config: EncoderConfig, req: StreamRequest, counts: Boolean): VideoEncoder? {
+    /** The larger frame a [width] × [height] photo gets now, null for the quality's own. Any thread. */
+    private fun largerFrame(width: Int, height: Int): EncoderConfig? {
+        val req = request ?: return null
+        if (!framing.allowed) return null
+        return QualityPolicy.photoConfig(WIDTH, HEIGHT, req, quality, maxLines, VideoEncoder.capsFor(req.videoCodec), heat, width, height, framing.lines)
+            ?.copy(keyFrameIntervalS = LIVE_KEY_INTERVAL_S)
+    }
+
+    /** The frame a photo of that size is made for. Any thread: what changes meanwhile is put right once it is read ([refit]). */
+    private fun frameFor(width: Int, height: Int): Pair<Int, Int> = largerFrame(width, height)?.let { it.width to it.height } ?: ownFrame
+
+    /** What a new encoder is for: the request, the quality or the heat; a photo that wants another frame; a video about to start. */
+    private enum class For { Stream, Photo, Video }
+
+    private fun createEncoder(config: EncoderConfig, req: StreamRequest, why: For, larger: Boolean = false): VideoEncoder? {
         generation++
         return VideoEncoder.create(
-            config, bus, generation, WIDTH, HEIGHT, onNote = ::note, codec = req.videoCodec,
+            config, bus, generation, WIDTH, HEIGHT, codec = req.videoCodec,
+            onNote = if (why == For.Stream) ::note else { line -> noteSome("photo encoder", line) },
             // Refused while a decoder runs (or was just closed): the phone may be short of codecs, HEVC is fine.
-            recordHevcFailure = counts,
+            recordHevcFailure = !decoding && why == For.Stream && !larger,
+            smallerSizes = !larger,
         )
     }
 
-    /** (Re)starts the encoder for the current request, quality and heat: a new generation. False: the running one stays. */
-    private fun startEncoder(): Boolean {
+    /** What the session's page says of the quality: what a video gets ([own]), and how far a photo goes beyond it. */
+    private fun tellQuality(req: StreamRequest, own: EncoderConfig) {
+        val caps = VideoEncoder.capsFor(req.videoCodec)
+        val photos = if (framing.over) null else QualityPolicy.photoConfig(WIDTH, HEIGHT, req, quality, maxLines, caps, heat, WIDTH, HEIGHT)?.lines
+        _reach.value = QualityPolicy.reach(WIDTH, HEIGHT, req, caps, offered, maxLines).let { it.copy(photoLines = photos?.takeIf { p -> p > it.lines }) }
+        // « Auto » does not climb here (a still photo tells nothing of the link): the page says it stays fixed.
+        _autoLevel.value = own.lines.takeIf { quality == Quality.Auto }?.let { AutoLevel(it, own.fps, it, own.fps, adaptive = false, photoLines = photos) }
+    }
+
+    /**
+     * (Re)starts the encoder for the current request, quality and heat, and for the photo on the TV: a new generation.
+     * False: the running one stays. [grows]: the photo may take a larger frame than the one it shows in.
+     */
+    private fun startEncoder(why: For = For.Stream, grows: Boolean = true): Boolean {
+        overlapping = encoder != null
+        return try { replaceEncoder(why, grows) } finally { overlapping = false }
+    }
+
+    private fun replaceEncoder(why: For, grows: Boolean): Boolean {
         val req = request ?: return false
         val r = relay ?: return false
         val config = encoderConfig(req)
-        _reach.value = QualityPolicy.reach(WIDTH, HEIGHT, req, VideoEncoder.capsFor(req.videoCodec), offered, maxLines)
-        // « Auto » does not climb here (a still photo tells nothing of the link): the page says it stays fixed.
-        _autoLevel.value = minOf(config.width, config.height).takeIf { quality == Quality.Auto }?.let { AutoLevel(it, config.fps, it, config.fps, adaptive = false) }
         val old = encoder
-        val counts = !decoding
-        var enc = createEncoder(config, req, counts)
+        // Not while a video starts: the frame is its own.
+        val larger = deck.photo?.takeIf { !deck.decoding && (grows || framing.lines > 0) }?.let { largerFrame(it.width, it.height) }
+        var enc = larger?.let { createEncoder(it, req, why, larger = true) }
+        val large = enc != null
+        if (larger != null && !large) {
+            framing.refused()
+            note("photo frame: the encoder refused ${larger.width}×${larger.height}: the photos stay in the quality's own frame for this cast")
+        }
+        tellQuality(req, config)
+        // The one that runs is the quality's own already.
+        if (larger != null && !large && why == For.Photo && old != null && framing.lines == 0) return false
         var reopen: MediaDeck.Reopen? = null
-        if (!counts && (enc == null || enc.config.width < config.width || enc.config.height < config.height)) {
+        if (enc == null) enc = createEncoder(config, req, why)
+        if (!large && decoding && why == For.Stream && (enc == null || enc.config.width < config.width || enc.config.height < config.height)) {
             // Two encoders and a decoder at once may be one codec too many: the decoder gives its place meanwhile.
             note("encoder: ${if (enc == null) "refused" else "smaller than asked"} while a video is decoded: the video stops, and starts again after it")
             enc?.close()
             reopen = deck.suspendVideo()
-            enc = createEncoder(config, req, counts)
+            enc = createEncoder(config, req, why)
         }
         if (enc == null) {
             Log.w(TAG, "no encoder for $config")
             reopen?.let(deck::reopen)
             return false
         }
-        enc.onFailure = { control.post { if (!closed) end(CastError.CaptureFailed("encoder: ${it.javaClass.simpleName}")) } }
-        enc.failureCounts = { !decoding }
+        val made: VideoEncoder = enc
+        made.onFailure = { control.post { if (!closed) encoderFailed(made, large, it) } }
+        made.failureCounts = { !decoding && !large && !overlapping }
         if (idle) enc.suspend(true)
         encoder = enc
         encoderGeneration = generation
         encoderRequest = req
         enc.onPicture = { pts, key, bytes -> still?.add(pts, key, bytes) }
-        applyShare(enc)
         frame = enc.config.width to enc.config.height
+        ownFrame = if (large) config.width to config.height else frame
+        framing.runs(if (large) enc.config.lines else 0)
+        applyShare(enc)
         cards.keep(frame.first, frame.second)
         // The video's place in the new frame from its first picture on (never stretched to the whole of it).
         val rect = deck.video?.let(::place) ?: ContentRect(0, 0, frame.first, frame.second)
-        r.setOutput(enc.inputSurface, frame.first, frame.second, rect, enc.config.fps)
+        old?.retired = true
+        // The photo is drawn next: the relay may still hold the one before it.
+        r.setOutput(enc.inputSurface, frame.first, frame.second, rect, enc.config.fps, redraws = deck.photo == null)
         val card = overlay?.let(::art)
+        restarting = true
         if (card != null) showPicture(card.still, stays = true, card.motion) else deck.redraw()
+        restarting = false
         if (!r.cardOn) r.inputKeyFrame(now = true)
         old?.close()
-        // The photo made for the other size shows meanwhile, scaled.
-        deck.refreshPhotoFor(frame)
+        refit()
+        ahead.frameChanged()
         reopen?.let(deck::reopen)
         pollStats()
         return true
     }
 
-    /** The photo on the TV is read again when it was made for another frame. */
-    private fun MediaDeck<Bitmap>.refreshPhotoFor(frame: Pair<Int, Int>) {
-        val shown = photo ?: return
-        if (shown.width != frame.first || shown.height != frame.second) refreshPhoto()
+    /** [enc] died. A photo's larger frame is not worth the cast: the photos go on in the quality's own. */
+    private fun encoderFailed(enc: VideoEncoder, large: Boolean, e: Exception) {
+        // Replaced meanwhile: the one that runs is fine.
+        if (encoder !== enc) return
+        if (large) {
+            framing.refused()
+            note("photo frame: its encoder failed (${e.javaClass.simpleName}): the photos go on in the quality's own frame for this cast")
+            if (startEncoder()) return
+        }
+        end(CastError.CaptureFailed("encoder: ${e.javaClass.simpleName}"))
+    }
+
+    /** The photos leave their larger frame, for the link's sake or the TV's ([PhotoFraming]). False: it stays. */
+    private fun leaveLargerFrame(why: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - leftAt < LEAVE_AGAIN_MS) return false
+        leftAt = now
+        noteSome("photo frame", "photo frame: back to the quality's own${if (framing.over) " for this cast" else ""}: $why")
+        return startEncoder(grows = false)
     }
 
     /** The bitrate [enc] gets now: the quality's own, more for a photo on a live path, less when the link asks for it. */
     private fun applyShare(enc: VideoEncoder) {
-        val photo = photoOn && request?.adaptive == true
-        val own = if (photo) QualityPolicy.stillBitrate(enc.config, request?.maxBitrate) else enc.config.bitrate
-        val want = QualityPolicy.sharedBitrate(bitrateShare, own, request?.maxBitrate)
+        val req = request
+        val photo = photoOn && req?.adaptive == true
+        val most = (if (framing.lines > 0) req?.photo?.maxBitrate else null) ?: req?.maxBitrate
+        val own = if (photo) QualityPolicy.stillBitrate(enc.config, most) else enc.config.bitrate
+        val want = QualityPolicy.sharedBitrate(bitrateShare, own, most)
         if (want != enc.bitrate) enc.setBitrate(want)
     }
 
@@ -485,9 +651,17 @@ internal class MediaCapture(
 
     override fun setBitrateShare(share: Double) {
         control.post {
+            if (closed) return@post
             bitrateShare = share.coerceIn(0.0, 1.0)
-            encoder?.let(::applyShare)
+            val could = framing.allowed
+            val left = framing.share(bitrateShare) && leaveLargerFrame("the link carries less than it needs")
+            if (!left) encoder?.let(::applyShare)
+            if (framing.allowed != could) ahead.frameChanged()
         }
+    }
+
+    override fun reportLinkHealth(health: LinkHealth) {
+        control.post { if (!closed && framing.health(health)) leaveLargerFrame("the TV does not keep up with it") }
     }
 
     override fun requestKeyFrame() = bus.requestKeyFrame(force = true)
@@ -500,6 +674,7 @@ internal class MediaCapture(
         control.post {
             this.paused = paused
             relay?.paused = paused
+            holdAhead()
             if (!paused) bus.requestKeyFrame(force = true)
         }
     }
@@ -511,6 +686,7 @@ internal class MediaCapture(
             encoder?.suspend(idle)
             relay?.idle = idle
             sound?.idle = idle
+            holdAhead()
             Log.i(TAG, "encoder: ${if (idle) "suspended" else "running"}")
         }
     }
@@ -535,10 +711,16 @@ internal class MediaCapture(
         control.post {
             if (step == heat) return@post
             heat = step
+            framing.heat(step)
+            holdAhead()
             Log.i(TAG, "encoder: heat step $step")
-            if (request != null && !closed) startEncoder()
+            // Cooled, the photo on the TV stays in the frame it has: the next one may have a larger one again.
+            if (request != null && !closed) startEncoder(grows = false)
         }
     }
+
+    /** Photos are read in advance only while the TV shows the cast and the phone is cool. */
+    private fun holdAhead() = ahead.hold(paused || idle || heat > 0)
 
     private var statsPolling = false
 
@@ -588,8 +770,10 @@ internal class MediaCapture(
         closed = true
         scope.cancel()
         loads.close()
+        jobs.close()
         val work = Runnable {
             deck.close()
+            ahead.close()
             sound?.close()
             sound = null
             encoder?.close()
@@ -617,6 +801,7 @@ internal class MediaCapture(
         /** When a photo's pictures are counted, after it was drawn: its first two seconds are out. */
         const val STILL_WATCH_MS = 3_000L
         const val MAX_NOTES = 6
+        const val LEAVE_AGAIN_MS = 10_000L
         const val CLOSED = -1
         const val NO_ENCODER = -2
         const val NO_RELAY = -3

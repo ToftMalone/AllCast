@@ -805,7 +805,7 @@ class AirPlaySession private constructor(
                     PairingMemory.markPairedByCode(target.memoryKey)
                     return keys
                 } catch (e: PairingException.WrongPin) {
-                    if (++attempt > MAX_PIN_ATTEMPTS) throw AirPlayFailure(CastError.PairingFailed("too many wrong codes"))
+                    if (++attempt > MAX_PIN_ATTEMPTS) throw AirPlayFailure(CastError.PairingFailed("too many wrong codes", CastError.Why.WrongCodes))
                 } catch (e: PairingException) {
                     throw AirPlayFailure(AirPlayErrors.forPairing(e))
                 } catch (e: IOException) {

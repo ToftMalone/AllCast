@@ -81,7 +81,7 @@ private enum class HomeMode { Devices, NoDevice, NoAccess, WifiOff, NotConnected
  * Accueil: the live discovery with the recommended device and the others as tiles (Main; a tap opens the device's
  * page), nothing found (Aucun appareil trouvé, with what the network check
  * found), no local network access (Android 17, instead of « Aucun appareil trouvé »), Wi-Fi off, or Wi-Fi on but
- * connected to no network.
+ * connected to no network. With the phone's own hotspot on, the last two never show: the TVs connected to it are searched.
  */
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -93,10 +93,10 @@ fun HomeScreen(vm: MainViewModel) {
     val mode = when {
         // The TV being cast keeps its card whatever becomes of the Wi-Fi (« connexion perdue »): the way back to the cast.
         castId != null && devices.any { it.id == castId } -> HomeMode.Devices
-        !discovery.wifiOn -> HomeMode.WifiOff
+        !discovery.wifiOn && !discovery.hotspot -> HomeMode.WifiOff
         // Once the search window is over (no flash at launch, before Android names the network): Miracast screens
         // found over Wi-Fi Direct without a network keep their cards.
-        devices.isEmpty() && !discovery.live && !discovery.wifiConnected -> HomeMode.NotConnected
+        devices.isEmpty() && !discovery.live && !discovery.wifiConnected && !discovery.hotspot -> HomeMode.NotConnected
         // Without the permission nothing on the network can answer: say so rather than « no device found ».
         devices.isEmpty() && !discovery.localNetwork -> HomeMode.NoAccess
         devices.isEmpty() && !discovery.live -> HomeMode.NoDevice
@@ -183,17 +183,14 @@ private fun DevicesHome(
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val ssid = discovery.ssid
                 DiscoveryStatusRow(
                     label = when {
+                        discovery.hotspot -> searchLabel(discovery)
                         // This state shows then for the TV being cast alone.
                         !discovery.wifiOn -> S(R.string.home_wifi_off_title)
                         !discovery.live && !discovery.wifiConnected && devices.size == 1 && vm.isCasting(devices[0].id) ->
                             S(R.string.home_wifi_disconnected_title)
-                        discovery.live && ssid != null -> S(R.string.home_discovery_searching, ssid)
-                        discovery.live -> S(R.string.home_discovery_searching_unnamed)
-                        ssid != null -> S(R.string.home_discovery_done, ssid)
-                        else -> S(R.string.home_discovery_done_unnamed)
+                        else -> searchLabel(discovery)
                     },
                     live = discovery.live,
                     count = devices.size.takeIf { it > 0 }?.let { P(R.plurals.device_count, it, it) },
@@ -211,11 +208,7 @@ private fun DevicesHome(
                 }
                 // Wi-Fi Direct not searched (no permission): the TVs listed are not all there may be (a Miracast-only screen,
                 // a console's Wireless Display app). Same notice as on « Aucun appareil trouvé », below the devices.
-                val miracastOff = when (discovery.wifiDirect) {
-                    WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
-                    WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
-                    else -> null
-                }
+                val miracastOff = miracastOff(discovery)
                 // All Radio Tools' AdviceCard: it unfolds and folds away on the default springs.
                 AnimatedVisibility(
                     miracastOff != null && !noticeHidden,
@@ -236,6 +229,27 @@ private fun DevicesHome(
             }
         }
     }
+}
+
+/** The status row's line: where the search runs (the Wi-Fi, named when Android tells; the phone's own hotspot; both). */
+@Composable
+private fun searchLabel(d: DiscoveryState): String = when {
+    d.hotspotOnly -> S(if (d.live) R.string.home_discovery_searching_hotspot else R.string.home_discovery_done_hotspot)
+    d.hotspot -> S(if (d.live) R.string.home_discovery_searching_both else R.string.home_discovery_done_unnamed)
+    d.live -> if (d.ssid != null) S(R.string.home_discovery_searching, d.ssid) else S(R.string.home_discovery_searching_unnamed)
+    d.ssid != null -> S(R.string.home_discovery_done, d.ssid)
+    else -> S(R.string.home_discovery_done_unnamed)
+}
+
+/**
+ * Why Miracast screens are not looked for over Wi-Fi Direct, when a permission would change it; null otherwise. Not with
+ * the phone's hotspot on and its Wi-Fi off: no permission finds them then.
+ */
+@Composable
+private fun miracastOff(d: DiscoveryState): String? = when (d.wifiDirect.takeUnless { d.hotspot && !d.wifiOn }) {
+    WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
+    WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
+    else -> null
 }
 
 /**
@@ -290,7 +304,7 @@ private fun NoDeviceHome(
     FullHeightColumn {
         HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
         DiscoveryStatusRow(
-            label = if (ssid != null) S(R.string.home_discovery_done, ssid) else S(R.string.home_discovery_done_unnamed),
+            label = searchLabel(discovery),
             live = false,
             modifier = Modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp),
         )
@@ -300,7 +314,12 @@ private fun NoDeviceHome(
         EmptyState(
             icon = Sym.WifiFind,
             title = S(R.string.home_empty_title),
-            body = if (ssid != null) S(R.string.home_empty_body, ssid) else S(R.string.home_empty_body_unnamed),
+            body = when {
+                discovery.hotspotOnly -> S(R.string.home_empty_body_hotspot)
+                discovery.hotspot -> S(R.string.home_empty_body_both)
+                ssid != null -> S(R.string.home_empty_body, ssid)
+                else -> S(R.string.home_empty_body_unnamed)
+            },
             primary = { PillButton(S(R.string.home_action_rescan), onRescan, icon = Sym.Refresh) },
             // Unless the network check's findings carry it, Help's « Why is no TV found? » (one link on the page). The
             // nearby devices permission (Miracast TVs, Android 13+) is asked from the Miracast banner below.
@@ -312,17 +331,13 @@ private fun NoDeviceHome(
         Spacer(Modifier.weight(1f))
         // Where Wi-Fi Direct cannot be searched, the banner says Miracast screens were not looked for (an empty list
         // must not read as « no screen »); else the deep-sleep tip.
-        val miracastOff = when (wifiDirect) {
-            WifiDirectAccess.NeedsNearbyPermission -> S(R.string.home_miracast_off_nearby)
-            WifiDirectAccess.NeedsLocation -> S(R.string.home_miracast_off_location)
-            else -> null
-        }
+        val miracastOff = miracastOff(discovery)
         AnimatedVisibility(findings.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             // The last findings stay drawn while they fold away.
             val last = remember { arrayOf(findings) }
             if (findings.isNotEmpty()) last[0] = findings
             Column {
-                NetworkFindings(last[0], ssid)
+                NetworkFindings(last[0], discovery)
                 // After what the check found (« Your Wi-Fi looks fine » included): Help's topic on the other causes.
                 HelpLink(
                     S(R.string.help_link_no_tv), HelpTopic.NoTv, onHelp,
@@ -351,11 +366,14 @@ private fun NoDeviceHome(
 
 /**
  * « What Allcast checked »: one banner per finding (not dismissible: each is evidence), under a section header, read
- * by TalkBack when they change.
+ * by TalkBack when they change. On the phone's own hotspot, they say so rather than « this Wi-Fi » (with both searched,
+ * « only the box » and « nothing answered » stay true of the Wi-Fi; who answered may be on either).
  */
 @Composable
-private fun NetworkFindings(findings: List<Finding>, ssid: String?) {
+private fun NetworkFindings(findings: List<Finding>, discovery: DiscoveryState) {
     val context = LocalContext.current
+    val ssid = discovery.ssid
+    val hotspotOnly = discovery.hotspotOnly
     val warning = AllcastTheme.protocols.warning
     val vpnSettings: @Composable () -> Unit = {
         SmallTextButton(
@@ -375,24 +393,37 @@ private fun NetworkFindings(findings: List<Finding>, ssid: String?) {
             findings.forEach { f ->
                 when (f) {
                     Finding.VpnBlocks -> TintedBanner(
-                        Sym.VpnKey, S(R.string.home_check_vpn_blocks_title), S(R.string.home_check_vpn_blocks_body), warning,
+                        Sym.VpnKey,
+                        S(if (hotspotOnly) R.string.home_check_vpn_blocks_title_hotspot else R.string.home_check_vpn_blocks_title),
+                        S(if (hotspotOnly) R.string.home_check_vpn_blocks_body_hotspot else R.string.home_check_vpn_blocks_body),
+                        warning,
                         action = vpnSettings,
                     )
                     Finding.VpnMay -> TintedBanner(
-                        Sym.VpnKey, S(R.string.home_check_vpn_title), S(R.string.home_check_vpn_body), warning,
+                        Sym.VpnKey,
+                        S(R.string.home_check_vpn_title),
+                        S(if (discovery.hotspot) R.string.home_check_vpn_body_hotspot else R.string.home_check_vpn_body),
+                        warning,
                         action = vpnSettings,
                     )
                     Finding.Silent -> TintedBanner(
                         Sym.Router,
-                        S(R.string.home_check_silent_title),
-                        if (ssid != null) S(R.string.home_check_silent_body, ssid) else S(R.string.home_check_silent_body_unnamed),
+                        S(if (hotspotOnly) R.string.home_check_silent_title_hotspot else R.string.home_check_silent_title),
+                        when {
+                            hotspotOnly -> S(R.string.home_check_silent_body_hotspot)
+                            ssid != null -> S(R.string.home_check_silent_body, ssid)
+                            else -> S(R.string.home_check_silent_body_unnamed)
+                        },
                         warning,
                     )
                     Finding.GatewayOnly -> TintedBanner(
                         Sym.Router, S(R.string.home_check_isolated_title), S(R.string.home_check_isolated_body), warning,
                     )
                     Finding.LooksFine -> TintedBanner(
-                        Sym.CheckCircle, S(R.string.home_check_ok_title), S(R.string.home_check_ok_body), cs.primary,
+                        Sym.CheckCircle,
+                        S(if (discovery.hotspot) R.string.home_check_ok_title_hotspot else R.string.home_check_ok_title),
+                        S(if (discovery.hotspot) R.string.home_check_ok_body_hotspot else R.string.home_check_ok_body),
+                        cs.primary,
                     )
                 }
             }

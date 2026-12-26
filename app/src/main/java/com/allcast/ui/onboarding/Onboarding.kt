@@ -482,10 +482,13 @@ private fun ReadyPage(vm: MainViewModel) {
         val ssid = discovery.ssid
         // With nothing found, « still looking » only while the search runs; otherwise what keeps it from finding any.
         val body = when {
-            devices.isEmpty() && !discovery.wifiOn -> S(R.string.onboarding_ready_wifi_off)
+            devices.isEmpty() && !discovery.wifiOn && !discovery.hotspot -> S(R.string.onboarding_ready_wifi_off)
             devices.isEmpty() && !discovery.localNetwork -> S(R.string.onboarding_ready_no_access)
-            devices.isEmpty() && discovery.live -> S(R.string.onboarding_ready_searching)
-            devices.isEmpty() -> S(R.string.onboarding_ready_none)
+            devices.isEmpty() && discovery.live ->
+                S(if (discovery.hotspotOnly) R.string.onboarding_ready_searching_hotspot else R.string.onboarding_ready_searching)
+            devices.isEmpty() -> S(if (discovery.hotspotOnly) R.string.onboarding_ready_none_hotspot else R.string.onboarding_ready_none)
+            // Found on the Wi-Fi or on the phone's own hotspot: no network is named.
+            discovery.hotspot -> P(R.plurals.onboarding_ready_body_hotspot, devices.size, devices.size)
             ssid != null -> P(R.plurals.onboarding_ready_body, devices.size, devices.size, ssid)
             else -> P(R.plurals.onboarding_ready_body_no_ssid, devices.size, devices.size)
         }

@@ -61,7 +61,7 @@ fun interface SocketFactory {
     companion object {
         val Default = SocketFactory { host, port, local, timeoutMs -> open(Socket(), host, port, local, timeoutMs) }
 
-        /** Sockets on [network], the receiver's (Network.bindSocket), whatever network Android routes to by default. */
+        /** Sockets on [network], the receiver's, whatever network Android routes to by default. */
         fun on(network: CastNetwork): SocketFactory = object : SocketFactory {
             override fun connect(host: String, port: Int, local: InetAddress?, timeoutMs: Int): Socket =
                 open(network.tcp(), host, port, local, timeoutMs)
@@ -70,7 +70,7 @@ fun interface SocketFactory {
                 val s = DatagramSocket(null as java.net.SocketAddress?)
                 try {
                     network.bind(s)
-                    s.bind(InetSocketAddress(local, 0))
+                    if (!s.isBound) s.bind(InetSocketAddress(local, 0))
                 } catch (e: Exception) {
                     s.close()
                     throw e
@@ -83,7 +83,7 @@ fun interface SocketFactory {
             try {
                 s.tcpNoDelay = true
                 s.keepAlive = true
-                if (local != null) s.bind(InetSocketAddress(local, 0))
+                if (local != null && !s.isBound) s.bind(InetSocketAddress(local, 0))
                 s.connect(InetSocketAddress(host, port), timeoutMs)
             } catch (e: Exception) {
                 runCatching { s.close() }

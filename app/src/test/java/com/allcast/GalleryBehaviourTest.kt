@@ -290,6 +290,43 @@ class GalleryBehaviourTest {
         assertEquals(listOf(4, 5, 6, 5).map { "show ${items[it].id}" }, app.shown())
     }
 
+    @Test fun thePhotosOnEitherSideAreReadInAdvanceTheNextOneFirst() {
+        val vm = start()
+        castMedia(vm)
+        val remote = app.host.capture!!.remote!!
+        assertNull("nothing on the TV yet", remote.prepared)
+        press("Photo du 5 décembre 2025, 17:12")
+        assertEquals(listOf(items[5], items[3]), remote.prepared)
+        press("Suivant")
+        assertEquals(listOf(items[6], items[4]), remote.prepared)
+        // The other way: the one before comes first.
+        press("Précédent")
+        assertEquals(listOf(items[3], items[5]), remote.prepared)
+        // A video is not read in advance, nor is anything beyond the gallery's ends.
+        press("Précédent")
+        assertEquals(listOf(items[4]), remote.prepared)
+        vm.showMedia(items[0])
+        advance(500)
+        assertEquals(listOf(items[1]), remote.prepared)
+        // From a video, a tap on a tile: towards the older ones again.
+        vm.showMedia(items[2])
+        advance(500)
+        assertEquals(listOf(items[3], items[1]), remote.prepared)
+    }
+
+    @Test fun nothingIsReadInAdvanceWhileAChoiceIsOnItsWay() {
+        val vm = start()
+        castMedia(vm)
+        val remote = app.host.capture!!.remote!!
+        remote.state.value = MediaOnTv(item = items[4], loading = items[5])
+        advance(500)
+        assertNull(remote.prepared)
+        // It cannot be read: « Suivant » passes over it, so does what is read in advance.
+        remote.state.value = MediaOnTv(item = items[4], failure = MediaOnTv.Failed(items[5], MediaFailure.Unreadable, 1))
+        advance(500)
+        assertEquals(listOf(items[6]), remote.prepared)
+    }
+
     @Test fun nextTwiceBeforeTheCaptureAnswersGoesTwoFurther() {
         val long = FakeGallery(MockupData.longGallery(1_000))
         val vm = start { it.seedGallery(long) }
@@ -316,9 +353,14 @@ class GalleryBehaviourTest {
     @Test fun aLostTvSaysWhetherItIsStillTried() {
         val vm = start { it.seedMockupMedia(status = SessionStatus.Lost, gallery = gallery) }
         compose.onNodeWithContentDescription("Connexion perdue, reconnexion…").assertIsDisplayed()
+        // The phone itself off the Wi-Fi: what the cast waits for, « Se reconnecter » still there.
+        vm.seedMockupMedia(status = SessionStatus.Lost, gallery = gallery, retry = 0, awaitsWifi = true)
+        advance(500)
+        compose.onNodeWithContentDescription("Connexion perdue, reprise automatique au retour du Wi-Fi").assertIsDisplayed()
+        compose.onNodeWithText("Se reconnecter").assertIsDisplayed()
         vm.seedMockupMedia(status = SessionStatus.Lost, gallery = gallery, retry = 0)
         advance(500)
-        compose.onNodeWithContentDescription("Connexion perdue, la TV ne répond plus. Touchez «\u00a0Se reconnecter\u00a0».").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Connexion perdue, la TV ne répond plus. Vérifiez qu’elle est allumée et sur le même réseau.").assertIsDisplayed()
     }
 
     /** The tile (a button that can be selected), not the bar's text. */
@@ -360,14 +402,14 @@ class GalleryBehaviourTest {
         val reads = gallery.reads
         remote.state.value = MediaOnTv(item = items[4], failure = MediaOnTv.Failed(items[5], MediaFailure.Unreadable, 1))
         advance(500)
-        compose.onNodeWithText("Ce fichier est illisible").assertIsDisplayed()
+        compose.onNodeWithText("Ce fichier est abîmé ou d’un format inconnu. Choisissez-en un autre.").assertIsDisplayed()
         assertEquals(reads, gallery.reads)
         press("Suivant")
         assertEquals("show ${items[6].id}", app.shown().last())
         // Gone: the gallery is read again as well.
         remote.state.value = MediaOnTv(item = items[4], failure = MediaOnTv.Failed(items[5], MediaFailure.Gone, 2))
         advance(500)
-        compose.onNodeWithText("Cet élément n’est plus sur le téléphone").assertIsDisplayed()
+        compose.onNodeWithText("Allcast ne trouve plus cet élément sur le téléphone. Choisissez-en un autre.").assertIsDisplayed()
         assertTrue(gallery.reads > reads)
     }
 

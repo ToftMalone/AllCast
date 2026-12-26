@@ -32,7 +32,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -65,6 +70,9 @@ class CastControllerTest {
             trace += "show ${item.id}"
             late?.let { it += item } ?: run { state.value = state.value.copy(item = item) }
         }
+        /** What was to be read in advance last. */
+        var prepared: List<MediaItem>? = null
+        override fun prepare(items: List<MediaItem>) { prepared = items }
         override fun togglePlay() { trace += "toggle" }
         override fun play() { trace += "play" }
         override fun seekTo(ms: Long) { trace += "seek $ms" }
@@ -162,8 +170,16 @@ class CastControllerTest {
 
     internal class FakeHost(val clock: () -> Long) : CastHost {
         override val android: Context get() = error("no Android here")
-        override fun now() = clock()
+        /** Time the phone spent asleep: the clock counts it, delay() does not. */
+        var asleep = 0L
+        override fun now() = clock() + asleep
         override val phone = FakePhone()
+        /** The phone on its Wi-Fi or not (null: this host cannot tell, as in most tests), and how many follow it now. */
+        val wifi = MutableStateFlow<Boolean?>(null)
+        var wifiFollowers = 0
+        override fun phoneOnLan(peer: String?): Flow<Boolean> =
+            if (wifi.value == null) emptyFlow()
+            else wifi.filterNotNull().onStart { wifiFollowers++ }.onCompletion { wifiFollowers-- }
         var settings = AppSettings(soundOnTv = false)
         override suspend fun settings() = settings
         override val localAddress = "192.168.1.10"
@@ -966,6 +982,406 @@ class CastControllerTest {
         assertEquals(1 + 5 + 1, proto.connects)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)
         assertEquals(1, w.host.prepared)
+        w.done()
+    }
+
+    // The phone's Wi-Fi gone and back (CastController.comeBack)
+
+    private val minute = 60_000L
+
+    /** A cast live on a phone on its Wi-Fi, to a TV that shows [certificate] each time (null: it proves nothing). */
+    private fun TestScope.castOnWifi(certificate: String? = "cert-tv"): World {
+        val w = World(this, FakeProtocol(behaviour = { CastResult.Ok(FakeConnection(peerIdentity = certificate)) }))
+        w.host.wifi.value = true
+        w.mirror()
+        advanceUntilIdle()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // Followed only once the cast is lost.
+        assertEquals(0, w.host.wifiFollowers)
+        return w
+    }
+
+    private fun World.lose() {
+        conn().link.value = LinkState.Lost(CastError.LinkLost())
+        test.runCurrent()
+    }
+
+    private fun World.wifi(on: Boolean) {
+        host.wifi.value = on
+        test.runCurrent()
+    }
+
+    /** Lost for good: nothing is tried nor waited for, « Se reconnecter » is the way, and the Wi-Fi is not followed. */
+    private fun World.assertOver() {
+        val s = cast.session.value!!
+        assertEquals(SessionStatus.Lost, s.status)
+        assertEquals(0, s.retry)
+        assertFalse(s.awaitsWifi)
+        assertEquals(0, host.wifiFollowers)
+    }
+
+    /** What the journal says of the wait and of its end, oldest first. */
+    private fun World.lanLines() =
+        journal.entries.value.asReversed().mapNotNull { it.detail }.filter { "its network" in it || "still lost" in it }
+
+    @Test fun aCastComesBackByItselfWithTheWifiFiveMinutesLater() = runTest {
+        val w = castOnWifi()
+        val first = w.conn()
+        w.lose()
+        assertEquals(1, w.cast.session.value?.retry)
+        assertEquals(1, w.host.wifiFollowers)
+        // The phone's own Wi-Fi goes during the first wait: no attempt is burnt, the page says what is waited for.
+        advanceTimeBy(500)
+        w.wifi(false)
+        val lost = w.cast.session.value!!
+        assertEquals(SessionStatus.Lost, lost.status)
+        assertTrue(lost.awaitsWifi)
+        assertEquals(0, lost.retry)
+        assertTrue("closed" in first.calls)
+        assertTrue(w.host.capture!!.pausedNow)
+        advanceTimeBy(5 * minute)
+        runCurrent()
+        assertEquals(1, w.proto!!.connects)
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        // Back: at once, with the same capture.
+        w.wifi(true)
+        assertEquals(2, w.proto.connects)
+        val s = w.cast.session.value!!
+        assertEquals(SessionStatus.Live, s.status)
+        assertFalse(s.awaitsWifi)
+        assertEquals(0, s.retry)
+        assertFalse(w.host.capture!!.pausedNow)
+        assertEquals(1, w.host.prepared)
+        assertEquals(0, w.host.wifiFollowers)
+        assertEquals(
+            listOf(
+                "the phone is off its network: waiting for its return, 10 min at most",
+                "the phone is back on its network after 300 s: trying again",
+            ),
+            w.lanLines(),
+        )
+        w.done()
+    }
+
+    @Test fun nothingIsTriedWhileThePhoneHasNoWifi() = runTest {
+        val w = castOnWifi()
+        // The Wi-Fi went before the link noticed.
+        w.host.wifi.value = false
+        w.lose()
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        assertEquals(0, w.cast.session.value?.retry)
+        advanceTimeBy(2 * minute)
+        runCurrent()
+        assertEquals(1, w.proto!!.connects)
+        w.wifi(true)
+        assertEquals(2, w.proto.connects)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /** The box restarted: the phone is back on its Wi-Fi 60 s before the TV. */
+    @Test fun aTvSlowerThanThePhoneToComeBackIsTriedAgain() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(2 * minute)
+        val tvBack = testScheduler.currentTime + minute
+        val attempts = ArrayList<Long>()
+        val phoneBack = testScheduler.currentTime
+        w.proto!!.behaviour = {
+            attempts += testScheduler.currentTime - phoneBack
+            if (testScheduler.currentTime < tvBack) CastResult.Err(CastError.Unreachable()) else CastResult.Ok(FakeConnection(peerIdentity = "cert-tv"))
+        }
+        w.wifi(true)
+        advanceTimeBy(45_000)
+        // Between two attempts: « Reconnexion… », not « Connexion perdue » left to the user.
+        assertTrue(w.cast.session.value!!.retry > 0)
+        assertFalse(w.cast.session.value!!.awaitsWifi)
+        advanceTimeBy(45_000)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        // The quick attempts, the first at once, then one every 30 s.
+        assertEquals(listOf(0L, 2_000L, 6_000L, 14_000L, 29_000L, 59_000L, 89_000L), attempts)
+        assertEquals(0, w.host.wifiFollowers)
+        w.done()
+    }
+
+    /** The Wi-Fi stayed: the TV was turned off. Five attempts and no more, whatever the Wi-Fi does next. */
+    @Test fun aTvTurnedOffIsNotTriedPastTheQuickAttempts() = runTest {
+        val w = castOnWifi()
+        w.proto!!.behaviour = { CastResult.Err(CastError.Unreachable()) }
+        w.lose()
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(1 + 5, w.proto.connects)
+        w.assertOver()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.wifi(true)
+        advanceTimeBy(9 * minute)
+        assertEquals(1 + 5, w.proto.connects)
+        w.assertOver()
+        assertEquals(emptyList<String>(), w.lanLines())
+        w.done()
+    }
+
+    @Test fun tenMinutesAfterTheLossNothingComesBackByItself() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(10 * minute - 1)
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        advanceTimeBy(2)
+        w.assertOver()
+        assertEquals("still lost after 600 s: nothing more is tried without the user", w.lanLines().last())
+        // Home in the evening: nothing goes to the TV.
+        w.wifi(true)
+        advanceTimeBy(60 * minute)
+        assertEquals(1, w.proto!!.connects)
+        w.assertOver()
+        // The user may still ask for it, with the same capture.
+        w.cast.reconnect()
+        runCurrent()
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(1, w.host.prepared)
+        w.done()
+    }
+
+    /** The TV never comes back after the Wi-Fi did: the attempts stop at the same limit, the one under way included. */
+    @Test fun theAttemptsStopTenMinutesAfterTheLoss() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        val lostAt = testScheduler.currentTime
+        w.wifi(false)
+        advanceTimeBy(8 * minute)
+        var cancelled = 0
+        w.proto!!.behaviour = {
+            // Slow to fail from the ninth minute on: one is under way when the time is up.
+            if (testScheduler.currentTime - lostAt > 9 * minute) {
+                try { awaitCancellation() } finally { cancelled++ }
+            }
+            CastResult.Err(CastError.Unreachable())
+        }
+        w.wifi(true)
+        advanceTimeBy(2 * minute + 1)
+        runCurrent()
+        assertEquals(1, cancelled)
+        w.assertOver()
+        val tried = w.proto.connects
+        assertTrue(tried.toString(), tried > 1 + 5)
+        advanceTimeBy(30 * minute)
+        assertEquals(tried, w.proto.connects)
+        assertEquals("still lost after 600 s: nothing more is tried without the user", w.lanLines().last())
+        w.done()
+    }
+
+    /** The phone slept in a pocket: delay() did not count that time, the limit does. */
+    @Test fun aPhoneThatSleptPastTheLimitTriesNothing() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.host.asleep = 3 * 60 * minute
+        w.wifi(true)
+        advanceTimeBy(20 * minute)
+        assertEquals(1, w.proto!!.connects)
+        w.assertOver()
+        w.done()
+    }
+
+    @Test fun stoppingDuringTheWaitEndsItAtOnce() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.cast.stopSession()
+        runCurrent()
+        assertNull(w.cast.session.value)
+        assertEquals(0, w.host.wifiFollowers)
+        w.wifi(true)
+        advanceUntilIdle()
+        assertEquals(1, w.proto!!.connects)
+        assertTrue(w.host.capture!!.closed)
+        w.done()
+    }
+
+    /** Android stops the capture meanwhile (Android 15 does when the phone locks): the cast is over, so is the wait. */
+    @Test fun aCaptureEndedDuringTheWaitEndsTheCast() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.host.capture!!.ended.value = CastError.CaptureFailed("projection stopped")
+        runCurrent()
+        assertNull(w.cast.session.value)
+        assertEquals(0, w.host.wifiFollowers)
+        w.wifi(true)
+        advanceUntilIdle()
+        assertEquals(1, w.proto!!.connects)
+        w.done()
+    }
+
+    @Test fun aNewCastDuringTheWaitReplacesIt() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.mirror(tv.copy(id = "tv-chambre", name = "TV de la chambre"))
+        advanceUntilIdle()
+        assertEquals(0, w.host.wifiFollowers)
+        assertEquals("tv-chambre", w.cast.session.value?.deviceId)
+        assertEquals(2, w.proto!!.connects)
+        w.wifi(true)
+        advanceUntilIdle()
+        assertEquals(2, w.proto.connects)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /** The Wi-Fi goes and comes back while the fifth quick attempt is still waiting for an answer: not missed. */
+    @Test fun aWifiBackDuringTheLastQuickAttemptIsNotMissed() = runTest {
+        val w = castOnWifi()
+        var cancelled = 0
+        w.proto!!.behaviour = {
+            if (w.proto.connects == 1 + 5) try { awaitCancellation() } finally { cancelled++ }
+            if (w.proto.connects <= 1 + 5) CastResult.Err(CastError.Unreachable()) else CastResult.Ok(FakeConnection(peerIdentity = "cert-tv"))
+        }
+        w.lose()
+        advanceTimeBy(30_001)
+        assertEquals(1 + 5, w.proto.connects)
+        assertEquals(5, w.cast.session.value?.retry)
+        w.wifi(false)
+        assertEquals(1, cancelled)
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        w.wifi(true)
+        assertEquals(1 + 5 + 1, w.proto.connects)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(0, w.host.wifiFollowers)
+        w.done()
+    }
+
+    /** The box restarts twice, the Wi-Fi comes and goes: each return is tried, and the wait's start is said once. */
+    @Test fun eachReturnOfTheWifiIsTried() = runTest {
+        val w = castOnWifi()
+        w.proto!!.behaviour = { CastResult.Err(CastError.Unreachable()) }
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.wifi(true)
+        assertEquals(2, w.proto.connects)
+        w.wifi(false)
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        advanceTimeBy(minute)
+        assertEquals(2, w.proto.connects)
+        w.proto.behaviour = { CastResult.Ok(FakeConnection(peerIdentity = "cert-tv")) }
+        w.wifi(true)
+        assertEquals(3, w.proto.connects)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        assertEquals(
+            listOf(
+                "the phone is off its network: waiting for its return, 10 min at most",
+                "the phone is back on its network after 60 s: trying again",
+                "the phone is back on its network after 120 s: trying again",
+            ),
+            w.lanLines(),
+        )
+        w.done()
+    }
+
+    /** « Se reconnecter » with no Wi-Fi: told why nothing is tried, and the wait starts again. */
+    @Test fun reconnectingByHandWithoutWifiSaysSoAndWaitsAgain() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(9 * minute)
+        assertTrue(R.string.session_lost_body_wifi !in w.notices())
+        w.cast.reconnect()
+        runCurrent()
+        assertEquals(1, w.notices().count { it == R.string.session_lost_body_wifi })
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        assertEquals(1, w.host.wifiFollowers)
+        assertEquals(1, w.proto!!.connects)
+        // The limit counts from the user's tap.
+        advanceTimeBy(9 * minute)
+        assertTrue(w.cast.session.value!!.awaitsWifi)
+        w.wifi(true)
+        assertEquals(SessionStatus.Live, w.cast.session.value?.status)
+        w.done()
+    }
+
+    /**
+     * A receiver that proves nothing of what it is (AirPlay without a code): the phone may be back on another network,
+     * where its address is somebody else's. The quick attempts as ever, and nothing by itself after them.
+     */
+    @Test fun aTvThatProvesNothingIsNotWaitedFor() = runTest {
+        val w = castOnWifi(certificate = null)
+        w.proto!!.behaviour = { CastResult.Err(CastError.Unreachable()) }
+        w.lose()
+        w.wifi(false)
+        assertEquals(0, w.host.wifiFollowers)
+        assertFalse(w.cast.session.value!!.awaitsWifi)
+        advanceTimeBy(30_001)
+        assertEquals(1 + 5, w.proto.connects)
+        w.wifi(true)
+        advanceTimeBy(9 * minute)
+        assertEquals(1 + 5, w.proto.connects)
+        w.assertOver()
+        w.done()
+    }
+
+    /** Minutes later the TV must still be the same: by its device key when it proved one, else by its certificate. */
+    @Test fun aReturnRequiresTheReceiverMetBefore() = runTest {
+        for ((key, asked) in listOf("key-tv" to (null to "key-tv"), null to ("cert-tv" to null))) {
+            val expected = ArrayList<Pair<String?, String?>>()
+            val w = World(this, FakeProtocol(behaviour = { ctx ->
+                expected += ctx.expectedPeer to ctx.expectedDevice
+                if (expected.size == 1) CastResult.Ok(FakeConnection(peerIdentity = "cert-tv", deviceIdentity = key))
+                else CastResult.Err(CastError.ReceiverChanged("another device"))
+            }))
+            w.host.wifi.value = true
+            w.mirror()
+            advanceUntilIdle()
+            w.lose()
+            w.wifi(false)
+            advanceTimeBy(5 * minute)
+            w.wifi(true)
+            advanceUntilIdle()
+            assertEquals(listOf<Pair<String?, String?>>(null to null, asked), expected)
+            // Another device answers there: nothing is sent to it, the cast is over.
+            assertNull(w.cast.session.value)
+            assertTrue(R.string.cast_error_receiver_changed in w.notices())
+            assertEquals(0, w.host.wifiFollowers)
+            w.done()
+        }
+    }
+
+    /** The TV asks for its code again on the return, and the user closes the code screen: it is not asked every 30 s. */
+    @Test fun aCodeRefusedOnTheReturnStopsTheAttempts() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        advanceTimeBy(minute)
+        w.proto!!.behaviour = { ctx -> ctx.requestPin(1); CastResult.Err(CastError.PairingCancelled) }
+        w.wifi(true)
+        assertNotNull(w.cast.pin.value)
+        w.cast.cancelConnect()
+        advanceUntilIdle()
+        assertEquals(2, w.proto.connects)
+        w.assertOver()
+        w.done()
+    }
+
+    /** The Wi-Fi goes again while the code screen is up: nobody waits for that code any more, the screen goes. */
+    @Test fun aCodeScreenGoesWithTheWifi() = runTest {
+        val w = castOnWifi()
+        w.lose()
+        w.wifi(false)
+        w.proto!!.behaviour = { ctx -> ctx.requestPin(1); CastResult.Err(CastError.PairingCancelled) }
+        w.wifi(true)
+        assertNotNull(w.cast.pin.value)
+        w.wifi(false)
+        assertNull(w.cast.pin.value)
+        assertTrue(CastController.Event.PinDone in w.events)
+        assertTrue(w.cast.session.value!!.awaitsWifi)
         w.done()
     }
 
@@ -2474,6 +2890,8 @@ class CastControllerTest {
         w.cast.showMedia(photo)
         runCurrent()
         assertEquals(photo, w.cast.media.value?.item)
+        w.cast.prepareMedia(listOf(video))
+        assertEquals(listOf(video), w.host.capture!!.remote!!.prepared)
         // « Son » off and on for this cast: no permission asked.
         w.cast.setSoundOnTv(false)
         w.cast.setSoundOnTv(true)
@@ -2494,6 +2912,7 @@ class CastControllerTest {
         advanceUntilIdle()
         assertNull(w.cast.media.value)
         w.cast.showMedia(photo)
+        w.cast.prepareMedia(listOf(photo))
         w.cast.toggleMediaPlay()
         w.cast.seekMedia(1)
         assertEquals(SessionStatus.Live, w.cast.session.value?.status)

@@ -167,8 +167,13 @@ private fun barStatus(session: ScreenSession, media: MediaOnTv?, delayed: Boolea
     return S(
         when {
             session.status == SessionStatus.Lost ->
-                // Once the attempts are over nothing happens by itself: « Se reconnecter » is the way.
-                if (session.retry > 0) R.string.session_lost_retrying else R.string.media_bar_lost_over
+                // Once the attempts are over nothing happens by itself: « Se reconnecter » is the way, unless the cast
+                // waits for the phone's Wi-Fi.
+                when {
+                    session.retry > 0 -> R.string.session_lost_retrying
+                    session.awaitsWifi -> R.string.media_bar_lost_wifi
+                    else -> R.string.media_bar_lost_over
+                }
             session.pauseReason == PauseReason.Heat -> R.string.session_paused_heat_title
             session.pauseReason == PauseReason.Call -> R.string.media_bar_call
             session.status == SessionStatus.Paused -> R.string.castflow_casting_title_paused

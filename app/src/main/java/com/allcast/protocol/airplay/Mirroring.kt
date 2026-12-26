@@ -264,7 +264,7 @@ internal class LiveScreen(
                 CastJournal.Step.StartMirroring, CastJournal.Outcome.Failed,
                 "live screen: $setups${if (session.mediaFirst) " (media first)" else ""}" + if (refused) "" else " (not a refusal: this attempt only)",
             )
-            return LiveScreenFailure(AirPlayErrors.forStatus(video.status, "AirPlay live screen SETUP").let { CastError.NotSupported(it.detail) }, refused)
+            return LiveScreenFailure(AirPlayErrors.forStatus(video.status, "AirPlay live screen SETUP").let { CastError.NotSupported(it.detail, it.why) }, refused)
         }
         streamSetUp = true
         if (stopped) return STOPPED

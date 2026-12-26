@@ -33,8 +33,8 @@ import kotlin.math.roundToInt
  * The ongoing cast notification (design/spec/04 §5.4): « Diffusion de l’écran en cours » (or « Diffusion de photos et vidéos »), « Sur <TV> » with the running
  * time (the notification's chronometer), Pause (Reprendre) and Arrêter, and the device's glyph on its protocol's
  * container as the large icon. Its title follows the state: paused (by the user, a call, the lock screen or the heat,
- * which the text says), reconnecting, lost (Se reconnecter and Arrêter). It stays until « Arrêter ». Tapping it opens
- * Allcast on the session.
+ * which the text says), reconnecting, lost (Se reconnecter and Arrêter; the text says when the cast waits for the
+ * phone's Wi-Fi). It stays until « Arrêter ». Tapping it opens Allcast on the session.
  */
 object CastNotifications {
     const val CHANNEL = "cast"
@@ -125,7 +125,7 @@ object CastNotifications {
             else -> castTitle(notice.media)
         }
         val text = when (notice.status) {
-            SessionStatus.Lost -> context.getString(R.string.cast_notif_lost, name)
+            SessionStatus.Lost -> context.getString(if (notice.awaitsWifi) R.string.cast_notif_lost_wifi else R.string.cast_notif_lost, name)
             SessionStatus.Paused -> when (notice.reason) {
                 PauseReason.Call -> context.getString(R.string.cast_notif_paused_call, name)
                 PauseReason.Locked -> context.getString(R.string.cast_notif_paused_locked, name)
@@ -223,8 +223,8 @@ enum class Awake { Nothing, Processor, Screen }
 
 /**
  * What the mirroring notification shows of a session, and nothing else: the service posts it again only when this
- * changes (a pause, a loss, the attempts to reconnect starting or ending, the TV's name), not when the figures or the
- * attempt's number do.
+ * changes (a pause, a loss, the attempts to reconnect or the wait for the Wi-Fi starting or ending, the TV's name), not
+ * when the figures or the attempt's number do.
  */
 data class MirrorNotice(
     val deviceName: String,
@@ -237,6 +237,8 @@ data class MirrorNotice(
     val frozenMs: Long?,
     /** Lost while Allcast tries to reconnect on its own (« Reconnexion… »). */
     val retrying: Boolean = false,
+    /** Lost while Allcast waits for the phone's Wi-Fi to try again on its own ([ScreenSession.awaitsWifi]). */
+    val awaitsWifi: Boolean = false,
     /** The device and protocol of the session, for the large icon. */
     val deviceId: String? = null,
     val protocol: Protocol? = null,
@@ -259,6 +261,7 @@ data class MirrorNotice(
                 if (status == SessionStatus.Live && since == null) session.startedAt + session.pausedTotalMs else null,
                 if (status == SessionStatus.Paused && since != null) session.elapsed(since) else null,
                 retrying = status == SessionStatus.Lost && session.retry > 0,
+                awaitsWifi = status == SessionStatus.Lost && session.awaitsWifi,
                 deviceId = session.deviceId,
                 protocol = session.protocol,
                 privateApp = if (status == SessionStatus.Paused && session.pauseReason == PauseReason.Private) session.privateApp else null,
@@ -273,10 +276,12 @@ data class MirrorNotice(
 
         /**
          * Whether [session] sends, or is about to (null: it is being connected): not once the reconnection attempts
-         * after a loss are over (nothing is encoded or sent until the user reconnects). The phone and its Wi-Fi are then
-         * left free to sleep.
+         * after a loss are over (nothing is encoded or sent until the user reconnects). While the cast waits for the
+         * phone's Wi-Fi ([ScreenSession.awaitsWifi], ten minutes at most), it is about to: asleep, the phone would hear the
+         * return late, and once locked, Android 15 QPR1 and later end the capture of the screen.
          */
-        fun sending(session: ScreenSession?): Boolean = !(session?.status == SessionStatus.Lost && session.retry == 0)
+        fun sending(session: ScreenSession?): Boolean =
+            !(session?.status == SessionStatus.Lost && session.retry == 0 && !session.awaitsWifi)
 
         /** What [session] keeps awake while it sends: the screen when [keepScreenOn], else the processor only. */
         fun awake(session: ScreenSession?, keepScreenOn: Boolean): Awake = when {

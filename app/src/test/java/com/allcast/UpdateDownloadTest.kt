@@ -119,10 +119,10 @@ class UpdateDownloadTest {
         }
     }
 
-    @Test fun aWrongFingerprintIsOneSentence() = runBlocking {
+    @Test fun aWrongFingerprintIsSaidOnItsOwn() = runBlocking {
         Server { it.write("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc") }.use { server ->
             updater.downloadAndInstall(info(server.url, sha256 = "00"))
-            // « Empreinte SHA-256 incorrecte : … », not after « Téléchargement impossible : ».
+            // « Le fichier reçu n’est pas… », not after « Téléchargement impossible : ».
             assertEquals(S(R.string.update_wrong_sha256), (updater.state.value as UpdateState.Failed).message)
         }
     }

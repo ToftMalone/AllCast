@@ -14,6 +14,7 @@ import com.allcast.model.TvCard
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 
 /** The user's MediaProjection consent (the result of createScreenCaptureIntent). [data] is null only in tests. */
@@ -31,6 +32,12 @@ interface MediaRemote {
      * ([MediaOnTv.failure]). The one already on the TV: a paused video goes on, one that ended starts again.
      */
     fun show(item: MediaItem)
+
+    /**
+     * The photos the user may well ask for next, the likeliest first: read in advance as far as the phone can afford it,
+     * so that they show at once. Nothing of it shows, and one that cannot be read says nothing. Replaces the last call's.
+     */
+    fun prepare(items: List<MediaItem>) {}
 
     /** Play or pause the video on the TV; once ended, from the start. */
     fun togglePlay()
@@ -160,9 +167,18 @@ interface CastHost {
 
     /**
      * The Wi-Fi (or Ethernet) network that reaches [peer], for a connection's sockets to go through it rather than the
-     * phone's default network (mobile data, when the Wi-Fi has no internet). Null: the sockets are left unbound.
+     * phone's default network (mobile data, when the Wi-Fi has no internet); the phone's own hotspot when [peer] is
+     * connected to it. Null: the sockets are left unbound.
      */
     fun network(peer: String?): CastNetwork? = null
+
+    /**
+     * Whether the phone is on its local network (Wi-Fi or Ethernet), the one that reaches [peer]: as it is now, at once,
+     * then each time the phone leaves it or comes back. A host that cannot tell ends it without a word (the default);
+     * so must one whose [peer] is not reached that way, such as a TV on the phone's own hotspot. Collected only while a
+     * cast is lost ([CastController]): it may cost something only then.
+     */
+    fun phoneOnLan(peer: String?): Flow<Boolean> = emptyFlow()
 
     /**
      * The devices discovery lists, as it updates them (its current list first): a reconnection finds a TV that came

@@ -86,7 +86,7 @@ class FakeDiscovery : Discovery {
 
 /**
  * The application with no protocol registered: what the pages say while a device has no protocol Allcast can cast
- * with (« Aucun protocole de cet appareil ne peut recevoir l’écran »), instead of pretending.
+ * with (« Cet appareil ne peut pas recevoir l’image du téléphone »), instead of pretending.
  */
 class NoProtocolApp : FakeApp() {
     override val cast by lazy {

@@ -96,6 +96,8 @@ class GalleryScreenshotTest {
 
     // The attempts are over: « Se reconnecter » is the only way.
     @Test fun lostForGood() = gallery("Medias-perdue-fin") { it.seedMockupMedia(MediaOnTv(item = photo), status = SessionStatus.Lost, retry = 0) }
+    // The phone itself lost the Wi-Fi: the cast resumes by itself once it is back.
+    @Test fun lostWifi() = gallery("Medias-perdue-wifi") { it.seedMockupMedia(MediaOnTv(item = photo), status = SessionStatus.Lost, retry = 0, awaitsWifi = true) }
     @Test fun lostForGoodNothingChosen() = gallery("Medias-perdue-fin-vide") { it.seedMockupMedia(status = SessionStatus.Lost, retry = 0) }
 
     private fun access(photos: MediaAccess, videos: MediaAccess = photos) = FakeGallery(MockupData.gallery, photos, videos)

@@ -355,7 +355,8 @@ class GoogleCastProtocol(
             if (r !is LaunchReply.Error) return when (r) {
                 is LaunchReply.Launched -> CastResult.Ok(r.app)
                 is LaunchReply.TimedOut -> CastResult.Err(
-                    CastError.Timeout(if (r.awaitingUser) "LAUNCH $appId USER_PENDING_AUTHORIZATION" else "LAUNCH $appId"),
+                    if (r.awaitingUser) CastError.Timeout("LAUNCH $appId USER_PENDING_AUTHORIZATION", CastError.Why.Unanswered)
+                    else CastError.Timeout("LAUNCH $appId"),
                 )
                 else -> CastResult.Err(CastError.LinkLost("LAUNCH $appId"))
             }

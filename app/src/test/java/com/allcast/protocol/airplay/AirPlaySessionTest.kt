@@ -200,6 +200,25 @@ class AirPlaySessionTest {
     }
 
     /**
+     * What a cast needs to wait for the phone's Wi-Fi to come back (CastController.comeBack): a TV paired by code shows
+     * the same identity on every connection, one taken without a code shows none.
+     */
+    @Test fun onlyATvPairedByCodeHasAnIdentity() = runBlocking {
+        val r = receiver(FakeAccessory(pin = "1234"))
+        val d = device(r, lg, "0x8")
+        val identities = listOf(ctx("1234"), ctx()).map { c ->
+            (connect(d, c) as CastResult.Ok).value.let { conn -> conn.peerIdentity.also { conn.close() } }
+        }
+        assertEquals(64, identities[0]?.length)
+        assertEquals(identities[0], identities[1])
+        val open = receiver()
+        val conn = (connect(device(open, lg, "0x4"), ctx()) as CastResult.Ok).value
+        assertEquals(1, transientTries(open))
+        assertEquals(null, conn.peerIdentity)
+        conn.close()
+    }
+
+    /**
      * AIRPLAY-2: another receiver answering for a TV paired by code in this run (same accessory id, another key; or
      * another id) while the cast reconnects is refused: ReceiverChanged, the pinned key kept, no code asked and no
      * transient pairing tried.
@@ -361,7 +380,7 @@ class AirPlaySessionTest {
     @Test fun tooManyWrongCodes() = runBlocking {
         val r = receiver(FakeAccessory(pin = "9999"))
         val result = connect(device(r, appleTv, "0x244"), ctx("1", "2", "3", "4", "5"))
-        assertTrue((result as CastResult.Err).error is CastError.PairingFailed)
+        assertEquals(CastError.PairingFailed("too many wrong codes", CastError.Why.WrongCodes), (result as CastResult.Err).error)
     }
 
     @Test fun homeOnlyIsRefusedWithoutConnecting() = runBlocking {
@@ -548,7 +567,7 @@ class AirPlaySessionTest {
             val c2 = ctx()
             val busy = connect(d, c2)
             assertTrue("$what: $busy", busy is CastResult.Err)
-            if (tlvError == 0) assertEquals(CastError.Refused("pairing: 503"), (busy as CastResult.Err).error)
+            if (tlvError == 0) assertEquals(CastError.Refused("pairing: 503", CastError.Why.Busy), (busy as CastResult.Err).error)
             assertTrue(what, c2.asked.isEmpty())
             assertTrue(what, PairingMemory[d.second.attributes["deviceId"]!!] != null)
         }

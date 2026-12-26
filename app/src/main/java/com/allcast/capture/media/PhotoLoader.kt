@@ -22,21 +22,29 @@ internal class PhotoLoader(private val source: (Uri) -> ImageDecoder.Source) {
     constructor(resolver: ContentResolver) : this({ ImageDecoder.createSource(resolver, it) })
 
     sealed interface Result {
-        /** [detail]: its sizes, for the journal. */
-        class Ok(val frame: Bitmap, val detail: String) : Result
+        /** [detail]: its sizes, for the journal. [width] × [height]: the photo's own size, upright. */
+        class Ok(val frame: Bitmap, val detail: String, val width: Int, val height: Int) : Result
         data class Failed(val why: MediaFailure, val detail: String) : Result
     }
 
     /** The photo at [uri] in a [frameW] × [frameH] picture (ARGB_8888, sRGB, opaque: the GL relay's texture). Blocking. */
-    fun load(uri: Uri, frameW: Int, frameH: Int): Result = try {
+    fun load(uri: Uri, frameW: Int, frameH: Int): Result = load(uri) { _, _ -> frameW to frameH }
+
+    /**
+     * As above, in the frame that [frame] gives for the photo's own size, known before it is decoded (null: given up).
+     * [wanted]: read in advance, for a photo nobody chose yet. It is given up as soon as [wanted] says no, and has no
+     * second try when the memory runs short: it is read again once chosen. Either way a failure that nobody is told of.
+     */
+    fun load(uri: Uri, wanted: (() -> Boolean)? = null, frame: (width: Int, height: Int) -> Pair<Int, Int>?): Result = try {
         try {
-            read(uri, frameW, frameH, averaged = true)
+            read(uri, frame, wanted, averaged = true)
         } catch (e: OutOfMemoryError) {
-            read(uri, frameW, frameH, averaged = false)
+            if (wanted != null) throw e
+            read(uri, frame, wanted, averaged = false)
         } catch (e: ImageDecoder.DecodeException) {
             // The memory that could not be had may come out as this too: tried smaller. A damaged file fails again.
-            if (e.error == ImageDecoder.DecodeException.SOURCE_EXCEPTION) throw e
-            read(uri, frameW, frameH, averaged = false)
+            if (wanted != null || e.error == ImageDecoder.DecodeException.SOURCE_EXCEPTION) throw e
+            read(uri, frame, wanted, averaged = false)
         }
     } catch (e: FileNotFoundException) {
         Result.Failed(MediaFailure.Gone, name(e))
@@ -61,11 +69,18 @@ internal class PhotoLoader(private val source: (Uri) -> ImageDecoder.Source) {
      * into grain on the TV: the photo is decoded larger, then [areaShrink] makes it the size shown. Not [averaged]: that
      * resizing, which takes less memory.
      */
-    private fun read(uri: Uri, frameW: Int, frameH: Int, averaged: Boolean): Result {
+    private fun read(uri: Uri, frameFor: (Int, Int) -> Pair<Int, Int>?, wanted: (() -> Boolean)?, averaged: Boolean): Result {
+        fun goOn() { if (wanted?.invoke() == false) throw GivenUp() }
         var size = 0 to 0
+        var frameW = 0
+        var frameH = 0
         var how = ""
         val photo = ImageDecoder.decodeBitmap(source(uri)) { decoder, info, _ ->
+            goOn()
             size = info.size.width to info.size.height
+            val into = frameFor(size.first, size.second) ?: throw GivenUp()
+            frameW = into.first
+            frameH = into.second
             // A texture needs a software bitmap.
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
@@ -83,6 +98,7 @@ internal class PhotoLoader(private val source: (Uri) -> ImageDecoder.Source) {
             }
         }
         try {
+            goOn()
             val frame = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888)
             val place = QualityPolicy.fit(size.first, size.second, frameW, frameH)
             // A strip's short side never rounds to nothing.
@@ -100,11 +116,14 @@ internal class PhotoLoader(private val source: (Uri) -> ImageDecoder.Source) {
                     Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG),
                 )
             }
-            return Result.Ok(frame, "${size.first}×${size.second} ($how), ${place.width}×${place.height} in the ${frameW}×$frameH frame")
+            return Result.Ok(frame, "${size.first}×${size.second} ($how), ${place.width}×${place.height} in the ${frameW}×$frameH frame", size.first, size.second)
         } finally {
             photo.recycle()
         }
     }
+
+    /** A photo read in advance that is no longer worth it. */
+    private class GivenUp : RuntimeException()
 
     /** The error's class only: its message may hold the file's path. */
     private fun name(e: Throwable) = e.javaClass.simpleName

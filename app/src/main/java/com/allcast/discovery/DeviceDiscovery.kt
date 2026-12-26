@@ -39,6 +39,9 @@ import java.util.Locale
  * - with local network access and a Wi-Fi network: holds a multicast lock and runs a [DiscoveryRunner] on sockets
  *   bound to that network ([LanSockets]); a new network starts a new search from nothing; what it makes of the
  *   Miracast TVs it finds on the LAN (Roku, Fire TV, LG, Panasonic) goes to the technical journal;
+ * - with local network access and the phone's own hotspot on ([HotspotWatch]): searches it the same way, on sockets that
+ *   leave by it only ([openHotspotSockets]). On a Wi-Fi too, both are searched as one ([WifiAndHotspot]): a phone may
+ *   share a hotel's Wi-Fi with a TV;
  * - with Wi-Fi Direct allowed and no cast running: a Wi-Fi Direct scan window ([WifiDirectScanner]) at each start
  *   and refresh and soon after a cast ends ([AFTER_CAST_MS]), then every [P2P_RESCAN_MS] (a Miracast receiver such as
  *   the Xbox's Wireless Display app advertises only while it is open: one opened after the first window is found by
@@ -52,6 +55,10 @@ class DeviceDiscovery(
     context: Context,
     /** The technical journal (CastController's), where the Wi-Fi Direct scans are written; null: none. */
     private val journal: () -> com.allcast.cast.CastJournal? = { null },
+    /** Finds the phone's own hotspot, given the interfaces the system says are shared (the tests: a fake). */
+    findHotspot: ((Set<String>?) -> HotspotLink?)? = null,
+    /** Opens discovery's sockets on the phone's own hotspot (the tests: a fake). Blocking, on an IO thread. */
+    private val openHotspot: (HotspotLink, LanSink) -> LanLink? = ::openHotspotSockets,
     /** Opens discovery's sockets on a Wi-Fi network, given its link (the tests: a fake). Blocking, on an IO thread. */
     private val openLan: (Network, LinkProperties?, LanSink) -> LanLink? = ::openLanSockets,
 ) : Discovery {
@@ -117,14 +124,28 @@ class DeviceDiscovery(
     private var network: Network? = null
     private var link: LinkProperties? = null
     private var caps: NetworkCapabilities? = null
-    /** What the runner searches now: the network, its interface and gateway (null: not started). */
-    private var searched: Any? = null
-    /** The gateway of the last network searched, kept across [stop] (in memory): tells a return to the same network. */
+    /** The phone's own hotspot, followed while started; [hotspot]: where it is now, null while it is off. */
+    private val hotspotWatch =
+        if (findHotspot != null) HotspotWatch(app, findHotspot, ::onHotspotChanged) else HotspotWatch(app, onChange = ::onHotspotChanged)
+    private val hotspot: HotspotLink? get() = hotspotWatch.link.value
+
+    /** What a run of the runner searches: a Wi-Fi network, its interface and gateway, the phone's own hotspot, or both. */
+    private data class Search(val network: Network?, val interfaceName: String?, val gateway: String?, val hotspot: HotspotLink?)
+    /** What the runner searches now (null: not started). */
+    private var searched: Search? = null
+    /**
+     * The gateway of the last network searched and the last hotspot searched, kept across [stop] (in memory): they tell a
+     * return to the same place. [resumedGateway], [resumedHotspot]: the last run's, as [start] found them.
+     */
     private var lastGateway: String? = null
+    private var lastHotspot: HotspotLink? = null
+    private var resumedGateway: String? = null
+    private var resumedHotspot: HotspotLink? = null
     /** Since [start], until the first network is searched: the restart keeps the last run's devices listed. */
     private var resuming = false
 
-    private fun searchKey(): Any = Triple(network?.takeIf { lanAllowed }, link?.interfaceName, gatewayOf(link))
+    private fun searchKey() =
+        Search(network?.takeIf { lanAllowed }, link?.interfaceName, gatewayOf(link), hotspot?.takeIf { lanAllowed })
     private var lanAllowed = false
 
     private var callback: ConnectivityManager.NetworkCallback? = null
@@ -162,6 +183,9 @@ class DeviceDiscovery(
         registerDefaultCallback()
         checkPermissions()
         resuming = true
+        resumedGateway = lastGateway
+        resumedHotspot = lastHotspot
+        hotspotWatch.start()
         // No network yet: the callback just registered delivers the current one, which restarts the search on it.
         restartLan()
         p2pJournal.reset()
@@ -179,6 +203,7 @@ class DeviceDiscovery(
         defaultCallback = null
         runCatching { app.unregisterReceiver(wifiState) }
         main.removeCallbacks(rescan)
+        hotspotWatch.stop()
         runner.stop()
         p2p.close()
         releaseLock()
@@ -198,7 +223,10 @@ class DeviceDiscovery(
     override fun refresh() {
         if (!started) return
         checkPermissions()
-        if (searchKey() != searched || !runner.running) restartLan() else runner.refresh()
+        hotspotWatch.check()
+        // On the hotspot the sockets were refused where a VPN takes Allcast's traffic: they open again, it may be off.
+        val again = hotspot != null && runner.lanRefused.value
+        if (searchKey() != searched || !runner.running || again) restartLan() else runner.refresh()
         scanWifiDirect("refresh")
     }
 
@@ -250,6 +278,7 @@ class DeviceDiscovery(
             override fun onAvailable(n: Network) {
                 networks.getOrPut(n) { WifiNetwork() }
                 onNetworkChanged()
+                hotspotWatch.check()
             }
 
             override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
@@ -260,10 +289,13 @@ class DeviceDiscovery(
             override fun onLinkPropertiesChanged(n: Network, lp: LinkProperties) {
                 networks.getOrPut(n) { WifiNetwork() }.link = lp
                 onNetworkChanged()
+                // An interface that has just joined a network is no hotspot's, and one that left it may be.
+                hotspotWatch.check()
             }
 
             override fun onLost(n: Network) {
                 if (networks.remove(n) != null) onNetworkChanged()
+                hotspotWatch.check()
             }
         }
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
@@ -298,8 +330,8 @@ class DeviceDiscovery(
     private fun logCheck(s: DiscoverySnapshot) {
         if (s.multicast == MulticastCheck.Unknown && !s.lanRefused) return
         if (!checkLogged.compareAndSet(false, true)) return
-        val detail = "connected=${yes(s.wifiConnected)} vpn=${yes(s.vpn)} bind=${if (s.lanRefused) "refused" else "ok"} " +
-            runner.multicastDetail()
+        val detail = "connected=${yes(s.wifiConnected)} " + (if (s.hotspot) "hotspot=yes " else "") +
+            "vpn=${yes(s.vpn)} bind=${if (s.lanRefused) "refused" else "ok"} " + runner.multicastDetail()
         val ok = s.multicast == MulticastCheck.Heard && !s.lanRefused
         runCatching {
             journal()?.record(
@@ -314,12 +346,14 @@ class DeviceDiscovery(
 
     /**
      * The network to search among [networks]: the current one while it stays, unless another is validated and it is
-     * not (a Wi-Fi to Wi-Fi handover); otherwise the latest validated one, else the latest one.
+     * not (a Wi-Fi to Wi-Fi handover); otherwise the latest validated one, else the latest one. Never the phone's own
+     * hotspot, which recent versions of Android may list among them ([Hotspot.isShared]): [hotspotWatch] follows it.
      */
     private fun selectNetwork() {
         fun validated(w: WifiNetwork?) = w?.caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        val current = network?.let { n -> networks[n]?.let { n to it } }
-        val best = networks.entries.lastOrNull { validated(it.value) }?.toPair() ?: networks.entries.lastOrNull()?.toPair()
+        val joined = networks.filterValues { !Hotspot.isShared(it.caps) }
+        val current = network?.let { n -> joined[n]?.let { n to it } }
+        val best = joined.entries.lastOrNull { validated(it.value) }?.toPair() ?: joined.entries.lastOrNull()?.toPair()
         val chosen = if (current != null && (validated(current.second) || !validated(best?.second))) current else best
         network = chosen?.first
         caps = chosen?.second?.caps
@@ -337,26 +371,56 @@ class DeviceDiscovery(
         if (searchKey() != searched) restartLan()
     }
 
-    /** Starts the runner anew on the current network (or with no network: Wi-Fi Direct only). */
+    /** The phone's own hotspot went on or off, or is on another address. */
+    private fun onHotspotChanged(now: HotspotLink?) {
+        if (!started) return
+        platform.update { it.copy(hotspot = now != null) }
+        // A Wi-Fi network whose link is on its way: the search restarts once with both (onNetworkChanged).
+        if (network != null && link == null) return
+        if (searchKey() != searched) restartLan()
+    }
+
+    /** Starts the runner anew on the current network, the phone's own hotspot, or both (with neither: Wi-Fi Direct only). */
     private fun restartLan() {
         val s = scope ?: return
-        val n = network?.takeIf { lanAllowed }
+        val before = searched
+        val now = searchKey()
+        val n = now.network
         val lp = link
-        searched = searchKey()
+        val shared = now.hotspot
+        searched = now
         checkLogged.set(false)
         // At start no network is known yet: « not connected » waits for the live window (the callback comes first).
-        platform.update { it.copy(wifiConnected = network != null) }
-        if (n != null) acquireLock() else releaseLock()
-        val gateway = gatewayOf(lp)
-        // Back on the same network (or no network known yet, its callback coming next): keep what was found.
-        val carry = resuming && (n == null || gateway == lastGateway)
-        if (n != null) {
-            resuming = false
-            lastGateway = gateway
+        platform.update { it.copy(wifiConnected = network != null, hotspot = hotspot != null) }
+        if (n != null || shared != null) acquireLock() else releaseLock()
+        // The hotspot searched since start changed: the phone is somewhere else already.
+        if (before?.hotspot != null && before.hotspot != shared) resuming = false
+        val carry = when {
+            // Back in the same place (or no network known yet, its callback coming next): keep what was found.
+            resuming -> (n == null || now.gateway == resumedGateway) && (shared == null || shared == resumedHotspot)
+            // The hotspot alone went on or off beside the same Wi-Fi: its devices stay.
+            else -> n != null && before != null && before != now && before.copy(hotspot = shared) == now
         }
-        val open: ((LanSink) -> LanLink?)? = if (n == null) null else { sink -> openLan(n, lp, sink) }
-        runner.start(s, gateway, carry, open)
+        if (n != null) resuming = false
+        if (n != null || shared != null) {
+            lastGateway = now.gateway.takeIf { n != null }
+            lastHotspot = shared
+        }
+        val open: ((LanSink) -> LanLink?)? = when {
+            n != null && shared != null -> { sink -> openBoth(n, lp, shared, sink) }
+            n != null -> { sink -> openLan(n, lp, sink) }
+            shared != null -> { sink -> openHotspot(shared, sink) }
+            else -> null
+        }
+        runner.start(s, now.gateway, carry, open)
         lastPeers.values.groupBy({ it.second }, { it.first }).forEach { (at, peers) -> runner.onMiracastPeers(peers, at) }
+    }
+
+    /** The Wi-Fi network's sockets and the hotspot's, searched as one; one of them alone when the other does not open. */
+    private fun openBoth(n: Network, lp: LinkProperties?, shared: HotspotLink, sink: LanSink): LanLink? {
+        val wifi = runCatching { openLan(n, lp, sink.besideHotspot(shared)) }.getOrNull()
+        val own = runCatching { openHotspot(shared, sink) }.getOrNull()
+        return if (wifi != null && own != null) WifiAndHotspot(wifi, own, shared) else wifi ?: own
     }
 
     private fun gatewayOf(lp: LinkProperties?): String? =

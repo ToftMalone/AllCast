@@ -36,6 +36,7 @@
     <string name="session_quality_auto_now">S’adapte au Wi-Fi : %1$dp à %2$d i⁠/⁠s en ce moment, jusqu’à %3$dp à %4$d i⁠/⁠s</string>
     <string name="session_quality_auto_top">S’adapte au Wi-Fi : %1$dp à %2$d i⁠/⁠s, le maximum ici</string>
     <string name="session_quality_hint_fixed">Jusqu’à 1080p à 30 i⁠/⁠s</string>
+    <string name="session_quality_hint_fixed_photos">Vidéos jusqu’à 1080p à 30 i⁠/⁠s, photos jusqu’à %1$dp</string>
     <string name="session_quality_hint_smooth">720p à 60 i⁠/⁠s si la TV l’accepte, sinon 30 i⁠/⁠s</string>
     <string name="session_quality_hint_high">L’image la plus nette permise, à 30 i⁠/⁠s</string>
     <string name="session_quality_hint_max">Le maximum que permettent le téléphone et la TV, jusqu’à la 4K à 60 i⁠/⁠s</string>
@@ -45,6 +46,7 @@
     <string name="session_quality_reach_both">La TV et ce téléphone permettent jusqu’à %1$dp à %2$d i⁠/⁠s</string>
     <string name="session_quality_reach_offer">%1$dp à %2$d i⁠/⁠s pour l’instant : cette diffusion a commencé dans une autre qualité. Lancez-la en Max pour plus</string>
     <string name="session_quality_reach_top">%1$dp à %2$d i⁠/⁠s, le maximum qu’Allcast envoie</string>
+    <string name="session_quality_reach_photos">%1$s. Photos : jusqu’à %2$dp</string>
     <string name="session_sound_tv">Son sur la TV</string>
     <string name="session_sound_tv_on">Le téléphone reste silencieux</string>
     <string name="session_sound_tv_off">Le son reste sur le téléphone</string>
@@ -85,9 +87,12 @@
     <string name="session_lost_title">Connexion perdue</string>
     <!-- %1$s : le nom court de l’appareil (« TV du salon »). La variante « vowel » sert devant une voyelle (élision). -->
     <!-- %1$s : le nom avec son article, majuscule en tête (« La TV du salon », « L’Apple TV Chambre »). -->
-    <string name="session_lost_body">%1$s ne répond plus. Elle s’est peut-être mise en veille ou a quitté le Wi-Fi.</string>
+    <string name="session_lost_body">%1$s ne répond plus. Vérifiez qu’elle est allumée et sur le même réseau que ce téléphone.</string>
     <!-- Pour un nom qui n’est pas une TV (« Chromecast Bureau ») : le genre n’est pas connu. -->
-    <string name="session_lost_body_device">%1$s ne répond plus. L’appareil s’est peut-être mis en veille ou a quitté le Wi-Fi.</string>
+    <string name="session_lost_body_device">%1$s ne répond plus. Vérifiez que l’appareil est allumé et sur le même réseau que ce téléphone.</string>
+    <!-- C’est le téléphone qui a quitté le Wi-Fi (la box redémarre…) : la diffusion attend son retour. -->
+    <string name="session_lost_body_wifi">Le téléphone n’est plus connecté au Wi-Fi. Dès qu’il s’y reconnecte, la diffusion reprend d’elle-même.</string>
+    <string name="session_lost_waiting_wifi">En attente du Wi-Fi…</string>
     <string name="session_lost_retrying">Reconnexion…</string>
     <string name="session_reconnect">Se reconnecter</string>
     <string name="session_stop_cast">Arrêter la diffusion</string>

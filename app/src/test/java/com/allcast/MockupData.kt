@@ -211,6 +211,9 @@ fun MainViewModel.seedMockupSession(
     reach: com.allcast.model.QualityReach? = null,
     stats: SessionStats = MockupData.stats,
     auto: com.allcast.model.AutoLevel? = null,
+    /** The attempt under way when [status] is Lost, 0 when none is. */
+    retry: Int = 2,
+    awaitsWifi: Boolean = false,
 ) {
     val d = device(id) ?: error("No device $id")
     val now = SystemClock.elapsedRealtime()
@@ -220,7 +223,8 @@ fun MainViewModel.seedMockupSession(
             status = status,
             pausedSince = if (status == SessionStatus.Paused) now else null,
             stats = stats,
-            retry = if (status == SessionStatus.Lost) 2 else 0,
+            retry = if (status == SessionStatus.Lost) retry else 0,
+            awaitsWifi = awaitsWifi,
             pauseReason = pauseReason,
             tvCard = tvCard,
             privateGuard = privateGuard,
@@ -249,6 +253,7 @@ fun MainViewModel.seedMockupMedia(
     page: Page = Page.Gallery,
     /** The attempt under way when [status] is Lost, 0 once they are over. */
     retry: Int = 2,
+    awaitsWifi: Boolean = false,
 ) {
     val d = device(id) ?: error("No device $id")
     val protocol = d.mirrorProtocol!!
@@ -259,7 +264,7 @@ fun MainViewModel.seedMockupMedia(
         ScreenSession(
             id, protocol, ScreenSource.Media, now - elapsedMs,
             status = status, pausedSince = if (status == SessionStatus.Paused) now else null, pauseReason = pauseReason,
-            stats = MockupData.stats, retry = if (status == SessionStatus.Lost) retry else 0, soundOnTv = soundOnTv,
+            stats = MockupData.stats, retry = if (status == SessionStatus.Lost) retry else 0, awaitsWifi = awaitsWifi, soundOnTv = soundOnTv,
             tvCard = true, delayed = d.mirrorChoiceDelayed(),
         ),
         preview,

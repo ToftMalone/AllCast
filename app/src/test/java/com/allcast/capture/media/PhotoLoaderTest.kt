@@ -194,4 +194,29 @@ class PhotoLoaderTest {
         val empty = folder.newFile("empty.jpg")
         assertEquals(MediaFailure.Unreadable, (loader.load(Uri.fromFile(empty), 1920, 1080) as PhotoLoader.Result.Failed).why)
     }
+
+    @Test fun theFrameFollowsThePhotosOwnSizeUpright() {
+        var asked: Pair<Int, Int>? = null
+        // Turned by its EXIF orientation: 600 × 800 as it shows.
+        val r = loader.load(Uri.fromFile(jpeg(800, 600, ExifInterface.ORIENTATION_ROTATE_90))) { w, h ->
+            asked = w to h
+            1280 to 720
+        }
+        assertEquals(600 to 800, asked)
+        r as PhotoLoader.Result.Ok
+        assertEquals(600 to 800, r.width to r.height)
+        assertEquals(1280 to 720, r.frame.width to r.frame.height)
+    }
+
+    @Test fun aPhotoReadInAdvanceIsGivenUpAsSoonAsNobodyWantsIt() {
+        val f = Uri.fromFile(jpeg(800, 600))
+        assertTrue(loader.load(f, { true }) { _, _ -> 1920 to 1080 } is PhotoLoader.Result.Ok)
+        // No room for its frame.
+        assertTrue(loader.load(f, { true }) { _, _ -> null } is PhotoLoader.Result.Failed)
+        // Before it is decoded, and after: another photo was chosen.
+        var framed = false
+        assertTrue(loader.load(f, { false }) { _, _ -> framed = true; 1920 to 1080 } is PhotoLoader.Result.Failed)
+        assertTrue(!framed)
+        assertTrue(loader.load(f, { !framed }) { _, _ -> framed = true; 1920 to 1080 } is PhotoLoader.Result.Failed)
+    }
 }

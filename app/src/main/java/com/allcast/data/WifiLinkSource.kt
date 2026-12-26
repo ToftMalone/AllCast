@@ -18,13 +18,14 @@ fun interface WifiLinkSource {
  * On the phone: the Wi-Fi network that reaches the TV (never a VPN, never mobile data), its WifiInfo as All Radio
  * Tools polls it (getConnectionInfo), or the network's own transportInfo when that one gives placeholders. Only the
  * signal, frequency, link speed and standard are read: no SSID, no BSSID, so no location permission is needed (only
- * ACCESS_WIFI_STATE). Nothing is kept.
+ * ACCESS_WIFI_STATE). Nothing is kept. Null for a TV on the phone's own hotspot: the phone is its access point, and has no
+ * link of its own to tell about there.
  */
 class AndroidWifiLinkSource(context: Context) : WifiLinkSource {
     private val app = context.applicationContext
 
     override fun read(peer: String?): WifiLink? = runCatching {
-        val net = AndroidCastNetwork.find(app, peer) ?: return null
+        val net = AndroidCastNetwork.find(app, peer) as? AndroidCastNetwork ?: return null
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return null
         val caps = cm.getNetworkCapabilities(net.network) ?: return null
         if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null

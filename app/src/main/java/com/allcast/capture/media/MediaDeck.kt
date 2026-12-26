@@ -28,6 +28,8 @@ internal class MediaDeck<P>(private val stage: Stage<P>, private val now: () -> 
         fun showChoosing()
         fun showPhoto(photo: P)
         fun showVideo(info: VideoInfo)
+        /** [photo] will need a new encoder ([showPhoto]): the video's decoder leaves its place among the phone's codecs first. */
+        fun takesEncoder(photo: P): Boolean = false
         /** Starts [player]; its first picture takes the place of what shows, then [videoShown]. */
         fun start(player: VideoPlayer, atMs: Long, playing: Boolean)
         /** Gives up waiting for the first picture of the player started last; false when it already came. */
@@ -131,13 +133,17 @@ internal class MediaDeck<P>(private val stage: Stage<P>, private val now: () -> 
         if (closed || ticket != this.ticket) return
         val item = loading ?: (base as? Base.Photo)?.item ?: return
         if (item.type != MediaType.Photo) return
-        val before = base
+        val before = (base as? Base.Video)?.player
         base = Base.Photo(item, photo)
-        if (!overlay) stage.showPhoto(photo)
+        if (!overlay) {
+            // The video's last picture stays in the relay, so on the TV, meanwhile.
+            if (before != null && stage.takesEncoder(photo)) before.close()
+            stage.showPhoto(photo)
+        }
         if (loading != null) play = false
         loading = null
         // Closed once the photo took its place.
-        (before as? Base.Video)?.player?.close()
+        before?.close()
         publish()
     }
 

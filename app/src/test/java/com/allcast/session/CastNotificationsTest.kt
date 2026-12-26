@@ -38,6 +38,11 @@ class CastNotificationsTest {
         assertEquals("Reconnexion…" to "Connexion à TV du salon perdue", shown(live.copy(status = SessionStatus.Lost, retry = 2)))
         // The attempts are over: « Se reconnecter » is up to the user.
         assertEquals("Diffusion interrompue" to "Connexion à TV du salon perdue", shown(live.copy(status = SessionStatus.Lost, retry = 0)))
+        // The phone itself off the Wi-Fi: the cast resumes by itself.
+        assertEquals(
+            "Diffusion interrompue" to "Reprise au retour du Wi-Fi · TV du salon",
+            shown(live.copy(status = SessionStatus.Lost, awaitsWifi = true)),
+        )
     }
 
     @Test fun photosAndVideosAreSaidWithoutTheirNames() {
@@ -68,6 +73,8 @@ class CastNotificationsTest {
         assertEquals("Appli privée masquée", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = true, privateApp = true))
         assertEquals("En pause · TV du salon", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = true, privateApp = false))
         assertEquals("TV du salon", tileSubtitle(app, TileMode.Casting, "TV du salon", paused = false, privateApp = false))
+        assertEquals("Connexion perdue", tileSubtitle(app, TileMode.Lost, "TV du salon", paused = false, privateApp = false))
+        assertEquals("En attente du Wi-Fi", tileSubtitle(app, TileMode.Lost, "TV du salon", paused = false, privateApp = false, awaitsWifi = true))
     }
 
     /** A channel made in another language (the phone's language changed since) takes the current one's name. */

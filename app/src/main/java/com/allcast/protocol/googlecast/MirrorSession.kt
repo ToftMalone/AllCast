@@ -526,7 +526,7 @@ class MirrorSession(
             val s = DatagramSocket(null as java.net.SocketAddress?)
             try {
                 network?.bind(s)
-                s.bind(if (localAddress != null) InetSocketAddress(localAddress, 0) else InetSocketAddress(0))
+                if (!s.isBound) s.bind(if (localAddress != null) InetSocketAddress(localAddress, 0) else InetSocketAddress(0))
                 runCatching { s.sendBufferSize = sendBufferBytes }
                 runCatching { s.trafficClass = 0x88 } // DSCP AF41, as Open Screen marks Cast Streaming.
                 s.connect(InetSocketAddress(host, port))

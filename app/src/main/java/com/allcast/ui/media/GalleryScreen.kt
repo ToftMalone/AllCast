@@ -76,6 +76,7 @@ import com.allcast.MainViewModel
 import com.allcast.Page
 import com.allcast.R
 import com.allcast.data.MediaRepository
+import com.allcast.model.HelpTopic
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
 import com.allcast.model.MediaType
@@ -89,6 +90,7 @@ import com.allcast.ui.components.SectionHeader
 import com.allcast.ui.components.SmallTextButton
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
+import com.allcast.ui.help.HelpLink
 import com.allcast.ui.onboarding.openAppSettings
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.ProvideAccent
@@ -171,12 +173,13 @@ private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
                 AccessStep.Refused -> StateBox { AccessState(true, access.ask) }
                 AccessStep.Open -> when {
                     !gallery.loaded -> StateBox { CircularSpinner(32.dp, AllcastTheme.accent.accent) }
-                    gallery.items.isEmpty() -> NothingToShow(accessLimit(gallery), access.ask)
+                    gallery.items.isEmpty() -> NothingToShow(accessLimit(gallery), access.ask, vm::openHelp)
                     else -> MediaGrid(
                         gallery.items, accessLimit(gallery), media, asked, delayed, lost, session.status == SessionStatus.Paused, follow,
                         // Android's settings when it no longer asks; else its dialog, which offers to pick more.
                         onAccess = access.ask,
                         onShow = { haptics.confirm(); vm.showMedia(it) },
+                        onHelp = vm::openHelp,
                     )
                 }
             }
@@ -280,12 +283,17 @@ private fun AccessState(refused: Boolean, onAsk: () -> Unit) {
 
 /** Nothing to choose from: the centred state, under what Allcast may not see when Android limits it. */
 @Composable
-private fun NothingToShow(limit: AccessLimit?, onAccess: () -> Unit) {
+private fun NothingToShow(limit: AccessLimit?, onAccess: () -> Unit, onHelp: (HelpTopic) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         // Where the grid has it.
         if (limit != null) Box(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp)) { AccessLine(limit, onAccess) }
         Box(Modifier.weight(1f)) {
-            StateBox { EmptyState(Sym.PhotoLibrary, S(R.string.media_empty_title), S(R.string.media_only_phone)) }
+            StateBox {
+                EmptyState(
+                    Sym.PhotoLibrary, S(R.string.media_empty_title), S(R.string.media_only_phone),
+                    secondary = { MediaHelpLink(onHelp) },
+                )
+            }
         }
     }
 }
@@ -293,7 +301,7 @@ private fun NothingToShow(limit: AccessLimit?, onAccess: () -> Unit) {
 /** A move of « Précédent » or « Suivant » to [item]: each one is new, even to the same item. */
 private class Follow(val item: MediaItem)
 
-/** The gallery: a header per section, then three square tiles a row, and which photos it can show at the end. */
+/** The gallery: a header per section, then three square tiles a row, and at the end which photos it can show, with Help's link. */
 @Composable
 private fun MediaGrid(
     items: List<MediaItem>,
@@ -306,6 +314,7 @@ private fun MediaGrid(
     follow: Follow?,
     onAccess: () -> Unit,
     onShow: (MediaItem) -> Unit,
+    onHelp: (HelpTopic) -> Unit,
 ) {
     val words = rememberMediaWords()
     val entries = remember(items, limit) { galleryEntries(items, limit) }
@@ -349,11 +358,13 @@ private fun MediaGrid(
                         trailing = { Text(P(R.plurals.media_count_items, e.count, e.count), style = Txt.caption, color = cs.onSurfaceVariant, maxLines = 1) },
                     )
                     is GalleryEntry.Tile -> MediaTile(e.item, words, media.stateOf(e.item, delayed, lost, paused), enabled = !lost) { onShow(e.item) }
-                    GalleryEntry.OnlyPhone -> Text(
-                        S(R.string.media_only_phone),
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                        style = Txt.supporting, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-                    )
+                    GalleryEntry.OnlyPhone -> Column(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(S(R.string.media_only_phone), style = Txt.supporting, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+                        MediaHelpLink(onHelp)
+                    }
                 }
             }
         }
@@ -373,6 +384,11 @@ private val GalleryEntry.key: String
         is GalleryEntry.Tile -> "${item.type}:${item.id}"
         GalleryEntry.OnlyPhone -> "end"
     }
+
+/** « Comment ça marche »: Help's topic on photos and videos. */
+@Composable
+private fun MediaHelpLink(onHelp: (HelpTopic) -> Unit) =
+    HelpLink(S(R.string.help_link_media), HelpTopic.Media, onHelp, color = AllcastTheme.accent.accent)
 
 /** What Allcast may not see here, and the way to show it more. */
 @Composable

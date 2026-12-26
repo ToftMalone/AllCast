@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
  * The « Allcast » Quick Settings tile (design/spec/04 §5.3), after [TileMode]:
  * - connecting: active, « Connexion… »; a tap cancels;
  * - live: active with the TV's name; paused: « En pause · <TV> »; a tap stops the cast;
- * - the TV lost: active, « Connexion perdue »; a tap reconnects;
+ * - the TV lost: active, « Connexion perdue » (« En attente du Wi-Fi » while the cast waits for it); a tap reconnects;
  * - otherwise inactive; a tap opens Allcast on its home screen.
  * Allcast remembers no TV, so there is no « last TV » to resume. A long press opens Allcast (QS_TILE_PREFERENCES on
  * MainActivity).
@@ -48,6 +48,7 @@ class CastTileService : TileService() {
                 TileView(
                     TileMode.of(c, s), s?.deviceId ?: c?.deviceId, paused, paused && s.pauseReason == PauseReason.Private,
                     retrying = s?.status == SessionStatus.Lost && s.retry > 0,
+                    awaitsWifi = s?.status == SessionStatus.Lost && s.awaitsWifi,
                 )
             }
                 .distinctUntilChanged()
@@ -67,6 +68,7 @@ class CastTileService : TileService() {
         val paused: Boolean = false,
         val privateApp: Boolean = false,
         val retrying: Boolean = false,
+        val awaitsWifi: Boolean = false,
     )
 
     private fun deviceName(id: String): String? =
@@ -76,7 +78,7 @@ class CastTileService : TileService() {
         val tile = qsTile ?: return
         tile.label = getString(R.string.app_title)
         tile.state = if (view.mode == TileMode.Idle) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
-        tile.subtitle = tileSubtitle(this, view.mode, view.deviceId?.let(::deviceName)?.let(::shortName), view.paused, view.privateApp, view.retrying)
+        tile.subtitle = tileSubtitle(this, view.mode, view.deviceId?.let(::deviceName)?.let(::shortName), view.paused, view.privateApp, view.retrying, view.awaitsWifi)
         tile.icon = Icon.createWithResource(this, if (view.mode == TileMode.Casting) R.drawable.ic_tile_cast_connected else R.drawable.ic_stat_cast)
         tile.updateTile()
     }
@@ -111,7 +113,8 @@ class CastTileService : TileService() {
 /**
  * The tile's subtitle: the TV's [name] while casting, « Paused · <TV> » while paused, « Private app hidden » while a
  * private app is in front ([privateApp]; the tile shows on the lock screen and never names the app); « Reconnecting… »
- * while Allcast tries again on its own after a loss ([retrying]), as the notification and the session page say.
+ * while Allcast tries again on its own after a loss ([retrying]), « Waiting for Wi-Fi » while it waits for the phone's
+ * Wi-Fi to do so ([awaitsWifi]), as the notification and the session page say.
  */
 internal fun tileSubtitle(
     context: Context,
@@ -120,6 +123,7 @@ internal fun tileSubtitle(
     paused: Boolean,
     privateApp: Boolean,
     retrying: Boolean = false,
+    awaitsWifi: Boolean = false,
 ): String? = when (mode) {
     TileMode.Idle -> null
     TileMode.Connecting -> context.getString(R.string.cast_notif_connecting)
@@ -129,7 +133,13 @@ internal fun tileSubtitle(
         name != null -> context.getString(R.string.cast_tile_paused_on, name)
         else -> context.getString(R.string.cast_tile_paused)
     }
-    TileMode.Lost -> context.getString(if (retrying) R.string.cast_notif_title_reconnecting else R.string.cast_tile_lost)
+    TileMode.Lost -> context.getString(
+        when {
+            retrying -> R.string.cast_notif_title_reconnecting
+            awaitsWifi -> R.string.cast_tile_lost_wifi
+            else -> R.string.cast_tile_lost
+        },
+    )
 }
 
 /** What the tile shows and what a tap does, from the core's connection and session. */

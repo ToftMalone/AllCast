@@ -58,12 +58,18 @@ class HelpStringsTest {
         fun all(folder: String) = res.resolve(folder).listFiles { f -> f.name.startsWith("strings") }!!
             .fold(emptyMap<String, String>()) { acc, f -> acc + strings(f) }
         val quotes = mapOf(
+            "help_media_title" to listOf("castflow_source_media"),
+            "help_media_1" to listOf("castflow_source_media", "castflow_media_start"),
+            "help_media_2" to listOf("a11y_previous", "a11y_next"),
+            "help_media_3" to listOf("settings_quality_smooth", "settings_resolution"),
+            "help_media_5" to listOf("media_access_partial_change"),
             "help_locked_1" to listOf("castflow_source_media"),
             "help_single_app_2" to listOf("castflow_source_app", "castflow_source_media", "tvcard_paused_title"),
             "help_locked_2_new" to listOf("settings_awake"),
             "help_slow_1" to listOf("settings_quality_smooth", "settings_quality_high", "settings_quality_max", "settings_quality_auto", "castflow_source_media"),
             "help_no_sound_1" to listOf("settings_sound"),
             "help_lost_1" to listOf("session_reconnect"),
+            "help_lost_wifi" to listOf("session_reconnect"),
             "help_private_apps_1" to listOf("cast_private_hidden"),
             "help_locked_2_old" to listOf("tvcard_paused_title"),
             "help_delay_title" to listOf("castflow_chip_delayed"),
@@ -128,6 +134,13 @@ class HelpStringsTest {
     @Test fun noTwoTvsLeft() {
         en.forEach { (name, text) -> assertFalse("$name still speaks of two TVs", "two TVs" in text) }
         fr.forEach { (name, text) -> assertFalse("fr:$name still speaks of two TVs", "deux TV" in text) }
+    }
+
+    /** The first topic of « Pendant la diffusion », and short: 3 to 5 paragraphs. */
+    @Test fun photosAndVideosComeFirstWhileCasting() {
+        val casting = helpSections(35, false).first { it.title == R.string.help_section_casting }
+        assertEquals(HelpTopic.Media, casting.entries.first().topic)
+        assertTrue(casting.entries.first().paragraphs.size in 3..5)
     }
 
     /** Google Cast's delay as measured on a Freebox Player Pop (about 100 ms at 1080p60), not a second. */

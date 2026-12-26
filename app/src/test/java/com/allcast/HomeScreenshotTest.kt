@@ -75,6 +75,14 @@ class HomeScreenshotTest {
     @Test fun checkFine() = compose.shot("Etat-aucun-appareil-wifi-ok") { it.seedDevices(emptyList(), looksFine) }
     @Test fun checkFineDark() = compose.shot("Etat-aucun-appareil-wifi-ok-sombre", dark = true) { it.seedDevices(emptyList(), looksFine) }
 
+    // No mockup: nothing found on the phone's own hotspot, before and after the network check.
+    private val shared = nothingFound.copy(ssid = null, wifiOn = false, wifiConnected = false, hotspot = true)
+    @Test fun noDeviceOnHotspot() = compose.shot("Etat-aucun-appareil-partage") { it.seedDevices(emptyList(), shared) }
+    @Test fun checkHotspotSilentDark() = compose.shot("Etat-aucun-appareil-partage-sombre", dark = true) {
+        it.seedDevices(emptyList(), shared.copy(vpn = true, multicast = MulticastCheck.Silent))
+    }
+    @Test fun searchOnHotspot() = compose.shot("Accueil-partage") { it.seedDevices(it.devices.value, shared.copy(live = true)) }
+
     @Test fun wifiOff() = compose.shot("Etat-wifi") { it.seedDevices(emptyList(), nothingFound.copy(wifiOn = false)) }
     @Test fun wifiOffDark() = compose.shot("Etat-wifi-sombre", dark = true) { it.seedDevices(emptyList(), nothingFound.copy(wifiOn = false)) }
 }

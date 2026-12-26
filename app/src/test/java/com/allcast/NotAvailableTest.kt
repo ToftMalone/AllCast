@@ -70,7 +70,7 @@ class NotAvailableTest {
 
     @Test fun screenTabMirroring() {
         val vm = start(NavState(selected = "tv-salon", page = Page.Device("tv-salon")))
-        tapSays(vm, "Dupliquer l’écran", "Aucun protocole de cet appareil ne peut recevoir l’écran", Page.Device("tv-salon"))
+        tapSays(vm, "Dupliquer l’écran", "Cet appareil ne peut pas recevoir l’image du téléphone. Choisissez-en un autre.", Page.Device("tv-salon"))
         assertNull(vm.session.value)
     }
 
@@ -79,7 +79,7 @@ class NotAvailableTest {
         val vm = start(NavState(selected = "tv-salon", page = Page.Pin("tv-salon")))
         for (digit in listOf("1", "2", "3", "4")) { compose.onNodeWithText(digit).performClick(); advance(100) }
         advance(600)
-        compose.onNodeWithText("La TV n’attend plus de code\u00a0: la connexion s’est arrêtée").assertExists()
+        compose.onNodeWithText("La TV n’attend plus de code. Relancez la diffusion pour en obtenir un nouveau.").assertExists()
         assertEquals(Page.Pin("tv-salon"), vm.nav.value.page)
     }
 

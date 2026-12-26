@@ -46,6 +46,6 @@
 
     <!-- Why « Mirror the screen » or a typed code went nowhere, in a snackbar. -->
     <string name="mirror_device_gone">This device is no longer on the network</string>
-    <string name="mirror_not_receivable">None of this device’s protocols can receive the screen</string>
-    <string name="pin_not_awaited">The TV no longer waits for a code: the connection has stopped</string>
+    <string name="mirror_not_receivable">This device cannot receive the phone’s picture. Choose another one.</string>
+    <string name="pin_not_awaited">The TV no longer waits for a code. Start the cast again to get a new one.</string>
 </resources>

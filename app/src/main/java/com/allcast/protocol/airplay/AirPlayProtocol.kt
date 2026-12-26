@@ -75,7 +75,7 @@ class AirPlayProtocol(
             } catch (e: LiveScreenRefused) {
                 // Remembered only when refused outright; a busy TV (453, 503) gets the live screen again next time.
                 if (e.remember) LiveScreenMemory.refuse(target.memoryKey, e.error.detail ?: e.error.toString())
-                if (!hlsAfterLive) return CastResult.Err(CastError.NotSupported("AirPlay live screen: ${e.error.detail ?: e.error}"))
+                if (!hlsAfterLive) return CastResult.Err(CastError.NotSupported("AirPlay live screen: ${e.error.detail ?: e.error}", e.error.why))
                 open(mirror = false, found = onFound)
             }
         } catch (e: AirPlayFailure) {

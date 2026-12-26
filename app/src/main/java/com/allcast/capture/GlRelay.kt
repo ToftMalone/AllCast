@@ -50,8 +50,8 @@ import java.util.concurrent.TimeUnit
  * as a key frame, and [steadyOutput] goes on drawing it (for the screen, on AirPlay's delayed stream only).
  *
  * For the photos and videos chosen in Allcast (capture/media/MediaCapture.kt), whose photos are cards and whose videos
- * come through [inputSurface]: [nextInput] (the first picture of a video takes the place of what is shown) and
- * [guardStamps]. ScreenCapture uses neither.
+ * come through [inputSurface]: [nextInput] (the first picture of a video takes the place of what is shown),
+ * [guardStamps] and [averageShrink]. ScreenCapture uses none of them.
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -63,7 +63,10 @@ class GlRelay private constructor(
     private lateinit var eglConfig: EGLConfig
     private var encoderSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
-    private var program = 0
+    /** Draws the input's picture as it is; [averaging] has those that read several places of it for each pixel ([VideoShrink]). */
+    private lateinit var plain: InputProgram
+    private val averaging = arrayOfNulls<InputProgram>(VideoShrink.MOST + 1)
+    private val footprint = FloatArray(4)
     private var texture = 0
     // The card: a GL_TEXTURE_2D drawn by its own program.
     private var cardProgram = 0
@@ -99,10 +102,6 @@ class GlRelay private constructor(
     private var cropStart = 0L
     private val cropTex = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val cropCoords = FloatArray(8)
-    // The program's attribute and uniform locations, looked up once.
-    private var aPos = 0
-    private var aTex = 0
-    private var uTex = 0
     private var frames = 0L
     /** At the encoder's rate at most: which frame is drawn, and when ([setOutput] sets its rate). */
     private val pacer = FramePacer()
@@ -213,6 +212,13 @@ class GlRelay private constructor(
     /** The input's pictures come from a decoder that may not keep the times it is given: one more than half a second off is stamped now. */
     @Volatile var guardStamps = false
 
+    /**
+     * The input's picture may be far larger than drawn (a 4K video): each pixel is then the mean of all it covers, not of
+     * the few source pixels at its middle ([VideoShrink]). The readback too: the session page's preview is 16 times smaller
+     * than such a video, and costs nothing at its size. False for the screen, drawn as it is.
+     */
+    @Volatile var averageShrink = false
+
     private val outputTick = object : Runnable {
         override fun run() {
             if (closed || !steadyOutput) return
@@ -264,6 +270,16 @@ class GlRelay private constructor(
     /** A readback: RGBA bytes, width, height, time (ms). Called on the GL thread. */
     var onReadback: ((ByteArray, Int, Int, Long) -> Unit)? = null
 
+    /** A program that draws the input's picture, with its attribute and uniform locations, looked up once. */
+    private class InputProgram(val id: Int) {
+        val aPos = GLES20.glGetAttribLocation(id, "aPos")
+        val aTex = GLES20.glGetAttribLocation(id, "aTex")
+        val uTex = GLES20.glGetUniformLocation(id, "uTex")
+        /** What a drawn pixel covers ([VideoShrink.footprint]); not in the plain one. */
+        val uAcross = GLES20.glGetUniformLocation(id, "uAcross")
+        val uUp = GLES20.glGetUniformLocation(id, "uUp")
+    }
+
     private fun setup(screenWidth: Int, screenHeight: Int) {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         val version = IntArray(2)
@@ -283,10 +299,7 @@ class GlRelay private constructor(
         check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext" }
         pbuffer = EGL14.eglCreatePbufferSurface(display, eglConfig, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         check(EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) { "eglMakeCurrent" }
-        program = buildProgram(VERTEX, FRAGMENT)
-        aPos = GLES20.glGetAttribLocation(program, "aPos")
-        aTex = GLES20.glGetAttribLocation(program, "aTex")
-        uTex = GLES20.glGetUniformLocation(program, "uTex")
+        plain = InputProgram(buildProgram(VERTEX, FRAGMENT))
         cardProgram = buildProgram(VERTEX_2D, FRAGMENT_2D)
         cAPos = GLES20.glGetAttribLocation(cardProgram, "aPos")
         cATex = GLES20.glGetAttribLocation(cardProgram, "aTex")
@@ -335,9 +348,11 @@ class GlRelay private constructor(
 
     /**
      * Draws into [surface] (the encoder's input) from now on, as a [width] × [height] frame with the picture at [rect],
-     * at most [fps] frames a second (the encoder's rate, a hot phone's lower one included).
+     * at most [fps] frames a second (the encoder's rate, a hot phone's lower one included). [redraws]: a card that shows
+     * is drawn into it at once; false when the caller draws another picture next (a photo's own encoder must not start
+     * with the photo before it).
      */
-    fun setOutput(surface: Surface, width: Int, height: Int, rect: ContentRect, fps: Int) = runOnGl {
+    fun setOutput(surface: Surface, width: Int, height: Int, rect: ContentRect, fps: Int, redraws: Boolean = true) = runOnGl {
         if (encoderSurface != EGL14.EGL_NO_SURFACE) {
             EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
             EGL14.eglDestroySurface(display, encoderSurface)
@@ -348,7 +363,7 @@ class GlRelay private constructor(
         content = rect
         pacer.intervalNs = 1_000_000_000L / fps.coerceIn(1, 240)
         // A new encoder while the card shows: it gets the card at once (ScreenCapture then gives it at the new size).
-        if (cardOn) runCatching { drawCard(System.nanoTime(), key = true) }.onFailure { Log.w(TAG, "card on new output", it) }
+        if (redraws && cardOn) runCatching { drawCard(System.nanoTime(), key = true) }.onFailure { Log.w(TAG, "card on new output", it) }
     }
 
     /**
@@ -647,7 +662,7 @@ class GlRelay private constructor(
         cropTex.clear()
         cropTex.put(CropMath.texCoords(src, cropCoords))
         cropTex.position(0)
-        draw(flip = false, texCoords = cropTex)
+        draw(flip = false, src, dst.width, dst.height, cropTex)
         // Redraws between the screen's frames: the times only go forward.
         val pts = pacer.drawn(ts)
         if (key) keyFrameRequester?.invoke()
@@ -708,7 +723,7 @@ class GlRelay private constructor(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, readFbo)
         GLES20.glViewport(0, 0, readW, readH)
         // Flipped, so that the rows read come top first (as a Bitmap wants them).
-        draw(flip = true)
+        draw(flip = true, NormRect.FULL, readW, readH, TEX)
         buf.clear()
         GLES20.glReadPixels(0, 0, readW, readH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
@@ -720,17 +735,35 @@ class GlRelay private constructor(
         onReadback?.invoke(bytes, readW, readH, now)
     }
 
-    private fun draw(flip: Boolean, texCoords: FloatBuffer = TEX) {
-        GLES20.glUseProgram(program)
-        GLES20.glEnableVertexAttribArray(aPos)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, if (flip) QUAD_FLIPPED else QUAD)
-        GLES20.glEnableVertexAttribArray(aTex)
-        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, texCoords)
-        GLES20.glUniformMatrix4fv(uTex, 1, false, matrix, 0)
+    /** Draws the part [src] of the input's picture, of texture coordinates [texCoords], in the [width] × [height] viewport. */
+    private fun draw(flip: Boolean, src: NormRect, width: Int, height: Int, texCoords: FloatBuffer) {
+        val places = if (averageShrink) VideoShrink.places(src.width * screenWidth, src.height * screenHeight, width, height) else 1
+        val p = if (places == 1) plain else averagingProgram(places)
+        GLES20.glUseProgram(p.id)
+        GLES20.glEnableVertexAttribArray(p.aPos)
+        GLES20.glVertexAttribPointer(p.aPos, 2, GLES20.GL_FLOAT, false, 0, if (flip) QUAD_FLIPPED else QUAD)
+        GLES20.glEnableVertexAttribArray(p.aTex)
+        GLES20.glVertexAttribPointer(p.aTex, 2, GLES20.GL_FLOAT, false, 0, texCoords)
+        GLES20.glUniformMatrix4fv(p.uTex, 1, false, matrix, 0)
+        if (p !== plain) {
+            VideoShrink.footprint(matrix, src, width, height, footprint)
+            GLES20.glUniform2f(p.uAcross, footprint[0], footprint[1])
+            GLES20.glUniform2f(p.uUp, footprint[2], footprint[3])
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
+
+    /** The program that reads [n] × [n] places, made the first time it is needed; the plain one when this phone's GL refuses it. */
+    private fun averagingProgram(n: Int): InputProgram = averaging[n] ?: run {
+        try {
+            InputProgram(buildProgram(VERTEX, VideoShrink.fragment(n)))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "the picture is shrunk without averaging", e)
+            plain
+        }
+    }.also { averaging[n] = it }
 
     private fun buildProgram(vertex: String, fragment: String): Int {
         fun shader(type: Int, src: String) = GLES20.glCreateShader(type).also {

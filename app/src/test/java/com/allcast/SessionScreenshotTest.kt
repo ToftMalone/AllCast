@@ -1,6 +1,7 @@
 package com.allcast
 
 import android.graphics.Bitmap
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.capture.TvCardArt
@@ -52,6 +53,8 @@ class SessionScreenshotTest {
         reach: QualityReach? = null,
         stats: SessionStats = MockupData.stats,
         auto: AutoLevel? = null,
+        retry: Int = 2,
+        awaitsWifi: Boolean = false,
     ) =
         compose.shot(name, dark = dark, advanceMs = ADVANCE) { vm ->
             // The store outlives a test in the same JVM: the quality is set every time.
@@ -61,6 +64,7 @@ class SessionScreenshotTest {
                 "tv-salon", elapsedMs = shown - ADVANCE - FIRST_FRAME + 500, status = status,
                 pauseReason = reason, tvCard = tvCard, privateGuard = guard, privateApp = app,
                 preview = preview?.invoke() ?: MockupData.screenPicture, reach = reach, stats = stats, auto = auto,
+                retry = retry, awaitsWifi = awaitsWifi,
             )
         }
 
@@ -104,6 +108,21 @@ class SessionScreenshotTest {
     @Config(qualifiers = "fr-w390dp-h1200dp-xhdpi")
     fun sessionAutoFixed() = session("Session-auto-fixe", dark = false, auto = AutoLevel(1080, 30, 1080, 30, adaptive = false))
 
+    /** A cast of photos and videos to a 4K TV: what a video gets, and how far a photo goes beyond it. */
+    @Test
+    @Config(qualifiers = "fr-w390dp-h1200dp-xhdpi")
+    fun sessionAutoPhotos() {
+        session("Session-auto-photos", dark = false, auto = AutoLevel(1080, 30, 1080, 30, adaptive = false, photoLines = 2160))
+        compose.onNodeWithText("Vidéos jusqu’à 1080p à 30\u00a0i\u2060/\u2060s, photos jusqu’à 2160p").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-w390dp-h1200dp-xhdpi")
+    fun sessionMaxPhotosEnglish() {
+        session("Session-max-photos-en", dark = false, quality = Quality.Max, reach = QualityReach(1080, 60, ReachLimit.Tv, photoLines = 2160))
+        compose.onNodeWithText(". Photos: up to 2160p", substring = true).assertExists()
+    }
+
     @Test @Config(qualifiers = "+h1216dp")
     fun sessionInfos() = session("Session-infos", dark = false, expanded = true)
     @Test @Config(qualifiers = "+h1216dp")
@@ -143,6 +162,12 @@ class SessionScreenshotTest {
 
     @Test fun lost() = session("Etat-connexion-perdue", dark = false, status = SessionStatus.Lost)
     @Test fun lostDark() = session("Etat-connexion-perdue-sombre", dark = true, status = SessionStatus.Lost)
+
+    // Not in the mockups: the phone itself lost the Wi-Fi, the cast resumes by itself once it is back.
+    @Test fun lostWifi() = session("Session-perdue-wifi", dark = false, status = SessionStatus.Lost, retry = 0, awaitsWifi = true)
+    @Test fun lostWifiDark() = session("Session-perdue-wifi-sombre", dark = true, status = SessionStatus.Lost, retry = 0, awaitsWifi = true)
+    @Test @Config(qualifiers = "en-w390dp-h844dp-xhdpi")
+    fun lostWifiEnglish() = session("Session-perdue-wifi-en", dark = false, status = SessionStatus.Lost, retry = 0, awaitsWifi = true)
 
     @Test fun protectedContent() = session("Etat-contenu-protege", dark = false, status = SessionStatus.Protected, shown = 192_000)
     @Test fun protectedContentDark() = session("Etat-contenu-protege-sombre", dark = true, status = SessionStatus.Protected, shown = 192_000)

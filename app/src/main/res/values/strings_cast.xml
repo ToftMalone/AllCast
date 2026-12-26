@@ -2,27 +2,33 @@
 <!-- The casting core (cast/CastController.kt): what the snackbar and the notification say about a connection. -->
 <resources>
     <string name="cast_pin_wrong">Wrong code. Type the code shown on the TV again.</string>
-    <string name="cast_sound_needs_permission">Without the audio recording permission, the sound stays on the phone</string>
-    <string name="cast_capture_stopped">The screen cast stopped</string>
-    <string name="cast_media_stopped">The photo and video cast stopped</string>
-    <string name="cast_ended_by_tv">The TV stopped the cast</string>
-    <string name="cast_error_unreachable">The TV does not answer</string>
-    <string name="cast_error_refused">The TV refused the connection</string>
-    <string name="cast_error_pairing">Pairing with the TV failed</string>
-    <string name="cast_error_not_supported">The TV cannot do this</string>
-    <string name="cast_error_stream">The TV does not accept this stream</string>
-    <string name="cast_error_lost">Connection to the TV lost</string>
-    <string name="cast_error_local_network">Allcast needs access to the local network</string>
-    <string name="cast_error_no_wifi">Connect the phone to Wi-Fi</string>
-    <string name="cast_error_capture">The screen capture could not start</string>
-    <string name="cast_error_media">The photo and video cast could not start</string>
-    <string name="cast_error_failed">The cast did not work</string>
+    <string name="cast_sound_needs_permission">The sound stays on the phone. To send it to the TV, allow the “microphone” for Allcast in Android’s settings.</string>
+    <string name="cast_capture_stopped">The screen cast stopped. To resume it, pick the TV again.</string>
+    <string name="cast_media_stopped">The photo and video cast stopped. To resume it, pick the TV again.</string>
+    <string name="cast_ended_by_tv">The TV stopped the cast. To resume it, pick the TV again.</string>
+    <string name="cast_error_unreachable">The TV does not answer. Check that it is on and on the same network as this phone, then try again.</string>
+    <string name="cast_error_refused">The TV refused the connection. Try again, and accept the request if the TV shows one.</string>
+    <string name="cast_error_unanswered">The TV asked for your consent and got no answer. Try again, then accept the request on its screen.</string>
+    <string name="cast_error_busy">The TV seems busy with another device. Stop the other cast or wait a moment, then try again.</string>
+    <string name="cast_error_pairing">The TV did not accept this phone. Check its AirPlay settings, then try again.</string>
+    <string name="cast_error_wrong_codes">Too many wrong codes. Try again, then type the new code shown on the TV.</string>
+    <string name="cast_error_too_many_tries">The TV refuses new attempts for now. Wait a few minutes, then try again.</string>
+    <string name="cast_error_not_supported">The TV did not take the picture. Restart the TV and Allcast, then try again.</string>
+    <string name="cast_error_stream">The TV cannot play the picture. Choose the “Smooth” quality in Settings, then try again.</string>
+    <string name="cast_error_lost">The connection to the TV dropped. Check that the TV is still on, then try again.</string>
+    <string name="cast_error_local_network">Android blocks the local network. Allow Allcast in its settings; if a VPN is on, turn it off.</string>
+    <string name="cast_error_no_wifi">The phone is not connected to any Wi-Fi. Connect it to the TV’s network, then try again.</string>
+    <string name="cast_error_capture">The screen capture did not start. Try again; if it still fails, restart the phone.</string>
+    <string name="cast_error_media">The cast did not start. Try again; if it still fails, restart the phone.</string>
+    <string name="cast_error_failed">The cast did not start. Try again; if it still fails, restart the TV.</string>
     <string name="cast_error_receiver_changed">Another device answered in the TV’s place. Start a new cast if this is your TV.</string>
-    <string name="cast_error_not_authentic">This device could not prove it is a genuine Google Cast device. Nothing was sent to it.</string>
-    <string name="cast_error_not_on_lan">The TV’s address is not on the local network</string>
+    <string name="cast_error_not_authentic">This device did not prove that it is a genuine Google Cast device: nothing was sent to it. Choose another one.</string>
+    <string name="cast_error_not_on_lan">The TV is not on the same network as this phone. Connect both to the same Wi-Fi, then try again.</string>
     <!-- Notification texts (with settings_notif_* in strings_settings.xml). -->
     <string name="cast_notif_connecting">Connecting…</string>
     <string name="cast_notif_lost">Connection to %1$s lost</string>
+    <!-- The phone itself is off the Wi-Fi: the cast waits for it. The TV’s name last, the first thing a narrow line cuts. -->
+    <string name="cast_notif_lost_wifi">Resumes once the Wi-Fi is back · %1$s</string>
     <!-- The live notification: the running time is the notification's own chronometer. -->
     <string name="cast_notif_on">On %1$s</string>
     <string name="cast_notif_paused_call">On %1$s · During the call</string>
@@ -38,9 +44,10 @@
     <string name="cast_notif_title_lost">Casting interrupted</string>
     <string name="cast_notif_reconnect">Reconnect</string>
     <!-- The capture stopped because the phone locked (Android 15 QPR1 and later stop screen capture then). -->
-    <string name="cast_stopped_locked">The cast stopped: the phone locked</string>
+    <string name="cast_stopped_locked">The phone locked, so the cast stopped. To resume it, pick the TV again.</string>
     <!-- The Quick Settings tile's subtitle. -->
     <string name="cast_tile_lost">Connection lost</string>
+    <string name="cast_tile_lost_wifi">Waiting for Wi-Fi</string>
     <string name="cast_tile_paused">Paused</string>
     <string name="cast_tile_paused_on">Paused · %1$s</string>
     <string name="tvcard_paused_title">Paused</string>

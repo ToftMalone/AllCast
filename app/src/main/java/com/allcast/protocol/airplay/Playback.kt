@@ -157,7 +157,7 @@ object AirPlayErrors {
         404, 405, 501 -> CastError.NotSupported("$what: $status")
         415 -> CastError.StreamNotSupported("$what: $status")
         // 453 "Not Enough Bandwidth": the receiver is busy with another sender; 503 likewise.
-        453, 503 -> CastError.Refused("$what: $status")
+        453, 503 -> CastError.Refused("$what: $status", CastError.Why.Busy)
         408, 504 -> CastError.Timeout("$what: $status")
         else -> CastError.Failed("$what: $status")
     }
@@ -172,7 +172,14 @@ object AirPlayErrors {
 
     fun forPairing(e: PairingException): CastError = when (e) {
         is PairingException.WrongPin -> CastError.PairingFailed("wrong PIN")
-        is PairingException.Refused -> CastError.PairingFailed("refused ${e.code}")
+        is PairingException.Refused -> CastError.PairingFailed(
+            "refused ${e.code}",
+            when (e.code) {
+                Tlv8.ERROR_BACK_OFF, Tlv8.ERROR_MAX_TRIES -> CastError.Why.TooManyTries
+                Tlv8.ERROR_BUSY -> CastError.Why.Busy
+                else -> null
+            },
+        )
         is PairingException.NotPaired -> CastError.PairingFailed(e.message)
         is PairingException.IdentityChanged -> CastError.ReceiverChanged(e.message)
         is PairingException.Protocol -> CastError.PairingFailed(e.message)

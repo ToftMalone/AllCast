@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Waits for the encoder's first format of [generation] (and the audio one when [wantAudio]), or for the capture to
+ * Waits for the encoder's first format of [generation], or of a newer encoder that took its place meanwhile (and the audio one when [wantAudio]), or for the capture to
  * end: a capture that ends while it waits (encoder failure, projection stopped, closed) answers at once with its
  * error, never with a wait that no one ends. Runs on the caller's dispatcher, never on the capture's thread (which
  * quits on close, dropping any pending timeout).
@@ -23,7 +23,7 @@ internal suspend fun awaitStreamFormat(
     timeoutMs: Long,
 ): CastResult<StreamFormat> {
     val first = withTimeoutOrNull(timeoutMs) {
-        combine(video, ended) { v, e -> v to e }.first { (v, e) -> e != null || (v != null && v.generation == generation) }
+        combine(video, ended) { v, e -> v to e }.first { (v, e) -> e != null || (v != null && v.generation >= generation) }
     } ?: return CastResult.Err(ended.value ?: CastError.CaptureFailed("no video format"))
     first.second?.let { return CastResult.Err(it) }
     val format = first.first!!

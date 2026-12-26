@@ -40,6 +40,9 @@ class MediaDeckTest {
         var load: Pair<Int, MediaItem>? = null
         /** The first picture of the player started last came before it could be given up. */
         var firstCame = false
+        /** The next photo needs a new encoder. */
+        var newEncoder = false
+        override fun takesEncoder(photo: String) = newEncoder
         override fun load(ticket: Int, item: MediaItem) { load = ticket to item }
         override fun showChoosing() { trace += "choosing" }
         override fun showPhoto(photo: String) { trace += "photo $photo" }
@@ -338,5 +341,21 @@ class MediaDeckTest {
         assertEquals(12_000L, p.position(60_000))
         assertEquals(10_000L, p.copy(playing = false).position(60_000))
         assertEquals(65_000L, p.copy(durationMs = 0).position(60_000))
+    }
+
+    @Test fun theDecoderLeavesItsPlaceToAPhotosNewEncoder() {
+        // The same encoder: the video stops once the photo took its place.
+        video(v1, "V")
+        assertEquals(listOf("photo A", "V close"), traced { photo(p1, "A") })
+        // Another one: a decoder and two encoders may be one codec too many.
+        video(v2, "W")
+        stage.newEncoder = true
+        assertEquals(listOf("W close", "photo B"), traced { photo(p2, "B") })
+        assertEquals(MediaOnTv(p2), state)
+        // Under a card nothing is drawn yet: no encoder either.
+        video(v1, "X")
+        deck.setOverlay(true)
+        assertEquals(listOf("X close"), traced { photo(p1, "A") })
+        assertEquals(listOf("photo A"), traced { deck.setOverlay(false) })
     }
 }

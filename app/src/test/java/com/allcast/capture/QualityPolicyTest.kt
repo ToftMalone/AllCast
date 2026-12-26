@@ -2,6 +2,7 @@ package com.allcast.capture
 
 import android.media.MediaCodecInfo.CodecProfileLevel
 import com.allcast.cast.Canvas
+import com.allcast.cast.PhotoLimits
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
@@ -9,6 +10,7 @@ import com.allcast.model.QualityReach
 import com.allcast.model.ReachLimit
 import com.allcast.model.VideoCodec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -388,5 +390,102 @@ class QualityPolicyTest {
         val auto = QualityPolicy.config(2160, 3840, StreamRequest(maxWidth = 1920, maxHeight = 1080), Quality.Auto, 1080)
         // Under what HEVC's level 4 takes (12 Mbit/s).
         assertTrue(QualityPolicy.stillBitrate(auto, null) in 10_000_000..12_000_000)
+    }
+
+    // A still photo's larger frame, in the cast of photos and videos (a landscape 4K « screen »).
+
+    private val tv4k = StreamRequest(maxWidth = 3840, maxHeight = 2160, maxFps = 60, maxBitrate = 20_000_000)
+    private val all = caps(2160) { 60 }
+
+    /** The lines of the larger frame, null for the quality's own; the photo: 12 megapixels unless said. */
+    private fun photoLines(
+        request: StreamRequest = tv4k, quality: Quality = Quality.Auto, setting: Int = 1080, caps: EncoderCaps = all, heat: Int = 0,
+        w: Int = 4000, h: Int = 3000, atLeast: Int = 0,
+    ) = QualityPolicy.photoConfig(3840, 2160, request, quality, setting, caps, heat, w, h, atLeast)?.lines
+
+    @Test fun aPhotoGets4kOnATvThatTakesIt() {
+        for (quality in listOf(Quality.Auto, Quality.High)) {
+            val c = QualityPolicy.photoConfig(3840, 2160, tv4k, quality, 1080, all, 0, 4000, 3000)!!
+            assertEquals("$quality", Triple(3840, 2160, 30), Triple(c.width, c.height, c.fps))
+            // All that the receiver allows, for the photo to come out sharp.
+            assertEquals("$quality", 20_000_000, c.bitrate)
+            // A video keeps the quality's own frame.
+            assertEquals("$quality", 1080, QualityPolicy.config(3840, 2160, tv4k, quality, 1080, all).lines)
+        }
+        // « Max » is there on its own, unless its frame stops lower.
+        assertNull(photoLines(quality = Quality.Max))
+        // A portrait photo fills the frame's height: the same.
+        assertEquals(2160, photoLines(w = 3000, h = 4000))
+    }
+
+    @Test fun aPhotoKeepsTheQualitysFrameWhereAWeakLinkOrAHotPhoneAsksForLess() {
+        assertNull(photoLines(quality = Quality.Smooth))
+        assertNull(photoLines(setting = 720))
+        assertNull(photoLines(quality = Quality.High, setting = 720))
+        assertNull(photoLines(heat = 1))
+        // AirPlay's delayed stream.
+        assertNull(photoLines(tv4k.copy(adaptive = false)))
+        // An encoder whose limits are not known.
+        assertNull(photoLines(caps = EncoderCaps.Any))
+    }
+
+    @Test fun aPhotosFrameStopsWhereTheTvAndTheEncoderDo() {
+        assertNull(photoLines(StreamRequest(maxWidth = 1920, maxHeight = 1080, maxBitrate = 20_000_000)))
+        assertEquals(1440, photoLines(StreamRequest(maxWidth = 2560, maxHeight = 1440, maxBitrate = 20_000_000)))
+        assertEquals(1440, photoLines(caps = caps(1440) { 60 }))
+        assertNull(photoLines(caps = caps(1080) { 60 }))
+        // 4K at 24 fps only: not a photo's 30.
+        assertEquals(1440, photoLines(caps = caps(2160) { if (it > 1440) 24 else 60 }))
+        // The receiver's pixel rate: 1440p30 fits, 4K30 does not.
+        assertEquals(1440, photoLines(tv4k.copy(maxPixelsPerSecond = 2560.0 * 1440 * 30)))
+        // Too few bits for that many pixels: the first pictures would be coarser than in the smaller frame.
+        assertEquals(1440, photoLines(tv4k.copy(maxBitrate = 10_000_000)))
+        assertNull(photoLines(tv4k.copy(maxBitrate = 5_000_000)))
+    }
+
+    @Test fun whatTheTvTakesOfAPhotoAloneNeverReachesAVideo() {
+        val r = StreamRequest(maxWidth = 1920, maxHeight = 1080, maxBitrate = 10_000_000, photo = PhotoLimits(3840, 2160, 20_000_000))
+        assertEquals(2160, photoLines(r))
+        assertEquals(20_000_000, QualityPolicy.photoConfig(3840, 2160, r, Quality.Auto, 1080, all, 0, 4000, 3000)!!.bitrate)
+        for (quality in Quality.entries) {
+            val alone = r.copy(photo = null)
+            assertEquals("$quality", QualityPolicy.config(3840, 2160, alone, quality, 1080, all), QualityPolicy.config(3840, 2160, r, quality, 1080, all))
+            assertEquals("$quality", QualityPolicy.reach(3840, 2160, alone, all), QualityPolicy.reach(3840, 2160, r, all))
+        }
+    }
+
+    @Test fun aPhotoWithoutThePixelsForItKeepsTheFrame() {
+        assertNull(photoLines(w = 1920, h = 1080))
+        assertNull(photoLines(w = 1080, h = 1080))
+        // A screenshot of a tall phone: 2400 lines, all of which the frame can show.
+        assertEquals(2160, photoLines(w = 1080, h = 2400))
+        // 4 megapixels: 1440 lines show them all.
+        assertEquals(1440, photoLines(w = 2304, h = 1728))
+        // A panorama is as wide as the frame, whatever its height.
+        assertEquals(2160, photoLines(w = 8000, h = 1500))
+    }
+
+    @Test fun theLargerFrameStaysForTheNextPhotos() {
+        assertEquals(2160, photoLines(w = 640, h = 480, atLeast = 2160))
+        // One of 1440 lines grows for a photo that fills 4K, never the other way round.
+        assertEquals(2160, photoLines(atLeast = 1440))
+        assertEquals(1440, photoLines(w = 640, h = 480, atLeast = 1440))
+        // What takes it away does so all the same.
+        assertNull(photoLines(atLeast = 2160, heat = 1))
+    }
+
+    @Test fun theOfferTellsThePhotosLinesApart() {
+        fun ceiling(setting: Int, caps: EncoderCaps, withMax: Boolean = false) =
+            QualityPolicy.photoCeiling(3840, 2160, setting, caps, QualityPolicy.ceiling(3840, 2160, setting, caps, withMax), withMax)
+        // The ceiling itself is as before: a video is offered at the setting's lines.
+        assertEquals(1080, QualityPolicy.ceiling(3840, 2160, 1080, all).lines)
+        assertEquals(VideoMode(3840, 2160, 30), ceiling(1080, all))
+        assertEquals(VideoMode(2560, 1440, 30), ceiling(1080, caps(1440) { 60 }))
+        assertNull(ceiling(1080, caps(1080) { 60 }))
+        assertNull(ceiling(720, all))
+        assertNull(ceiling(1080, EncoderCaps.Any))
+        // Offered already.
+        assertNull(ceiling(2160, all))
+        assertNull(ceiling(1080, all, withMax = true))
     }
 }

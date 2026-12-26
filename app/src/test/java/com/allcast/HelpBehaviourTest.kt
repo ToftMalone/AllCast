@@ -112,6 +112,25 @@ class HelpBehaviourTest {
         stateIs("Image noire sur la TV", "Réduit")
     }
 
+    @Test fun theGalleryLinksToPhotosAndVideos() {
+        // Nothing on the phone: the link is under the empty state.
+        val vm = start { it.seedMockupMedia(gallery = FakeGallery()) }
+        assertEquals(Page.Gallery, page(vm))
+        click("Comment ça marche")
+        assertEquals(Page.Help(HelpTopic.Media), page(vm))
+        stateIs("Photos et vidéos", "Développé")
+        compose.onNodeWithText("Seul ce que vous touchez dans la galerie d’Allcast part sur la TV", substring = true).assertIsDisplayed()
+        vm.back()
+        compose.waitForIdle()
+        assertEquals(Page.Gallery, page(vm))
+        // Some photos: at the end of the grid, after which ones it can show.
+        vm.seedGallery(FakeGallery(MockupData.gallery.take(4)))
+        compose.waitForIdle()
+        compose.onNodeWithText("Comment ça marche").assertIsDisplayed()
+        click("Comment ça marche")
+        assertEquals(Page.Help(HelpTopic.Media), page(vm))
+    }
+
     @Test fun protectedContentLinksToTheBlackPicture() {
         val vm = start { it.seedMockupSession("tv-salon", elapsedMs = 60_000, status = SessionStatus.Protected) }
         click("Pourquoi du noir$nb?")
