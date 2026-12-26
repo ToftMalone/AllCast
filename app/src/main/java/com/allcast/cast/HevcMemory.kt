@@ -44,6 +44,17 @@ object HevcMemory {
     /** Why [key]'s receiver gets H.264 only in this run, null while it may get HEVC. */
     fun receiverFailure(key: String): String? = receivers[key]
 
+    /** What is known now, for [restore]. */
+    class Snapshot internal constructor(internal val encoder: String?, internal val receivers: Set<String>)
+
+    fun snapshot() = Snapshot(encoder, receivers.keys.toSet())
+
+    /** Forgets what was noted since [s] (« Tester ma TV » overloads the link on purpose: cast/TvTest.kt). */
+    fun restore(s: Snapshot) {
+        encoder = s.encoder
+        receivers.keys.retainAll(s.receivers)
+    }
+
     /** Tests only. */
     fun clear() {
         encoder = null

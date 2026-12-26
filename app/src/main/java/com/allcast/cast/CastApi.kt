@@ -90,6 +90,11 @@ sealed class CastError(val retryable: Boolean, open val detail: String? = null) 
      * there, so that nothing leaves the local network.
      */
     data class NotOnLan(override val detail: String? = null) : CastError(false, detail)
+    /**
+     * The TV is in use, and the user kept what runs on it, or did not answer in time ([unanswered]): no failure, and no
+     * other protocol is tried.
+     */
+    data class NotReplaced(val unanswered: Boolean = false) : CastError(false)
     /** Android 17's local network access is not granted. */
     data object LocalNetworkDenied : CastError(false)
     /** The phone is not on Wi-Fi (no address to serve from). */
@@ -135,6 +140,15 @@ interface CastProtocol {
      * may leave « Connexion en cours » at any time, and then the coroutine is cancelled.
      */
     suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection>
+
+    /**
+     * Whether the TV at [endpoint] plays something for somebody now, asked through [network] without interrupting it.
+     * Cancelled when it takes too long. [TvAnswer.Silent] for a protocol that cannot tell.
+     */
+    suspend fun inUse(endpoint: Endpoint, network: CastNetwork?): TvAnswer = TvAnswer.Silent
+
+    /** [connect] reads what runs on the TV and calls [CastContext.replacing] before it takes the TV. */
+    val asksBeforeTakingOver: Boolean get() = false
 }
 
 /** What the core gives a protocol while it connects and for the life of the connection. */
@@ -195,6 +209,13 @@ interface CastContext {
      * [attempt] is 1 at first, 2+ after a wrong code (the screen says so).
      */
     suspend fun requestPin(attempt: Int): String?
+
+    /**
+     * Before the connection takes the TV: what runs on it now for somebody else, null when nothing does. Asks the user
+     * when they did not agree to replace it yet, and suspends until they answer (a time limit applies). Null: go on;
+     * else the error to end the connection with, nothing sent to the TV.
+     */
+    suspend fun replacing(app: RunningApp?): CastError? = null
 
     /**
      * A lease on the local HTTP server (stream/HttpServer.kt): bound to the Wi-Fi IPv4 address, LAN clients only, its

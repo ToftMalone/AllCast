@@ -60,7 +60,7 @@ class HelpStringsTest {
         val quotes = mapOf(
             "help_media_title" to listOf("castflow_source_media"),
             "help_media_1" to listOf("castflow_source_media", "castflow_media_start"),
-            "help_media_2" to listOf("a11y_previous", "a11y_next"),
+            "help_media_2" to listOf("a11y_previous", "a11y_next", "photo_view_open"),
             "help_media_3" to listOf("settings_quality_smooth", "settings_resolution"),
             "help_media_5" to listOf("media_access_partial_change"),
             "help_locked_1" to listOf("castflow_source_media"),

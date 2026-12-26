@@ -68,6 +68,7 @@ class MirrorService : Service() {
     private var lowLatency: WifiManager.WifiLock? = null
     private var highPerf: WifiManager.WifiLock? = null
     private var locksJob: Job? = null
+    private var askJob: Job? = null
     private var notifJob: Job? = null
     private var volumeJob: Job? = null
     /** The phone's volume keys on the TV while the cast carries its sound ([TvVolumeKeys]). */
@@ -88,7 +89,7 @@ class MirrorService : Service() {
         lastStartId = startId
         when (intent?.action) {
             ACTION_PREPARE -> foreground(projection = false)
-            ACTION_START, ACTION_START_MEDIA -> begin(intent.action == ACTION_START_MEDIA)
+            ACTION_START, ACTION_START_MEDIA, ACTION_START_TEST -> begin(intent.action != ACTION_START)
             CastNotifications.ACTION_PAUSE -> app.cast.togglePause()
             CastNotifications.ACTION_RECONNECT -> app.cast.reconnect()
             // The user's « Arrêter » (notification): ends the session, or the connection under way.
@@ -147,12 +148,14 @@ class MirrorService : Service() {
         capture = null
         shown = null
         releaseLocks()
-        if (!foreground(projection = req.grant != null, connecting(media = req.grant == null))) {
+        val test = req.source == ScreenSource.Test
+        val note = if (test) CastNotifications.testing(this, MirrorService::class.java) else connecting(media = req.grant == null)
+        if (!foreground(projection = req.grant != null, note)) {
             req.result.complete(CastResult.Err(CastError.CaptureFailed("foreground service refused")))
             shutdown()
             return
         }
-        val c = if (req.grant == null) mediaCapture(req) else screenCapture(req, req.grant)
+        val c = if (test) testCapture(req) else if (req.grant == null) mediaCapture(req) else screenCapture(req, req.grant)
         if (c == null) {
             shutdown()
             return
@@ -161,7 +164,8 @@ class MirrorService : Service() {
         // Another app starting to play takes the keys' priority: they come back to the TV's session.
         c.onSoundStart = { scope.launch { keys.reassert() } }
         locks(req.keepScreenOn)
-        follow(media = req.grant == null)
+        // The test has no session to follow: its notification and its locks stay as they are for its half minute.
+        if (!test) follow(media = req.grant == null)
         followVolume()
         if (!req.result.complete(CastResult.Ok(c))) {
             // Given up while the capture started.
@@ -180,6 +184,12 @@ class MirrorService : Service() {
         )
     }.onFailure {
         Log.w(TAG, "media capture", it)
+        req.result.complete(CastResult.Err(CastError.CaptureFailed("capture")))
+    }.getOrNull()
+
+    /** The test picture of « Tester ma TV »; null when it cannot start (the request is then answered). */
+    private fun testCapture(req: Pending): RunningCapture? = runCatching { TestCapture(this, req.quality, req.maxLines) }.onFailure {
+        Log.w(TAG, "test capture", it)
         req.result.complete(CastResult.Err(CastError.CaptureFailed("capture")))
     }.getOrNull()
 
@@ -263,6 +273,18 @@ class MirrorService : Service() {
                 nm?.notify(CastNotifications.ID_MIRROR, note)
             }
         }
+        askJob?.cancel()
+        askJob = scope.launch {
+            // The TV is in use: the connection waits for the user's answer, maybe behind another app.
+            var asked = false
+            app.cast.busyQuestion.collect { q ->
+                if ((q != null || asked) && app.cast.session.value == null) {
+                    val note = if (q == null) connecting(media) else CastNotifications.asking(this@MirrorService, MirrorService::class.java, media, q)
+                    getSystemService(android.app.NotificationManager::class.java)?.notify(CastNotifications.ID_MIRROR, note)
+                }
+                asked = q != null
+            }
+        }
         locksJob?.cancel()
         locksJob = scope.launch {
             val keepScreenOn = if (media) flowOf(false) else app.settings.settings.map { it.keepScreenOn }
@@ -294,6 +316,7 @@ class MirrorService : Service() {
     private fun shutdown() {
         notifJob?.cancel()
         locksJob?.cancel()
+        askJob?.cancel()
         volumeJob?.cancel()
         keys.release()
         capture?.close()
@@ -324,6 +347,7 @@ class MirrorService : Service() {
     override fun onDestroy() {
         notifJob?.cancel()
         locksJob?.cancel()
+        askJob?.cancel()
         volumeJob?.cancel()
         keys.release()
         capture?.close()
@@ -338,7 +362,7 @@ class MirrorService : Service() {
     }
 
     private class Pending(
-        /** Null: a cast of photos and videos, without a projection. */
+        /** Null: a cast of photos and videos, or the test picture ([source]), without a projection. */
         val grant: ProjectionGrant?,
         val source: ScreenSource,
         val soundOnTv: Boolean,
@@ -353,6 +377,7 @@ class MirrorService : Service() {
         private const val ACTION_PREPARE = "com.allcast.action.MIRROR_PREPARE"
         private const val ACTION_START = "com.allcast.action.MIRROR_START"
         private const val ACTION_START_MEDIA = "com.allcast.action.MIRROR_START_MEDIA"
+        private const val ACTION_START_TEST = "com.allcast.action.MIRROR_START_TEST"
         private const val ACTION_SHUTDOWN = "com.allcast.action.MIRROR_SHUTDOWN"
         private const val MAX_WAKE_MS = 12 * 60 * 60 * 1000L
 
@@ -386,6 +411,10 @@ class MirrorService : Service() {
          */
         suspend fun startMedia(context: Context, soundOnTv: Boolean, quality: Quality, maxLines: Int): CastResult<CaptureHandle> =
             launch(context, ACTION_START_MEDIA, Pending(null, ScreenSource.Media, soundOnTv, quality, maxLines, keepScreenOn = false, CompletableDeferred()))
+
+        /** Starts « Tester ma TV » (Allcast is on screen); the screen stays on, the test ends when the phone locks. */
+        suspend fun startTest(context: Context, quality: Quality, maxLines: Int): CastResult<CaptureHandle> =
+            launch(context, ACTION_START_TEST, Pending(null, ScreenSource.Test, soundOnTv = false, quality, maxLines, keepScreenOn = true, CompletableDeferred()))
 
         @OptIn(ExperimentalCoroutinesApi::class)
         private suspend fun launch(context: Context, action: String, request: Pending): CastResult<CaptureHandle> {

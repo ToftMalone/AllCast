@@ -4,14 +4,22 @@ import com.allcast.cast.CastConnection
 import com.allcast.cast.CastError
 import com.allcast.cast.CastContext
 import com.allcast.cast.CastJournal
+import com.allcast.cast.CastNetwork
 import com.allcast.cast.CastProtocol
 import com.allcast.cast.CastResult
 import com.allcast.cast.ConnectStep
+import com.allcast.cast.RunningApp
+import com.allcast.cast.TvAnswer
+import com.allcast.discovery.AirPlayInfoFetch
+import com.allcast.discovery.AirPlayTxt
 import com.allcast.model.Capability
 import com.allcast.model.Device
 import com.allcast.model.Endpoint
 import com.allcast.model.Protocol
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * AirPlay for Allcast (docs/research/airplay.md and its skeptic review): the screen live by AirPlay's own screen
@@ -44,6 +52,28 @@ class AirPlayProtocol(
         if (!supports(endpoint, Capability.Mirror)) return false
         val t = AirPlayTarget.from(device.id, endpoint, device.model)
         return t.liveScreen && LiveScreenMemory.refused(t.memoryKey) == null
+    }
+
+    /**
+     * `GET /info`, which opens no session: its `statusFlags` say whether something plays over AirPlay now (bit 17). A
+     * receiver that answers without them is not told apart from one that says nothing.
+     */
+    override suspend fun inUse(endpoint: Endpoint, network: CastNetwork?): TvAnswer {
+        val port = AirPlayTarget.from("", endpoint).port
+        val socket = runCatching { network?.tcp() ?: Socket() }.getOrNull() ?: return TvAnswer.Silent
+        val body = suspendCancellableCoroutine<ByteArray?> { cont ->
+            cont.invokeOnCancellation { runCatching { socket.close() } }
+            Thread({
+                val r = runCatching { socket.use { AirPlayInfoFetch.get(it, InetSocketAddress(endpoint.host, port)) } }.getOrNull()
+                cont.resume(r) { _, _, _ -> }
+            }, "airplay-info").apply { isDaemon = true; start() }
+        }
+        val info = AirPlayTxt.fromInfo(endpoint.host, Plist.decodeOrNull(body), port)
+        return when {
+            info?.flags == null -> TvAnswer.Silent
+            info.sessionActive -> TvAnswer.Runs(RunningApp())
+            else -> TvAnswer.Free
+        }
     }
 
     override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {

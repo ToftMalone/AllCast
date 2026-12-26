@@ -1,5 +1,6 @@
 package com.allcast.protocol.googlecast
 
+import com.allcast.cast.TvInUse
 import com.allcast.discovery.CastReceiverStatus
 import java.util.Locale
 
@@ -14,6 +15,9 @@ object CastApps {
      * availability goes in the error detail when [MIRRORING] is missing, for the next hardware report.
      */
     const val ANDROID_MIRRORING = "674A0243"
+
+    /** Google's idle screen (« Backdrop », the photos of a Chromecast with nothing to show). */
+    const val BACKDROP = "E8C28D3C"
 
     /** The receiver apps Allcast launches to mirror the screen, in the order it tries them. */
     val candidates: List<String> = listOf(MIRRORING)
@@ -33,7 +37,10 @@ data class ReceiverApp(
     val transportId: String?,
     val isIdleScreen: Boolean,
     val namespaces: List<String>,
-)
+) {
+    /** The receiver's idle screen: nothing a cast would cut off. */
+    val idle: Boolean get() = isIdleScreen || appId.equals(CastApps.BACKDROP, ignoreCase = true)
+}
 
 /** `RECEIVER_STATUS.status` (Cast receiver namespace). */
 data class ReceiverStatus(
@@ -55,10 +62,13 @@ data class ReceiverStatus(
 
     fun session(sessionId: String): ReceiverApp? = applications.firstOrNull { it.sessionId == sessionId }
 
+    /** What somebody may be watching: not the idle screen, nor an app left behind on a TV whose screen is off. */
+    val running: List<ReceiverApp> get() = if (isStandBy == true) emptyList() else applications.filter { !it.idle }
+
     /** What discovery merges into the device's state (discovery/CastTxt.kt). */
     fun toDiscovery(): CastReceiverStatus {
-        val running = applications.firstOrNull { !it.isIdleScreen }
-        return CastReceiverStatus(standBy = isStandBy, appRunning = running != null, appName = running?.displayName)
+        val running = running.firstOrNull()
+        return CastReceiverStatus(standBy = isStandBy, appRunning = running != null, appName = TvInUse.appName(running?.displayName))
     }
 
     /**
@@ -75,8 +85,9 @@ data class ReceiverStatus(
             if (muted == true) append(" muted")
         }
         append(" apps=[")
+        // The idle screen's name only: another app's may be what somebody watches.
         append(applications.joinToString(", ") { a ->
-            listOfNotNull(a.appId, a.displayName?.take(24), "idle".takeIf { a.isIdleScreen }).joinToString(" ")
+            listOfNotNull(a.appId, a.displayName?.take(24)?.takeIf { a.idle }, "idle".takeIf { a.isIdleScreen }).joinToString(" ")
         })
         append(']')
         if (otherKeys.isNotEmpty()) append(' ').append(otherKeys.take(6).joinToString(" ") { "+$it" })

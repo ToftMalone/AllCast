@@ -8,11 +8,13 @@ import com.allcast.data.Quality
 import com.allcast.model.Device
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
+import com.allcast.model.PhotoScene
 import com.allcast.model.PrivateGuard
 import com.allcast.model.ScreenSource
 import com.allcast.model.TvCard
 import com.allcast.stream.HttpLease
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
@@ -47,12 +49,20 @@ interface MediaRemote {
 
     fun seekTo(ms: Long)
 
+    /** The photo on the TV, null while something else is. */
+    val photo: StateFlow<PhotoOnTv?> get() = NO_PHOTO
+
+    /** Shows a part of the photo on the TV, a drawing and a pointer on it, as [scene] says; null: the whole photo, plain. Ignored for another photo. */
+    fun showPhotoAs(scene: PhotoScene?) {}
+
     /**
      * The controller's own: while [held] (a pause, a lost TV until its receiver runs again, a call) the video stands
      * still; after it, it goes on if the user left it playing. Nothing else stops or starts it for the session's sake.
      */
     fun setHeld(held: Boolean)
 }
+
+private val NO_PHOTO: StateFlow<PhotoOnTv?> = MutableStateFlow(null)
 
 /**
  * The capture running for a session, as the controller drives it: the phone's screen (capture/ScreenCapture.kt), or the
@@ -61,6 +71,9 @@ interface MediaRemote {
 interface CaptureHandle : MirrorSource {
     /** The photos and videos this capture shows, null for a capture of the screen. */
     val media: MediaRemote? get() = null
+
+    /** The steps of « Tester ma TV », null for any capture but the test's (capture/TestCapture.kt). */
+    val test: TestRemote? get() = null
 
     /** A small copy of what is sent, for the session page; null until the first frame. */
     val preview: StateFlow<Bitmap?>
@@ -201,6 +214,12 @@ interface CastHost {
      */
     suspend fun startMedia(soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
         CastResult.Err(CastError.CaptureFailed("no media capture"))
+
+    /**
+     * Starts the test picture of « Tester ma TV »: no consent, no projection, nothing of the phone, the service as a
+     * connected-device one. Allcast is on screen.
+     */
+    suspend fun startTest(quality: Quality): CastResult<CaptureHandle> = CastResult.Err(CastError.CaptureFailed("no test capture"))
 
     /**
      * Stops [capture], and the mirroring service when it runs no other capture (idempotent). Null: the run that has no

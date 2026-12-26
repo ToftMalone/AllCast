@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- « Partager » vers Allcast depuis une autre appli (share/, ShareCard.kt). -->
+    <plurals name="share_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="many">%d photos</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="share_videos">
+        <item quantity="one">%d vidéo</item>
+        <item quantity="many">%d vidéos</item>
+        <item quantity="other">%d vidéos</item>
+    </plurals>
+    <!-- Des photos et des vidéos : toujours deux au moins. -->
+    <plurals name="share_both">
+        <item quantity="one">%d photo ou vidéo</item>
+        <item quantity="many">%d photos et vidéos</item>
+        <item quantity="other">%d photos et vidéos</item>
+    </plurals>
+    <!-- %1$s : « 3 photos ». -->
+    <string name="share_title">%1$s à diffuser</string>
+    <string name="share_title_choose">%1$s à diffuser : choisissez une TV</string>
+    <string name="share_body_choose">Rien ne part tant que vous n’avez pas touché une TV.</string>
+    <!-- %1$s : le nom de la TV. -->
+    <string name="share_body_screen">Votre écran est diffusé sur « %1$s ». Ce partage prendrait sa place.</string>
+    <string name="share_replace_screen">Remplacer l’écran</string>
+    <string name="share_reading">Lecture de votre partage…</string>
+    <string name="share_drop">Abandonner ce partage</string>
+    <plurals name="share_left_refused">
+        <item quantity="one">%d fichier laissé de côté : Allcast ne peut pas l’afficher.</item>
+        <item quantity="many">%d fichiers laissés de côté : Allcast ne peut pas les afficher.</item>
+        <item quantity="other">%d fichiers laissés de côté : Allcast ne peut pas les afficher.</item>
+    </plurals>
+    <!-- %1$d : combien de trop ; %2$d : le plus que prend Allcast. -->
+    <plurals name="share_left_too_many">
+        <item quantity="one">%1$d élément laissé de côté : Allcast en prend %2$d au plus à la fois.</item>
+        <item quantity="many">%1$d éléments laissés de côté : Allcast en prend %2$d au plus à la fois.</item>
+        <item quantity="other">%1$d éléments laissés de côté : Allcast en prend %2$d au plus à la fois.</item>
+    </plurals>
+    <string name="share_nothing">Rien à afficher dans ce partage : Allcast prend les photos et les vidéos que l’autre appli lui laisse ouvrir.</string>
+    <!-- Le bouton de la page de la TV : « Diffuser 3 photos ». -->
+    <string name="share_start">Diffuser %1$s</string>
+    <!-- Au-dessus de la galerie : « Partage : 3 photos », puis le passage à toute la galerie du téléphone, et le retour. -->
+    <string name="share_line">Partage : %1$s</string>
+    <string name="share_whole_gallery">Toute la galerie</string>
+    <string name="share_back">Revenir au partage</string>
+    <!-- Un fichier partagé qui ne dit pas sa date : sa place dans le partage. -->
+    <string name="share_one_photo">Photo partagée</string>
+    <string name="share_one_video">Vidéo partagée</string>
+    <string name="share_photo_of">Photo partagée, %1$d sur %2$d</string>
+    <string name="share_video_of">Vidéo partagée, %1$d sur %2$d</string>
+    <string name="share_video_badge">Vidéo</string>
+    <!-- TalkBack : une vidéo partagée, puis sa durée quand elle est connue. -->
+    <string name="share_a11y_video">Vidéo du %1$s</string>
+    <string name="share_a11y_length">%1$s, durée %2$s</string>
+    <!-- La page d’un appareil Miracast. %1$s : Miracast. -->
+    <string name="share_miracast_title">Votre partage ne peut pas aller ici</string>
+    <string name="share_miracast_body">Par %1$s, cet appareil ne reçoit que l’écran du téléphone. Vos photos et vidéos attendent une TV Google Cast ou AirPlay.</string>
+    <string name="share_other_tv">Choisir une autre TV</string>
+</resources>

@@ -6,6 +6,12 @@ enum class ScreenSource {
 
     /** The photos and videos chosen in Allcast (capture/media/): no screen capture, nothing else of the phone is sent. */
     Media,
+
+    /**
+     * « Tester ma TV »: a test picture made by Allcast (capture/TestCapture.kt), nothing of the phone. Never the source of
+     * a [ScreenSession]: the test has its own state (cast/TvTest.kt).
+     */
+    Test,
 }
 
 enum class SessionStatus { Live, Paused, Lost, Protected }

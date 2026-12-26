@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La TV passe déjà quelque chose pour quelqu’un : demandé avant qu’une diffusion ne la prenne (cast/TvInUse.kt). -->
+<resources>
+    <string name="busy_title">Remplacer ce qui passe ?</string>
+    <string name="busy_body_app">%1$s est en cours sur %2$s. Votre diffusion prendra sa place.</string>
+    <string name="busy_body">Quelque chose est déjà en cours sur %1$s. Votre diffusion prendra sa place.</string>
+    <string name="busy_body_app_test">%1$s est en cours sur %2$s. Le test prendra sa place.</string>
+    <string name="busy_body_test">Quelque chose est déjà en cours sur %1$s. Le test prendra sa place.</string>
+    <string name="busy_replace">Remplacer</string>
+    <string name="busy_cancel">Annuler</string>
+    <string name="busy_unanswered">Vous n’avez pas répondu, rien n’a donc démarré. Rien n’a changé sur la TV.</string>
+    <string name="busy_notif_app">%1$s est en cours sur %2$s. Touchez pour répondre.</string>
+    <string name="busy_notif">Quelque chose est déjà en cours sur %1$s. Touchez pour répondre.</string>
+</resources>

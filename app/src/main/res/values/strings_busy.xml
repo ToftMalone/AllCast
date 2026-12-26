@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The TV is already playing something for somebody: asked before a cast takes it (cast/TvInUse.kt). -->
+<resources>
+    <string name="busy_title">Replace what is on?</string>
+    <!-- %1$s: the app as the TV names it (« YouTube »); %2$s: the TV (castflow_name_*). -->
+    <string name="busy_body_app">%1$s is already running on %2$s. Your cast will take its place.</string>
+    <string name="busy_body">Something is already running on %1$s. Your cast will take its place.</string>
+    <!-- The same, when « Test my TV » asks. -->
+    <string name="busy_body_app_test">%1$s is already running on %2$s. The test will take its place.</string>
+    <string name="busy_body_test">Something is already running on %1$s. The test will take its place.</string>
+    <string name="busy_replace">Replace</string>
+    <string name="busy_cancel">Cancel</string>
+    <!-- Nobody answered in time (the snackbar). -->
+    <string name="busy_unanswered">You did not answer, so nothing started. Nothing changed on the TV.</string>
+    <!-- The notification while the question waits; it opens Allcast. -->
+    <string name="busy_notif_app">%1$s is already running on %2$s. Tap to answer.</string>
+    <string name="busy_notif">Something is already running on %1$s. Tap to answer.</string>
+</resources>

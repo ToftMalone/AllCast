@@ -48,6 +48,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,7 @@ import com.allcast.model.MediaOnTv
 import com.allcast.model.MediaType
 import com.allcast.model.ScreenSession
 import com.allcast.model.SessionStatus
+import com.allcast.share.mediaNeighbour
 import com.allcast.ui.components.CircularSpinner
 import com.allcast.ui.components.DeviceTopBar
 import com.allcast.ui.components.EmptyState
@@ -92,6 +94,7 @@ import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.Symbol
 import com.allcast.ui.help.HelpLink
 import com.allcast.ui.onboarding.openAppSettings
+import com.allcast.ui.share.ShareLine
 import com.allcast.ui.theme.AllcastTheme
 import com.allcast.ui.theme.ProvideAccent
 import com.allcast.ui.theme.Sym
@@ -123,18 +126,28 @@ fun GalleryScreen(vm: MainViewModel) {
     BackHandler(enabled = current != null) { vm.leaveCastPage() }
     // The accent is the cast's own protocol's, whatever the device's first one is.
     ProvideAccent(session.protocol) {
-        CompositionLocalProvider(LocalThumbnails provides vm.thumbnails) { GalleryPage(vm, session) }
+        CompositionLocalProvider(LocalThumbnails provides vm.thumbnails) { GalleryPage(vm, session, over) }
     }
 }
 
 @Composable
-private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
+private fun GalleryPage(vm: MainViewModel, session: ScreenSession, over: Boolean) {
     val haptics = AllcastTheme.haptics
     val gallery by vm.gallery.collectAsStateWithLifecycle()
     val media by vm.mediaOnTv.collectAsStateWithLifecycle()
     val delayed by vm.mediaUnderWay.collectAsStateWithLifecycle()
     val lost = session.status == SessionStatus.Lost
-    val access = rememberGalleryAccess(vm, gallery)
+    // What another app shared: Allcast was given the right to read it, the gallery's permission has nothing to do with it.
+    val shareNow by vm.share.collectAsStateWithLifecycle()
+    // It goes with its cast: the page that closes keeps it, rather than ask for the gallery's permission as it leaves.
+    var share by remember { mutableStateOf(shareNow) }
+    if (!over) share = shareNow
+    val whole by vm.wholeGallery.collectAsStateWithLifecycle()
+    val shared = share?.takeIf { !whole }?.items
+    // Still being read: it needs no permission either.
+    val reading by vm.shareReading.collectAsStateWithLifecycle()
+    val waiting = reading && share == null && !over
+    val access = if (shared == null && !waiting) rememberGalleryAccess(vm, gallery) else null
 
     // The access and the gallery are read again each time the page comes to the front (Android's settings may have
     // changed), and as long as it is there, when the phone's photos and videos change.
@@ -166,8 +179,16 @@ private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
             onTrailing = { haptics.tick(); vm.open(Page.Session) },
             subtitleLive = true,
         )
+        share?.let { ShareLine(it, whole) { on -> haptics.tick(); vm.showWholeGallery(on) } }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            when (accessStep(gallery, access.pending, access.refusedForGood)) {
+            if (waiting) StateBox { CircularSpinner(32.dp, AllcastTheme.accent.accent) }
+            else if (access == null) key(shared?.firstOrNull()?.id) { MediaGrid(
+                shared.orEmpty(), null, media, asked, delayed, lost, session.status == SessionStatus.Paused, follow,
+                onAccess = {},
+                onShow = { haptics.confirm(); vm.showMedia(it) },
+                onHelp = vm::openHelp,
+                shared = true,
+            ) } else when (accessStep(gallery, access.pending, access.refusedForGood)) {
                 AccessStep.Pending -> Unit
                 AccessStep.Ask -> StateBox { AccessState(false, access.ask) }
                 AccessStep.Refused -> StateBox { AccessState(true, access.ask) }
@@ -186,14 +207,15 @@ private fun GalleryPage(vm: MainViewModel, session: ScreenSession) {
         }
         MediaBar(
             session, media, delayed,
-            hasPrevious = neighbour(gallery.items, asked, older = false) != null,
-            hasNext = neighbour(gallery.items, asked, older = true) != null,
+            hasPrevious = mediaNeighbour(share?.items.orEmpty(), gallery.items, asked, older = false) != null,
+            hasNext = mediaNeighbour(share?.items.orEmpty(), gallery.items, asked, older = true) != null,
             onPrevious = { haptics.tick(); vm.previousMedia()?.let { follow = Follow(it) } },
             onNext = { haptics.tick(); vm.nextMedia()?.let { follow = Follow(it) } },
             onTogglePlay = { haptics.tick(); vm.toggleMediaPlay() },
             onSeek = vm::seekMedia,
             onResume = { haptics.tick(); vm.togglePause() },
             onReconnect = { vm.reconnect() },
+            onOpenPhoto = { haptics.tick(); vm.open(Page.Photo) },
         )
     }
 }
@@ -315,9 +337,11 @@ private fun MediaGrid(
     onAccess: () -> Unit,
     onShow: (MediaItem) -> Unit,
     onHelp: (HelpTopic) -> Unit,
+    /** Another app's share: its own order, no days, nothing said of the phone's gallery. */
+    shared: Boolean = false,
 ) {
     val words = rememberMediaWords()
-    val entries = remember(items, limit) { galleryEntries(items, limit) }
+    val entries = remember(items, limit) { if (shared) items.map(GalleryEntry::Tile) else galleryEntries(items, limit) }
     // It opens on what the TV shows, the row above it in sight.
     val state = rememberLazyGridState(remember { (entries.indexOf(asked) - COLUMNS).coerceAtLeast(0) })
     // « Précédent » or « Suivant » went out of sight: the grid goes after it, unless the user is scrolling.
@@ -462,7 +486,7 @@ private fun MediaTile(item: MediaItem, words: MediaWords, where: ItemState, enab
             accent.accent, accent.onAccent, Modifier.align(Alignment.TopStart),
         )
         if (item.type == MediaType.Video) Badge(
-            mediaTime(item.durationMs), Sym.PlayArrow, cs.surface.copy(alpha = 0.9f), cs.onSurface, Modifier.align(Alignment.BottomEnd),
+            if (item.durationMs > 0 || !item.shared) mediaTime(item.durationMs) else S(R.string.share_video_badge), Sym.PlayArrow, cs.surface.copy(alpha = 0.9f), cs.onSurface, Modifier.align(Alignment.BottomEnd),
         )
         if (where == ItemState.Loading) Box(
             Modifier.align(Alignment.Center).size(48.dp).clip(CircleShape).background(cs.surface.copy(alpha = 0.9f)),

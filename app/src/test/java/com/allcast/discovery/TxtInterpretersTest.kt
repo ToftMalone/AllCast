@@ -34,7 +34,7 @@ class TxtInterpretersTest {
     @Test fun castBusyFromStOrRs() {
         val busy = CastTxt.parse(service(Mdns.GoogleCast, "a", 8009, "id=1", "st=1", "rs=Casting: Netflix"))!!
         assertEquals(Activity.Busy, busy.activity)
-        assertEquals("Casting: Netflix", busy.toSighting()!!.activityText)
+        assertEquals("Netflix", busy.toSighting()!!.activityText)
         assertEquals(Activity.Busy, CastTxt.parse(service(Mdns.GoogleCast, "a", 8009, "id=1", "rs=YouTube"))!!.activity)
         assertEquals(Activity.Unknown, CastTxt.parse(service(Mdns.GoogleCast, "a", 8009, "id=1"))!!.activity)
         assertEquals(Activity.Idle, CastTxt.parse(service(Mdns.GoogleCast, "a", 8009, "id=1", "st=0", "rs="))!!.activity)

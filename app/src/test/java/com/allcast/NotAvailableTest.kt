@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.ui.AllcastApp
@@ -56,7 +55,7 @@ class NotAvailableTest {
 
     /** Taps [label], then the snackbar says [message] and the app stays on [page]. */
     private fun tapSays(vm: MainViewModel, label: String, message: String, page: Page) {
-        compose.onNodeWithText(label).performScrollTo().performClick()
+        compose.onNodeWithText(label).scrollIntoSight(compose).performClick()
         advance(600)
         compose.onNodeWithText(message).assertExists()
         assertEquals(page, vm.nav.value.page)
@@ -87,7 +86,7 @@ class NotAvailableTest {
     @Test fun noDeviceSearchesAgain() {
         val app = ApplicationProvider.getApplicationContext<NoProtocolApp>()
         start(seed = { it.seedDevices(emptyList(), DiscoveryState(live = false)) })
-        compose.onNodeWithText("Relancer la recherche").performScrollTo().performClick()
+        compose.onNodeWithText("Relancer la recherche").scrollIntoSight(compose).performClick()
         advance(300)
         assertEquals(1, app.discovery.refreshes)
         compose.onNodeWithText("Ajouter par adresse IP").assertDoesNotExist()

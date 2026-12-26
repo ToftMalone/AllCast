@@ -95,6 +95,7 @@ import com.allcast.ui.device.DeviceScreenTab
 import com.allcast.ui.device.PinScreen
 import com.allcast.session.MirrorNotice
 import com.allcast.ui.media.GalleryScreen
+import com.allcast.ui.media.PhotoScreen
 import com.allcast.ui.session.SessionScreen
 import com.allcast.ui.home.HomeScreen
 import com.allcast.ui.home.SearchScreen
@@ -124,6 +125,14 @@ class Toaster {
 
     /** Height of the bar a page keeps at its bottom (« Photos et vidéos »), above the navigation bar: messages show over it. */
     var bottomBar by mutableStateOf(0.dp)
+        private set
+    private var barOwner: Any? = null
+
+    /** [height] is the bar's of [owner], null once it is gone: two pages with one cross while one opens from the other. */
+    fun bar(owner: Any, height: Dp?) {
+        if (height != null) { bottomBar = height; barOwner = owner }
+        else if (barOwner === owner) { bottomBar = 0.dp; barOwner = null }
+    }
 
     fun show(text: String) {
         message = text
@@ -168,6 +177,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 // In the view model's scope: a recreated activity (dark mode, rotation) does not cut an update short.
                 com.allcast.ui.update.UpdateBanner(vm.updater, vm.viewModelScope, Modifier.align(Alignment.TopCenter))
                 if (settings.onboardingDone) com.allcast.ui.update.UpdateDialog(vm.updater, vm.viewModelScope)
+                com.allcast.ui.device.BusyDialog(vm)
                 val nav = vm.nav.collectAsStateWithLifecycle().value
                 vm.devices.collectAsStateWithLifecycle().value
                 val dock = settings.onboardingDone && dockVisible(nav)
@@ -175,7 +185,7 @@ fun AllcastApp(vm: MainViewModel, rose: Boolean = false, systemBars: androidx.co
                 val lift = when {
                     dock -> 108.dp
                     !settings.onboardingDone -> 24.dp
-                    nav.page == Page.Gallery -> toaster.bottomBar + 12.dp
+                    nav.page == Page.Gallery || nav.page == Page.Photo -> toaster.bottomBar + 12.dp
                     else -> snackbarLift(nav.page)
                 }
                 Snackbar(toaster, lift, Modifier.align(Alignment.BottomCenter))
@@ -372,6 +382,8 @@ private fun paneTitleOf(vm: MainViewModel, p: Page): String = when (p) {
     is Page.Pin -> S(R.string.castflow_pin_title)
     Page.Session -> S(if (vm.session.collectAsStateWithLifecycle().value?.isMedia == true) R.string.castflow_casting_title else R.string.session_subtitle_live)
     Page.Gallery -> S(R.string.castflow_source_media)
+    Page.Photo -> S(R.string.photo_view_title)
+    is Page.TvTest -> S(R.string.tv_test_title)
     Page.Settings -> S(R.string.settings_title)
     Page.Journal -> S(R.string.settings_journal)
     Page.PrivateApps -> S(R.string.settings_private)
@@ -402,6 +414,8 @@ private fun PageContent(vm: MainViewModel, p: Page) {
         is Page.Pin -> PinScreen(vm, p.id)
         Page.Session -> SessionScreen(vm)
         Page.Gallery -> GalleryScreen(vm)
+        Page.Photo -> PhotoScreen(vm)
+        is Page.TvTest -> com.allcast.ui.device.TvTestScreen(vm, p.id)
         Page.Settings -> SettingsScreen(vm)
         Page.Journal -> JournalScreen(vm)
         Page.PrivateApps -> PrivateAppsScreen(vm)

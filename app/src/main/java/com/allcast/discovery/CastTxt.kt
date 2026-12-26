@@ -1,5 +1,6 @@
 package com.allcast.discovery
 
+import com.allcast.cast.TvInUse
 import com.allcast.model.Capability
 import com.allcast.model.DeviceKind
 import com.allcast.model.Protocol
@@ -72,7 +73,7 @@ data class CastInfo(
         model = model,
         kind = kind,
         activity = activity,
-        activityText = runningApp?.takeIf { it.isNotBlank() },
+        activityText = TvInUse.appName(runningApp),
     )
 }
 

@@ -32,6 +32,8 @@ internal class PhotosAhead<P>(private val stage: Stage<P>) {
             internal set
         /** The ticket of the choice that waits for it. */
         internal var choice: Int? = null
+        /** [done] was told already. */
+        internal var finished = false
     }
 
     /** What a choice finds here ([take]). */
@@ -92,14 +94,18 @@ internal class PhotosAhead<P>(private val stage: Stage<P>) {
 
     /**
      * [job] ended with [photo], null when it was not read. The ticket of the choice that waits for it, null for none:
-     * the caller shows it, or reads it as any other.
+     * the caller shows it, or reads it as any other. Only once: whatever comes after it was given up is dropped.
      */
     fun done(job: Job, photo: P?): Int? {
+        if (job.finished) return null
+        job.finished = true
+        val given = job.wanted
+        job.wanted = false
         if (this.job === job) this.job = null
         val choice = job.choice
         if (choice == null) {
             when {
-                closed || !job.wanted -> Unit
+                closed || !given -> Unit
                 photo != null && stage.fits(photo) -> { kept += Kept(job.item, photo); trim() }
                 else -> failed += job.item
             }

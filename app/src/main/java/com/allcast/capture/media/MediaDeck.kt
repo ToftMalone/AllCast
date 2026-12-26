@@ -81,6 +81,9 @@ internal class MediaDeck<P>(private val stage: Stage<P>, private val now: () -> 
     /** The photo on the TV, null when none is. */
     val photo: P? get() = (base as? Base.Photo<P>)?.photo
 
+    /** Its item. */
+    val photoItem: MediaItem? get() = (base as? Base.Photo<P>)?.item
+
     /** The sound of the video on the TV, null for a photo or a frozen video. */
     val sound: PcmSource? get() = (base as? Base.Video)?.player?.sound
 

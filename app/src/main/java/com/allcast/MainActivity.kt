@@ -153,9 +153,25 @@ class MainActivity : ComponentActivity() {
         observer.addOnDrawListener(listener)
     }
 
+    /** What another app shared, when this page was last in sight. */
+    private var shareSeen: com.allcast.share.Share? = null
+
     override fun onStop() {
-        if (!isChangingConfigurations) (application as? AllcastApplication)?.discovery?.stop()
+        shareSeen = (application as? AllcastApplication)?.share?.share?.value
+        if (!isChangingConfigurations) (application as? AllcastApplication)?.let {
+            it.discovery.stop()
+            // « Tester ma TV » is for whoever looks at it: it never goes on behind another app.
+            it.cast.cancelTest(com.allcast.cast.TvTestStop.Background)
+        }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        // Closed for good, and with it the right to read what another app shared. Not what came since: this may run a
+        // while after the page is gone.
+        val share = (application as? AllcastApplication)?.share
+        if (isFinishing && shareSeen != null && share?.share?.value === shareSeen) share?.leave()
+        super.onDestroy()
     }
 }
 

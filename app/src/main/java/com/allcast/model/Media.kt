@@ -20,6 +20,9 @@ data class MediaItem(
     /** When its file last changed (as MediaStore says, 0 unknown): a photo rotated or cropped in place is another picture. */
     val modified: Long = 0,
 ) {
+    /** From another app's « Partager » (share/ShareDesk.kt), whose ids are under zero: never the same as one of the gallery. */
+    val shared: Boolean get() = id < 0
+
     /** The same photo or video, whatever the gallery's texts say of it now (a reload, another day). */
     fun same(other: MediaItem?): Boolean = other != null && id == other.id && type == other.type
 

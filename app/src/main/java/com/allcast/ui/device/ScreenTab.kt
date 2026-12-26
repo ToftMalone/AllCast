@@ -79,7 +79,9 @@ import com.allcast.ui.home.deviceStateText
 import com.allcast.ui.components.HeroCard
 import com.allcast.model.HelpTopic
 import com.allcast.ui.components.InfoChip
+import com.allcast.ui.components.OutlinedPillButton
 import com.allcast.ui.components.PillButton
+import com.allcast.ui.components.PillSize
 import com.allcast.ui.components.StatusBarSpace
 import com.allcast.ui.components.StatusChip
 import com.allcast.ui.components.Symbol
@@ -93,6 +95,7 @@ import com.allcast.ui.theme.Sym
 import com.allcast.ui.theme.Txt
 import com.allcast.ui.theme.cs
 import com.allcast.util.S
+import com.allcast.ui.share.shareWhat
 
 /** Mirroring one app rather than the whole screen needs Android 14's app picker (MediaProjection). */
 private val singleAppSupported get() = Build.VERSION.SDK_INT >= 34
@@ -236,8 +239,10 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                 // promise it.
                 val canMirror = d.mirrorProtocol != null
                 val media = source == ScreenSource.Media
+                val waiting = vm.share.collectAsStateWithLifecycle().value?.takeIf { media && !it.used }
                 PillButton(
-                    S(if (media) R.string.castflow_media_start else R.string.castflow_mirror),
+                    if (waiting != null) S(R.string.share_start, shareWhat(waiting.items))
+                    else S(if (media) R.string.castflow_media_start else R.string.castflow_mirror),
                     // Refused when the device has just left the list, or when none of its protocols receives a
                     // screen: the snackbar says which.
                     onClick = {
@@ -262,6 +267,18 @@ fun DeviceScreenTab(vm: MainViewModel, device: Device) {
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     style = Txt.caption, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
+                // Below what the page is for. Not while another TV is cast to: the test would have to stop that cast.
+                val casting = vm.session.collectAsStateWithLifecycle().value != null
+                if (canMirror && !casting) {
+                    OutlinedPillButton(
+                        S(R.string.tv_test_title),
+                        onClick = { haptics.tick(); vm.openTvTest(d.id) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        icon = Sym.Speed,
+                        size = PillSize.Medium,
+                        maxLines = 2,
+                    )
+                }
             }
         }
     }

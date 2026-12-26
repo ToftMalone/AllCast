@@ -219,6 +219,7 @@ private fun LiveSession(vm: MainViewModel, session: ScreenSession, device: Devic
             .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!session.isMedia) com.allcast.ui.share.ShareCard(vm)
         PreviewCard(
             session, session.soundToTv(settings.soundOnTv), vm.sessionPreview.collectAsStateWithLifecycle().value,
             vm.mediaOnTv.collectAsStateWithLifecycle().value, vm::openHelp,
@@ -437,6 +438,8 @@ private fun PreviewCard(session: ScreenSession, soundOnTv: Boolean, picture: and
                 ScreenSource.WholeScreen -> InfoChip(Sym.ScreenShare, S(R.string.session_source_whole))
                 ScreenSource.SingleApp -> InfoChip(Sym.ScreenShare, S(R.string.session_source_app))
                 ScreenSource.Media -> InfoChip(Sym.PhotoLibrary, S(R.string.session_source_media))
+                // A test is no session: nothing to say of it here.
+                ScreenSource.Test -> Unit
             }
             if (session.isMedia) {
                 // The videos' own sound: the phone plays nothing, muted or not.

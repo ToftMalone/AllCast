@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.cast.CastJournal
@@ -73,7 +72,7 @@ class MiracastTvBehaviourTest {
         assertTrue(shown(app.resources.getQuantityString(R.plurals.other_miracast_steps_n, 4, 4)))
         assertTrue(shown(str(R.string.other_miracast_step_tv_firetv)))
         assertFalse(shown(str(R.string.other_miracast_roku_title)))
-        compose.onNodeWithText(str(R.string.other_miracast_open_cast)).performScrollTo()
+        compose.onNodeWithText(str(R.string.other_miracast_open_cast)).scrollIntoSight(compose)
     }
 
     @Test fun rokuHasThreeStepsAndItsPrompt() {

@@ -161,4 +161,5 @@ val CastError.code: String
         is CastError.ReceiverChanged -> "ReceiverChanged"
         is CastError.NotAuthentic -> "NotAuthentic"
         is CastError.NotOnLan -> "NotOnLan"
+        is CastError.NotReplaced -> "NotReplaced"
     }

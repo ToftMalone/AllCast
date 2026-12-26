@@ -14,6 +14,7 @@ import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
 import com.allcast.model.MediaType
 import com.allcast.model.PauseReason
+import com.allcast.model.PhotoScene
 import com.allcast.model.PrivateGuard
 import com.allcast.model.TvCard
 import com.allcast.session.MirrorNotice
@@ -76,6 +77,10 @@ class CastControllerTest {
         override fun togglePlay() { trace += "toggle" }
         override fun play() { trace += "play" }
         override fun seekTo(ms: Long) { trace += "seek $ms" }
+        override val photo = MutableStateFlow<PhotoOnTv?>(null)
+        /** What was asked of the photo on the TV: null is the plain photo. */
+        val scenes = ArrayList<PhotoScene?>()
+        override fun showPhotoAs(scene: PhotoScene?) { scenes += scene }
         var heldNow = false
         override fun setHeld(held: Boolean) {
             if (held != heldNow) trace += if (held) "held" else "free"
@@ -99,6 +104,8 @@ class CastControllerTest {
             cardGate?.await()
             return cardPts
         }
+        var testRemote: TestRemote? = null
+        override val test: TestRemote? get() = testRemote
         val remote = if (withMedia) FakeRemote(trace) else null
         override val media: MediaRemote? get() = remote
         override val privateApp = MutableStateFlow<String?>(null)
@@ -160,6 +167,26 @@ class CastControllerTest {
         }
     }
 
+    /** The steps of « Tester ma TV » over a made-up link: [at] gives a second's figures at a rung. */
+    internal class FakeTestRemote(
+        override val plan: TestPlan? = TestPlan(
+            listOf(com.allcast.capture.QualityPolicy.Rung(720, 30), com.allcast.capture.QualityPolicy.Rung(1080, 30), com.allcast.capture.QualityPolicy.Rung(1080, 60)),
+            adaptive = true, agreed = VideoMode(1920, 1080, 60), maxLines = 1080,
+        ),
+        private val at: (com.allcast.capture.QualityPolicy.Rung) -> TestReading = ::good,
+    ) : TestRemote {
+        val steps = ArrayList<com.allcast.capture.QualityPolicy.Rung>()
+        private var rung = plan!!.ladder.first()
+        private var reads = 0
+        override suspend fun step(rung: com.allcast.capture.QualityPolicy.Rung): Boolean { steps += rung; this.rung = rung; return true }
+        override fun read() = at(rung).let { it.copy(healths = if (it.health == null) 0 else ++reads, rung = rung) }
+
+        companion object {
+            fun good(r: com.allcast.capture.QualityPolicy.Rung) =
+                TestReading(LinkHealth(lossFraction = 0, rttMs = 8, playoutDelayMs = 400), stats = CaptureStats(fps = r.fps, bitrate = r.lines * r.fps * 130))
+        }
+    }
+
     /** The phone's call, lock and heat, set by the test. */
     internal class FakePhone : PhoneSignals {
         override val inCall = MutableStateFlow(false)
@@ -214,6 +241,13 @@ class CastControllerTest {
             capture?.close()
             mediaError?.let { return CastResult.Err(it) }
             return CastResult.Ok(FakeCapture(cards, withMedia = true).also { capture = it; captures += it; it.sound = soundOnTv })
+        }
+        /** What « Tester ma TV » finds: a link and a phone that hold everything, unless a test sets it otherwise. */
+        var tvTest: () -> TestRemote = { FakeTestRemote() }
+        override suspend fun startTest(quality: Quality): CastResult<CaptureHandle> {
+            calls += "test"
+            capture?.close()
+            return CastResult.Ok(FakeCapture().also { it.testRemote = tvTest(); capture = it; captures += it })
         }
         override fun stopCapture(capture: CaptureHandle?) {
             stopped++
@@ -297,6 +331,11 @@ class CastControllerTest {
         val connections = ArrayList<FakeConnection>()
         val endpoints = ArrayList<Endpoint>()
         var connects = 0
+        /** What the TV answers when asked whether it is in use, and how many times it was. */
+        var inUse: suspend () -> TvAnswer = { TvAnswer.Silent }
+        var asked = 0
+        override suspend fun inUse(endpoint: Endpoint, network: CastNetwork?): TvAnswer { asked++; return inUse() }
+        override var asksBeforeTakingOver = false
         override suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection> {
             connects++
             endpoints += endpoint

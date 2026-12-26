@@ -95,7 +95,9 @@ fun PinScreen(vm: MainViewModel, id: String) {
     val device = vm.device(id)
     // The protocol that asks for the code (AirPlay after a Google Cast refusal, on a TV that does both).
     val connecting = vm.connect.collectAsStateWithLifecycle().value?.takeIf { it.deviceId == id }
-    val protocol = connecting?.protocol ?: device?.let { it.mirrorProtocol ?: it.primary } ?: Protocol.AirPlay
+    // The test has no « Connexion en cours »: the request itself says its protocol.
+    val asking = vm.pin.collectAsStateWithLifecycle().value?.takeIf { it.deviceId == id }
+    val protocol = connecting?.protocol ?: asking?.protocol ?: device?.let { it.mirrorProtocol ?: it.primary } ?: Protocol.AirPlay
     val haptics = AllcastTheme.haptics
     var code by rememberSaveable(id) { mutableStateOf("") }
     val toaster = LocalToaster.current

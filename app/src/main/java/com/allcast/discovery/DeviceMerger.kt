@@ -185,6 +185,7 @@ object DeviceMerger {
             capabilities = xs.flatMap { it.capabilities }.toSet(),
             needsPin = xs.any { it.needsPin },
             attributes = ordered.reversed().fold(emptyMap()) { acc, x -> acc + x.attributes },
+            busy = xs.any { it.activity == Activity.Busy },
         )
     }
 

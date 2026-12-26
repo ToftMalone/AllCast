@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- “Share” to Allcast from another app (share/, ui/share/ShareCard.kt). -->
+    <plurals name="share_photos">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="share_videos">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <!-- Photos and videos together: always two at least. -->
+    <plurals name="share_both">
+        <item quantity="one">%d photo or video</item>
+        <item quantity="other">%d photos and videos</item>
+    </plurals>
+    <!-- %1$s: “3 photos”. -->
+    <string name="share_title">%1$s to show</string>
+    <string name="share_title_choose">%1$s to show: choose a TV</string>
+    <string name="share_body_choose">Nothing is sent until you tap a TV.</string>
+    <!-- %1$s: the name of the TV. -->
+    <string name="share_body_screen">Your screen is on “%1$s”. This share would take its place.</string>
+    <string name="share_replace_screen">Replace the screen</string>
+    <string name="share_reading">Reading what you shared…</string>
+    <string name="share_drop">Drop this share</string>
+    <plurals name="share_left_refused">
+        <item quantity="one">%d file left out: Allcast cannot show it.</item>
+        <item quantity="other">%d files left out: Allcast cannot show them.</item>
+    </plurals>
+    <!-- %1$d: how many too many; %2$d: the most Allcast takes. -->
+    <plurals name="share_left_too_many">
+        <item quantity="one">%1$d item left out: Allcast takes %2$d at most at a time.</item>
+        <item quantity="other">%1$d items left out: Allcast takes %2$d at most at a time.</item>
+    </plurals>
+    <string name="share_nothing">Nothing to show in this share: Allcast takes the photos and videos that the other app lets it open.</string>
+    <!-- The button of the TV’s page: “Cast 3 photos”. -->
+    <string name="share_start">Cast %1$s</string>
+    <!-- Above the gallery: “Shared: 3 photos”, then the way to the phone’s whole gallery, and back. -->
+    <string name="share_line">Shared: %1$s</string>
+    <string name="share_whole_gallery">Whole gallery</string>
+    <string name="share_back">Back to the share</string>
+    <!-- A shared file that does not say its date: its place in the share. -->
+    <string name="share_one_photo">Shared photo</string>
+    <string name="share_one_video">Shared video</string>
+    <string name="share_photo_of">Shared photo, %1$d of %2$d</string>
+    <string name="share_video_of">Shared video, %1$d of %2$d</string>
+    <string name="share_video_badge">Video</string>
+    <!-- TalkBack: a shared video, then its length when it is known. -->
+    <string name="share_a11y_video">Video from %1$s</string>
+    <string name="share_a11y_length">%1$s, length %2$s</string>
+    <!-- The page of a Miracast device. %1$s: Miracast. -->
+    <string name="share_miracast_title">Your share cannot go here</string>
+    <string name="share_miracast_body">Over %1$s, this device only takes the phone’s screen. Your photos and videos wait for a Google Cast or AirPlay TV.</string>
+    <string name="share_other_tv">Choose another TV</string>
+</resources>

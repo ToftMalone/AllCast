@@ -18,8 +18,11 @@ class CastErrorMessageTest {
     private val res: File = listOf(File("src/main/res"), File("app/src/main/res")).first { it.isDirectory }
     private val names = R.string::class.java.fields.associate { it.getInt(null) to it.name }
 
-    private fun strings(folder: String): Map<String, String> {
-        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(res, "$folder/strings_cast.xml"))
+    /** The errors' messages, and those of a TV already in use (CastError.NotReplaced). */
+    private fun strings(folder: String): Map<String, String> = strings(folder, "strings_cast.xml") + strings(folder, "strings_busy.xml")
+
+    private fun strings(folder: String, file: String): Map<String, String> {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(res, "$folder/$file"))
         val nodes = doc.getElementsByTagName("string")
         return (0 until nodes.length).associate { (nodes.item(it) as Element).let { e -> e.getAttribute("name") to e.textContent } }
     }
@@ -28,6 +31,7 @@ class CastErrorMessageTest {
         CastError.Unreachable(), CastError.Refused(), CastError.PairingCancelled, CastError.PairingFailed(), CastError.NotSupported(),
         CastError.StreamNotSupported(), CastError.Timeout(), CastError.LinkLost(), CastError.LocalNetworkDenied, CastError.NoWifi,
         CastError.CaptureFailed(), CastError.ReceiverChanged(), CastError.NotAuthentic(), CastError.NotOnLan(), CastError.Failed(),
+        CastError.NotReplaced(unanswered = true),
     )
     private val told = CastError.Why.entries.flatMap {
         listOf(CastError.Refused(why = it), CastError.PairingFailed(why = it), CastError.NotSupported(why = it), CastError.Timeout(why = it))

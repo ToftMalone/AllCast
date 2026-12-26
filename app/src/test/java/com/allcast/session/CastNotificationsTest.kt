@@ -53,6 +53,14 @@ class CastNotificationsTest {
         assertEquals("Diffusion de photos et vidéos", connecting.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     }
 
+    @Test fun theTvTestIsNotACast() {
+        val n = CastNotifications.testing(app, com.allcast.capture.MirrorService::class.java)
+        assertEquals("Test de la TV", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Une image de test passe sur la TV quelques secondes", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // Only « Arrêter ».
+        assertEquals(1, n.actions.size)
+    }
+
     @Test fun aPrivateAppIsNamedOnThePhoneButNotOnTheLockScreen() {
         val private = live.copy(status = SessionStatus.Paused, pauseReason = PauseReason.Private, pausedSince = 768_000, privateApp = "Ma Banque")
         assertEquals("Appli privée masquée" to "Sur TV du salon · Ma Banque", shown(private))

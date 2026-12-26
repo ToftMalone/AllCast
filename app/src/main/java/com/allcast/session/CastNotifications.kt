@@ -14,11 +14,13 @@ import androidx.compose.ui.graphics.toArgb
 import com.allcast.AllcastApplication
 import com.allcast.MainActivity
 import com.allcast.R
+import com.allcast.cast.BusyQuestion
 import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
 import com.allcast.model.ScreenSession
 import com.allcast.model.SessionStatus
 import com.allcast.ui.components.glyph
+import com.allcast.ui.device.busyText
 import com.allcast.ui.home.deviceGlyph
 import com.allcast.ui.theme.ProtocolColorsDark
 import com.allcast.ui.theme.ProtocolColorsLight
@@ -108,6 +110,30 @@ object CastNotifications {
             .setContentIntent(openApp(context, OPEN_SESSION))
             .addAction(Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notif_stop), context.getString(R.string.settings_notif_stop), action(context, service, ACTION_STOP)).build())
             .build()
+
+    /** « Tester ma TV », from its start to its end: never a cast in progress. A tap comes back to its page. */
+    fun testing(context: Context, service: Class<*>): Notification =
+        Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_cast)
+            .setColor(color(context))
+            .setContentTitle(context.getString(R.string.tv_test_notif_title))
+            .setContentText(context.getString(R.string.tv_test_notif_text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setContentIntent(openApp(context, null))
+            .addAction(Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notif_stop), context.getString(R.string.settings_notif_stop), action(context, service, ACTION_STOP)).build())
+            .build()
+
+    /**
+     * While connecting, the TV in use by somebody and the question open in Allcast ([question]), which may be behind
+     * another app (a single app shared): a tap opens it.
+     */
+    fun asking(context: Context, service: Class<*>, media: Boolean, question: BusyQuestion): Notification {
+        val text = busyText(question, R.string.busy_notif_app, R.string.busy_notif)
+        return Notification.Builder.recoverBuilder(context, connecting(context, service, media))
+            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).build()
+    }
 
     /**
      * A mirroring session, as [notice] says. [nowRealtime] (elapsedRealtime) and [nowWall] (currentTimeMillis) place the

@@ -26,7 +26,9 @@ import com.allcast.model.ScreenSource
 import com.allcast.cast.CastController
 import com.allcast.model.SessionStatus
 import com.allcast.ui.media.GalleryState
-import com.allcast.ui.media.neighbour
+import com.allcast.share.RoutedThumbnails
+import com.allcast.share.Share
+import com.allcast.share.mediaNeighbour
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -60,6 +62,10 @@ sealed interface Page {
      * the TV. That cast's first page; [Session] opens from it.
      */
     data object Gallery : Page
+    /** The photo on the TV, from the gallery's bar: zoom in it, point at it, draw on it. */
+    data object Photo : Page
+    /** « Tester ma TV » (ui/device/TvTestScreen.kt), from the device's page. The test ends when it is left. */
+    data class TvTest(val id: String) : Page
     data object Settings : Page
     /** Réglages › Journal technique: the casting core's last steps, in memory only. */
     data object Journal : Page
@@ -208,10 +214,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A page of the selected device: its page, the connection steps, its session. */
-    private fun Page.isDeviceFlow() = this is Page.Device || this is Page.Connecting || this is Page.Pin || this.isCastPage()
+    private fun Page.isDeviceFlow() = this is Page.Device || this is Page.Connecting || this is Page.Pin || this is Page.TvTest || this.isCastPage()
 
     /** The pages of the cast that runs: they stand only while one does. */
-    private fun Page.isCastPage() = this == Page.Session || this == Page.Gallery
+    private fun Page.isCastPage() = this == Page.Session || this == Page.Gallery || this == Page.Photo
 
     /** The page "back" returns to. */
     fun previousPage(): Page = trail.lastOrNull() ?: Page.Home
@@ -228,13 +234,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun castPage(): Page = if (session.value?.isMedia == true) Page.Gallery else Page.Session
 
     /**
-     * Back from a page of the cast, the gallery or the session: the session of photos and videos returns to the gallery,
-     * the others to the device's page. The page left is replaced, not covered: it is not on the way back any more, so
-     * Back never goes round in a circle.
+     * Back from a page of the cast: the session of photos and videos, and the photo's page, return to the gallery, the
+     * others to the device's page. The page left is replaced, not covered: it is not on the way back any more, so Back
+     * never goes round in a circle.
      */
     fun leaveCastPage() {
         val id = session.value?.deviceId ?: _nav.value.selected ?: return home()
-        replaceCastPage(id, if (_nav.value.page == Page.Session && session.value?.isMedia == true) Page.Gallery else Page.Device(id))
+        replaceCastPage(id, if (_nav.value.page.let { it == Page.Session || it == Page.Photo } && session.value?.isMedia == true) Page.Gallery else Page.Device(id))
     }
 
     /** [target], a page of the device [id], in place of the cast's page, on the way back too. */
@@ -415,6 +421,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val session: StateFlow<ScreenSession?> = g.cast.session
 
+    /** The TV already plays something for somebody: the question of ui/device/BusyDialog.kt; null when nothing is asked. */
+    val busyQuestion: StateFlow<com.allcast.cast.BusyQuestion?> = g.cast.busyQuestion
+
+    fun answerBusy(replace: Boolean) = g.cast.answerBusy(replace)
+
     /** The latest picture sent to the TV, shown small on the session page; null until the capture has one. */
     val sessionPreview: StateFlow<Bitmap?> = g.cast.preview
 
@@ -458,6 +469,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cast.setQuality(q)
     }
 
+    // « Tester ma TV »: the core runs it (CastController.startTest); its result lives as long as its page.
+
+    val tvTest: StateFlow<com.allcast.cast.TvTest?> = g.cast.tvTest
+
+    init {
+        viewModelScope.launch {
+            _nav.collect { n -> if (n.page !is Page.TvTest && n.page !is Page.Pin) g.cast.closeTest() }
+        }
+    }
+
+    fun openTvTest(id: String) = open(Page.TvTest(id))
+
+    /** Runs the test on [id] with the protocol its page has; false when the device left, or something is cast already. */
+    fun startTvTest(id: String): Boolean {
+        val d = device(id) ?: return false
+        val choice = chosen(d)?.takeIf { !it.throughSystem } ?: return false
+        val host = d.endpoint(choice.protocol)?.host?.takeIf { it.isNotEmpty() }
+        return cast.startTest(d, choice.protocol) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { g.wifiLink.read(host) }.getOrNull() }
+        }
+    }
+
+    fun cancelTvTest() = cast.cancelTest()
+
+    internal fun seedTvTest(test: com.allcast.cast.TvTest?) = cast.seedTvTest(test)
+
+    /** The setting the test's advice proposes, once tapped. */
+    fun applyTestAdvice(change: com.allcast.cast.SettingChange) = when (change) {
+        is com.allcast.cast.SettingChange.To -> setQuality(change.quality)
+        is com.allcast.cast.SettingChange.UpTo -> updateSettings { setMaxResolution(change.resolution) }
+    }
+
     /**
      * « Son sur la TV » on the cast's page: the app's setting too, but for a cast of photos and videos, whose sound is
      * that cast's own.
@@ -486,7 +529,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var mediaSource: MediaSource = g.gallery
 
     /** The gallery's thumbnails, for ui/media/MediaThumb.kt. */
-    val thumbnails: com.allcast.data.Thumbnails get() = mediaSource
+    var thumbnails: com.allcast.data.Thumbnails = RoutedThumbnails(mediaSource, g.shareThumbnails)
+        private set
 
     private val _gallery = MutableStateFlow(GalleryState())
     val gallery: StateFlow<GalleryState> = _gallery.asStateFlow()
@@ -521,6 +565,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         galleryWatch = viewModelScope.launch { mediaSource.changes.collect { refreshGallery() } }
     }
 
+    // « Partager » from another app (share/ShareDesk.kt).
+
+    /** What was shared, until its cast ends or the user drops it. */
+    val share: StateFlow<Share?> = g.share.share
+    val shareReading: StateFlow<Boolean> = g.share.reading
+
+    private val _wholeGallery = MutableStateFlow(false)
+    /** During the cast of a share: its page shows the phone's whole gallery rather than what was shared. */
+    val wholeGallery: StateFlow<Boolean> = _wholeGallery.asStateFlow()
+    fun showWholeGallery(on: Boolean) { _wholeGallery.value = on }
+
+    fun dropShare() = g.share.drop()
+
+    /** « Photos et vidéos » was chosen for the share, on the TV's page: it goes with it. */
+    private var sourceOfShare = false
+
+    /** A share waits for its TV, and no TV is taken yet. */
+    private val shareWaits get() = share.value?.used == false && session.value == null && connect.value == null
+
+    /**
+     * A TV tapped in a list: its page; and, when a share waits (« choisissez une TV »), its cast of photos and videos at
+     * once. Not while another TV is in use, nor while the share is still read: its page then offers it, on a button. Nor
+     * on a device that cannot.
+     */
+    fun pickDevice(id: String) {
+        openDevice(id)
+        if ((share.value?.used == false || shareReading.value) && _source.value != ScreenSource.Media) {
+            setSource(ScreenSource.Media)
+            sourceOfShare = true
+        }
+        val d = device(id)
+        if (shareWaits && d != null && chosen(d)?.throughSystem == false) startMirroring(id)
+    }
+
+    init {
+        viewModelScope.launch {
+            g.share.arrivals.collect {
+                // A cast whose TV is still asked whether it is in use is not what the user is at any more.
+                cast.cancelAsked()
+                if (session.value != null || connect.value != null || pin.value != null) openSession() else home()
+            }
+        }
+        viewModelScope.launch {
+            g.share.nothing.collect {
+                // Allcast may be opening for it: once the shell listens.
+                _notices.subscriptionCount.first { it > 0 }
+                _notices.emit(R.string.share_nothing)
+            }
+        }
+        viewModelScope.launch {
+            share.map { it?.items }.distinctUntilChanged().collect { _wholeGallery.value = false }
+        }
+        viewModelScope.launch {
+            combine(share, shareReading) { s, reading -> s == null && !reading }.collect { none ->
+                if (none && sourceOfShare) {
+                    sourceOfShare = false
+                    if (_source.value == ScreenSource.Media) _source.value = ScreenSource.WholeScreen
+                }
+            }
+        }
+    }
+
     private val _mediaWanted = MutableStateFlow<MediaItem?>(null)
 
     /**
@@ -541,13 +647,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** « Précédent »: shows the newer one, the tile before, and returns it; from the last one asked for, so an unreadable one is passed over. */
-    fun previousMedia(): MediaItem? = neighbourOnTv(older = false)?.also { showMedia(it, older = false) }
+    fun previousMedia(photosOnly: Boolean = false): MediaItem? = neighbourOnTv(older = false, photosOnly)?.also { showMedia(it, older = false) }
 
     /** « Suivant »: the older one, the tile after. */
-    fun nextMedia(): MediaItem? = neighbourOnTv(older = true)?.also { showMedia(it, older = true) }
+    fun nextMedia(photosOnly: Boolean = false): MediaItem? = neighbourOnTv(older = true, photosOnly)?.also { showMedia(it, older = true) }
 
-    private fun neighbourOnTv(older: Boolean) =
-        neighbour(_gallery.value.items, _mediaWanted.value ?: mediaOnTv.value?.asked, older)
+    private fun neighbourOnTv(older: Boolean, photosOnly: Boolean): MediaItem? {
+        fun shown(all: List<MediaItem>) = if (photosOnly) all.filter { it.type == MediaType.Photo } else all
+        return mediaNeighbour(shown(share.value?.items.orEmpty()), shown(_gallery.value.items), _mediaWanted.value ?: mediaOnTv.value?.asked, older)
+    }
+
+    /** The photo on the TV, as its page shows it. */
+    val photoOnTv: StateFlow<com.allcast.cast.PhotoOnTv?> = g.cast.photo
+
+    /** What the user does with it on its page ([Page.Photo]); the plain photo is back on the TV once that page is left. */
+    val photoBoard = com.allcast.ui.media.PhotoBoard(viewModelScope) { g.cast.showPhotoAs(it) }
+
+    init {
+        viewModelScope.launch {
+            combine(_nav, g.cast.photo) { nav, photo -> photo.takeIf { nav.page == Page.Photo } }.collect { photoBoard.follow(it) }
+        }
+        viewModelScope.launch {
+            // No page for a video, nor for a cast that starts over on « Choosing ».
+            combine(_nav, g.cast.media) { nav, m -> nav.page == Page.Photo && m != null && m.item?.type != MediaType.Photo }
+                .distinctUntilChanged().collect { if (it) leaveCastPage() }
+        }
+    }
+
+    /** Allcast is closed (swiped away) while the cast goes on: no page is left to undo a zoom or a drawing on the TV. */
+    override fun onCleared() { g.cast.showPhotoAs(null) }
 
     fun toggleMediaPlay() = cast.toggleMediaPlay()
 
@@ -599,10 +727,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Once a choice is on the TV (or failed), the photos on either side of it are read in advance, the one the
             // user goes towards first: what « Suivant » and « Précédent » would show ([neighbourOnTv]).
             val settled = g.cast.media.map { m -> m?.takeIf { it.loading == null }?.let { it.asked to it.item } }.distinctUntilChanged()
-            combine(settled, _gallery, _mediaWanted, mediaTowardsOlder) { media, gallery, wanted, older ->
+            combine(settled, _gallery, _mediaWanted, mediaTowardsOlder, share) { media, gallery, wanted, older, share ->
                 val (asked, onTv) = media ?: return@combine null
                 if (asked == null || wanted != null) null
-                else listOf(older, !older).mapNotNull { neighbour(gallery.items, asked, it) }.filter { it.type == MediaType.Photo && !it.same(onTv) }
+                else listOf(older, !older).mapNotNull { mediaNeighbour(share?.items.orEmpty(), gallery.items, asked, it) }.filter { it.type == MediaType.Photo && !it.same(onTv) }
             }.distinctUntilChanged().collect { if (it != null) cast.prepareMedia(it) }
         }
         viewModelScope.launch {
@@ -697,7 +825,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // reads, which are declared above.)
     init {
         viewModelScope.launch {
-            combine(connect, session) { c, s -> c != null || s != null }
+            combine(connect, session, tvTest) { c, s, t -> c != null || s != null || t?.running == true }
                 .distinctUntilChanged()
                 .collect { g.discovery.setCasting(it) }
         }
@@ -803,12 +931,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @VisibleForTesting
     internal fun seedGallery(source: MediaSource) {
         mediaSource = source
+        thumbnails = RoutedThumbnails(source, g.shareThumbnails)
         refreshGallery()
     }
 
     /** What the TV shows of the gallery, as the capture would report it. */
     @VisibleForTesting
     internal fun seedMediaOnTv(media: MediaOnTv?) = cast.seedMedia(media)
+
+    @VisibleForTesting
+    internal fun seedPhotoOnTv(photo: com.allcast.cast.PhotoOnTv?) = cast.seedPhoto(photo)
 
     /** Shows [link] as the phone's Wi-Fi link, for good (no reading), on the session page and before a cast. */
     @VisibleForTesting

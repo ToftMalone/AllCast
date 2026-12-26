@@ -96,6 +96,7 @@ class DeviceMergerTest {
         val d = DeviceMerger.merge(listOf(cast)).single()
         assertEquals(DeviceState.Busy, d.state)
         assertEquals("YouTube", d.activity)
+        assertEquals(true, d.endpoint(Protocol.GoogleCast)?.busy)
     }
 
     @Test fun philipsAirPlayOnly() {
@@ -106,7 +107,10 @@ class DeviceMergerTest {
         assertEquals(listOf(Protocol.AirPlay), d.protocols)
         assertEquals(DeviceState.Unknown, d.state) // AirPlay never says on or standby
         assertNull(d.activity)
-        assertEquals(DeviceState.Busy, DeviceMerger.merge(listOf(philips("0x20044"))).single().state)
+        assertEquals(false, d.endpoint(Protocol.AirPlay)?.busy)
+        val inUse = DeviceMerger.merge(listOf(philips("0x20044"))).single()
+        assertEquals(DeviceState.Busy, inUse.state)
+        assertEquals(true, inUse.endpoint(Protocol.AirPlay)?.busy)
     }
 
     @Test fun castGroupOnTheLeadersAddressAddsNothing() {

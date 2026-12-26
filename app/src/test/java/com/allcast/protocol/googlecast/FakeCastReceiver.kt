@@ -42,6 +42,8 @@ class FakeCastReceiver(
     @Volatile var muted = false
     @Volatile var standBy: Boolean? = false
     @Volatile var otherApp: Pair<String, String>? = null // appId, displayName running before us
+    /** [otherApp] is the receiver's idle screen, and says so. */
+    @Volatile var otherIdle = false
     @Volatile var offer: JsonObject? = null
     @Volatile var answerResult: (JsonObject) -> JsonObject = { o -> defaultAnswer(o) }
     /** OFFERs this says true of go unanswered (a legacy receiver that hangs on an OFFER it cannot read). */
@@ -117,7 +119,7 @@ class FakeCastReceiver(
 
     fun receiverStatus(requestId: Int? = 0): JsonObject {
         val list = ArrayList<Map<String, Any?>>()
-        otherApp?.let { (id, name) -> list += mapOf("appId" to id, "displayName" to name, "sessionId" to "other", "transportId" to "other", "isIdleScreen" to false) }
+        otherApp?.let { (id, name) -> list += mapOf("appId" to id, "displayName" to name, "sessionId" to "other", "transportId" to "other", "isIdleScreen" to otherIdle) }
         list += apps
         val status = linkedMapOf(
             "applications" to list,

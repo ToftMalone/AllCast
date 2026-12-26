@@ -60,6 +60,7 @@ import com.allcast.ui.components.TintedBanner
 import com.allcast.discovery.Finding
 import com.allcast.model.HelpTopic
 import com.allcast.ui.help.HelpLink
+import com.allcast.ui.share.ShareCard
 import com.allcast.discovery.networkFindings
 import com.allcast.ui.components.SectionHeader
 import com.allcast.ui.theme.AllcastTheme
@@ -108,6 +109,8 @@ fun HomeScreen(vm: MainViewModel) {
     val requestAccess = rememberNetworkAccessRequest(vm)
     val onSearch = { vm.open(Page.Search) }
     val onSettings = { vm.open(Page.Settings) }
+    // What another app shared stays in sight, whatever the search finds.
+    val share: @Composable () -> Unit = { ShareCard(vm, Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) }
     AnimatedContent(
         mode,
         transitionSpec = { fadeIn(tween(300, 90, Motion.Emphasized)).togetherWith(fadeOut(tween(150))) },
@@ -116,6 +119,7 @@ fun HomeScreen(vm: MainViewModel) {
         when (m) {
             HomeMode.Devices -> DevicesHome(
                 vm, devices, discovery, onSearch, onSettings, requestAccess,
+                share = share,
                 noticeHidden = miracastNoticeHidden,
                 onHideNotice = { miracastNoticeHidden = true },
             )
@@ -124,14 +128,15 @@ fun HomeScreen(vm: MainViewModel) {
                 onRescan = { vm.refreshDiscovery() },
                 onAllowNearby = requestAccess,
                 onHelp = vm::openHelp,
+                share = share,
                 noticeHidden = miracastNoticeHidden,
                 onHideNotice = { miracastNoticeHidden = true },
                 tipHidden = sleepTipHidden,
                 onHideTip = { sleepTipHidden = true },
             )
-            HomeMode.NoAccess -> NoAccessHome(onSearch, onSettings, requestAccess)
-            HomeMode.WifiOff -> WifiOffHome(onSearch, onSettings)
-            HomeMode.NotConnected -> NotConnectedHome(onSearch, onSettings, onRescan = { vm.refreshDiscovery() })
+            HomeMode.NoAccess -> NoAccessHome(share, onSearch, onSettings, requestAccess)
+            HomeMode.WifiOff -> WifiOffHome(share, onSearch, onSettings)
+            HomeMode.NotConnected -> NotConnectedHome(share, onSearch, onSettings, onRescan = { vm.refreshDiscovery() })
         }
     }
 }
@@ -144,6 +149,7 @@ private fun DevicesHome(
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onAllowNearby: () -> Unit,
+    share: @Composable () -> Unit,
     /** The Miracast notice was closed ([onHideNotice]). */
     noticeHidden: Boolean,
     onHideNotice: () -> Unit,
@@ -165,7 +171,7 @@ private fun DevicesHome(
             subtitle = deviceLine(d, castingSession),
             // Its page: the Écran tab (what to mirror, the protocol, « Dupliquer l’écran »), the Miracast page for a
             // Miracast-only device, or « Voir la diffusion » for the device being cast.
-            onOpen = { vm.openDevice(d.id) },
+            onOpen = { vm.pickDevice(d.id) },
             casting = castingSession != null,
             modifier = modifier,
         )
@@ -176,6 +182,7 @@ private fun DevicesHome(
         StatusBarSpace()
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
             HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
+            share()
             Column(
                 Modifier
                     .padding(start = 16.dp, top = 20.dp, end = 16.dp)
@@ -290,6 +297,7 @@ private fun NoDeviceHome(
     onRescan: () -> Unit,
     onAllowNearby: () -> Unit,
     onHelp: (HelpTopic) -> Unit,
+    share: @Composable () -> Unit,
     /** The Miracast notice was closed ([onHideNotice]). */
     noticeHidden: Boolean,
     onHideNotice: () -> Unit,
@@ -303,6 +311,7 @@ private fun NoDeviceHome(
     val findings = networkFindings(discovery.vpn, discovery.lanRefused, discovery.multicast)
     FullHeightColumn {
         HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
+        share()
         DiscoveryStatusRow(
             label = searchLabel(discovery),
             live = false,
@@ -436,10 +445,11 @@ private fun NetworkFindings(findings: List<Finding>, discovery: DiscoveryState) 
  * and one to search again.
  */
 @Composable
-private fun NotConnectedHome(onSearch: () -> Unit, onSettings: () -> Unit, onRescan: () -> Unit) {
+private fun NotConnectedHome(share: @Composable () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onRescan: () -> Unit) {
     val context = LocalContext.current
     FullHeightColumn {
         HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
+        share()
         Box(
             Modifier
                 .fillMaxWidth()
@@ -465,9 +475,10 @@ private fun NotConnectedHome(onSearch: () -> Unit, onSettings: () -> Unit, onRes
 
 /** No local network access (Android 17): what it is for, and a button that asks for it (or opens the settings). */
 @Composable
-private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: () -> Unit) {
+private fun NoAccessHome(share: @Composable () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onAllow: () -> Unit) {
     FullHeightColumn {
         HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
+        share()
         Box(
             Modifier
                 .fillMaxWidth()
@@ -488,10 +499,11 @@ private fun NoAccessHome(onSearch: () -> Unit, onSettings: () -> Unit, onAllow: 
 }
 
 @Composable
-private fun WifiOffHome(onSearch: () -> Unit, onSettings: () -> Unit) {
+private fun WifiOffHome(share: @Composable () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     FullHeightColumn {
         HomeHeader(S(Greetings.ofThisLaunch), onSearch, onSettings)
+        share()
         // Raised above the centre (padding-bottom 72 in the mockup, its navigation bar included).
         Box(
             Modifier

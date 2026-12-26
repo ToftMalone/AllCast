@@ -18,11 +18,13 @@ import com.allcast.cast.LinkHealth
 import com.allcast.cast.LinkState
 import com.allcast.cast.MirrorSource
 import com.allcast.cast.PhotoLimits
+import com.allcast.cast.RunningApp
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
 import com.allcast.data.MaxResolution
 import com.allcast.data.Quality
 import com.allcast.cast.CastJournal
+import com.allcast.cast.TvAnswer
 import com.allcast.cast.VideoMode
 import com.allcast.data.AppSettings
 import com.allcast.discovery.CastReceiverStatus
@@ -70,6 +72,8 @@ class GoogleCastLoopbackTest {
     private val receiver = FakeCastReceiver()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val statuses = CopyOnWriteArrayList<Pair<String, CastReceiverStatus>>()
+    /** The connections opened to the receiver. */
+    private val sockets = CopyOnWriteArrayList<Socket>()
     private val fastTiming = GoogleCastProtocol.Timing(
         channel = CastChannel.Timing(pingIntervalMs = 100, lostAfterMs = 600, requestTimeoutMs = 2_000),
         availabilityTimeoutMs = 300, launchTimeoutMs = 2_000, authorizationTimeoutMs = 6_000, answerTimeoutMs = 2_000, firstFrameTimeoutMs = 3_000,
@@ -78,7 +82,7 @@ class GoogleCastLoopbackTest {
     private val protocol = protocol(fastTiming)
 
     private fun protocol(timing: GoogleCastProtocol.Timing) = GoogleCastProtocol(
-        opener = { host, port -> Socket(host, port).let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
+        opener = { host, port -> Socket(host, port).also { sockets += it }.let { CastStreams(it.getInputStream(), it.getOutputStream(), it) } },
         timing = timing,
         onReceiverStatus = { id, st -> statuses += id to st },
     )
@@ -92,6 +96,10 @@ class GoogleCastLoopbackTest {
         override val localAddress: String = "127.0.0.1"
         override fun progress(step: ConnectStep) { steps += step }
         override suspend fun requestPin(attempt: Int): String? = null
+        /** What was running when the protocol asked, in order, and the answer. */
+        val replacing = CopyOnWriteArrayList<RunningApp?>()
+        var answer: suspend (RunningApp?) -> CastError? = { null }
+        override suspend fun replacing(app: RunningApp?): CastError? { replacing += app; return answer(app) }
         override suspend fun http(): CastResult<HttpLease> = CastResult.Err(CastError.NoWifi)
     }
 
@@ -178,6 +186,15 @@ class GoogleCastLoopbackTest {
         assertEquals(LinkState.Connected, c.link.value)
         assertEquals(1, sent("LAUNCH").size)
         c.close()
+    }
+
+    /** What somebody watches is not for the journal, a launch turned down included. */
+    @Test fun anotherAppsNameIsNotInTheError() = runBlocking {
+        receiver.unavailableApps = setOf(CastApps.MIRRORING, CastApps.ANDROID_MIRRORING)
+        receiver.launchReplies += mapOf("type" to "LAUNCH_ERROR", "reason" to "NOT_FOUND")
+        receiver.otherApp = "233637DE" to "YouTube"
+        val e = connectError()
+        assertTrue(e.detail!!, e.detail!!.contains("apps=[233637DE]"))
     }
 
     @Test fun unavailableAndLaunchErrorIsNotSupportedWithBothAnswers() = runBlocking {
@@ -320,6 +337,107 @@ class GoogleCastLoopbackTest {
         then(parseJsonObject(launch!!.payloadUtf8)!!)
         call.join()
         return (System.nanoTime() - from) / 1_000_000
+    }
+
+    private val youtube = RunningApp("YouTube", "233637DE")
+
+    /** Somebody's app runs: nothing is launched before the answer, and a no closes the connection, the app untouched. */
+    @Test fun nothingIsLaunchedBeforeTheAnswer() = runBlocking {
+        receiver.otherApp = "233637DE" to "YouTube"
+        val ctx = Ctx()
+        var sentBefore: List<String?>? = null
+        ctx.answer = {
+            delay(200)
+            sentBefore = receiver.received.mapNotNull { m -> parseJsonObject(m.payloadUtf8)?.str("type") }.filter { it != "PING" && it != "PONG" }
+            CastError.NotReplaced()
+        }
+        val d = device(receiver.listen())
+        assertEquals(CastResult.Err(CastError.NotReplaced()), protocol.connect(d, d.endpoints[0], ctx))
+        assertEquals(listOf(youtube), ctx.replacing)
+        assertEquals(listOf("CONNECT", "GET_STATUS"), sentBefore)
+        assertTrue(sockets.single().isClosed)
+        assertEquals(emptyList<Any>(), sent("LAUNCH") + sent("STOP"))
+    }
+
+    /** Another app came up while the user was answering about the first one. */
+    @Test fun anAppThatCameUpMeanwhileIsAskedAbout() = runBlocking {
+        receiver.otherApp = "233637DE" to "YouTube"
+        val ctx = Ctx()
+        ctx.answer = { receiver.otherApp = "CA5E8412" to "Netflix"; null }
+        connect(ctx).close()
+        assertEquals(listOf(youtube, RunningApp("Netflix", "CA5E8412")), ctx.replacing)
+        assertEquals(1, sent("LAUNCH").size)
+    }
+
+    @Test fun theIdleScreenIsNobodys() = runBlocking {
+        receiver.otherApp = CastApps.BACKDROP to "Backdrop"
+        val ctx = Ctx()
+        connect(ctx).close()
+        assertEquals(listOf<RunningApp?>(null), ctx.replacing)
+    }
+
+    private suspend fun inUse() = protocol.inUse(device(receiver.listen()).endpoints[0], null)
+
+    /** GET_STATUS alone: no challenge, no app joined, launched or stopped. */
+    @Test fun askingTheTvInterruptsNothing() = runBlocking {
+        receiver.otherApp = "233637DE" to "Casting: YouTube"
+        assertEquals(TvAnswer.Runs(youtube), inUse())
+        assertTrue(sockets.single().isClosed)
+        assertEquals(setOf("receiver-0"), receiver.received.map { it.destinationId }.toSet())
+        assertEquals(listOf("CONNECT", "GET_STATUS"), receiver.received.mapNotNull { m -> parseJsonObject(m.payloadUtf8)?.str("type") }.filter { it != "PING" && it != "PONG" })
+        assertTrue(receiver.received.none { it.namespace == DeviceAuth.NAMESPACE })
+        assertEquals("abc" to true, statuses.single().let { it.first to it.second.appRunning })
+    }
+
+    @Test fun aTvWithNothingOrItsIdleScreenIsFree() = runBlocking {
+        assertEquals(TvAnswer.Free, inUse())
+        receiver.close()
+        FakeCastReceiver().use2 { r ->
+            r.otherApp = "ABCDEF01" to "Ambient"
+            r.otherIdle = true
+            assertEquals(TvAnswer.Free, protocol.inUse(device(r.listen()).endpoints[0], null))
+        }
+    }
+
+    /** Its screen is off: the app left on it is nobody's, and the TV's card says standby rather than in use. */
+    @Test fun aTvInStandbyIsFree() = runBlocking {
+        receiver.otherApp = "233637DE" to "YouTube"
+        receiver.standBy = true
+        assertEquals(TvAnswer.Free, inUse())
+        assertEquals(CastReceiverStatus(standBy = true, appRunning = false), statuses.single().second)
+    }
+
+    @Test fun aTvThatDoesNotAnswerIsSilent() = runBlocking {
+        receiver.silent = true
+        assertEquals(TvAnswer.Silent, inUse())
+        val gone = java.net.ServerSocket(0).use { it.localPort }
+        assertEquals(TvAnswer.Silent, protocol.inUse(device(gone).endpoints[0], null))
+    }
+
+    private inline fun FakeCastReceiver.use2(body: (FakeCastReceiver) -> Unit) = try { body(this) } finally { close() }
+
+    /** Allcast's own mirroring app still there: not somebody else's. */
+    @Test fun whatAllcastLaunchedIsNotSomebodyElses() {
+        var now = 0L
+        val own = OwnLaunches { now }
+        fun status(session: String, app: String = CastApps.MIRRORING) = ReceiverStatus(
+            listOf(ReceiverApp(app, "Chrome Mirroring", session, "t", false, emptyList())), isStandBy = false, isActiveInput = true,
+            volumeLevel = null, muted = null, volumeControl = null,
+        )
+        assertNotNull(own.other(status("a"), "tv"))
+        own.launching("tv")
+        assertNull(own.other(status("a"), "tv"))
+        assertNotNull(own.other(status("a"), "elsewhere"))
+        assertNotNull(own.other(status("a", "233637DE"), "tv"))
+        own.launched("tv", "a")
+        assertNull(own.other(status("a"), "tv"))
+        assertNotNull(own.other(status("b"), "tv"))
+        own.launching("tv")
+        now = 61_000
+        assertNotNull(own.other(status("b"), "tv"))
+        own.launching("tv")
+        own.refused("tv")
+        assertNotNull(own.other(status("b"), "tv"))
     }
 
     /** The app comes up after the user gave up: it is stopped, not left on the TV with nobody behind it. */

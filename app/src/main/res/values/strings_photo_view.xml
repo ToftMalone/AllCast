@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page of the photo on the TV (ui/media/PhotoScreen.kt): zoom, pointer, drawing. -->
+    <string name="photo_view_title">Photo on the TV</string>
+    <string name="photo_view_open">Zoom, point, draw</string>
+    <string name="photo_view_open_delayed">Zoom and draw</string>
+    <string name="photo_view_tools">What your finger does</string>
+    <string name="photo_view_tool_zoom">Zoom</string>
+    <string name="photo_view_tool_pointer">Pointer</string>
+    <string name="photo_view_tool_draw">Draw</string>
+    <string name="photo_view_hint_zoom">Spread two fingers to zoom in, slide to move, tap twice to zoom.</string>
+    <string name="photo_view_hint_pointer">Put a finger on the photo: a red dot follows it on the TV. Two fingers zoom.</string>
+    <string name="photo_view_hint_draw">Draw with one finger, zoom with two. Your photo is not changed.</string>
+    <string name="photo_view_full">You have drawn a lot: erase a stroke to go on.</string>
+    <string name="photo_view_leaving">When you leave this page, the TV shows the whole photo again, without the drawing.</string>
+    <string name="photo_view_is_whole">Whole photo</string>
+    <string name="photo_view_level">Zoom × %1$s</string>
+    <string name="photo_view_zoom_in">Zoom in</string>
+    <string name="photo_view_zoom_out">Zoom out</string>
+    <string name="photo_view_whole">Show the whole photo</string>
+    <string name="photo_view_left">See further left</string>
+    <string name="photo_view_right">See further right</string>
+    <string name="photo_view_up">See further up</string>
+    <string name="photo_view_down">See further down</string>
+    <string name="photo_view_undo">Undo the last stroke</string>
+    <string name="photo_view_erase">Erase the whole drawing</string>
+    <string name="photo_view_red">Red</string>
+    <string name="photo_view_yellow">Yellow</string>
+    <string name="photo_view_green">Green</string>
+    <string name="photo_view_blue">Blue</string>
+    <string name="photo_view_white">White</string>
+    <string name="photo_view_delay_title">The TV follows later</string>
+    <string name="photo_view_delay">This TV shows everything 15 to 20 s later, your zooms and drawings too. A pointer would come too late: it is not offered here.</string>
+    <string name="photo_view_refused_title">This phone cannot zoom on the TV</string>
+    <string name="photo_view_refused">This phone can neither zoom nor draw on the TV’s picture. The photo stays whole there.</string>
+</resources>

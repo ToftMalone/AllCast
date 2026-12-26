@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.discovery.MulticastCheck
@@ -69,7 +68,7 @@ class HelpBehaviourTest {
 
     private fun click(text: String) {
         // In a scrolling page, brought into view first.
-        runCatching { compose.onNodeWithText(text).performScrollTo() }
+        runCatching { compose.onNodeWithText(text).scrollIntoSight(compose) }
         compose.onNodeWithText(text).performClick()
         compose.waitForIdle()
     }

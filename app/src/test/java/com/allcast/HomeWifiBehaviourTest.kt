@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.discovery.MulticastCheck
@@ -111,7 +110,7 @@ class HomeWifiBehaviourTest {
         compose.onNodeWithText("Ce qu’Allcast a vérifié").assertExists()
         compose.onNodeWithText("Un VPN est actif").assertExists()
         compose.onNodeWithText("Rien n’a répondu sur ce Wi-Fi").assertExists()
-        compose.onNodeWithText("Réglages du VPN").performScrollTo().performClick()
+        compose.onNodeWithText("Réglages du VPN").scrollIntoSight(compose).performClick()
         val started = shadowOf(app).nextStartedActivity
         assertEquals(Settings.ACTION_VPN_SETTINGS, started.action)
     }
@@ -125,10 +124,10 @@ class HomeWifiBehaviourTest {
     /** The search run again passes by the list, then finds nothing again: the tip closed does not come back. */
     @Test fun aTipClosedStaysClosedAfterANewSearch() {
         val vm = start(emptyList(), nothing)
-        compose.onNodeWithContentDescription("Masquer ce conseil").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Masquer ce conseil").scrollIntoSight(compose).performClick()
         advance(1000)
         compose.onNodeWithText("Astuce").assertDoesNotExist()
-        compose.onNodeWithText("Relancer la recherche").performScrollTo().performClick()
+        compose.onNodeWithText("Relancer la recherche").scrollIntoSight(compose).performClick()
         advance(1000)
         compose.onNodeWithText("Aucun appareil trouvé").assertDoesNotExist()
         vm.seedDevices(emptyList(), nothing)
@@ -144,7 +143,7 @@ class HomeWifiBehaviourTest {
         val tv = Device("c:1", "TV du salon", DeviceKind.Tv, listOf(Endpoint(Protocol.GoogleCast, "192.168.1.20", 8009, setOf(Capability.Mirror))))
         val vm = start(listOf(tv), off)
         compose.onNodeWithText(title).assertExists()
-        compose.onNodeWithContentDescription("Masquer ce conseil").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Masquer ce conseil").scrollIntoSight(compose).performClick()
         advance(1000)
         vm.seedDevices(emptyList(), off)
         advance(1000)

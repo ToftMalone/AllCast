@@ -18,6 +18,7 @@ app/src/main/java/com/allcast/
 │              (what the service runs), SoundOutput.kt, CardKeyWait.kt (shared by both captures)
 │  └─ media/   MediaCapture.kt, MediaDeck.kt (what shows, and when), PhotoLoader.kt, PhotoShrink.kt, StillSizes.kt, MediaSound.kt,
 │              PhotoFraming.kt (when a photo may have a larger frame), PhotosAhead.kt (the photos read in advance),
+│              PhotoViewing.kt, PhotoDetailLoader.kt, ../PhotoLayer.kt (a photo zoomed in, drawn on, pointed at),
 │              VideoPlayer.kt (the seam of the videos' player), CodecVideo.kt (that player: the files, MediaCodec),
 │              PlayerState.kt, MediaClock.kt, VideoLoop.kt, SoundLoop.kt, PcmConverter.kt, PcmQueue.kt,
 │              VideoFormats.kt (its rules, without Android)
@@ -106,6 +107,7 @@ sealed class CastError(val retryable: Boolean, open val detail: String?) {
     LocalNetworkDenied         // Android 17 local network access not granted
     NoWifi                     // retryable: no Wi-Fi address to serve from
     CaptureFailed(detail)      // consent refused, projection revoked, encoder failure
+    NotReplaced(unanswered)    // the TV is in use and the user kept what runs, or did not answer: no fallback
     Failed(detail)
 }
 
@@ -115,6 +117,8 @@ interface CastProtocol {
     val protocol: Protocol
     fun supports(endpoint: Endpoint, need: Capability): Boolean   // default: discovery's capabilities
     suspend fun connect(device: Device, endpoint: Endpoint, context: CastContext): CastResult<CastConnection>
+    suspend fun inUse(endpoint: Endpoint, network: CastNetwork?): TvAnswer   // Free, Runs(app), Silent (the default)
+    val asksBeforeTakingOver: Boolean   // connect() calls context.replacing before it takes the TV (Google Cast)
 }
 
 interface CastContext {
@@ -125,6 +129,7 @@ interface CastContext {
     val network: CastNetwork?          // the Wi-Fi that reaches the TV: bind every socket to it (null: leave them)
     fun progress(step: ConnectStep)    // moves « Connexion en cours »
     suspend fun requestPin(attempt: Int): String?   // shows the code screen; 4 digits, or null if the user left
+    suspend fun replacing(app: RunningApp?): CastError?   // somebody's app runs: null to go on, else end with this error
     suspend fun http(): CastResult<HttpLease>       // a lease on the shared server (closed with the connection)
 }
 
@@ -245,6 +250,28 @@ interface MirrorSource {
     protocol's teardown never stops the capture; if the capture itself died meanwhile (`ended` set), the cast fails
     with that `CaptureFailed` (a `Capture · Ended` line) instead of starting the next protocol on a dead capture.
   - When every protocol failed, only the last error is shown (one snackbar).
+
+**A TV already in use** (`cast/TvInUse.kt`, the decision; `CastController.askFirst` and `replacing`; the dialog,
+`ui/device/BusyDialog.kt`). Before a cast takes a TV that plays something for somebody, Allcast asks « Remplacer ce qui
+passe ? », with the app's name when the TV gives one. Nothing that would interrupt the TV is sent before the answer.
+
+- *Before the consent*, only when discovery says the TV is in use (`Endpoint.busy`): the TV is asked again, 2 s at most
+  (`CastProtocol.inUse`). Free now: the cast starts. In use: the user is asked, with no service, consent or wake lock
+  yet. No answer from the TV: Google Cast reads it again while connecting; for AirPlay the announcement stands.
+- *While connecting* (Google Cast): the GET_STATUS read before LAUNCH shows an app the user did not agree to replace.
+  The capture and the service run then, and the connecting notification says to come back to Allcast.
+- The question lasts 60 s, then the cast is dropped and a message says so. « Annuler » drops it without a message; a
+  cast that runs on another TV goes on when it was asked before the consent.
+- Given up before its answer (`cancelAsked`): when another app shares something to Allcast meanwhile, or when the share
+  the cast was for is dropped. The TV test asks too, with its own words, and is given up with its page (`cancelTest`).
+- Never asked: a reconnection, a new start or a switch on the TV Allcast casts to, idle screens (`isIdleScreen`,
+  Backdrop), a TV in standby (`isStandBy`) whatever app was left on it, Allcast's own mirroring app (`OwnLaunches`) or AirPlay session (30 s, unless the TV
+  itself ended it, maybe for somebody else) just ended. Memory only.
+- What each TV tells: **Google Cast** names the receiver app, and on Android TV often the TV's own app, but not whether
+  it is paused or over: an app that sits there is asked about. A TV channel or an HDMI source is not reported.
+  **AirPlay** only says that a session is active (`statusFlags` bit 17), when the receiver sets it, without a name; it is
+  read only when discovery announced it. **Miracast** tells nothing: never asked.
+- The lines it adds to the journal say that the TV was in use and what the user chose, not the app’s name.
 
 **What the user reads** (`CastError.message`, one string per error in `strings_cast.xml`): what happened, then the
 next thing to do, in one or two short sentences that hold in three lines of the snackbar on a 360 dp phone. It shows
@@ -462,6 +489,22 @@ receiver that asked on its screen, `USER_PENDING_AUTHORIZATION`), `WrongCodes`, 
       over 40 % off the bitrate, or the heat, brings the quality's own frame back; the larger one returns with a next
       photo once the link is whole (95 %) or the phone cool, once: the second time is the last. AirPlay has no congestion
       control: pictures dropped in three of the last ten seconds end the larger frame for the cast.
+  - The photo zoomed in, pointed at and drawn on (`Page.Photo`, `ui/media/PhotoScreen.kt`, live casts and delayed ones,
+    photos only). `PhotoBoard` holds what the user does and sends each change as an immutable `PhotoScene` (the part in
+    sight, the strokes, the pointer; places are fractions of the TV's frame with the whole photo in it, so a stroke
+    follows the photo) through `CastController.showPhotoAs`, `MediaRemote.showPhotoAs`:
+    - `PhotoViewing` (the control thread) draws a scene only on the photo it is for: another photo, a video or the end of
+      the page (Allcast swiped away included) brings the plain photo back; a pause, a new encoder or a larger frame keeps
+      the scene. The scene changes with the picture (`GlRelay.showCard`): the photo that leaves keeps its own to the end.
+    - `GlRelay.setPhotoScene` draws the newest scene at the encoder's pace, however fast the fingers move, then refines it
+      like a still photo. `PhotoLayer` draws it: the photo's texture enlarged, the detail over it, the strokes (only the new
+      segments are worked out), the pointer. Cards over the cast hide it. Any GL error ends it for the cast: the plain
+      photo stays, and the page says so.
+    - 250 ms after the last move, `PhotoDetailLoader` reads the part in sight again from the file (`BitmapRegionDecoder`,
+      16.8 million pixels at most, turned as EXIF says), at the photo's own detail or the screen's, whichever is less. It
+      is compared with what the TV shows and dropped when it differs (a format that turned its pixels already). A move
+      gives it up; when it cannot be read, the texture stays enlarged. Not on a hot phone.
+    - The delayed stream has no pointer: it would show 15 to 20 s late.
   - Photos read in advance (`PhotosAhead`): once a choice is on the TV, `MainViewModel` asks for its neighbours in the
     gallery's order (`CastController.prepareMedia`, `MediaRemote.prepare`), photos only, first the one the user goes
     towards. Read one at a time in the frame each will get: two in 1080 or 1440 lines, the next one alone in 4K (33 MB).
@@ -522,6 +565,7 @@ receiver that asked on its screen, `USER_PENDING_AUTHORIZATION`), `WrongCodes`, 
     resuming by itself once the phone's Wi-Fi is back), `pausedTotalMs`, `stats`
     with each field null until measured, `soundOnTv`);
   - `preview: StateFlow<Bitmap?>`;
+  - `busyQuestion: StateFlow<BusyQuestion?>`, answered with `answerBusy(replace)` (the TV is in use);
   - `pin: StateFlow<PinRequest?>`, `requests` (for `MainActivity`), `events` (navigation and
     snackbar notices).
 - Notification (`session/CastNotifications.kt`):
@@ -550,6 +594,22 @@ receiver that asked on its screen, `USER_PENDING_AUTHORIZATION`), `WrongCodes`, 
     A capture that died starts over on « Choosing », with no consent.
   - The controller alone holds the video (`MediaRemote.setHeld`); `setPaused` only stops the pictures.
   - The notification says « Diffusion de photos et vidéos », never a title.
+- « Partager » to Allcast (`share/`, `ui/share/ShareCard.kt`), a way into the cast of photos and videos above:
+  - `ShareActivity` (exported, no display, its own task affinity) reads the intent (`ShareIntake`: content:// only, never
+    Allcast's own, 100 at most, nothing else of the intent used), hands the URIs to `ShareDesk` and opens the one
+    MainActivity. That intent carries the right to read (ClipData) and no share: nothing to replay on a rotation, a
+    recreation or a return from the recent apps.
+  - `ShareDesk` lives with the process, in memory only. It starts nothing: a share waits for the user to choose a TV
+    (`MainViewModel.pickDevice`), then its first item shows as soon as the cast is there; during a cast of photos and
+    videos it shows at once; during one of the screen, a button of the session page asks first (`switchToMedia`). It
+    ends with its cast, when dropped, or when Allcast is swiped away with nothing cast.
+    While a share is read, the one before does not show; one that comes as a cast ends is kept, and waits.
+  - Types, dates and lengths come from the resolver (`AndroidShareReader`), with a time limit; a file that is neither a
+    photo nor a video, or does not answer, is left out and counted. No name is read. Ids are under zero
+    (`MediaItem.shared`), so never those of the gallery; « Précédent » and « Suivant » stay in the list of what is on the
+    TV (`mediaNeighbour`).
+  - `ShareHoldService`, a plain started service, holds the right to read while the page is closed. It is
+    START_REDELIVER_INTENT on purpose: with START_NOT_STICKY, Android would not take the right back when it stops.
 - What pauses or lightens a live session (`cast/SessionGuards.kt`, `CastHost.phone`, `CastController.guard`):
   - a call (AudioManager's mode: ringing, in a call or a VoIP call; no READ_PHONE_STATE) pauses the picture
     (`PauseReason.Call`), its end resumes it 3 s later (`CALL_END_GRACE_MS`: the dialer's « Call ended » screen still
@@ -593,6 +653,22 @@ receiver that asked on its screen, `USER_PENDING_AUTHORIZATION`), `WrongCodes`, 
 - Test seams: `MainViewModel.seedConnection`, `seedSession` and `seedJournal` go
   to `CastController.seed*` (internal).
 
+### « Tester ma TV »
+
+`CastController.startTest(device, preferred, wifi)` takes the same path as a cast (`start`, `begin`, `takeOver`,
+`attemptMirror`, `release`) with `ScreenSource.Test`: no consent, and a capture of its own, `capture/TestCapture.kt`
+(the picture of `TestPicture.kt` drawn into the usual GL relay, the usual `VideoEncoder`, silence). It has its own state,
+`tvTest` (`cast/TvTest.kt`): `session` and `connect` stay null, so the home card, the dock, the tile and the session page
+know nothing of it; its notification is `CastNotifications.testing`. Only the protocol chosen is tried, without fallback
+or reconnection. `TvTester` climbs « Auto »'s ladder for this TV, four steps at most, 20 seconds in all, the first two
+seconds of each left out; `StepMeter` judges the link with `AutoQuality.classify`, and the phone by the pictures it made
+(80 % of the rate asked at least). `TvTestJudge` turns that into a verdict and one advice, by fixed rules. A step with
+fewer than two link reports is `Unknown`, never guessed: AirPlay's delayed stream (one fixed step) always is, and its
+verdict says so. Every end goes through `endTest`: a call, the lock, the background (`MainActivity.onStop`), the page
+left (`closeTest`), SEVERE heat (what was measured is kept), the link lost. What the overload taught `HevcMemory` and
+`LiveScreenMemory` is forgotten at the teardown (`RunMemories`); the result is in memory only, the measures go to the
+journal.
+
 ## 8. Tests
 
 Two Gradle tasks, each in its own JVM (`app/build.gradle.kts`, `plainJvmTests`):
@@ -628,6 +704,9 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   - `PhotoFrameTest`: gallery photos fullscreen (the bars found in a readback, the hysteresis, where the crop goes);
   - `PreviewThrottleTest`: the session page's preview at most once per interval;
   - `FormatWaitTest`: waiting for the encoder's format answers at once when the capture ends, and times out;
+  - `media/PhotoViewingTest`, `media/PhotoDetailLoaderTest`, `PhotoLayerTest`, `ui/media/PhotoBoardTest`: the photo zoomed
+    in: whose scene is drawn, the detail and every EXIF orientation, the strokes' geometry, the fingers. Android's region
+    decoder and the phone's GL are not in them.
   - `media/PhotoFramingTest`: when the photos leave their larger frame and may have it again; `media/PhotosAheadTest`:
     which photos are read in advance, in which order, and that a choice never waits for another one;
   - `media/MediaDeckTest`: what the TV shows in a cast of photos and videos, in which order (the last choice, a pause, a
@@ -661,8 +740,12 @@ give `--tests` to the task that holds it, e.g. `./gradlew :app:testDebugJvmTest 
   screen cast, a cancel during it, the messages. `CastErrorMessageTest`: every error has its message in both
   languages, with a next step, and `why` changes the words only (`NarrowPhoneScreenshotTest` measures them in the
   snackbar at 360 dp).
+  `TvInUseTest` (the decision), `BusyTvTest` (the controller) and `BusyTvBehaviourTest` (the pages): a TV in use.
   `SoundControlTest`: the volume keys on each protocol's scale (AirPlay's in dB) and « Sound sync »'s offsets.
   `ThermalGovernorTest`: the heat's quality steps with hysteresis, the pause at the critical level, the call modes.
+- `share/` (Robolectric but for `ShareDeskTest`): what an intent may hold, malformed ones included, what another app's
+  provider may answer (or not), the intents that pass the right to read on, when a share shows and when it goes.
+  `ShareBehaviourTest` goes through the screens and the real core; `ShareScreenshotTest`.
 - `session/`: `MirrorNoticeTest`: the notification posted only when what it shows changes, its actions by state, the
   tile's modes, what the cast keeps awake (the screen or the processor; nothing once the attempts are over).
 - `protocol/`: each protocol's tests against its simulated receiver (`FakeCastReceiver`, `FakeReceiver`,

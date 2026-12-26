@@ -6,7 +6,10 @@ import com.allcast.cast.CastJournal
 import com.allcast.cast.CastError
 import com.allcast.cast.CastProtocol
 import com.allcast.cast.CastResult
+import com.allcast.cast.CastNetwork
 import com.allcast.cast.ConnectStep
+import com.allcast.cast.TvAnswer
+import com.allcast.cast.TvInUse
 import com.allcast.discovery.CastReceiverStatus
 import com.allcast.discovery.CastTxt
 import com.allcast.model.Device
@@ -18,6 +21,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -41,7 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * device's next protocol (AirPlay on a Google TV that also does it).
  *
  * Device authentication ([DeviceAuth]): right after TLS, before any other message, Allcast sends Chrome's deviceauth
- * challenge on every connection (first and reconnections) and checks the answer: a chain to a Google Cast root, a
+ * challenge on every connection of a cast (first and reconnections) and checks the answer: a chain to a Google Cast root, a
  * signature over its nonce and the TLS certificate of this very connection. [DeviceAuth.policy] decides what the verdict
  * does: with [DeviceAuth.ENFORCE] on, a definite failure refuses the receiver, while no answer or an AuthError goes on
  * and is written to the journal (off, every refusal is only written: « deviceauth WOULD REFUSE »). It proves a genuine Google Cast device, not the user's TV: « Connexion en cours » still says the
@@ -131,20 +135,37 @@ class GoogleCastProtocol(
             if (!channel.send(CastChannel.RECEIVER_0, Ns.CONNECTION, connectMessage(CONN_STRONG))) {
                 return fail(channel, CastError.LinkLost("CONNECT"))
             }
-            val status = when (val r = channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "GET_STATUS"))) {
-                is CastChannel.Reply.Got -> ReceiverStatus.of(r.inbound) ?: return fail(channel, CastError.Failed("GET_STATUS: ${r.inbound.type}"))
-                CastChannel.Reply.TimedOut -> return fail(channel, CastError.Timeout("GET_STATUS"))
-                CastChannel.Reply.Down -> return fail(channel, CastError.Unreachable("closed before RECEIVER_STATUS"))
+            var status = when (val r = status(channel)) {
+                is CastResult.Ok -> r.value
+                is CastResult.Err -> return fail(channel, r.error)
             }
-            endpoint.attributes["castId"]?.let { id -> runCatching { onReceiverStatus?.invoke(id, status.toDiscovery()) } }
+            tellDiscovery(endpoint, status)
             context.progress(ConnectStep.Found)
 
             // A launch cancelled just before on this TV (a new attempt right after « Annuler », « Réessayer » during one)
             // is stopped first: its STOP would end the app this LAUNCH joins. Bounded by [Timing.cancelledLaunchMs].
-            launchStops[endpoint.host]?.await()
+            launchStops[endpoint.host]?.let { stop ->
+                stop.await()
+                status = when (val r = status(channel)) {
+                    is CastResult.Ok -> r.value
+                    is CastResult.Err -> return fail(channel, r.error)
+                }
+            }
+            // Somebody's app runs there: the user agrees to replace it first. Read again after the answer, which may
+            // take a while: another app may have come up since.
+            while (true) {
+                val other = own.other(status, endpoint.host)
+                context.replacing(other)?.let { return fail(channel, it) }
+                if (other == null) break
+                status = when (val r = status(channel)) {
+                    is CastResult.Ok -> r.value
+                    is CastResult.Err -> return fail(channel, r.error)
+                }
+                if (own.other(status, endpoint.host)?.let { TvInUse.covers(other, it) } != false) break
+            }
             val launch = LaunchWatch(status).also { watch = it }
             channel.addListener(launch)
-            val app = when (val l = launchFor(channel, status, launch)) {
+            val app = when (val l = launchFor(channel, status, launch, endpoint.host)) {
                 is CastResult.Ok -> l.value
                 is CastResult.Err -> return fail(channel, l.error)
             }
@@ -168,6 +189,48 @@ class GoogleCastProtocol(
             throw e
         } catch (e: Throwable) {
             return fail(channel, CastError.Failed(e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    /** The receiver's own status (GET_STATUS), which interrupts nothing. */
+    private suspend fun status(channel: CastChannel): CastResult<ReceiverStatus> =
+        when (val r = channel.request(CastChannel.RECEIVER_0, Ns.RECEIVER, mapOf("type" to "GET_STATUS"))) {
+            is CastChannel.Reply.Got -> ReceiverStatus.of(r.inbound)?.let { CastResult.Ok(it) } ?: CastResult.Err(CastError.Failed("GET_STATUS: ${r.inbound.type}"))
+            CastChannel.Reply.TimedOut -> CastResult.Err(CastError.Timeout("GET_STATUS"))
+            CastChannel.Reply.Down -> CastResult.Err(CastError.Unreachable("closed before RECEIVER_STATUS"))
+        }
+
+    private fun tellDiscovery(endpoint: Endpoint, status: ReceiverStatus) {
+        endpoint.attributes["castId"]?.let { id -> runCatching { onReceiverStatus?.invoke(id, status.toDiscovery()) } }
+    }
+
+    /** What Allcast launched itself in this run: never taken for somebody else's app. */
+    private val own = OwnLaunches()
+
+    override val asksBeforeTakingOver get() = true
+
+    /**
+     * A connection of its own, for GET_STATUS alone: no challenge, no app joined or launched, closed at once. Only read
+     * to decide whether to ask; the cast that follows opens another one and authenticates the receiver.
+     */
+    override suspend fun inUse(endpoint: Endpoint, network: CastNetwork?): TvAnswer {
+        val port = endpoint.port.takeIf { it > 0 } ?: CastTxt.PORT
+        val streams = try {
+            blocking { opener?.invoke(endpoint.host, port) ?: CastTls.open(endpoint.host, port, network) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return TvAnswer.Silent
+        }
+        val channel = CastChannel(streams, timing.channel)
+        try {
+            channel.start()
+            if (!channel.send(CastChannel.RECEIVER_0, Ns.CONNECTION, connectMessage(CONN_STRONG))) return TvAnswer.Silent
+            val status = (status(channel) as? CastResult.Ok)?.value ?: return TvAnswer.Silent
+            tellDiscovery(endpoint, status)
+            return own.other(status, endpoint.host)?.let { TvAnswer.Runs(it) } ?: TvAnswer.Free
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { channel.close() }
         }
     }
 
@@ -297,11 +360,11 @@ class GoogleCastProtocol(
      * the device's next protocol). The detail keeps both answers (`0F5096E8 APP_UNAVAILABLE; LAUNCH -> LAUNCH_ERROR
      * NOT_FOUND`) and, on failure, a summary of the receiver's own [status] (standby, input, running apps).
      */
-    private suspend fun launchFor(channel: CastChannel, status: ReceiverStatus, watch: LaunchWatch): CastResult<ReceiverApp> {
+    private suspend fun launchFor(channel: CastChannel, status: ReceiverStatus, watch: LaunchWatch, host: String): CastResult<ReceiverApp> {
         val notes = ArrayList<String>()
         for (appId in CastApps.candidates) {
             if (availability(channel, appId) == AppAvailability.Unavailable) {
-                when (val r = launch(channel, appId, watch)) {
+                when (val r = launch(channel, appId, watch, host)) {
                     is CastResult.Ok -> {
                         CastLog.w("$appId APP_UNAVAILABLE; LAUNCH -> ok")
                         return r
@@ -312,7 +375,7 @@ class GoogleCastProtocol(
                     }
                 }
             }
-            when (val r = launch(channel, appId, watch)) {
+            when (val r = launch(channel, appId, watch, host)) {
                 is CastResult.Ok -> return r
                 is CastResult.Err -> if (r.error is CastError.NotSupported) notes += r.error.detail.orEmpty() else return r
             }
@@ -347,11 +410,17 @@ class GoogleCastProtocol(
      * receiver cancels the launch (pychromecast does), and once in the bare form (no language, no app types) when
      * it calls the request invalid.
      */
-    private suspend fun launch(channel: CastChannel, appId: String, watch: LaunchWatch): CastResult<ReceiverApp> {
+    private suspend fun launch(channel: CastChannel, appId: String, watch: LaunchWatch, host: String): CastResult<ReceiverApp> {
         var bare = false
         var cancelled = false
         while (true) {
+            own.launching(host)
             val r = launchOnce(channel, appId, bare, watch)
+            when (r) {
+                is LaunchReply.Launched -> r.app.sessionId?.let { own.launched(host, it) }
+                is LaunchReply.Error -> own.refused(host)
+                else -> Unit
+            }
             if (r !is LaunchReply.Error) return when (r) {
                 is LaunchReply.Launched -> CastResult.Ok(r.app)
                 is LaunchReply.TimedOut -> CastResult.Err(

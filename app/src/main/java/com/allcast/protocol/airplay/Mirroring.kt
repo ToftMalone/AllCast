@@ -42,6 +42,10 @@ object LiveScreenMemory {
 
     fun forget(key: String) { refused.remove(key) }
 
+    /** The receivers noted now, and forgetting those noted since (« Tester ma TV »: cast/TvTest.kt). */
+    internal fun keys(): Set<String> = refused.keys.toSet()
+    internal fun keepOnly(keys: Set<String>) { refused.keys.retainAll(keys) }
+
     internal fun clear() = refused.clear()
 }
 

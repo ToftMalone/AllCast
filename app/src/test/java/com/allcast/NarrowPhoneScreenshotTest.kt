@@ -133,7 +133,8 @@ class NarrowPhoneScreenshotTest {
             R.string.cast_error_not_authentic, R.string.cast_error_not_on_lan, R.string.cast_ended_by_tv, R.string.cast_capture_stopped,
             R.string.cast_media_stopped, R.string.cast_stopped_locked, R.string.cast_sound_needs_permission,
             R.string.media_failed_gone, R.string.media_failed_unreadable, R.string.media_failed_unsupported,
-            R.string.mirror_device_gone, R.string.mirror_not_receivable, R.string.pin_not_awaited, R.string.other_miracast_open_failed,
+            R.string.share_nothing, R.string.mirror_device_gone, R.string.mirror_not_receivable, R.string.pin_not_awaited, R.string.other_miracast_open_failed,
+            R.string.busy_unanswered,
         )
         val tooLong = messages.mapNotNull { id ->
             vm.seedNotice(id)

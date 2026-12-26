@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -78,7 +77,7 @@ class ShellNavTest {
     }
 
     private fun click(text: String) {
-        runCatching { compose.onNodeWithText(text).performScrollTo() }
+        runCatching { compose.onNodeWithText(text).scrollIntoSight(compose) }
         compose.onNodeWithText(text).performClick()
         advance(1000)
     }
@@ -205,7 +204,7 @@ class ShellNavTest {
     @Test fun aDismissedNoticeStaysDismissedAfterAPage() {
         val title = "Écrans Miracast non cherchés"
         val vm = start { it.seedDevices(MockupData.devices(), MockupData.discovery.copy(wifiDirect = WifiDirectAccess.NeedsNearbyPermission)) }
-        compose.onNodeWithText(title).performScrollTo()
+        compose.onNodeWithText(title).scrollIntoSight(compose)
         compose.onNodeWithContentDescription("Masquer ce conseil").performClick()
         advance(1000)
         compose.onNodeWithText(title).assertDoesNotExist()

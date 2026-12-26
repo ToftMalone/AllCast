@@ -31,6 +31,8 @@ data class Endpoint(
     val needsPin: Boolean = false,
     /** Protocol-specific details (Cast device id, AirPlay features…). */
     val attributes: Map<String, String> = emptyMap(),
+    /** This protocol says something plays on the device ([DeviceState.Busy]): what is asked before replacing it (cast/TvInUse.kt). */
+    val busy: Boolean = false,
 )
 
 /**

@@ -27,18 +27,24 @@ import com.allcast.cast.CastError
 import com.allcast.cast.CastResult
 import com.allcast.cast.LinkHealth
 import com.allcast.cast.MediaRemote
+import com.allcast.cast.PhotoDetail
+import com.allcast.cast.PhotoOnTv
 import com.allcast.cast.StreamFormat
 import com.allcast.cast.StreamRequest
 import com.allcast.cast.VideoMode
 import com.allcast.data.Quality
 import com.allcast.model.AutoLevel
+import com.allcast.model.FrameArea
 import com.allcast.model.MediaFailure
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
 import com.allcast.model.MediaType
+import com.allcast.model.PhotoScene
 import com.allcast.model.QualityReach
 import com.allcast.model.TvCard
 import com.allcast.model.VideoCodec
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +60,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -199,6 +206,7 @@ internal class MediaCapture(
         override fun showPhoto(photo: Photo) {
             // The bitrate first: the photo's key frame is made with it.
             setPhotoOn(true)
+            deck.photoItem?.let { viewing.shown(it, photo) }
             // Its own encoder, whose first picture it is; refused, it shows in the one that runs.
             if (!restarting && !deck.decoding && takesEncoder(photo) && startEncoder(For.Photo)) return
             val live = request?.adaptive == true
@@ -249,11 +257,28 @@ internal class MediaCapture(
                 updateReadback()
             }
             val shown = deck.photo?.let { p -> state.item?.let { it to p } }
+            // Chosen under a pause's card: its page follows now, not once the cast goes on.
+            if (overlay != null && shown != null && shown != onTv) viewing.shown(shown.first, shown.second)
             onTv?.let { (item, photo) -> if (!item.sameFile(shown?.first)) ahead.left(item, photo) }
             onTv = shown
             _media.value = state
         }
     }
+
+    // What the user does with the photo on the TV: a zoom, a pointer, a drawing.
+    private val _photo = MutableStateFlow<PhotoOnTv?>(null)
+    private val askedScene = AtomicReference<PhotoScene?>()
+    private val sceneAsked = AtomicBoolean()
+    private val detailLoader = PhotoDetailLoader(context.contentResolver)
+    private val detailJobs = Channel<PhotoViewing.Job>(Channel.CONFLATED)
+    private val viewing = PhotoViewing(object : PhotoViewing.Stage {
+        override fun draw(scene: PhotoScene?, now: Boolean) { relay?.setPhotoScene(scene, now) }
+        override fun detail(detail: PhotoDetail?) { relay?.setPhotoDetail(detail?.picture, detail?.area ?: FrameArea.FULL) }
+        // Not on a hot phone, nor for a TV that shows something else.
+        override fun read(job: PhotoViewing.Job) { if (!paused && !idle && heat == 0) detailJobs.trySend(job) }
+        override fun later(ms: Long, block: () -> Unit) { control.postDelayed({ if (!closed) block() }, ms) }
+        override fun publish(photo: PhotoOnTv?) { _photo.value = photo }
+    })
 
     private val deck: MediaDeck<Photo> = MediaDeck(stage, SystemClock::elapsedRealtime)
 
@@ -265,6 +290,15 @@ internal class MediaCapture(
         override fun play() = onDeck { play() }
         override fun seekTo(ms: Long) = onDeck { seekTo(ms) }
         override fun setHeld(held: Boolean) = onDeck { setHeld(held) }
+        override val photo: StateFlow<PhotoOnTv?> = _photo.asStateFlow()
+        override fun showPhotoAs(scene: PhotoScene?) {
+            // A finger's moves come faster than they are of use: one call on the way takes the last of them.
+            askedScene.set(scene)
+            if (sceneAsked.compareAndSet(false, true)) control.post {
+                sceneAsked.set(false)
+                if (!closed) viewing.ask(askedScene.get())
+            }
+        }
 
         private fun onDeck(block: MediaDeck<Photo>.() -> Unit) { control.post { if (!closed) deck.block() } }
     }
@@ -286,8 +320,30 @@ internal class MediaCapture(
             }
         }
         // One file at a time, the last chosen.
-        scope.launch(Dispatchers.IO) { for (l in loads) load(l) }
-        scope.launch(Dispatchers.IO) { for (j in jobs) loadAhead(j) }
+        scope.launch(Dispatchers.IO) {
+            for (l in loads) {
+                val reading = launch { load(l) }
+                // A shared file is another app's to give, which may never answer: the next choice does not wait for it
+                // forever. An answer that comes late has an older ticket.
+                if (l.item.shared) withTimeoutOrNull(SLOW_SHARE_MS) { reading.join() } else reading.join()
+            }
+        }
+        // The same for what is read in advance, and for a part read again: given up, a choice that waits for it reads it itself.
+        scope.launch(Dispatchers.IO) {
+            for (j in jobs) {
+                val reading = launch { loadAhead(j) }
+                if (!j.item.shared) reading.join()
+                else if (withTimeoutOrNull(SLOW_SHARE_MS) { reading.join() } == null) control.post {
+                    if (!closed) ahead.done(j, null)?.let { read(Load(it, j.item)) }
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            for (j in detailJobs) {
+                val reading = launch { loadDetail(j) }
+                if (j.item.shared) withTimeoutOrNull(SLOW_SHARE_MS) { reading.join() } else reading.join()
+            }
+        }
     }
 
     private fun read(load: Load) {
@@ -332,6 +388,19 @@ internal class MediaCapture(
             if (closed) return@post
             val ticket = ahead.done(job, r) ?: return@post
             if (r != null) photoReady(ticket, r, "read in $took ms, begun in advance") else read(Load(ticket, job.item))
+        }
+    }
+
+    /** The part in sight of a photo zoomed in, read again in full detail. */
+    private fun loadDetail(job: PhotoViewing.Job) {
+        val t0 = SystemClock.elapsedRealtime()
+        val r = if (job.wanted) detailLoader.read(job) else return
+        val took = SystemClock.elapsedRealtime() - t0
+        control.post {
+            if (closed) return@post
+            r.detail?.let { noteSome("photo zoom", "Photo zoomed in: ${it.picture.width}×${it.picture.height} read again in $took ms") }
+            r.why?.let { noteSome("photo zoom not read", "Photo zoomed in: not read again ($it); it is enlarged as it is") }
+            viewing.done(job, r.detail)
         }
     }
 
@@ -469,6 +538,13 @@ internal class MediaCapture(
         r.onReadback = { rgba, w, h, now -> onReadback(r, rgba, w, h, now) }
         r.keyFrameRequester = { encoder?.requestKeyFrame() }
         r.guardStamps = true
+        r.onPhotoRefused = {
+            control.post {
+                if (closed) return@post
+                note("photo zoom: this phone's GPU refused to draw it: the photos stay whole for this cast")
+                viewing.refuse()
+            }
+        }
         r.averageShrink = true
         r.steadyOutput = true
     }
@@ -633,7 +709,10 @@ internal class MediaCapture(
 
     private fun setPhotoOn(on: Boolean) {
         photoOn = on
-        if (!on) still = null
+        if (!on) {
+            still = null
+            viewing.gone()
+        }
         encoder?.let(::applyShare)
     }
 
@@ -675,6 +754,7 @@ internal class MediaCapture(
             this.paused = paused
             relay?.paused = paused
             holdAhead()
+            if (!paused) viewing.again()
             if (!paused) bus.requestKeyFrame(force = true)
         }
     }
@@ -771,6 +851,7 @@ internal class MediaCapture(
         scope.cancel()
         loads.close()
         jobs.close()
+        detailJobs.close()
         val work = Runnable {
             deck.close()
             ahead.close()
@@ -801,6 +882,8 @@ internal class MediaCapture(
         /** When a photo's pictures are counted, after it was drawn: its first two seconds are out. */
         const val STILL_WATCH_MS = 3_000L
         const val MAX_NOTES = 6
+        /** How long a choice waits for a shared file chosen before it. */
+        const val SLOW_SHARE_MS = 3_000L
         const val LEAVE_AGAIN_MS = 10_000L
         const val CLOSED = -1
         const val NO_ENCODER = -2

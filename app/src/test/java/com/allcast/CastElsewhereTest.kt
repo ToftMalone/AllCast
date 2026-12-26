@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.cast.ProjectionGrant
@@ -76,7 +75,7 @@ class CastElsewhereTest {
     }
 
     private fun click(text: String) {
-        runCatching { compose.onNodeWithText(text).performScrollTo() }
+        runCatching { compose.onNodeWithText(text).scrollIntoSight(compose) }
         advance(300)
         compose.onNodeWithText(text).performClick()
         advance(1500)
@@ -186,7 +185,7 @@ class CastElsewhereTest {
             vm.open(Page.Settings)
             advance(1500)
             val row = compose.onNode(hasText("Son sur la TV") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-            row.performScrollTo()
+            row.scrollIntoSight(compose)
             advance(500)
             row.assertIsOn().performClick()
             soundOnceWritten(false)

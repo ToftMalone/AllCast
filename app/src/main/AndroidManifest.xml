@@ -135,6 +135,27 @@
             </intent-filter>
         </activity>
 
+        <!-- « Partager » from any app (share/ShareActivity.kt): it takes the share and opens MainActivity in Allcast's own
+             task. Its own is never listed among the recent apps, from where it would share again. -->
+        <activity
+            android:name=".share.ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".share.ShareHoldService"
+            android:exported="false" />
+
         <service
             android:name=".capture.MirrorService"
             android:exported="false"

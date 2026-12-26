@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import com.allcast.capture.MirrorService
+import com.allcast.capture.QualityPolicy
 import com.allcast.capture.VideoEncoder
 import com.allcast.data.AppSettings
 import com.allcast.data.Quality
@@ -67,6 +68,10 @@ class AndroidCastHost(
 
     override suspend fun startMedia(soundOnTv: Boolean, quality: Quality): CastResult<CaptureHandle> =
         MirrorService.startMedia(android, soundOnTv, quality, lines(settings()))
+
+    // « Max » goes past the « Résolution maximale » setting: so does its test.
+    override suspend fun startTest(quality: Quality): CastResult<CaptureHandle> =
+        MirrorService.startTest(android, quality, if (quality == Quality.Max) QualityPolicy.MAX_LINES else lines(settings()))
 
     /**
      * The most lines to send. A 4K setting on a phone that cannot make 4K (Settings then shows and means 1080p): 1080

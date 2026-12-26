@@ -67,6 +67,31 @@ open class AllcastApplication : Application() {
     /** The phone's photos and videos, for « Photos et vidéos » (read only while that page shows, nothing kept). */
     open val gallery: com.allcast.data.MediaSource by lazy { com.allcast.data.MediaRepository(this) }
 
+    /** The thumbnails of what another app shared. */
+    open val shareThumbnails: com.allcast.data.Thumbnails by lazy { com.allcast.share.ShareThumbnails(this) }
+
+    /** What another app shared to Allcast (« Partager »), in memory only. With the process, as the cast that shows it. */
+    open val share: com.allcast.share.ShareDesk by lazy { shareDesk(com.allcast.share.AndroidShareReader(this)) }
+
+    protected fun shareDesk(reader: com.allcast.share.ShareReader) = com.allcast.share.ShareDesk(
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate),
+        reader,
+        object : com.allcast.share.ShareHolder {
+            override fun hold(uris: List<String>) =
+                com.allcast.share.ShareHoldService.start(this@AllcastApplication, uris.map(android.net.Uri::parse))
+            override fun release() {
+                com.allcast.share.ShareHoldService.stop(this@AllcastApplication)
+                (shareThumbnails as? com.allcast.share.ShareThumbnails)?.clear()
+            }
+        },
+        kotlinx.coroutines.flow.combine(cast.session, cast.connect, cast.pin) { s, c, p ->
+            com.allcast.share.CastNow(busy = s != null || c != null || p != null, media = s?.takeIf { it.isMedia }?.startedAt, screen = s?.isMedia == false)
+        }.distinctUntilChanged(),
+        show = { cast.showMedia(it) },
+        note = { cast.journal.record("Phone", null, com.allcast.cast.CastJournal.Step.Begin, com.allcast.cast.CastJournal.Outcome.Ok, detail = it) },
+        abandoned = { cast.cancelAsked(mediaOnly = true) },
+    )
+
     /**
      * The casting core (docs/cast-core.md): connections and the mirroring session. Lives with the
      * process, so that a cast goes on when the activity is gone (notification, tile).

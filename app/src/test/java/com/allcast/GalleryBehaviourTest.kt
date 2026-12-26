@@ -21,7 +21,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -74,11 +73,11 @@ class MediaCastApp : FakeApp() {
     /** While set, the TV does not answer a connection. */
     var gate: CompletableDeferred<Unit>? = null
     internal val host = CastControllerTest.FakeHost(SystemClock::elapsedRealtime)
+    internal val protocol = CastControllerTest.FakeProtocol(behaviour = {
+        gate?.await()
+        CastResult.Ok(CastControllerTest.FakeConnection())
+    })
     override val cast by lazy {
-        val protocol = CastControllerTest.FakeProtocol(behaviour = {
-            gate?.await()
-            CastResult.Ok(CastControllerTest.FakeConnection())
-        })
         CastController(host, CastRegistry(listOf(protocol)), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
     }
 
@@ -135,7 +134,7 @@ class GalleryBehaviourTest {
     }
 
     private fun click(text: String) {
-        runCatching { compose.onNodeWithText(text).performScrollTo() }
+        runCatching { compose.onNodeWithText(text).scrollIntoSight(compose) }
         compose.onNodeWithText(text).performClick()
         advance(1000)
     }

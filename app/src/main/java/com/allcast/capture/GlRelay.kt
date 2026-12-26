@@ -16,12 +16,15 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.allcast.model.FrameArea
+import com.allcast.model.PhotoScene
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Sits between the VirtualDisplay and the video encoder, on its own GL thread:
@@ -52,6 +55,7 @@ import java.util.concurrent.TimeUnit
  * For the photos and videos chosen in Allcast (capture/media/MediaCapture.kt), whose photos are cards and whose videos
  * come through [inputSurface]: [nextInput] (the first picture of a video takes the place of what is shown),
  * [guardStamps] and [averageShrink]. ScreenCapture uses none of them.
+ * A photo may be drawn zoomed in, with a drawing and a pointer on it ([setPhotoScene], [PhotoLayer]).
  * [create] returns null when EGL is not available; the capture then feeds the encoder from the display directly.
  */
 class GlRelay private constructor(
@@ -163,6 +167,79 @@ class GlRelay private constructor(
 
     /** Until when a new photo is drawn as often as a card that moves ([showCard]'s sharpens; ns, 0 for not). The GL thread. */
     private var sharpenUntil = 0L
+
+    // What is done with the photo that shows ([setPhotoScene]): its part in sight, the drawing and the pointer.
+    @Volatile private var photoScene: PhotoScene? = null
+    /** The scene of the picture that [showCard] gives next, while [sceneWaits]: the one that shows keeps its own until then. */
+    private var nextScene: PhotoScene? = null
+    @Volatile private var sceneWaits = false
+    /** The detail goes with the picture that shows, once the next one takes its place. The GL thread. */
+    private var detailGoes = false
+    private val photoLayer = PhotoLayer(::buildProgram)
+    /** The photo refines for [SHARPEN_NS] after each change too ([showCard]'s sharpens). The GL thread. */
+    private var sceneSharpens = false
+    private val sceneDue = AtomicBoolean()
+
+    /** GL could not draw a scene: the plain photo stays, and no other scene is drawn. Called on the GL thread. */
+    @Volatile var onPhotoRefused: (() -> Unit)? = null
+
+    /** Draws the photo's newest scene at its turn: many changes between two pictures make one. */
+    private val sceneTick = object : Runnable {
+        override fun run() {
+            val now = System.nanoTime()
+            val early = pacer.lastNs + pacer.intervalNs - FramePacer.SLACK_NS - now
+            val shows = !closed && cardOn && !cardStays && !paused && !idle
+            if (shows && early > 0) {
+                handler.postDelayed(this, early / 1_000_000 + 1)
+                return
+            }
+            sceneDue.set(false)
+            if (!shows) return
+            if (sceneSharpens) sharpenUntil = now + SHARPEN_NS
+            runCatching { drawCard(now, key = false) }.onFailure { Log.w(TAG, "photo scene", it) }
+            handler.removeCallbacks(cardTick)
+            handler.postDelayed(cardTick, cardDelay())
+        }
+    }
+
+    /**
+     * Draws the photo that shows as [scene] says, at the encoder's rate at most while it changes; null: the plain photo.
+     * Kept until the next call, whatever shows meanwhile. [now] false: from the next picture on ([showCard]), with it, so
+     * that the photo that leaves is never seen whole for an instant, nor the new one with the zoom of the other. One thread.
+     */
+    internal fun setPhotoScene(scene: PhotoScene?, now: Boolean = true) {
+        if (!now) {
+            nextScene = scene
+            sceneWaits = true
+            return
+        }
+        sceneWaits = false
+        photoScene = scene
+        if (sceneDue.compareAndSet(false, true)) handler.post(sceneTick)
+    }
+
+    /** The next picture is here: what waited for it ([setPhotoScene], [setPhotoDetail]). The GL thread. */
+    private fun takeScene() {
+        if (sceneWaits) {
+            photoScene = nextScene
+            sceneWaits = false
+        }
+        if (!detailGoes) return
+        detailGoes = false
+        EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
+        photoLayer.setDetail(null, FrameArea.FULL)
+    }
+
+    /** [bitmap] in place of [area] of the photo's picture from now on, for a scene that zooms in; null: none. */
+    internal fun setPhotoDetail(bitmap: Bitmap?, area: FrameArea) {
+        post {
+            detailGoes = bitmap == null && sceneWaits
+            if (detailGoes) return@post
+            EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
+            runCatching { photoLayer.setDetail(bitmap, area) }.onFailure { Log.w(TAG, "photo detail", it) }
+            if (bitmap != null && sceneDue.compareAndSet(false, true)) sceneTick.run()
+        }
+    }
 
     /** Nothing is encoded: a card that moves is drawn no more often than a still one meanwhile. */
     @Volatile var idle = false
@@ -384,9 +461,11 @@ class GlRelay private constructor(
     internal fun showCard(bitmap: Bitmap?, stays: Boolean = true, moves: CardMotion? = null, sharpens: Boolean = false): Long = runOnGlResult(-1L) {
         cardStays = stays
         sharpenUntil = 0L
+        sceneSharpens = sharpens
         dropMotion()
         // Another picture: the times of the one before are not this one's.
         cardPictures.clear()
+        runCatching { takeScene() }.onFailure { Log.w(TAG, "photo scene", it) }
         if (bitmap == null) {
             val was = cardOn
             cardOn = false
@@ -704,6 +783,11 @@ class GlRelay private constructor(
 
     /** The card's (or the photo's) one picture, full frame. */
     private fun drawStill() {
+        val scene = photoScene
+        if (scene != null && !cardStays && !photoLayer.refused) {
+            if (photoLayer.draw(scene, cardTex, frameWidth, frameHeight)) return
+            onPhotoRefused?.invoke()
+        }
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(cardProgram)
@@ -813,6 +897,8 @@ class GlRelay private constructor(
             handler.removeCallbacks(outputTick)
             armed = null
             cardOn = false
+            handler.removeCallbacks(sceneTick)
+            photoLayer.close()
             dropMotion()
             if (cardTex != 0) GLES20.glDeleteTextures(1, intArrayOf(cardTex), 0)
             runCatching { surfaceTexture.setOnFrameAvailableListener(null) }
@@ -875,13 +961,13 @@ class GlRelay private constructor(
             uniform samplerExternalOES sTex;
             void main() { gl_FragColor = texture2D(sTex, vTex); }
         """
-        private const val VERTEX_2D = """
+        internal const val VERTEX_2D = """
             attribute vec4 aPos;
             attribute vec2 aTex;
             varying vec2 vTex;
             void main() { gl_Position = aPos; vTex = aTex; }
         """
-        private const val FRAGMENT_2D = """
+        internal const val FRAGMENT_2D = """
             precision mediump float;
             #ifdef GL_FRAGMENT_PRECISION_HIGH
             varying highp vec2 vTex;

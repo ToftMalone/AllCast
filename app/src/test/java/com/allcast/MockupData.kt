@@ -1,6 +1,13 @@
 package com.allcast
 
 import android.graphics.Bitmap
+import com.allcast.model.FrameArea
+import com.allcast.cast.PhotoOnTv
+import com.allcast.capture.QualityPolicy
+import android.graphics.Rect
+import android.graphics.Paint
+import android.graphics.Color
+import android.graphics.Canvas
 import android.os.SystemClock
 import com.allcast.model.Capability
 import com.allcast.model.Device
@@ -270,6 +277,27 @@ fun MainViewModel.seedMockupMedia(
         preview,
     )
     navigate { NavState(selected = id, page = page) }
+}
+
+/** The photo [index] of the mockup's gallery as the core gives it once on the TV: [width] × [height] in the TV's frame. */
+fun mockupPhoto(index: Int = 4, width: Int = 4000, height: Int = 3000, refused: Boolean = false): PhotoOnTv {
+    val (item, art) = MockupData.gallery[index]
+    val r = QualityPolicy.fit(width, height, 1920, 1080)
+    val frame = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+    Canvas(frame).apply {
+        drawColor(Color.BLACK)
+        val picture = art.toBitmap(maxOf(r.width, r.height))
+        drawBitmap(picture, null, Rect(r.x, r.y, r.x + r.width, r.y + r.height), Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+    return PhotoOnTv(item, frame, FrameArea(r.x / 1920f, r.y / 1080f, r.width / 1920f, r.height / 1080f), refused = refused)
+}
+
+/** Seeds a cast with that photo on the TV and opens the photo's page. */
+fun MainViewModel.seedMockupPhoto(
+    photo: PhotoOnTv = mockupPhoto(), id: String = "tv-salon", status: SessionStatus = SessionStatus.Live, pauseReason: PauseReason? = null,
+) {
+    seedMockupMedia(MediaOnTv(item = photo.item), id = id, status = status, pauseReason = pauseReason, page = Page.Photo)
+    seedPhotoOnTv(photo)
 }
 
 private fun Device.mirrorChoiceDelayed() = endpoints.none { Capability.Mirror in it.capabilities }

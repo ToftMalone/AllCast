@@ -108,7 +108,7 @@ private val RowPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
 @Composable
 private fun DeviceResult(vm: MainViewModel, d: Device, index: Int, count: Int, modifier: Modifier) {
     val protocol = d.primary
-    SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.openDevice(d.id) }) {
+    SegmentedListItem(index, count, modifier, inner = 8.dp, padding = RowPadding, onClick = { vm.pickDevice(d.id) }) {
         ProtocolIconTile(protocol, deviceGlyph(d, protocol), size = 44.dp, radius = 14.dp, glyphSize = 24.dp)
         // The same line as on its home card (lower case, the cast first); a result row always has a second line.
         val session = vm.session.collectAsStateWithLifecycle().value?.takeIf { vm.isCasting(d.id) }

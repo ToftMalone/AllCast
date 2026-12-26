@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- La page de la photo qui est sur la TV (ui/media/PhotoScreen.kt) : zoom, pointeur, dessin. -->
+    <string name="photo_view_title">Photo sur la TV</string>
+    <string name="photo_view_open">Zoomer, pointer, dessiner</string>
+    <string name="photo_view_open_delayed">Zoomer et dessiner</string>
+    <string name="photo_view_tools">Ce que fait votre doigt</string>
+    <string name="photo_view_tool_zoom">Zoom</string>
+    <string name="photo_view_tool_pointer">Pointeur</string>
+    <string name="photo_view_tool_draw">Dessin</string>
+    <string name="photo_view_hint_zoom">Écartez deux doigts pour agrandir, glissez pour déplacer, touchez deux fois pour zoomer.</string>
+    <string name="photo_view_hint_pointer">Posez un doigt sur la photo : un point rouge le suit sur la TV. Avec deux doigts, vous zoomez.</string>
+    <string name="photo_view_hint_draw">Dessinez avec un doigt, zoomez avec deux. Votre photo n’est pas modifiée.</string>
+    <string name="photo_view_full">Vous avez beaucoup dessiné : effacez un trait pour continuer.</string>
+    <string name="photo_view_leaving">Quand vous quittez cette page, la photo redevient entière et sans dessin sur la TV.</string>
+    <string name="photo_view_is_whole">Photo entière</string>
+    <string name="photo_view_level">Zoom × %1$s</string>
+    <string name="photo_view_zoom_in">Agrandir</string>
+    <string name="photo_view_zoom_out">Réduire</string>
+    <string name="photo_view_whole">Revoir la photo entière</string>
+    <string name="photo_view_left">Voir plus à gauche</string>
+    <string name="photo_view_right">Voir plus à droite</string>
+    <string name="photo_view_up">Voir plus haut</string>
+    <string name="photo_view_down">Voir plus bas</string>
+    <string name="photo_view_undo">Annuler le dernier trait</string>
+    <string name="photo_view_erase">Effacer tout le dessin</string>
+    <string name="photo_view_red">Rouge</string>
+    <string name="photo_view_yellow">Jaune</string>
+    <string name="photo_view_green">Vert</string>
+    <string name="photo_view_blue">Bleu</string>
+    <string name="photo_view_white">Blanc</string>
+    <string name="photo_view_delay_title">La TV suit avec du retard</string>
+    <string name="photo_view_delay">Cette TV affiche tout 15 à 20 s plus tard, vos zooms et vos dessins aussi. Un pointeur arriverait trop tard : il n’est pas proposé ici.</string>
+    <string name="photo_view_refused_title">Zoom impossible sur ce téléphone</string>
+    <string name="photo_view_refused">Ce téléphone ne peut ni zoomer ni dessiner sur l’image de la TV. La photo y reste entière.</string>
+</resources>

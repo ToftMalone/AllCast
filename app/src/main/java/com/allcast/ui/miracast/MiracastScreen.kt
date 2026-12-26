@@ -108,6 +108,7 @@ private fun MiracastPage(vm: MainViewModel, device: Device) {
             // Miracast picked on the Écran tab of a device that has other protocols: the choice stays, so another can
             // be picked back (nothing for a Miracast-only device).
             val protocols: @Composable () -> Unit = { DeviceProtocolChoice(vm, device) }
+            if (device.mirrorsThroughSystem) com.allcast.ui.share.ShareNotHere(vm)
             if (phone == PhoneMiracast.None) {
                 NoMiracastOnPhone(action = S(R.string.other_miracast_open_anyway), onOpen = handOff, protocols = protocols)
             } else {

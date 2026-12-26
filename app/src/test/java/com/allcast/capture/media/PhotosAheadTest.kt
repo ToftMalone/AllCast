@@ -106,6 +106,21 @@ class PhotosAheadTest {
         assertEquals("read, and failing, once chosen", PhotosAhead.Taken.Absent, ahead.take(1, a))
     }
 
+    /** A shared file whose app does not answer in time: given up once, its late answer changes nothing. */
+    @Test fun aReadingGivenUpIsOverForGood() {
+        ahead.want(listOf(a, b))
+        val silent = job
+        assertNull(ahead.done(silent, null))
+        assertFalse(silent.wanted)
+        assertEquals("the next one is read, not the silent one again", listOf(1L, 2L), asked())
+        assertNull(ahead.done(silent, Shot(1, lines)))
+        assertEquals(PhotosAhead.Taken.Coming, ahead.take(7, b))
+        val awaited = job
+        assertEquals("the choice reads it itself", 7, ahead.done(awaited, null))
+        assertNull(ahead.done(awaited, Shot(2, lines)))
+        assertEquals(PhotosAhead.Taken.Absent, ahead.take(8, a))
+    }
+
     @Test fun aFileChangedSinceIsReadAgain() {
         ahead.want(listOf(a))
         end()

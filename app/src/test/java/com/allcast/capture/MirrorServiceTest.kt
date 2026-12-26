@@ -78,4 +78,25 @@ class MirrorServiceTest {
         service.destroy()
         assertFalse(second.isHeld)
     }
+
+    /** « Tester ma TV »: its own notification, the phone kept on, and nothing left once its capture is stopped. */
+    @Test fun theTvTestLeavesNothingBehind() {
+        var started: CastResult<com.allcast.cast.CaptureHandle>? = null
+        CoroutineScope(Dispatchers.Main.immediate).launch { started = MirrorService.startTest(app, Quality.Auto, maxLines = 1080) }
+        val service = Robolectric.buildService(MirrorService::class.java, shadowOf(app).nextStartedService).create().startCommand(0, 1)
+        ShadowLooper.idleMainLooper()
+        val capture = (started as CastResult.Ok).value
+        assertTrue(capture.test != null && capture.media == null)
+        val shown = shadowOf(service.get()).lastForegroundNotification
+        assertTrue(shown.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString() == app.getString(com.allcast.R.string.tv_test_notif_title))
+        val lock = ShadowPowerManager.getLatestWakeLock()
+        assertTrue(lock.isHeld)
+        MirrorService.stop(app, capture)
+        service.get().onStartCommand(shadowOf(app).nextStartedService, 0, 2)
+        ShadowLooper.idleMainLooper()
+        assertTrue(shadowOf(service.get()).isStoppedBySelf || shadowOf(service.get()).isForegroundStopped)
+        assertTrue(capture.ended.value != null)
+        service.destroy()
+        assertFalse(lock.isHeld)
+    }
 }

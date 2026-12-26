@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +54,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.allcast.R
 import com.allcast.model.MediaOnTv
+import com.allcast.model.MediaType
 import com.allcast.model.PauseReason
 import com.allcast.model.ScreenSession
 import com.allcast.model.SessionStatus
@@ -89,21 +91,26 @@ fun MediaBar(
     onSeek: (Long) -> Unit,
     onResume: () -> Unit,
     onReconnect: () -> Unit,
+    /** Opens the page of the photo on the TV; null where there is none (that page itself). */
+    onOpenPhoto: (() -> Unit)? = null,
 ) {
     val accent = AllcastTheme.accent
     val toaster = LocalToaster.current
     val density = LocalDensity.current
-    DisposableEffect(Unit) { onDispose { toaster.bottomBar = 0.dp } }
+    val owner = remember { Any() }
+    DisposableEffect(Unit) { onDispose { toaster.bar(owner, null) } }
     val lost = session.status == SessionStatus.Lost
     val paused = session.status == SessionStatus.Paused
     // The one on its way first: « Précédent » and « Suivant » start from it.
     val subject = media?.loading ?: media?.item
     val words = rememberMediaWords()
+    // A photo that is on the TV, and nothing else on its way or over it.
+    val openPhoto = onOpenPhoto.takeIf { session.status == SessionStatus.Live && media?.loading == null && media?.item?.type == MediaType.Photo }
     Column(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .onSizeChanged { toaster.bottomBar = with(density) { it.height.toDp() } }
+            .onSizeChanged { toaster.bar(owner, with(density) { it.height.toDp() }) }
             .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(accent.container)
@@ -112,7 +119,11 @@ fun MediaBar(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (subject != null) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))) { MediaThumb(subject) }
+                Box(
+                    Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                        // TalkBack has the button below for it (cleared before: after, the tap would stay, with no name).
+                        .then(if (openPhoto != null) Modifier.clearAndSetSemantics { }.clickable(onClick = openPhoto) else Modifier),
+                ) { MediaThumb(subject) }
             } else {
                 IconTile(
                     if (lost) Sym.LinkOff else Sym.PhotoLibrary, accent.accent, accent.onAccent,
@@ -154,6 +165,10 @@ fun MediaBar(
                 icon = Sym.PlayArrow, bg = accent.accent, fg = accent.onAccent, size = PillSize.Medium,
             )
             playback != null -> VideoControls(playback, enabled = media.loading == null, onTogglePlay, onSeek)
+            openPhoto != null -> PillButton(
+                S(if (session.delayed) R.string.photo_view_open_delayed else R.string.photo_view_open), openPhoto, Modifier.fillMaxWidth(),
+                icon = Sym.ZoomIn, bg = accent.accent, fg = accent.onAccent, size = PillSize.Medium,
+            )
         }
         if (playback?.hdrNotConverted == true && !lost) {
             Text(S(R.string.media_hdr_note), style = Txt.caption, color = accent.onContainer.copy(alpha = 0.85f))

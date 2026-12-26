@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -125,9 +124,9 @@ class WeakWifiBeforeCastTest {
         // Read towards the TV's address (the Wi-Fi that reaches it), and the warning shows.
         assertTrue(app.wifiReads.isNotEmpty())
         assertEquals("192.168.1.31", app.wifiReads.last())
-        compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(title).scrollIntoSight(compose).assertIsDisplayed()
         // It warns only: « Dupliquer l’écran » stays.
-        compose.onNodeWithText(str(R.string.castflow_mirror)).performScrollTo().assertIsEnabled()
+        compose.onNodeWithText(str(R.string.castflow_mirror)).scrollIntoSight(compose).assertIsEnabled()
 
         // Off the page: no more reading, and the link is forgotten.
         compose.runOnIdle { vm.home() }

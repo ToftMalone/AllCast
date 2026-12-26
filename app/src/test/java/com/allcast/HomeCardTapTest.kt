@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.allcast.model.Capability
@@ -93,7 +92,7 @@ class HomeCardTapTest {
 
     @Test fun aTileOpensItsPageToo() {
         val vm = start()
-        compose.onNodeWithText("Chromecast Bureau").performScrollTo().performClick()
+        compose.onNodeWithText("Chromecast Bureau").scrollIntoSight(compose).performClick()
         advance(1500)
         assertEquals(NavState(selected = "chromecast-bureau", page = Page.Device("chromecast-bureau")), vm.nav.value)
         // A single protocol mirrors: nothing to choose.
@@ -156,7 +155,7 @@ class HomeCardTapTest {
 
     @Test fun thePickIsKeptForThisPageOnly() {
         val vm = start(salonPage)
-        row("AirPlay").performScrollTo().performClick()
+        row("AirPlay").scrollIntoSight(compose).performClick()
         advance(600)
         val salon = vm.device("tv-salon")!!
         assertEquals(Protocol.AirPlay, vm.chosen(salon)?.protocol)
@@ -190,13 +189,13 @@ class HomeCardTapTest {
                 MockupData.discovery,
             )
         }
-        row("Miracast").performScrollTo().performClick()
+        row("Miracast").scrollIntoSight(compose).performClick()
         advance(1000)
         compose.onNodeWithText("Écran · Miracast").assertExists()
         compose.onNodeWithText("Dupliquer l’écran").assertDoesNotExist()
         compose.onNodeWithText("Par le panneau de diffusion du téléphone").assertExists()
         row("Miracast").assert(selected)
-        row("Google Cast").performScrollTo().performClick()
+        row("Google Cast").scrollIntoSight(compose).performClick()
         advance(1000)
         compose.onNodeWithText("Écran · Google Cast").assertExists()
         row("Google Cast").assert(selected)

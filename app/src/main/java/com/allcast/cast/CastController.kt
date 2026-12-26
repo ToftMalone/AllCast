@@ -1,5 +1,8 @@
 package com.allcast.cast
 
+import com.allcast.capture.QualityPolicy.Rung
+import com.allcast.discovery.sameDevice
+import com.allcast.model.WifiLink
 import com.allcast.model.SyncApply
 import android.graphics.Bitmap
 import androidx.annotation.StringRes
@@ -11,6 +14,7 @@ import com.allcast.model.ConnectState
 import com.allcast.model.Device
 import com.allcast.model.MediaItem
 import com.allcast.model.MediaOnTv
+import com.allcast.model.PhotoScene
 import com.allcast.model.PauseReason
 import com.allcast.model.Protocol
 import com.allcast.model.ProtocolOrigin
@@ -28,6 +32,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -116,8 +122,26 @@ class CastController(
      */
     val media: StateFlow<MediaOnTv?> = _media.asStateFlow()
 
+    private val _photo = MutableStateFlow<PhotoOnTv?>(null)
+
+    /** The photo on the TV, for the page that zooms in it and draws on it ([showPhotoAs]); null while something else is. */
+    val photo: StateFlow<PhotoOnTv?> = _photo.asStateFlow()
+
+    private val _tvTest = MutableStateFlow<TvTest?>(null)
+
+    /**
+     * « Tester ma TV »: the test that runs, then what it ended on, until the next one or its page closes ([closeTest]).
+     * Never a [session] nor a [connect]: nothing that shows a cast shows a test.
+     */
+    val tvTest: StateFlow<TvTest?> = _tvTest.asStateFlow()
+
     private val _pin = MutableStateFlow<PinRequest?>(null)
     val pin: StateFlow<PinRequest?> = _pin.asStateFlow()
+
+    private val _busyQuestion = MutableStateFlow<BusyQuestion?>(null)
+
+    /** Something runs on the TV for somebody: the user replaces it or not ([answerBusy]). Null: nothing is asked. */
+    val busyQuestion: StateFlow<BusyQuestion?> = _busyQuestion.asStateFlow()
 
     private val _tvVolume = MutableStateFlow<TvVolume?>(null)
 
@@ -186,6 +210,8 @@ class CastController(
         override val expectedPeer: String? = null,
         override val reconnecting: Boolean = false,
         override val expectedDevice: String? = null,
+        /** The cast that takes the TV: what runs there is asked about first. Null for a reconnection, which never asks. */
+        private val starting: MirrorRun? = null,
     ) : CastContext {
         private val deviceId = device.id
         val leases = ArrayList<HttpLease>()
@@ -219,6 +245,9 @@ class CastController(
                 if (pinAnswer === answer) { pinAnswer = null; _pin.value = null }
             }
         }
+
+        override suspend fun replacing(app: RunningApp?): CastError? =
+            if (starting == null) null else withContext(main) { this@CastController.replacing(starting, app) }
 
         override fun journal(step: CastJournal.Step, outcome: CastJournal.Outcome, detail: String) =
             this@CastController.journal.record(device.name, protocol, step, outcome, null, detail)
@@ -274,6 +303,7 @@ class CastController(
         expectedPeer: String? = null,
         reconnecting: Boolean = false,
         expectedDevice: String? = null,
+        starting: MirrorRun? = null,
     ): CastResult<Link> {
         val p = impl.protocol
         val endpoint = device.endpoint(p) ?: return CastResult.Err(CastError.NotSupported("no endpoint"))
@@ -285,7 +315,7 @@ class CastController(
         }
         log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Started, detail = "${endpoint.host}:${endpoint.port}${network?.let { " via $it" }.orEmpty()}")
         val connScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host, network, expectedPeer, reconnecting, expectedDevice)
+        val ctx = Ctx(host.settings(), connScope, device, p, showProgress, endpoint.host, network, expectedPeer, reconnecting, expectedDevice, starting)
         val r = try {
             impl.connect(device, endpoint, ctx)
         } catch (c: CancellationException) {
@@ -302,7 +332,7 @@ class CastController(
                 CastResult.Ok(Link(r.value, connScope, synchronized(ctx.leases) { ctx.leases.toList() }))
             }
             is CastResult.Err -> {
-                log(device, p, CastJournal.Step.Connect, CastJournal.Outcome.Failed, r.error)
+                log(device, p, CastJournal.Step.Connect, if (r.error is CastError.NotReplaced) CastJournal.Outcome.Cancelled else CastJournal.Outcome.Failed, r.error)
                 connScope.cancel()
                 ctx.leases.forEach { runCatching { it.close() } }
                 r
@@ -364,6 +394,12 @@ class CastController(
         var callOverridden = false
         /** A cast of photos and videos (ScreenSource.Media). */
         val isMedia get() = source == ScreenSource.Media
+        /** « Tester ma TV » ([runTest]). */
+        val isTest get() = source == ScreenSource.Test
+        /** The test's picture is on its way: its start is over. */
+        var testLive = false
+        /** What was known of the TVs and of the phone's encoder before the test loaded them ([release] puts it back). */
+        var memories: RunMemories? = null
         /** A cast of photos and videos during a call: the video waits (the cast itself does not pause: nothing of the phone is sent). */
         val mediaCall = MutableStateFlow(false)
         /** The phone is locked or its screen off, as last heard. */
@@ -407,6 +443,14 @@ class CastController(
          * [peer], must prove it again ([reconnect]). Memory only, dropped with the run.
          */
         var deviceKey: String? = null
+        /** It goes on with Allcast's own cast on the same TV: nothing there is somebody else's, nothing is asked. */
+        var continues = false
+        /** What the user agreed to replace on the TV. */
+        var agreed: RunningApp? = null
+        /** What the TV announced without confirming it: asked before a protocol that does not read it itself takes the TV. */
+        var unconfirmed: RunningApp? = null
+        /** Before its consent: the TV, then the user, are asked whether it is in use ([askFirst]). */
+        var asking = false
     }
 
     private var pending: MirrorRun? = null
@@ -439,8 +483,18 @@ class CastController(
     }
 
     private fun begin(run: MirrorRun) {
+        // Tapped again while the TV is asked: the same start goes on.
+        pending?.takeIf { it.asking && it.device.id == run.device.id && it.source == run.source && it.impl === run.impl }?.let {
+            run.scope.cancel()
+            return
+        }
         pending?.scope?.cancel()
-        if (run.isMedia) {
+        if (!askFirst(run)) proceed(run)
+    }
+
+    /** [run] starts for good: the consent, or for photos and videos the connection. */
+    private fun proceed(run: MirrorRun) {
+        if (run.isMedia || run.isTest) {
             // No consent to ask; one still asked for another run has nobody left to answer to.
             pending = null
             if (_requests.value is Request.Consent) _requests.value = null
@@ -460,6 +514,134 @@ class CastController(
             if (mirror?.capture?.takeIf { it.ended.value == null } == null) host.prepareCapture()
             _requests.value = Request.Consent(run.source, host.settings().soundOnTv)
         }
+    }
+
+    // The TV already plays something for somebody (TvInUse).
+
+    /**
+     * When the TV announced that it is in use, asks it again, then the user, before the consent and before anything
+     * reaches the TV that would interrupt it: [run] goes on by itself after that ([proceed]), or is dropped. False when
+     * there is nothing to ask: the TV announced nothing, or this goes on with Allcast's own cast there.
+     */
+    private fun askFirst(run: MirrorRun): Boolean {
+        val here = mirror?.takeIf { sameDevice(it.device, run.device) }
+        run.continues = here != null && (_session.value != null || here.link != null)
+        run.agreed = here?.agreed
+        if (run.continues || TvInUse.announced(run.device).isEmpty()) return false
+        pending = run
+        run.asking = true
+        // The consent of a start this one replaces has nobody left to answer to, nor has the service readied for it.
+        if (_requests.value is Request.Consent) {
+            _requests.value = null
+            if (mirror?.capture?.takeIf { it.ended.value == null } == null) host.stopCapture(null)
+        }
+        run.scope.launch {
+            // Allcast's own last session on this TV may still be closing: what runs there would be its own.
+            awaitReleases { sameDevice(it.device, run.device) }
+            val error = when (val d = decide(run)) {
+                TvInUse.Decision.Start -> null
+                is TvInUse.Decision.LetConnectionAsk -> { run.unconfirmed = d.app; null }
+                is TvInUse.Decision.Ask -> replacing(run, d.app)
+            }
+            if (pending !== run) return@launch
+            run.asking = false
+            if (error == null) return@launch proceed(run)
+            pending = null
+            if (error is CastError.NotReplaced && error.unanswered) emit(Event.Notice(error.message))
+            run.scope.cancel()
+        }
+        return true
+    }
+
+    /** What to do about what [run]'s TV announced, each protocol asked again at the same time, [IN_USE_WAIT_MS] at most. */
+    private suspend fun decide(run: MirrorRun): TvInUse.Decision = coroutineScope {
+        val ownEcho = run.device.endpoint(Protocol.AirPlay)?.host?.let { ownAirPlay[it] }?.let { host.now() - it < OWN_ECHO_MS } == true
+        val announced = TvInUse.announced(run.device, withoutAirPlay = ownEcho)
+        if (announced.isEmpty()) return@coroutineScope TvInUse.Decision.Start
+        val answers = announced.keys.map { p ->
+            async {
+                val endpoint = run.device.endpoint(p)!!
+                val network = host.network(endpoint.host)
+                p to if (LanExit.refusal(endpoint.host, network, host.localAddress) != null) TvAnswer.Silent
+                else try {
+                    withTimeoutOrNull(IN_USE_WAIT_MS) { registry[p]?.inUse(endpoint, network) } ?: TvAnswer.Silent
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    TvAnswer.Silent
+                }
+            }
+        }.awaitAll().toMap()
+        val d = TvInUse.decide(announced, answers, run.impl.protocol.takeIf { run.impl.asksBeforeTakingOver })
+        log(
+            run.device, null, CastJournal.Step.Begin, CastJournal.Outcome.Ok,
+            detail = "the TV announced it is in use; asked again: " + answers.entries.joinToString { (p, a) ->
+                "${p.name} " + when (a) {
+                    TvAnswer.Free -> "free now"
+                    is TvAnswer.Runs -> "in use"
+                    TvAnswer.Silent -> "no answer"
+                }
+            },
+        )
+        d
+    }
+
+    /**
+     * Before [run] takes the TV: [app] is what runs there for somebody else, null when nothing does. Null when it may go
+     * on (nothing runs, the user agreed already, or agrees now), else why not: the user keeps it, or did not answer in
+     * [BUSY_LIMIT_MS] (nothing may wait longer with the phone's screen captured and a service in the foreground).
+     */
+    private suspend fun replacing(run: MirrorRun, app: RunningApp?): CastError? {
+        run.unconfirmed = null
+        if (app == null || run.continues || run.agreed?.let { TvInUse.covers(it, app) } == true) return null
+        val answer = CompletableDeferred<Boolean>()
+        busyAnswer?.complete(false)
+        busyAnswer = answer
+        _busyQuestion.value = BusyQuestion(run.device.id, run.device.name, app.name, run.isTest)
+        val yes = try {
+            withTimeoutOrNull(BUSY_LIMIT_MS) { answer.await() }
+        } finally {
+            if (busyAnswer === answer) { busyAnswer = null; _busyQuestion.value = null }
+        }
+        // Never the app's name: it may be what somebody watches.
+        log(
+            run.device, null, CastJournal.Step.Begin, if (yes == true) CastJournal.Outcome.Ok else CastJournal.Outcome.Cancelled,
+            detail = "the TV is in use: " + when (yes) {
+                true -> "the user replaces what runs"
+                false -> "the user keeps what runs"
+                null -> "no answer from the user in ${BUSY_LIMIT_MS / 1000} s"
+            },
+        )
+        if (yes != true) return CastError.NotReplaced(unanswered = yes == null)
+        run.agreed = app
+        return null
+    }
+
+    private var busyAnswer: CompletableDeferred<Boolean>? = null
+
+    /**
+     * Gives up a cast that is not past [askFirst] yet, with its question: nothing of it reached the TV. [mediaOnly]: only
+     * one of photos and videos. A test has its own end ([cancelTest]).
+     */
+    fun cancelAsked(mediaOnly: Boolean = false) {
+        val run = pending?.takeIf { it.asking && !it.isTest && (it.isMedia || !mediaOnly) } ?: return
+        pending = null
+        run.scope.cancel()
+    }
+
+    /** The answer to [busyQuestion]: replace what runs on the TV, or keep it (the cast then does not start). */
+    fun answerBusy(replace: Boolean) {
+        busyAnswer?.complete(replace)
+    }
+
+    /**
+     * When Allcast's last AirPlay session on each TV (its address) ended: the TV may still say that one is active.
+     * In memory only.
+     */
+    private val ownAirPlay = HashMap<String, Long>()
+
+    private fun noteOwnAirPlay(run: MirrorRun) {
+        if (run.impl.protocol == Protocol.AirPlay) run.device.endpoint(Protocol.AirPlay)?.let { ownAirPlay[it.host] = host.now() }
     }
 
     /**
@@ -482,7 +664,8 @@ class CastController(
      */
     fun onConsent(grant: ProjectionGrant?, audioGranted: Boolean = host.hasAudioPermission()) {
         _requests.value = null
-        val run = pending ?: return
+        // A start that is not at its consent yet (askFirst) is not what this answers to.
+        val run = pending?.takeIf { !it.asking } ?: return
         pending = null
         if (grant == null) {
             host.stopCapture(null)
@@ -497,6 +680,8 @@ class CastController(
         // One session at a time: the new one replaces the running one, now that nothing is left to ask. Its capture
         // stops at once; the new session waits for its network teardown, a few seconds at most.
         val old = mirror
+        // The cast it went on with ended while the consent was open: what runs there now may be somebody else's.
+        if (old == null || !sameDevice(old.device, run.device)) run.continues = false
         if (old != null) {
             run.handover = (old.capture ?: old.handover)?.takeIf { it.ended.value == null }
             old.handedOver = run.handover != null
@@ -505,6 +690,7 @@ class CastController(
         mirror = run
         // The old session's pages close in this same turn: straight to « Connexion en cours », never home in between.
         if (run.isMedia) showConnecting(run)
+        if (run.isTest) _tvTest.value = TvTest(run.device.id, run.impl.protocol, TvTest.Phase.Connecting)
         run.startJob = run.scope.launch {
             // The session replaced, one stopped just before (photos and videos have no consent to wait for it, [begin]),
             // and a start cancelled just before on this TV, which may still be undone there. On another TV that does not
@@ -521,6 +707,7 @@ class CastController(
     }
 
     private suspend fun runMirror(run: MirrorRun, grant: ProjectionGrant?, audioGranted: Boolean) {
+        if (run.isTest) return runTest(run)
         val id = run.device.id
         val settings = host.settings()
         // The « Son sur la TV » setting is about the phone's sound: a video chosen for the TV has its own.
@@ -578,9 +765,152 @@ class CastController(
         watch(run, capture)
     }
 
+    /**
+     * « Tester ma TV » on [device] (cast/TvTest.kt): a cast like any other, of a test picture, through the protocol chosen
+     * ([preferred], else the recommended one) and that one only: another one after it would not answer the question.
+     * [tvTest] follows it. [wifi] reads the phone's Wi-Fi. False when a cast or a test runs or starts, or no protocol
+     * mirrors to [device].
+     */
+    fun startTest(device: Device, preferred: Protocol?, wifi: suspend () -> WifiLink?): Boolean {
+        // Tapped again while the TV is asked whether it is in use: the same test goes on.
+        if (pending?.let { it.isTest && it.asking && it.device.id == device.id } == true) return true
+        if (casting) return false
+        testWifi = wifi
+        if (!start(device, ScreenSource.Test, preferred, "for the TV test", ProtocolOrigin.Picked)) return false
+        return true
+    }
+
+    private var testWifi: suspend () -> WifiLink? = { null }
+
+    /** The test that runs ends here, for [why]; nothing without one. */
+    fun cancelTest(why: TvTestStop = TvTestStop.User) {
+        // Not started yet: the TV, or the user, is still asked whether it is in use ([askFirst]).
+        pending?.takeIf { it.isTest }?.let { pending = null; it.scope.cancel() }
+        mirror?.takeIf { it.isTest }?.let { endTest(it, TvTest.Phase.Stopped(why)) }
+    }
+
+    /** The test's page closed: a test that runs ends, and what it said is forgotten. */
+    fun closeTest() {
+        cancelTest()
+        _tvTest.value = null
+    }
+
+    /** The test of [run], from its start to its end: every way out is [endTest]. */
+    private suspend fun runTest(run: MirrorRun) {
+        val phone = host.phone
+        val protocol = run.impl.protocol
+        val began = host.now()
+        log(run.device, protocol, CastJournal.Step.Begin, CastJournal.Outcome.Started, detail = "TV test: a test picture made by Allcast, nothing of the phone")
+        run.scope.launch { phone.inCall.first { it }; endTest(run, TvTest.Phase.Stopped(TvTestStop.Call)) }
+        run.scope.launch { phone.locked.first { it }; endTest(run, TvTest.Phase.Stopped(TvTestStop.Locked)) }
+        // The phone says its status at once; a phone that does not is not waited for.
+        var heat = withTimeoutOrNull(THERMAL_WAIT_MS) { phone.thermal.first() } ?: ThermalGovernor.NONE
+        if (heat >= ThermalGovernor.SEVERE) return endTest(run, TvTest.Phase.Stopped(TvTestStop.Hot))
+        run.scope.launch { phone.thermal.collect { heat = maxOf(heat, it) } }
+        // The time the user takes, to type the TV's code or to say whether to replace what it plays, is not the TV's.
+        var userAsked = false
+        run.scope.launch { combine(_pin, _busyQuestion) { pin, busy -> pin != null || busy != null }.first { it }; userAsked = true }
+
+        val settings = host.settings()
+        val capture = when (val r = host.startTest(settings.quality)) {
+            is CastResult.Ok -> r.value
+            is CastResult.Err -> {
+                log(run.device, null, CastJournal.Step.Capture, CastJournal.Outcome.Failed, r.error)
+                return endTest(run, TvTest.Phase.Stopped(TvTestStop.Capture))
+            }
+        }
+        run.capture = capture
+        run.scope.launch {
+            capture.notes.collect { log(run.device, protocol, CastJournal.Step.Capture, CastJournal.Outcome.Ok, detail = it) }
+        }
+        attemptMirror(run, capture)?.let { error ->
+            return endTest(run, when {
+                capture.ended.value != null -> TvTest.Phase.Stopped(TvTestStop.Capture)
+                error == CastError.PairingCancelled || error == CastError.NotReplaced(unanswered = false) -> TvTest.Phase.Stopped(TvTestStop.User)
+                else -> TvTest.Phase.Failed(error)
+            })
+        }
+        if (mirror !== run) return
+        run.testLive = true
+        run.memories = RunMemories.now()
+        val connectMs = (host.now() - began).takeIf { !userAsked }
+        val connection = run.link?.connection
+        val remote = capture.test
+        val plan = remote?.plan
+        if (connection == null || plan == null) return endTest(run, TvTest.Phase.Stopped(TvTestStop.Capture))
+        val steps = TvTestSteps.of(plan.ladder)
+
+        var rung: Rung? = null
+        var progress = 0f
+        fun show() {
+            if (mirror === run) _tvTest.value = TvTest(run.device.id, protocol, TvTest.Phase.Running(rung, progress))
+        }
+        show()
+        var wifi: WifiLink? = null
+        val reading = run.scope.launch { quietly { wifi = testWifi() } }
+        val tester = TvTester(remote, { heat >= ThermalGovernor.SEVERE }, { rung = it; show() }, { progress = it; show() })
+        fun conclude(lost: Boolean) {
+            val report = TvTestReport(
+                protocol, delayed = connection.capabilities.delayedMirror || !plan.adaptive, planned = steps, steps = tester.measures.toList(),
+                connectMs = connectMs, agreed = plan.agreed, maxLines = plan.maxLines, thermal = heat,
+                stoppedByHeat = tester.stoppedByHeat, lost = lost, wifi = wifi,
+            )
+            val result = TvTestJudge.judge(report, TvTestSetup(settings.quality, settings.maxResolution))
+            report.steps.forEach { log(run.device, protocol, CastJournal.Step.Link, CastJournal.Outcome.Ok, detail = "TV test ${TvTestJudge.describe(it)}") }
+            log(
+                run.device, protocol, CastJournal.Step.Link, CastJournal.Outcome.Ok,
+                detail = "TV test: ${result.verdict}, best ${result.best ?: "none"}, limit ${result.limit ?: "none"}, advice ${result.advice.kind}, thermal status $heat",
+            )
+            endTest(run, TvTest.Phase.Done(result))
+        }
+        run.scope.launch {
+            when (val st = connection.link.first { it is LinkState.Lost || it is LinkState.Closed }) {
+                is LinkState.Lost -> {
+                    log(run.device, protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, st.error)
+                    if (mirror === run) conclude(lost = true)
+                }
+                else -> endTest(run, TvTest.Phase.Stopped(TvTestStop.ByTv))
+            }
+        }
+        run.scope.launch {
+            capture.ended.first { it != null }
+            endTest(run, TvTest.Phase.Stopped(TvTestStop.Capture))
+        }
+        tester.run(plan)
+        reading.cancel()
+        if (mirror === run) conclude(lost = false)
+    }
+
+    /** The one end of a test: [phase] is what its page shows, then the teardown of any cast. */
+    private fun endTest(run: MirrorRun, phase: TvTest.Phase) {
+        if (mirror !== run) return
+        mirror = null
+        _tvTest.value = TvTest(run.device.id, run.impl.protocol, phase)
+        if (phase is TvTest.Phase.Stopped) log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "TV test stopped: ${phase.why}")
+        if (phase is TvTest.Phase.Failed) log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "TV test: not reached")
+        // The code screen over the test's page has nothing to wait for any more.
+        if (_pin.value != null) {
+            pinAnswer?.complete(null)
+            _pin.value = null
+            emit(Event.LeaveCastFlow)
+        }
+        if (!run.testLive) {
+            run.scope.cancel()
+            run.cancelled = true
+        }
+        scope.launch { release(run) }
+    }
+
+    /** [run] is torn down by another way (a new cast): its test is over. */
+    private fun testCut(run: MirrorRun) {
+        if (mirror?.isTest == true) return
+        _tvTest.update { t -> if (t?.running == true) t.copy(phase = TvTest.Phase.Stopped(TvTestStop.User)) else t }
+    }
+
     /** Connects through [MirrorRun.impl] and starts mirroring: null once the picture is on its way, else why not. */
     private suspend fun attemptMirror(run: MirrorRun, capture: CaptureHandle): CastError? {
-        val link = when (val r = open(run.device, run.impl, run.scope, showProgress = true)) {
+        run.unconfirmed?.takeIf { !run.impl.asksBeforeTakingOver }?.let { app -> replacing(run, app)?.let { return it } }
+        val link = when (val r = open(run.device, run.impl, run.scope, showProgress = true, starting = run)) {
             is CastResult.Ok -> r.value
             is CastResult.Err -> return r.error
         }
@@ -602,6 +932,8 @@ class CastController(
                     quietly { link.connection.stopMirroring() }
                     link.close()
                 }
+                // Turned down for somebody else's session: the one the TV says is active is theirs.
+                if ((r.error as? CastError.Refused)?.why != CastError.Why.Busy) noteOwnAirPlay(run)
                 r.error
             }
         }
@@ -616,7 +948,7 @@ class CastController(
         _pin.value = null
         release(run)
         emit(Event.LeaveCastFlow)
-        if (error != CastError.PairingCancelled) {
+        if (error != CastError.PairingCancelled && error != CastError.NotReplaced(unanswered = false)) {
             emit(Event.Notice(if (run.isMedia && error is CastError.CaptureFailed) R.string.cast_error_media else error.message))
         }
     }
@@ -634,6 +966,7 @@ class CastController(
     private suspend fun release(run: MirrorRun) {
         if (run.releasing) return
         run.releasing = true
+        if (run.isTest) testCut(run)
         releasing += run
         withContext(NonCancellable) {
             try {
@@ -642,14 +975,18 @@ class CastController(
                 run.linkJob?.cancel()
                 run.link?.let { l ->
                     val t0 = host.now()
+                    // Ended by the TV, maybe for another sender: a session it then says is active is not Allcast's.
+                    val ours = l.connection.link.value != LinkState.Closed
                     quietly { l.connection.stopMirroring() }
                     l.close()
+                    if (ours) noteOwnAirPlay(run)
                     log(run.device, run.impl.protocol, CastJournal.Step.Link, CastJournal.Outcome.Ended, detail = "closed by Allcast in ${host.now() - t0} ms")
                 }
                 run.link = null
                 run.scope.cancel()
                 if (run.cancelled) withTimeoutOrNull(RELEASE_WAIT_MS) { run.startJob?.join() }
             } finally {
+                run.memories?.restore()
                 releasing -= run
                 run.released.complete(Unit)
             }
@@ -667,6 +1004,15 @@ class CastController(
         capture.media?.let { media ->
             run.scope.launch {
                 combine(media.state, run.mediaCall) { s, call -> s.copy(inCall = call) }.collect { if (mirror === run) _media.value = it }
+            }
+            run.scope.launch {
+                var own: PhotoOnTv? = null
+                try {
+                    media.photo.collect { if (mirror === run) { own = it; _photo.value = it } }
+                } finally {
+                    // Its picture goes with the cast; not the next one's.
+                    own?.let { _photo.compareAndSet(it, null) }
+                }
             }
         }
         capture.contentHidden?.let { hidden ->
@@ -1461,7 +1807,7 @@ class CastController(
         _media.value = null
         _preview.value = null
         _connect.value = null
-        emit(Event.SessionEnded)
+        if (!run.isTest) emit(Event.SessionEnded)
         notice?.let { emit(Event.Notice(it)) }
         release(run)
     }
@@ -1477,7 +1823,10 @@ class CastController(
      * True when a run was cancelled.
      */
     private fun cancelStarting(): Boolean {
+        // A test has its own end: once its picture is on its way, the TV is told before its coroutines are cut.
+        cancelTest()
         pinAnswer?.complete(null)
+        _busyQuestion.value = null
         if (_requests.value is Request.Consent) _requests.value = null
         _connect.value = null
         _pin.value = null
@@ -1614,6 +1963,9 @@ class CastController(
         run.capture?.media?.seekTo(ms)
     }
 
+    /** What the user does with the photo on the TV ([MediaRemote.showPhotoAs]). */
+    fun showPhotoAs(scene: PhotoScene?) { mirror?.capture?.media?.showPhotoAs(scene) }
+
     /** The video no longer waits for the call that runs, nor for what is left of it. */
     private fun overrideCall(run: MirrorRun, why: String) {
         if (!run.mediaCall.value) return
@@ -1648,7 +2000,11 @@ class CastController(
         _preview.value = preview
     }
 
+    internal fun seedTvTest(test: TvTest?) { _tvTest.value = test }
+
     internal fun seedMedia(media: MediaOnTv?) { _media.value = media }
+
+    internal fun seedPhoto(photo: PhotoOnTv?) { _photo.value = photo }
 
     internal fun seedJournal(entries: List<CastJournal.Entry>) = journal.seed(entries)
 
@@ -1693,6 +2049,18 @@ class CastController(
          * end ([release]).
          */
         const val RELEASE_WAIT_MS = 5_000L
+
+        /** How long a TV that announced it is in use has to confirm it ([decide]), before the user waits for nothing. */
+        const val IN_USE_WAIT_MS = 2_000L
+
+        /** How long « Remplacer ce qui passe ? » waits for its answer ([replacing]). */
+        const val BUSY_LIMIT_MS = 60_000L
+
+        /** How long after Allcast's own AirPlay session a TV that still says one is active is taken at its word for that one. */
+        const val OWN_ECHO_MS = 30_000L
+
+        /** How long a TV test waits for the phone's heat before it starts ([runTest]). */
+        const val THERMAL_WAIT_MS = 300L
         /** A volume key after this long re-reads the TV's volume first. */
         const val VOLUME_REFRESH_MS = 10_000L
         /** The journal notes a burst of volume keys (or of sync steps) this long after the last one. */
@@ -1749,5 +2117,6 @@ val CastError.message: Int
             is CastError.ReceiverChanged -> R.string.cast_error_receiver_changed
             is CastError.NotAuthentic -> R.string.cast_error_not_authentic
             is CastError.NotOnLan -> R.string.cast_error_not_on_lan
+            is CastError.NotReplaced -> R.string.busy_unanswered
         }
     }
