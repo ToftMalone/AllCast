@@ -35,7 +35,23 @@ jobs:
       # Les tests JVM purs (protocoles, flux, découverte, cœur) dans leur propre JVM, sans Robolectric : CastTlsTest y
       # parle CASTV2 sur le vrai TLS du JDK. Puis les tests Robolectric (écrans et captures).
       - name: Tests unitaires et APK de debug
-        run: ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest :app:assembleDebug --continue --no-daemon
+        timeout-minutes: 20
+        run: |
+          # Un test figé ne dit rien de lui-même : au bout de 12 minutes (8 d'ordinaire en tout), ce qu'attend chaque
+          # thread des tests s'écrit dans le journal, deux fois, puis les JVM de test s'arrêtent (échec).
+          (
+            sleep 720
+            for n in 1 2; do
+              for p in $(jps -l | awk '/GradleWorkerMain/ {print $1}'); do echo "::group::threads $p ($n)"; jstack -l "$p"; echo "::endgroup::"; done
+              sleep 10
+            done
+            jps -l | awk '/GradleWorkerMain/ {print $1}' | xargs -r kill
+          ) &
+          W=$!
+          R=0
+          ./gradlew :app:testDebugJvmTest :app:testDebugUnitTest :app:assembleDebug --continue --no-daemon || R=$?
+          kill $W 2>/dev/null || true
+          exit $R
 
       - name: Rapports de tests
         if: failure()
