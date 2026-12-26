@@ -41,8 +41,8 @@ android {
         applicationId = "com.allcast"
         minSdk = 31
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.14"
+        versionCode = 15
+        versionName = "0.15"
     }
 
     buildTypes {
