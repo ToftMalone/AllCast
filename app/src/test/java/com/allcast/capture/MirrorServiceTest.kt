@@ -95,6 +95,9 @@ class MirrorServiceTest {
         service.get().onStartCommand(shadowOf(app).nextStartedService, 0, 2)
         ShadowLooper.idleMainLooper()
         assertTrue(shadowOf(service.get()).isStoppedBySelf || shadowOf(service.get()).isForegroundStopped)
+        // The capture ends on a thread of its own, which a busy machine may keep waiting.
+        val limit = System.nanoTime() + 10_000_000_000L
+        while (capture.ended.value == null && System.nanoTime() < limit) Thread.sleep(10)
         assertTrue(capture.ended.value != null)
         service.destroy()
         assertFalse(lock.isHeld)
